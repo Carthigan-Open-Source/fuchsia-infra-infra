@@ -1,0 +1,218 @@
+// Copyright 2017 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/ioutil"
+	"log"
+	"net"
+	"os"
+	"path"
+	"time"
+
+	"fuchsia.googlesource.com/infra/infra/netboot"
+	"fuchsia.googlesource.com/infra/infra/tftp"
+)
+
+const (
+	filenamePrefix  = "<<netboot>>"
+	kernelFilename  = filenamePrefix + "kernel.bin"
+	ramdiskFilename = filenamePrefix + "ramdisk.bin"
+	cmdlineFilename = filenamePrefix + "cmdline"
+	summaryFilename = "summary.json"
+)
+
+var (
+	config  string        // config file path
+	kernel  string        // path to kernel image
+	ramdisk string        // path to ramdisk image
+	testdir string        // path to test directory
+	outdir  string        // path to output directory
+	timeout time.Duration // global timeout
+)
+
+func init() {
+	wd, _ := os.Getwd()
+	flag.StringVar(&config, "config", "/etc/botanist/config.json", "config file path")
+	flag.StringVar(&kernel, "kernel", "", "path to kernel image")
+	flag.StringVar(&ramdisk, "ramdisk", "", "path to ramdisk image")
+	flag.StringVar(&testdir, "test", "/test", "path to test directory")
+	flag.StringVar(&outdir, "out", wd, "path to output directory")
+	flag.DurationVar(&timeout, "timeout", 1*time.Minute, "timeout")
+}
+
+// Config contains the application configuration.
+type Config struct {
+	Nodename string `json:"nodename"`
+}
+
+// Summary is the runtest summary output file format.
+type Summary struct {
+	Tests []struct {
+		Name       string `json:"name"`
+		OutputFile string `json:"output_file"`
+		Result     string `json:"result"`
+	} `json:"tests"`
+}
+
+func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args []string) error {
+	// Find the node address UDP address.
+	n := netboot.NewClient(timeout)
+
+	var addr *net.UDPAddr
+	var err error
+	if config.Nodename != "" {
+		addr, err = n.Discover(config.Nodename, false)
+		if err != nil {
+			return fmt.Errorf("cannot find node \"%s\": %v\n", config.Nodename, err)
+		}
+	} else {
+		addr, err = n.Beacon()
+		if err != nil {
+			return fmt.Errorf("cannot get beacon: %v\n", err)
+		}
+	}
+
+	// Transfer kernel, ramdisk, and command line args onto the node.
+	client := tftp.NewClient()
+	tftpaddr := &net.UDPAddr{
+		IP:   addr.IP,
+		Port: tftp.ClientPort,
+		Zone: addr.Zone,
+	}
+
+	if err := transferFiles(client, tftpaddr, kernel, ramdisk, args); err != nil {
+		return fmt.Errorf("cannot transfer files: %v\n", err)
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Set up log listener and dump kernel output to stdout.
+	ch, err := n.Listen(ctx, config.Nodename)
+	if err != nil {
+		return fmt.Errorf("cannot listen: %v\n", err)
+	}
+	go func() {
+		for s := range ch {
+			fmt.Print(s)
+		}
+	}()
+
+	// Boot Fuchsia.
+	if err := n.Boot(addr); err != nil {
+		return fmt.Errorf("cannot boot: %v\n", err)
+	}
+
+	// Poll for summary.json; this relies on runtest being executed using
+	// autorun and it eventually producing the summary.json file.
+	var buffer bytes.Buffer
+	for _ = range time.Tick(1 * time.Second) {
+		// TODO(phosek): we should use a timeout here.
+		if err := client.Receive(tftpaddr, path.Join(testdir, summaryFilename), &buffer); err == nil {
+			break
+		}
+	}
+
+	// Parse and save the summary.json file.
+	var result Summary
+	if err := json.Unmarshal(buffer.Bytes(), &result); err != nil {
+		return fmt.Errorf("cannot unmarshall test results: %v\n", err)
+	}
+
+	if err := os.MkdirAll(outdir, 0755); err != nil {
+		return fmt.Errorf("cannot create directory: %v\n", err)
+	}
+	ioutil.WriteFile(path.Join(outdir, summaryFilename), buffer.Bytes(), 0666)
+
+	// Copy test output from the node.
+	for _, test := range result.Tests {
+		filepath := path.Join(outdir, test.OutputFile)
+		if err := os.MkdirAll(path.Dir(filepath), 0755); err != nil {
+			return fmt.Errorf("cannot create directory: %v\n", err)
+		}
+		file, err := os.OpenFile(filepath, os.O_WRONLY|os.O_CREATE, 0666)
+		if err != nil {
+			return fmt.Errorf("failed to create file: %v\n", err)
+		}
+		defer file.Close()
+		if err := client.Receive(tftpaddr, path.Join(testdir, test.OutputFile), file); err != nil {
+			return fmt.Errorf("failed to receive file %s: %v\n", test.OutputFile, err)
+		}
+	}
+
+	return nil
+}
+
+// transferFiles sends kernel, optionally ramdisk, and any command line args to
+// node.
+func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdisk string, cmdline []string) error {
+	if ramdisk != "" {
+		file, err := os.Open(ramdisk)
+		if err != nil {
+			return fmt.Errorf("cannot open ramdisk: %v\n", err)
+		}
+		defer file.Close()
+
+		if err := client.Send(addr, ramdiskFilename, file); err != nil {
+			return fmt.Errorf("failed to send ramdisk: %s\n", err)
+		}
+	}
+
+	file, err := os.Open(kernel)
+	if err != nil {
+		return fmt.Errorf("cannot open kernel: %v\n", err)
+	}
+	defer file.Close()
+
+	if err := client.Send(addr, kernelFilename, file); err != nil {
+		return fmt.Errorf("failed to send kernel: %s\n", err)
+	}
+
+	if len(cmdline) > 0 {
+		var b bytes.Buffer
+		for _, arg := range cmdline {
+			fmt.Fprintf(&b, "%s\n", arg)
+		}
+		r := bytes.NewReader(b.Bytes())
+		if err := client.Send(addr, cmdlineFilename, r); err != nil {
+			return fmt.Errorf("failed to send cmdline: %s\n", err)
+		}
+	}
+
+	return nil
+}
+
+func loadConfig(ctx context.Context, path string) (*Config, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var config Config
+	if err := json.NewDecoder(file).Decode(&config); err != nil {
+		return nil, err
+	}
+
+	return &config, err
+}
+
+func main() {
+	flag.Parse()
+	ctx := context.Background()
+
+	config, err := loadConfig(ctx, config)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := runTests(ctx, config, kernel, ramdisk, flag.Args()); err != nil {
+		log.Fatal(err)
+	}
+}
