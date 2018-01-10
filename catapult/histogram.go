@@ -15,6 +15,9 @@ import (
 
 // Histogram is a Catapult histogram object.
 //
+// See https://github.com/catapult-project/catapult/blob/master/docs/histogram-set-json-format.md
+// for more information on the format.
+//
 // TODO(kjharland): Add these missing fields as needed
 //   ShortName
 //   BinBoundaries
@@ -50,18 +53,22 @@ func ConvertVariantsToHistograms(variants []schema.Variant) []Histogram {
 }
 
 // Creates a histogram from the given variant and benchmark data set.
+//
+// TODO(kjharland): Generalize to suppport non-zircon benchmarks once I have
+// a better idea of how other benchmarks will be converted.
 func createHistogram(v schema.Variant, d schema.BenchmarkData) Histogram {
 	var sampleValues []float64
 	for _, sample := range d.Samples {
-		sampleValues = append(sampleValues, sample.Values...)
+		// All zircon benchmarks use nanoseconds. Catapult doesn't support this,
+		// so convert to milliseconds instead.
+		for _, nanoseconds := range sample.Values {
+			sampleValues = append(sampleValues, nanoseconds/1e6)
+		}
 	}
 
 	return Histogram{
-		// FIXME(kjharland): Verify naming scheme with mseaborn@
-		Name: fmt.Sprintf("%v, %v", v.VariantDesc, d.Label),
-		// FIXME(kjharland): nanoseconds (ns) is not supported. Check with catapult team
-		// or change granularity of benchmarks if possible.
-		Unit:         d.Unit,
+		Name:         fmt.Sprintf("%v, %v", v.VariantDesc, d.Label),
+		Unit:         "timeInMsAutoFormat_smallerIsBetter",
 		GUID:         uuid.NewV4().String(),
 		NumNans:      0, // All samples are numeric values
 		SampleValues: sampleValues,
