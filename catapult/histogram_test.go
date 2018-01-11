@@ -47,7 +47,7 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 	assert.Equal(s.T(), len(histogramSet), 1)
 	assert.Equal(s.T(), histogram.Name, "example_variant, example_benchmark_data")
 	assert.Len(s.T(), histogram.GUID, 36)
-	assert.Equal(s.T(), histogram.Unit, "timeInMsAutoFormat_smallerIsBetter")
+	assert.Equal(s.T(), histogram.Unit, "ms_smallerIsBetter")
 	assert.Empty(s.T(), histogram.Description)
 	assert.Empty(s.T(), histogram.Diagnostics)
 	assert.ElementsMatch(s.T(), histogram.SampleValues, []float64{

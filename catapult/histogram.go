@@ -68,7 +68,7 @@ func createHistogram(v schema.Variant, d schema.BenchmarkData) Histogram {
 
 	return Histogram{
 		Name:         fmt.Sprintf("%v, %v", v.VariantDesc, d.Label),
-		Unit:         "timeInMsAutoFormat_smallerIsBetter",
+		Unit:         "ms_smallerIsBetter",
 		GUID:         uuid.NewV4().String(),
 		NumNans:      0, // All samples are numeric values
 		SampleValues: sampleValues,

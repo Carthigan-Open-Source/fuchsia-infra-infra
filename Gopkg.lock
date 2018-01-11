@@ -2,12 +2,6 @@
 
 
 [[projects]]
-  name = "cloud.google.com/go"
-  packages = ["compute/metadata"]
-  revision = "050b16d2314d5fc3d4c9a51e4cd5c7468e77f162"
-  version = "v0.17.0"
-
-[[projects]]
   name = "github.com/davecgh/go-spew"
   packages = ["spew"]
   revision = "346938d642f2ec3594ed81d874461961cd0faa76"
@@ -15,9 +9,9 @@
 
 [[projects]]
   branch = "master"
-  name = "github.com/golang/protobuf"
-  packages = ["proto"]
-  revision = "1e59b77b52bf8e4b449a57e6f79f21226d571845"
+  name = "github.com/google/subcommands"
+  packages = ["."]
+  revision = "ce3d4cfc062faac7115d44e5befec8b5a08c3faa"
 
 [[projects]]
   name = "github.com/pmezard/go-difflib"
@@ -44,51 +38,6 @@
 
 [[projects]]
   branch = "master"
-  name = "go.chromium.org/luci"
-  packages = [
-    "common/auth",
-    "common/auth/internal",
-    "common/auth/localauth/rpcs",
-    "common/clock",
-    "common/data/rand/mathrand",
-    "common/data/stringset",
-    "common/data/text/indented",
-    "common/errors",
-    "common/gcloud/googleoauth",
-    "common/gcloud/iam",
-    "common/iotools",
-    "common/logging",
-    "common/retry",
-    "common/retry/transient",
-    "common/runtime/goroutine",
-    "common/system/environ",
-    "lucictx"
-  ]
-  revision = "40a6f58f8732665d7e61cdca8b42f5ae42c6870a"
-
-[[projects]]
-  branch = "master"
-  name = "golang.org/x/net"
-  packages = [
-    "context",
-    "context/ctxhttp"
-  ]
-  revision = "434ec0c7fe3742c984919a691b2018a6e9694425"
-
-[[projects]]
-  branch = "master"
-  name = "golang.org/x/oauth2"
-  packages = [
-    ".",
-    "google",
-    "internal",
-    "jws",
-    "jwt"
-  ]
-  revision = "30785a2c434e431ef7c507b54617d6a951d5f2b4"
-
-[[projects]]
-  branch = "master"
   name = "gonum.org/v1/gonum"
   packages = [
     "blas",
@@ -108,41 +57,9 @@
   revision = "69fc04c7c31754cf196d3bcc70c3bc0eec9da1b7"
   source = "https://github.googlesource.com/gonum/gonum.git"
 
-[[projects]]
-  branch = "master"
-  name = "google.golang.org/api"
-  packages = [
-    "googleapi",
-    "googleapi/internal/uritemplates"
-  ]
-  revision = "aa8d5015340e9f762d4db55e17939f144d75ba38"
-
-[[projects]]
-  name = "google.golang.org/appengine"
-  packages = [
-    ".",
-    "internal",
-    "internal/app_identity",
-    "internal/base",
-    "internal/datastore",
-    "internal/log",
-    "internal/modules",
-    "internal/remote_api",
-    "internal/urlfetch",
-    "urlfetch"
-  ]
-  revision = "150dc57a1b433e64154302bdc40b6bb8aefa313a"
-  version = "v1.0.0"
-
-[[projects]]
-  name = "google.golang.org/grpc"
-  packages = ["credentials"]
-  revision = "7cea4cc846bcf00cbb27595b07da5de875ef7de9"
-  version = "v1.9.1"
-
 [solve-meta]
   analyzer-name = "dep"
   analyzer-version = 1
-  inputs-digest = "6cfac64201dae076ed6bfcd286fb086af7e8ffe544929996b9fba1a65b497b19"
+  inputs-digest = "44434b6fb39430fb1d23a531e44c2204bbcfb0cc1d0fc4377678c8d044c61374"
   solver-name = "gps-cdcl"
   solver-version = 1

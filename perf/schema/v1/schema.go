@@ -3,9 +3,6 @@
 // found in the LICENSE file.
 
 // Package schema defines the schema for Fuchsia's performance test output.
-//
-// TODO(kjharland): Consider separating this into a standalone package if other
-// projects will use it.
 package schema
 
 // Variant is a collection of benchmark runs with a specified configuration.
