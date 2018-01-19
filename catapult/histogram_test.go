@@ -1,3 +1,6 @@
+// Copyright 2018 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file
 package catapult_test
 
 import (
@@ -8,6 +11,7 @@ import (
 	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
+	"reflect"
 )
 
 type HistogramTestSuite struct {
@@ -18,6 +22,8 @@ func TestHistogram(t *testing.T) {
 	suite.Run(t, new(HistogramTestSuite))
 }
 
+// TODO(kjharland): After writing this test the team decided we shouldn't use
+//  assertion libraries. Remove `assert.*` references in a later change.
 func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 	var perfTestOutput = []byte(`{
 			"variants": [{
@@ -42,9 +48,19 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 
 	json.Unmarshal(perfTestOutput, &variants)
 	histogramSet := ConvertVariantsToHistograms(variants.Variants)
-	histogram := histogramSet[0]
 
-	assert.Equal(s.T(), len(histogramSet), 1)
+	// TODO(kjharland): ConvertVariantsToHistograms should just return a list of
+	// Histograms. Fix and delete this type-check
+	histogramSetJSON := histogramSet.ToJSON()
+	assert.Equal(s.T(), len(histogramSetJSON), 1)
+
+	histogram, ok := histogramSetJSON[0].(Histogram)
+	if !ok {
+		s.T().Errorf(
+			"HistogramSet entry is not a Histogram. Object has type: %T",
+			histogramSetJSON[0])
+	}
+
 	assert.Equal(s.T(), histogram.Name, "example_variant, example_benchmark_data")
 	assert.Len(s.T(), histogram.GUID, 36)
 	assert.Equal(s.T(), histogram.Unit, "ms_smallerIsBetter")
@@ -67,5 +83,57 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 		1e-5, // min
 		1.5000000000000001e-4, //sum
 		2.5e-10,               // variance
+	})
+}
+
+func (s *HistogramTestSuite) TestHistogram_AddDiagnostic() {
+	var testName, testGUID string
+	var histogram Histogram
+
+	setUp := func() {
+		testName = "test-name"
+		testGUID = "test-guid"
+		histogram = Histogram{}
+		histogram.AddDiagnostic(testName, testGUID)
+	}
+
+	s.T().Run("should do nothing if adding an identical name-guid pair", func(t *testing.T) {
+		setUp()
+		expectedDiagnostics := map[string]string{testName: testGUID}
+
+		histogram.AddDiagnostic(testName, testGUID)
+
+		if !reflect.DeepEqual(expectedDiagnostics, histogram.Diagnostics) {
+			s.T().Errorf("invalid diagnostics map. Expected %v. Got %v",
+				expectedDiagnostics, histogram.Diagnostics)
+		}
+	})
+
+	s.T().Run("should add a new name-guid pair when given a unique name.", func(t *testing.T) {
+		setUp()
+		expectedDiagnostics := map[string]string{
+			testName:         testGUID,
+			"different-name": testGUID,
+		}
+
+		histogram.AddDiagnostic("different-name", testGUID)
+
+		if !reflect.DeepEqual(expectedDiagnostics, histogram.Diagnostics) {
+			s.T().Errorf("invalid diagnostics map. Expected %v. Got %v",
+				expectedDiagnostics, histogram.Diagnostics)
+		}
+	})
+
+	s.T().Run("should overwrite an existing name-guid pair", func(t *testing.T) {
+		setUp()
+		expectedDiagnostics := map[string]string{
+			testName: "different-guid",
+		}
+
+		histogram.AddDiagnostic(testName, "different-guid")
+		if !reflect.DeepEqual(expectedDiagnostics, histogram.Diagnostics) {
+			s.T().Errorf("Diagnostics map was modified. Expected %v. Got %v",
+				expectedDiagnostics, histogram.Diagnostics)
+		}
 	})
 }

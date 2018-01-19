@@ -1,4 +1,4 @@
-// Copyright 2017 The Fuchsia Authors. All rights reserved.
+// Copyright 2018 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file
 
@@ -6,6 +6,7 @@ package catapult
 
 import (
 	"fmt"
+	"log"
 	"math"
 
 	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
@@ -25,27 +26,50 @@ import (
 //   AllBins
 //   SummaryOptions
 type Histogram struct {
-	Name               string            `json:"name"`
-	GUID               string            `json:"guid"`
-	Unit               string            `json:"unit"`
-	Description        string            `json:"description"`
-	Diagnostics        map[string]string `json:"diagnostics"`
-	SampleValues       []float64         `json:"sampleValues"`
-	MaxNumSampleValues int               `json:"maxNumSampleValues"`
-	NumNans            int               `json:"numNans"`
-	Running            []float64         `json:"running"`
+	Name               string    `json:"name"`
+	GUID               string    `json:"guid"`
+	Unit               string    `json:"unit"`
+	Description        string    `json:"description"`
+	SampleValues       []float64 `json:"sampleValues"`
+	MaxNumSampleValues int       `json:"maxNumSampleValues"`
+	NumNans            int       `json:"numNans"`
+	Running            []float64 `json:"running"`
+	// Diagnostics maps a Diagnostic's name to its GUID.
+	//
+	// These map entries communicate that the diagnostic with the given
+	// name and GUID contains metadata that can help debug regressions and
+	// other issues with this Histogram in the Catapult Dashboard.
+	Diagnostics map[string]string `json:"diagnostics"`
 }
 
-// ConvertVariantsToHistograms converts a collection of Fuchsia benchmark variants into
-// a list of Catapult Histograms.
-func ConvertVariantsToHistograms(variants []schema.Variant) []Histogram {
-	var histogramSet []Histogram
+// AddDiagnostic associates name with the given GUID in this Histogram's
+// Diagnostics map.
+//
+// If the the new entry overwrites an existing entry, a warning is logged.
+func (h *Histogram) AddDiagnostic(name string, guid string) {
+
+	if h.Diagnostics == nil {
+		h.Diagnostics = make(map[string]string)
+	}
+
+	if existing, ok := h.Diagnostics[name]; ok && existing != guid {
+		log.Printf(
+			"Overwriting shared Diagnostic %v in Histogram %v."+
+				"($old, $new) = (%v, %v)",
+			name, h.Name, existing, guid)
+	}
+
+	h.Diagnostics[name] = guid
+}
+
+// ConvertVariantsToHistograms converts a collection of Fuchsia benchmark
+// variants into a list of Catapult Histograms.
+func ConvertVariantsToHistograms(variants []schema.Variant) HistogramSet {
+	histogramSet := HistogramSet{}
 	for _, variant := range variants {
 		for _, benchmarkData := range variant.FBenchmarksData {
-			histogramSet = append(
-				histogramSet,
-				createHistogram(variant, benchmarkData),
-			)
+			histogramSet.AddHistogram(
+				createHistogram(variant, benchmarkData))
 		}
 	}
 
