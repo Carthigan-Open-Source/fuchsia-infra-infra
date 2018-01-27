@@ -13,7 +13,6 @@ import (
 )
 
 func main() {
-	subcommands.Register(&AddDiagnosticsCommand{}, "")
 	subcommands.Register(&MakeHistogramCommand{}, "")
 	subcommands.Register(&UploadCommand{}, "")
 
