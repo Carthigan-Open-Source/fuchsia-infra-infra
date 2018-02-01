@@ -106,8 +106,10 @@ func TestAddSharedDiagnostic(t *testing.T) {
 			Diagnostics: make(map[string]string),
 		})
 		histogramSet.AddHistogram(catapult.Histogram{
-			Name:        "test_histogram_2",
-			Diagnostics: make(map[string]string),
+			Name: "test_histogram_2",
+			// Intentionally leaving this Diagnostics map as nil to
+			// make sure the map still recieves a reference to the
+			// new Diagnostic.
 		})
 		histogramSet.AddSharedDiagnostic("test_diagnostic", diagnostic)
 

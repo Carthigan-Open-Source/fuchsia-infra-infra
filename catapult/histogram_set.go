@@ -44,8 +44,11 @@ func (h *HistogramSet) AddSharedDiagnostic(name string, diagnostic Diagnostic) {
 	guid := diagnostic.GetGUID()
 
 	// Reference the diagnostic's GUID in each Histogram in this set.
-	for _, histogram := range h.histograms {
-		histogram.AddDiagnostic(name, guid)
+	//
+	// Use the loop index instead of the loop variable since this directly
+	// mutates the histogram.
+	for i := range h.histograms {
+		h.histograms[i].AddDiagnostic(name, guid)
 	}
 }
 
