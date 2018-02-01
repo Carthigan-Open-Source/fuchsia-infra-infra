@@ -57,7 +57,23 @@ func (*MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...
 		return subcommands.ExitFailure
 	}
 
-	js, err := json.Marshal(catapult.ConvertVariantsToHistograms(variants.Variants))
+	histogramSet := catapult.HistogramSet{}
+	histograms := catapult.ConvertVariantsToHistograms(variants.Variants)
+	// Track whether any single Histogram addition failed. We do this instead of
+	// exiting after a single error to expose as many errors as possible.
+	anyAddFailed := false
+	for _, histogram := range histograms {
+		if err := histogramSet.AddHistogram(histogram); err != nil {
+			log.Println(err)
+			anyAddFailed = true
+
+		}
+	}
+	if anyAddFailed {
+		return subcommands.ExitFailure
+	}
+
+	js, err := json.Marshal(&histogramSet)
 	if err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure

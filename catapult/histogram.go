@@ -64,16 +64,16 @@ func (h *Histogram) AddDiagnostic(name string, guid string) {
 
 // ConvertVariantsToHistograms converts a collection of Fuchsia benchmark
 // variants into a list of Catapult Histograms.
-func ConvertVariantsToHistograms(variants []schema.Variant) HistogramSet {
-	histogramSet := HistogramSet{}
+func ConvertVariantsToHistograms(variants []schema.Variant) []Histogram {
+	var histograms []Histogram
 	for _, variant := range variants {
 		for _, benchmarkData := range variant.FBenchmarksData {
-			histogramSet.AddHistogram(
+			histograms = append(histograms,
 				createHistogram(variant, benchmarkData))
 		}
 	}
 
-	return histogramSet
+	return histograms
 }
 
 // Creates a histogram from the given variant and benchmark data set.

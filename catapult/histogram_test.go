@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"testing"
 
+	"reflect"
+
 	. "fuchsia.googlesource.com/testing/catapult"
 	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"reflect"
 )
 
 type HistogramTestSuite struct {
@@ -47,20 +48,11 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 	}
 
 	json.Unmarshal(perfTestOutput, &variants)
-	histogramSet := ConvertVariantsToHistograms(variants.Variants)
+	histograms := ConvertVariantsToHistograms(variants.Variants)
 
-	// TODO(kjharland): ConvertVariantsToHistograms should just return a list of
-	// Histograms. Fix and delete this type-check
-	histogramSetJSON := histogramSet.ToJSON()
-	assert.Equal(s.T(), len(histogramSetJSON), 1)
+	assert.Equal(s.T(), len(histograms), 1)
 
-	histogram, ok := histogramSetJSON[0].(Histogram)
-	if !ok {
-		s.T().Errorf(
-			"HistogramSet entry is not a Histogram. Object has type: %T",
-			histogramSetJSON[0])
-	}
-
+	histogram := histograms[0]
 	assert.Equal(s.T(), histogram.Name, "example_variant, example_benchmark_data")
 	assert.Len(s.T(), histogram.GUID, 36)
 	assert.Equal(s.T(), histogram.Unit, "ms_smallerIsBetter")
