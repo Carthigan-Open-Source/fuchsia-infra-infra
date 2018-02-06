@@ -116,6 +116,7 @@ func TestAddSharedDiagnostic(t *testing.T) {
 		// Each histogram in the set should have a reference to the diagnostic in its
 		// Diagnostics map.
 		expectedJSON := []interface{}{
+			diagnostic,
 			catapult.Histogram{
 				Name:        "test_histogram_1",
 				Diagnostics: map[string]string{"test_diagnostic": "test_guid"},
@@ -124,7 +125,6 @@ func TestAddSharedDiagnostic(t *testing.T) {
 				Name:        "test_histogram_2",
 				Diagnostics: map[string]string{"test_diagnostic": "test_guid"},
 			},
-			diagnostic,
 		}
 
 		if !reflect.DeepEqual(histogramSet.ToJSON(), expectedJSON) {

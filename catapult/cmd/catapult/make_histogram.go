@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"log"
+	"strconv"
 
 	"fuchsia.googlesource.com/testing/catapult"
 	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
@@ -60,9 +61,12 @@ type sharedDiagnostics struct {
 	// Corresponds to the diagnostic "masters".
 	bucket string
 
-	// TODO(kjharland): Add placeholder for chromiumCommitPositions
-	// once the catapult team confirms what we can use this field
-	// for.
+	// dateTime marks the time when tests were executed in ms since the UNIX
+	// Epoch. The Catapult dashboard uses this value to order sample points in
+	// a graph.
+	//
+	// Corresponds to the diagnostic "chromiumCommitPositions".
+	dateTime uint64
 }
 
 type MakeHistogramCommand struct {
@@ -88,6 +92,9 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		"LUCI builder that generated the test results")
 	flags.StringVar(&cmd.sharedDiagnostics.bucket, "bucket", "",
 		"Buildbucket bucket containing the job that ran the test")
+	flags.Uint64Var(&cmd.sharedDiagnostics.dateTime,
+		"datetime", 0,
+		"The date (in ms since epoch) the given tests were executed")
 }
 
 // Execute converts performance test output to a catapult HistogramSet.
@@ -143,11 +150,11 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		Name  string
 		Value string
 	}{
+		// chromiumCommitPositions must come first or Catapult will reject the upload.
+		{"chromiumCommitPositions", strconv.FormatUint(cmd.sharedDiagnostics.dateTime, 10)},
 		{"benchmarks", cmd.sharedDiagnostics.testSuite},
 		{"bots", cmd.sharedDiagnostics.builder},
 		{"masters", cmd.sharedDiagnostics.bucket},
-		// Required for uploading, even if value is just empty.
-		{"chromiumCommitPositions", ""},
 	}
 	for _, info := range diagnosticInfoPairs {
 		histogramSet.AddSharedDiagnostic(info.Name, &catapult.GenericSetDiagnostic{

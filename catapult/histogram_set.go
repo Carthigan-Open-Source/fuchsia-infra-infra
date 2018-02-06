@@ -55,10 +55,12 @@ func (h *HistogramSet) AddSharedDiagnostic(name string, diagnostic Diagnostic) {
 // ToJSON returns a JSON-serializable representation of this HistogramSet.
 func (h *HistogramSet) ToJSON() []interface{} {
 	jsonObject := []interface{}{}
-	for _, entry := range h.histograms {
+	// Diagnostics must come first in the HistogramSet or Catapult will reject
+	// the upload request.
+	for _, entry := range h.diagnostics {
 		jsonObject = append(jsonObject, entry)
 	}
-	for _, entry := range h.diagnostics {
+	for _, entry := range h.histograms {
 		jsonObject = append(jsonObject, entry)
 	}
 	return jsonObject
