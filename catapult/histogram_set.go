@@ -52,7 +52,7 @@ func (h *HistogramSet) AddSharedDiagnostic(name string, diagnostic Diagnostic) {
 	}
 }
 
-// ToJSON implements the HistogramSet interface.
+// ToJSON returns a JSON-serializable representation of this HistogramSet.
 func (h *HistogramSet) ToJSON() []interface{} {
 	jsonObject := []interface{}{}
 	for _, entry := range h.histograms {

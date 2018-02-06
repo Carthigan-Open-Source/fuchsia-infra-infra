@@ -90,13 +90,13 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		"Buildbucket bucket containing the job that ran the test")
 }
 
-// Execute converts performance test output to a catapult HistogramSet
-// The histogram set created by this command does not contain the necessary
-// diagnostics for sending to catapult.  To add these diagnostics, use:
+// Execute converts performance test output to a catapult HistogramSet.
 //
-// $ catapult add_diagnostics ....
+// A shared diagnostic will appear in the resulting HistogramSet for each
+// diagnostic flag specified when invoking this subcommand.
 //
-// See https://github.com/catapult-project/catapult/blob/master/docs/histogram-set-json-format.md
+// For more information about the HistogramSet format, See
+// https://github.com/catapult-project/catapult/blob/master/docs/histogram-set-json-format.md
 func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
 	if f.NArg() != 1 {
 		log.Println("missing input_file")
