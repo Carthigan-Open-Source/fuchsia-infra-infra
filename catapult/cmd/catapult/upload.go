@@ -5,7 +5,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,13 +13,15 @@ import (
 	"io/ioutil"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/google/subcommands"
 	"go.chromium.org/luci/client/authcli"
 	"go.chromium.org/luci/common/auth"
-
-	"github.com/google/subcommands"
 )
 
 // UploadCommand uploads a data file to a URL when executed.
@@ -88,7 +89,7 @@ func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...int
 	return subcommands.ExitSuccess
 }
 
-func uploadData(ctx context.Context, url string, filepath string, timeout time.Duration, authOpts auth.Options) error {
+func uploadData(ctx context.Context, catapultURL string, filepath string, timeout time.Duration, authOpts auth.Options) error {
 	requestBody, err := ioutil.ReadFile(filepath)
 	if err != nil {
 		return err
@@ -102,10 +103,20 @@ func uploadData(ctx context.Context, url string, filepath string, timeout time.D
 		return errors.New("input is not valid JSON")
 	}
 
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(requestBody))
+	// URL encode the request body. This is weird but the Catapult dashboard
+	// will reject the request because it expects a body of the form:
+	// `data=url-encoded-histogramset` instead of the more usual JSON body:
+	// `{data: ...}`.
+	params := url.Values{}
+	params.Set("data", string(requestBody))
+	content := params.Encode()
+
+	req, err := http.NewRequest(http.MethodPost, catapultURL, strings.NewReader(content))
 	if err != nil {
-		return err
+		return fmt.Errorf("create request: %v", err.Error())
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Length", strconv.Itoa(len(content)))
 
 	// The LUCI authenticator used to authenticate the request. Silent login
 	// prevents an interactive login session when running from CI bots.
@@ -114,7 +125,7 @@ func uploadData(ctx context.Context, url string, filepath string, timeout time.D
 	// Generate the OAuth token used to authenticate the request.
 	oauthToken, err := authenticator.GetAccessToken(time.Minute)
 	if err != nil {
-		return err
+		return fmt.Errorf("create token: %v", err.Error())
 	}
 
 	// Set an auth header on the request, containing the token generated from the
