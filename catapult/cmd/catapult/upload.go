@@ -115,6 +115,11 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	if err != nil {
 		return fmt.Errorf("create request: %v", err.Error())
 	}
+	// The User-Agent header helps distinguish this uploader's entries from
+	// other entries in the Catapult logs. If left empty, Go inserts its
+	// own header "Go-http-client/XX" where XX is the version of the agent.
+	// This is indistinguishable from other Go http clients.
+	req.Header.Set("User-Agent", "Fuchsia-Uploader/1.0")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Content-Length", strconv.Itoa(len(content)))
 
