@@ -52,7 +52,7 @@ func TestAddHistogram(t *testing.T) {
 		}
 		diagnostic := &catapult.GenericSetDiagnostic{
 			Type:   catapult.DiagnosticTypeGenericSet,
-			Values: []string{"test_value"},
+			Values: []interface{}{"test_value"},
 			GUID:   "test_guid",
 		}
 
@@ -79,7 +79,7 @@ func TestAddSharedDiagnostic(t *testing.T) {
 		diagnostic := &catapult.GenericSetDiagnostic{
 			Type:   catapult.DiagnosticTypeGenericSet,
 			GUID:   "test_guid",
-			Values: []string{"test_value"},
+			Values: []interface{}{"test_value"},
 		}
 		histogramSet := catapult.HistogramSet{}
 		histogramSet.AddSharedDiagnostic("test_diagnostic", diagnostic)
@@ -97,7 +97,7 @@ func TestAddSharedDiagnostic(t *testing.T) {
 		diagnostic := &catapult.GenericSetDiagnostic{
 			Type:   catapult.DiagnosticTypeGenericSet,
 			GUID:   "test_guid",
-			Values: []string{"test_value"},
+			Values: []interface{}{"test_value"},
 		}
 
 		histogramSet := catapult.HistogramSet{}

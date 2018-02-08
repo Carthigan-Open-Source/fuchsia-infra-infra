@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/ioutil"
 	"log"
-	"strconv"
 
 	"fuchsia.googlesource.com/testing/catapult"
 	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
@@ -148,10 +147,10 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	// diagnostic names.
 	diagnosticInfoPairs := []struct {
 		Name  string
-		Value string
+		Value interface{}
 	}{
 		// chromiumCommitPositions must come first or Catapult will reject the upload.
-		{"chromiumCommitPositions", strconv.FormatUint(cmd.sharedDiagnostics.dateTime, 10)},
+		{"chromiumCommitPositions", cmd.sharedDiagnostics.dateTime},
 		{"benchmarks", cmd.sharedDiagnostics.testSuite},
 		{"bots", cmd.sharedDiagnostics.builder},
 		{"masters", cmd.sharedDiagnostics.bucket},
@@ -160,7 +159,7 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		histogramSet.AddSharedDiagnostic(info.Name, &catapult.GenericSetDiagnostic{
 			Type:   catapult.DiagnosticTypeGenericSet,
 			GUID:   uuid.NewV4().String(),
-			Values: []string{info.Value},
+			Values: []interface{}{info.Value},
 		})
 	}
 
