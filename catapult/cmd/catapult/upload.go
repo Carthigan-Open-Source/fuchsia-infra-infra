@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/google/subcommands"
-	"go.chromium.org/luci/client/authcli"
-	"go.chromium.org/luci/common/auth"
+	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/auth/client/authcli"
 )
 
 // UploadCommand uploads a data file to a URL when executed.
