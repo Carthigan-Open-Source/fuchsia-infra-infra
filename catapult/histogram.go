@@ -131,7 +131,7 @@ func computeRunningStatistics(values []float64) []float64 {
 		sum += v
 		// Compute meanlogs as a cumulative moving average:
 		// https://en.wikipedia.org/wiki/Moving_average
-		meanlogs += (math.Log10(math.Abs(v)) - meanlogs) / float64(i)
+		meanlogs += (math.Log10(math.Abs(v)) - meanlogs) / float64(i+1)
 	}
 
 	mean := stat.Mean(values, nil)

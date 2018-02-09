@@ -5,9 +5,8 @@ package catapult_test
 
 import (
 	"encoding/json"
-	"testing"
-
 	"reflect"
+	"testing"
 
 	. "fuchsia.googlesource.com/testing/catapult"
 	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
@@ -67,10 +66,11 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 	})
 	assert.Equal(s.T(), histogram.MaxNumSampleValues, 5)
 	assert.Equal(s.T(), histogram.NumNans, 0)
+
 	assert.ElementsMatch(s.T(), histogram.Running, []float64{
-		5,     // count
-		5e-05, // max
-		0,     // meanlogs
+		5,                      // count
+		5e-05,                  // max
+		-4.5841637507904744,    // meanlogs
 		3.0000000000000004e-05, //mean
 		1e-5, // min
 		1.5000000000000001e-4, //sum
