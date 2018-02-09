@@ -99,8 +99,10 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	// structure of the data also but this isn't always practical. (For
 	// example, when parsing a dynamic schema such as Catapult's
 	// HistogramSet).
-	if !json.Valid(requestBody) {
-		return errors.New("input is not valid JSON")
+	// TODO(kjharland): use json.Valid after fuchsia's go is updated to v1.10
+	var ignored interface{}
+	if err := json.Unmarshal(requestBody, &ignored); err != nil {
+		return fmt.Errorf("input is not valid JSON: %v", err)
 	}
 
 	// URL encode the request body. This is weird but the Catapult dashboard
