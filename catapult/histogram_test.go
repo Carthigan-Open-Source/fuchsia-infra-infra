@@ -11,20 +11,11 @@ import (
 	. "fuchsia.googlesource.com/infra/infra/catapult"
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/suite"
 )
-
-type HistogramTestSuite struct {
-	suite.Suite
-}
-
-func TestHistogram(t *testing.T) {
-	suite.Run(t, new(HistogramTestSuite))
-}
 
 // TODO(kjharland): After writing this test the team decided we shouldn't use
 //  assertion libraries. Remove `assert.*` references in a later change.
-func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
+func TestConvertVariantsToHistograms(t *testing.T) {
 	var perfTestOutput = []byte(`{
 			"variants": [{
 				"finish_time": 1234567,
@@ -48,26 +39,25 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 
 	json.Unmarshal(perfTestOutput, &variants)
 	histograms := ConvertVariantsToHistograms(variants.Variants)
-
-	assert.Equal(s.T(), len(histograms), 1)
+	assert.Equal(t, len(histograms), 1)
 
 	histogram := histograms[0]
-	assert.Equal(s.T(), histogram.Name, "example_variant, example_benchmark_data")
-	assert.Len(s.T(), histogram.GUID, 36)
-	assert.Equal(s.T(), histogram.Unit, "ms_smallerIsBetter")
-	assert.Empty(s.T(), histogram.Description)
-	assert.Empty(s.T(), histogram.Diagnostics)
-	assert.ElementsMatch(s.T(), histogram.SampleValues, []float64{
+	assert.Equal(t, histogram.Name, "example_variant, example_benchmark_data")
+	assert.Len(t, histogram.GUID, 36)
+	assert.Equal(t, histogram.Unit, "ms_smallerIsBetter")
+	assert.Empty(t, histogram.Description)
+	assert.Empty(t, histogram.Diagnostics)
+	assert.ElementsMatch(t, histogram.SampleValues, []float64{
 		1e-5,
 		2e-5,
 		3e-5,
 		4e-5,
 		5e-5,
 	})
-	assert.Equal(s.T(), histogram.MaxNumSampleValues, 5)
-	assert.Equal(s.T(), histogram.NumNans, 0)
+	assert.Equal(t, histogram.MaxNumSampleValues, 5)
+	assert.Equal(t, histogram.NumNans, 0)
 
-	assert.ElementsMatch(s.T(), histogram.Running, []float64{
+	assert.ElementsMatch(t, histogram.Running, []float64{
 		5,                      // count
 		5e-05,                  // max
 		-4.5841637507904744,    // meanlogs
@@ -78,7 +68,7 @@ func (s *HistogramTestSuite) TestConvertVariantsToHistograms() {
 	})
 }
 
-func (s *HistogramTestSuite) TestHistogram_AddDiagnostic() {
+func TestHistogram_AddDiagnostic(t *testing.T) {
 	var testName, testGUID string
 	var histogram Histogram
 
@@ -89,19 +79,19 @@ func (s *HistogramTestSuite) TestHistogram_AddDiagnostic() {
 		histogram.AddDiagnostic(testName, testGUID)
 	}
 
-	s.T().Run("should do nothing if adding an identical name-guid pair", func(t *testing.T) {
+	t.Run("should do nothing if adding an identical name-guid pair", func(t *testing.T) {
 		setUp()
 		expectedDiagnostics := map[string]string{testName: testGUID}
 
 		histogram.AddDiagnostic(testName, testGUID)
 
 		if !reflect.DeepEqual(expectedDiagnostics, histogram.Diagnostics) {
-			s.T().Errorf("invalid diagnostics map. Expected %v. Got %v",
+			t.Errorf("invalid diagnostics map. Expected %v. Got %v",
 				expectedDiagnostics, histogram.Diagnostics)
 		}
 	})
 
-	s.T().Run("should add a new name-guid pair when given a unique name.", func(t *testing.T) {
+	t.Run("should add a new name-guid pair when given a unique name.", func(t *testing.T) {
 		setUp()
 		expectedDiagnostics := map[string]string{
 			testName:         testGUID,
@@ -111,12 +101,12 @@ func (s *HistogramTestSuite) TestHistogram_AddDiagnostic() {
 		histogram.AddDiagnostic("different-name", testGUID)
 
 		if !reflect.DeepEqual(expectedDiagnostics, histogram.Diagnostics) {
-			s.T().Errorf("invalid diagnostics map. Expected %v. Got %v",
+			t.Errorf("invalid diagnostics map. Expected %v. Got %v",
 				expectedDiagnostics, histogram.Diagnostics)
 		}
 	})
 
-	s.T().Run("should overwrite an existing name-guid pair", func(t *testing.T) {
+	t.Run("should overwrite an existing name-guid pair", func(t *testing.T) {
 		setUp()
 		expectedDiagnostics := map[string]string{
 			testName: "different-guid",
@@ -124,7 +114,7 @@ func (s *HistogramTestSuite) TestHistogram_AddDiagnostic() {
 
 		histogram.AddDiagnostic(testName, "different-guid")
 		if !reflect.DeepEqual(expectedDiagnostics, histogram.Diagnostics) {
-			s.T().Errorf("Diagnostics map was modified. Expected %v. Got %v",
+			t.Errorf("Diagnostics map was modified. Expected %v. Got %v",
 				expectedDiagnostics, histogram.Diagnostics)
 		}
 	})
