@@ -12,8 +12,8 @@ import (
 	"io/ioutil"
 	"log"
 
-	"fuchsia.googlesource.com/testing/catapult"
-	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
+	"fuchsia.googlesource.com/infra/infra/catapult"
+	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/google/subcommands"
 	uuid "github.com/satori/go.uuid"
 )

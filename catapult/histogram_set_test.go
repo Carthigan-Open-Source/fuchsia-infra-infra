@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"fuchsia.googlesource.com/testing/catapult"
+	"fuchsia.googlesource.com/infra/infra/catapult"
 	"github.com/kr/pretty"
 )
 

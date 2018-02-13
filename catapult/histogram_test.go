@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	. "fuchsia.googlesource.com/testing/catapult"
-	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
+	. "fuchsia.googlesource.com/infra/infra/catapult"
+	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 )

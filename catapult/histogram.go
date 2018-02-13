@@ -9,7 +9,7 @@ import (
 	"log"
 	"math"
 
-	schema "fuchsia.googlesource.com/testing/perf/schema/v1"
+	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	uuid "github.com/satori/go.uuid"
 	"gonum.org/v1/gonum/stat"
 )
