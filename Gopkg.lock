@@ -2,16 +2,52 @@
 
 
 [[projects]]
+  name = "cloud.google.com/go"
+  packages = ["compute/metadata"]
+  revision = "767c40d6a2e058483c25fa193e963a22da17236d"
+  version = "v0.18.0"
+
+[[projects]]
   name = "github.com/davecgh/go-spew"
   packages = ["spew"]
   revision = "346938d642f2ec3594ed81d874461961cd0faa76"
   version = "v1.1.0"
 
 [[projects]]
+  name = "github.com/golang/protobuf"
+  packages = ["proto"]
+  revision = "925541529c1fa6821df4e44ce2723319eb2be768"
+  version = "v1.0.0"
+
+[[projects]]
   branch = "master"
   name = "github.com/google/subcommands"
   packages = ["."]
   revision = "ce3d4cfc062faac7115d44e5befec8b5a08c3faa"
+
+[[projects]]
+  name = "github.com/julienschmidt/httprouter"
+  packages = ["."]
+  revision = "8c199fb6259ffc1af525cc3ad52ee60ba8359669"
+  version = "v1.1"
+
+[[projects]]
+  branch = "master"
+  name = "github.com/kr/pretty"
+  packages = ["."]
+  revision = "cfb55aafdaf3ec08f0db22699ab822c50091b1c4"
+
+[[projects]]
+  branch = "master"
+  name = "github.com/kr/text"
+  packages = ["."]
+  revision = "7cafcd837844e784b526369c9bce262804aebc60"
+
+[[projects]]
+  branch = "master"
+  name = "github.com/maruel/subcommands"
+  packages = ["."]
+  revision = "8c2c452e1460e1c2d42a8e3a3a527fb09bb68ee2"
 
 [[projects]]
   name = "github.com/pmezard/go-difflib"
@@ -28,13 +64,68 @@
 
 [[projects]]
   name = "github.com/stretchr/testify"
-  packages = [
-    "assert",
-    "require",
-    "suite"
-  ]
+  packages = ["assert"]
   revision = "b91bfb9ebec76498946beb6af7c0230c7cc7ba6c"
   version = "v1.2.0"
+
+[[projects]]
+  branch = "master"
+  name = "github.com/texttheater/golang-levenshtein"
+  packages = ["levenshtein"]
+  revision = "1a14278c506abae7c17b3cb0b84ae863c7300454"
+
+[[projects]]
+  branch = "master"
+  name = "go.chromium.org/luci"
+  packages = [
+    "auth",
+    "auth/client/authcli",
+    "auth/integration/internal/localsrv",
+    "auth/integration/localauth",
+    "auth/integration/localauth/rpcs",
+    "auth/internal",
+    "common/cli",
+    "common/clock",
+    "common/data/rand/cryptorand",
+    "common/data/rand/mathrand",
+    "common/data/stringset",
+    "common/data/text/indented",
+    "common/errors",
+    "common/gcloud/googleoauth",
+    "common/gcloud/iam",
+    "common/iotools",
+    "common/logging",
+    "common/retry",
+    "common/retry/transient",
+    "common/runtime/goroutine",
+    "common/runtime/paniccatcher",
+    "common/runtime/profiling",
+    "common/system/environ",
+    "common/system/exitcode",
+    "lucictx"
+  ]
+  revision = "76bd5779028e546c750b3ab6f15a69c7241c59f3"
+
+[[projects]]
+  branch = "master"
+  name = "golang.org/x/net"
+  packages = [
+    "context",
+    "context/ctxhttp"
+  ]
+  revision = "cbe0f9307d0156177f9dd5dc85da1a31abc5f2fb"
+
+[[projects]]
+  branch = "master"
+  name = "golang.org/x/oauth2"
+  packages = [
+    ".",
+    "google",
+    "internal",
+    "jws",
+    "jwt"
+  ]
+  revision = "543e37812f10c46c622c9575afd7ad22f22a12ba"
 
 [[projects]]
   branch = "master"
@@ -57,9 +148,41 @@
   revision = "69fc04c7c31754cf196d3bcc70c3bc0eec9da1b7"
   source = "https://github.googlesource.com/gonum/gonum.git"
 
+[[projects]]
+  branch = "master"
+  name = "google.golang.org/api"
+  packages = [
+    "googleapi",
+    "googleapi/internal/uritemplates"
+  ]
+  revision = "ab90adb3efa287b869ecb698db42f923cc734972"
+
+[[projects]]
+  name = "google.golang.org/appengine"
+  packages = [
+    ".",
+    "internal",
+    "internal/app_identity",
+    "internal/base",
+    "internal/datastore",
+    "internal/log",
+    "internal/modules",
+    "internal/remote_api",
+    "internal/urlfetch",
+    "urlfetch"
+  ]
+  revision = "150dc57a1b433e64154302bdc40b6bb8aefa313a"
+  version = "v1.0.0"
+
+[[projects]]
+  name = "google.golang.org/grpc"
+  packages = ["credentials"]
+  revision = "8e4536a86ab602859c20df5ebfd0bd4228d08655"
+  version = "v1.10.0"
+
 [solve-meta]
   analyzer-name = "dep"
   analyzer-version = 1
-  inputs-digest = "44434b6fb39430fb1d23a531e44c2204bbcfb0cc1d0fc4377678c8d044c61374"
+  inputs-digest = "bb23eee9cf1c6b6ce5f8307af0a628fd3d17551b42f130e6c1b30987faa3fedb"
   solver-name = "gps-cdcl"
   solver-version = 1
