@@ -14,9 +14,12 @@ import (
 	"net"
 	"os"
 	"path"
+	"strconv"
 	"time"
 
 	"fuchsia.googlesource.com/infra/infra/netboot"
+	"fuchsia.googlesource.com/infra/infra/pdu"
+	"fuchsia.googlesource.com/infra/infra/telnet"
 	"fuchsia.googlesource.com/infra/infra/tftp"
 )
 
@@ -49,7 +52,25 @@ func init() {
 
 // Config contains the application configuration.
 type Config struct {
+	// Nodname is the hostname of the hardware device we want to boot on.
 	Nodename string `json:"nodename"`
+
+	// PDU is the configuration for the PDU attached to the hardware device.
+	PDU *struct {
+		// Host is the network host string of the PDU, must include port number.
+		// e.g. fuchsia-tests-pdu-001:23.
+		Host string `json:"host"`
+
+		// Username is the username used to log in to the PDU.
+		Username string `json:"username"`
+
+		// Password is the password used to log in to the PDU.
+		Password string `json:"password"`
+
+		// DevicePort is the PDU-specific string which identifies the
+		// hardware device we're testing on in the PDU.
+		DevicePort string `json:"device_port"`
+	} `json:"pdu,omitempty"`
 }
 
 // Summary is the runtest summary output file format.
@@ -203,6 +224,38 @@ func loadConfig(ctx context.Context, path string) (*Config, error) {
 	return &config, err
 }
 
+func rebootDevice(ctx context.Context, config *Config) error {
+	var (
+		conn *telnet.Conn
+		err error
+		tries int
+	)
+	// The CyberPower PDU telnet connection only allows one peer to be
+	// connected at a given time. For this reason, let's poll for up to
+	// 30 seconds to see if we can try to get in.
+	for _ = range time.Tick(1 * time.Second) {
+		conn, err = telnet.DialTimeout(config.PDU.Host, timeout)
+		if err == nil {
+			break
+		}
+		tries += 1
+		if tries > 30 {
+			return err
+		}
+	}
+	conn.Output = os.Stderr
+	port, err := strconv.Atoi(config.PDU.DevicePort)
+	if err != nil {
+		return err
+	}
+	pduConn := pdu.CyberPowerConn{
+		Conn: conn,
+		Username: config.PDU.Username,
+		Password: config.PDU.Password,
+	}
+	return pduConn.Reboot(port)
+}
+
 func main() {
 	flag.Parse()
 	ctx := context.Background()
@@ -214,5 +267,11 @@ func main() {
 
 	if err := runTests(ctx, config, kernel, ramdisk, flag.Args()); err != nil {
 		log.Fatal(err)
+	}
+
+	if config.PDU != nil {
+		if err := rebootDevice(ctx, config); err != nil {
+			log.Fatal(err)
+		}
 	}
 }
