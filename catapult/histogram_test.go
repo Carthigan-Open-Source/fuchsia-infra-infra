@@ -15,6 +15,10 @@ import (
 
 // TODO(kjharland): After writing this test the team decided we shouldn't use
 //  assertion libraries. Remove `assert.*` references in a later change.
+// TODO(kjharland): Add separate test cases for converting variants with one,
+//  many, and zero samples.
+// TODO(kjharland): Add tests to handle corner cases for running statistics
+//  computations.
 func TestConvertVariantsToHistograms(t *testing.T) {
 	var perfTestOutput = []byte(`{
 			"variants": [{
@@ -47,13 +51,6 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 	assert.Equal(t, histogram.Unit, "ms_smallerIsBetter")
 	assert.Empty(t, histogram.Description)
 	assert.Empty(t, histogram.Diagnostics)
-	assert.ElementsMatch(t, histogram.SampleValues, []float64{
-		1e-5,
-		2e-5,
-		3e-5,
-		4e-5,
-		5e-5,
-	})
 	assert.Equal(t, histogram.MaxNumSampleValues, 5)
 	assert.Equal(t, histogram.NumNans, 0)
 

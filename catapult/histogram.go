@@ -25,12 +25,12 @@ import (
 //   NanDiagnostics
 //   AllBins
 //   SummaryOptions
+//   SampleValues
 type Histogram struct {
 	Name               string    `json:"name"`
 	GUID               string    `json:"guid"`
 	Unit               string    `json:"unit"`
 	Description        string    `json:"description"`
-	SampleValues       []float64 `json:"sampleValues"`
 	MaxNumSampleValues int       `json:"maxNumSampleValues"`
 	NumNans            int       `json:"numNans"`
 	Running            []float64 `json:"running"`
@@ -83,20 +83,10 @@ func ConvertVariantsToHistograms(variants []schema.Variant) []Histogram {
 func createHistogram(v schema.Variant, d schema.BenchmarkData) Histogram {
 	var sampleValues []float64
 	for _, sample := range d.Samples {
-		// The number of samples to take. Catapult will reject sample
-		// sets that are *too large*. Fuchsia tests usually generate
-		// ~10,000 - 20,000 sample points per test-run, but only a
-		// handful of these are needed.
-		//
-		// TODO(kjharland): Use a sane max of the first 1000 points for now.
-		// Find out how to properly split samples so that data is not thrown
-		// away.
-		numSamples := math.Min(1000, float64(len(sample.Values)))
-
-		// All zircon benchmarks use nanoseconds. Catapult doesn't support this,
-		// so convert to milliseconds instead.
-		for i := 0; i < int(numSamples); i++ {
-			sampleValues = append(sampleValues, sample.Values[i]/1e6)
+		for _, value := range sample.Values {
+			// All zircon benchmarks use nanoseconds. Catapult doesn't support this,
+			// so convert to milliseconds instead.
+			sampleValues = append(sampleValues, value/1e6)
 		}
 	}
 
@@ -105,7 +95,6 @@ func createHistogram(v schema.Variant, d schema.BenchmarkData) Histogram {
 		Unit:               "ms_smallerIsBetter",
 		GUID:               uuid.NewV4().String(),
 		NumNans:            0, // All samples are numeric values
-		SampleValues:       sampleValues,
 		MaxNumSampleValues: len(sampleValues),
 		Running:            computeRunningStatistics(sampleValues),
 	}
