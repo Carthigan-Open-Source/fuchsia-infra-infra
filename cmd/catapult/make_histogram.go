@@ -118,17 +118,15 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 
 	histogramSet := new(catapult.HistogramSet)
 
-	var variants struct {
-		Variants []schema.Variant `json:"variants"`
-	}
+	var benchmarkData []schema.BenchmarkData
 
-	if err := json.Unmarshal(blob, &variants); err != nil {
+	if err := json.Unmarshal(blob, &benchmarkData); err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
 	}
 
 	// Generate Histograms from test results.
-	histograms := catapult.ConvertVariantsToHistograms(variants.Variants)
+	histograms := catapult.ConvertBenchmarkDataToHistograms(benchmarkData)
 
 	// Track whether any single Histogram addition failed. We do this instead of
 	// exiting after a single error to expose as many errors as possible.

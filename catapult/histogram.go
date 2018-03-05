@@ -5,7 +5,6 @@
 package catapult
 
 import (
-	"fmt"
 	"log"
 	"math"
 
@@ -64,13 +63,10 @@ func (h *Histogram) AddDiagnostic(name string, guid string) {
 
 // ConvertVariantsToHistograms converts a collection of Fuchsia benchmark
 // variants into a list of Catapult Histograms.
-func ConvertVariantsToHistograms(variants []schema.Variant) []Histogram {
+func ConvertBenchmarkDataToHistograms(data []schema.BenchmarkData) []Histogram {
 	var histograms []Histogram
-	for _, variant := range variants {
-		for _, benchmarkData := range variant.FBenchmarksData {
-			histograms = append(histograms,
-				createHistogram(variant, benchmarkData))
-		}
+	for _, benchmarkData := range data {
+		histograms = append(histograms, createHistogram(benchmarkData))
 	}
 
 	return histograms
@@ -80,7 +76,7 @@ func ConvertVariantsToHistograms(variants []schema.Variant) []Histogram {
 //
 // TODO(kjharland): Generalize to support non-zircon benchmarks once I have
 // a better idea of how other benchmarks will be converted.
-func createHistogram(v schema.Variant, d schema.BenchmarkData) Histogram {
+func createHistogram(d schema.BenchmarkData) Histogram {
 	var sampleValues []float64
 	for _, sample := range d.Samples {
 		for _, value := range sample.Values {
@@ -91,7 +87,7 @@ func createHistogram(v schema.Variant, d schema.BenchmarkData) Histogram {
 	}
 
 	return Histogram{
-		Name:    fmt.Sprintf("%v, %v", v.VariantDesc, d.Label),
+		Name:    d.Label,
 		Unit:    "ms_smallerIsBetter",
 		GUID:    uuid.NewV4().String(),
 		NumNans: 0, // All samples are numeric values

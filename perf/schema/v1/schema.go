@@ -5,14 +5,6 @@
 // Package schema defines the schema for Fuchsia's performance test output.
 package schema
 
-// Variant is a collection of benchmark runs with a specified configuration.
-type Variant struct {
-	FinishTime      int64           `json:"finish_time"`
-	FBenchmarksData []BenchmarkData `json:"fbenchmarks_data"`
-	VariantDesc     string          `json:"variant_desc"`
-	BootArgs        []string        `json:"boot_args"`
-}
-
 // BenchmarkData is a single benchmark.
 type BenchmarkData struct {
 	Label   string   `json:"label"`

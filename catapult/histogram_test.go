@@ -4,7 +4,6 @@
 package catapult_test
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -15,38 +14,29 @@ import (
 
 // TODO(kjharland): After writing this test the team decided we shouldn't use
 //  assertion libraries. Remove `assert.*` references in a later change.
-// TODO(kjharland): Add separate test cases for converting variants with one,
+// TODO(kjharland): Add separate test cases for converting data with one,
 //  many, and zero samples.
 // TODO(kjharland): Add tests to handle corner cases for running statistics
 //  computations.
 func TestConvertVariantsToHistograms(t *testing.T) {
-	var perfTestOutput = []byte(`{
-			"variants": [{
-				"finish_time": 1234567,
-				"variant_desc": "example_variant",
-				"boot_args": "example_boot_arg1",
-				"fbenchmarks_data": [{
-					"label": "example_benchmark_data",
-					"unit": "ns",
-					"samples": [{
-						"label": "example_sample",
-						"values": [10, 20, 30, 40, 50]
-					}]
-				}]
-			}]
-		}
-		`)
-
-	var variants struct {
-		Variants []schema.Variant
+	benchmarkData := []schema.BenchmarkData{
+		{
+			Label: "example_benchmark_data",
+			Unit:  "ns",
+			Samples: []schema.Sample{
+				{
+					Label:  "example_sample",
+					Values: []float64{10, 20, 30, 40, 50},
+				},
+			},
+		},
 	}
 
-	json.Unmarshal(perfTestOutput, &variants)
-	histograms := ConvertVariantsToHistograms(variants.Variants)
+	histograms := ConvertBenchmarkDataToHistograms(benchmarkData)
 	assert.Equal(t, len(histograms), 1)
 
 	histogram := histograms[0]
-	assert.Equal(t, histogram.Name, "example_variant, example_benchmark_data")
+	assert.Equal(t, histogram.Name, "example_benchmark_data")
 	assert.Len(t, histogram.GUID, 36)
 	assert.Equal(t, histogram.Unit, "ms_smallerIsBetter")
 	assert.Empty(t, histogram.Description)
