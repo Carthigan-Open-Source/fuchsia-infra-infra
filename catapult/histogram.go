@@ -10,7 +10,6 @@ import (
 
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	uuid "github.com/satori/go.uuid"
-	"gonum.org/v1/gonum/stat"
 )
 
 // Histogram is a Catapult histogram object.
@@ -120,7 +119,29 @@ func computeRunningStatistics(values []float64) []float64 {
 		meanlogs += (math.Log10(math.Abs(v)) - meanlogs) / float64(i+1)
 	}
 
-	mean := stat.Mean(values, nil)
-	variance := stat.Variance(values, nil)
+	mean, variance := meanVariance(values)
 	return []float64{count, max, meanlogs, mean, min, sum, variance}
+}
+
+// Computes the mean and variance of the samples in vals.
+func meanVariance(vals []float64) (mean, variance float64) {
+	// First compute the mean.
+	var sum float64
+	for _, val := range vals {
+		sum += val
+	}
+
+	valsCount := float64(len(vals))
+	mean = sum / valsCount
+
+	// Compute variance using the "Two-pass algorithm". See
+	// https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance
+	var sumOfSquaredDiffs float64
+
+	for _, val := range vals {
+		sumOfSquaredDiffs += (val - mean) * (val - mean)
+	}
+
+	variance = sumOfSquaredDiffs / (valsCount - 1)
+	return
 }

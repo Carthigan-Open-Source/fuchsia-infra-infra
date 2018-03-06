@@ -1,9 +1,4 @@
 [[constraint]]
   name = "github.com/satori/go.uuid"
   version = "1.1.0"
-  source = "https://github.googlesource.com/satori/go.uuid.git"
-
-[[constraint]]
-  branch = "master"
-  name = "gonum.org/v1/gonum"
-  source = "https://github.googlesource.com/gonum/gonum.git"
+  source = "https://github.com/satori/go.uuid.git"

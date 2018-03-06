@@ -59,7 +59,7 @@
   name = "github.com/satori/go.uuid"
   packages = ["."]
   revision = "f58768cc1a7a7e77a3bd49e98cdd21419399b6a3"
-  source = "https://github.googlesource.com/satori/go.uuid.git"
+  source = "https://github.com/satori/go.uuid.git"
   version = "v1.2.0"
 
 [[projects]]
@@ -129,27 +129,6 @@
 
 [[projects]]
   branch = "master"
-  name = "gonum.org/v1/gonum"
-  packages = [
-    "blas",
-    "blas/blas64",
-    "blas/gonum",
-    "floats",
-    "internal/asm/c128",
-    "internal/asm/f32",
-    "internal/asm/f64",
-    "internal/math32",
-    "lapack",
-    "lapack/gonum",
-    "lapack/lapack64",
-    "mat",
-    "stat"
-  ]
-  revision = "69fc04c7c31754cf196d3bcc70c3bc0eec9da1b7"
-  source = "https://github.googlesource.com/gonum/gonum.git"
-
-[[projects]]
-  branch = "master"
   name = "google.golang.org/api"
   packages = [
     "googleapi",
@@ -183,6 +162,6 @@
 [solve-meta]
   analyzer-name = "dep"
   analyzer-version = 1
-  inputs-digest = "bb23eee9cf1c6b6ce5f8307af0a628fd3d17551b42f130e6c1b30987faa3fedb"
+  inputs-digest = "24c108bd91660bc548a81b76442f6bf62e9b18d5b47d8b6157fddcc536123f7d"
   solver-name = "gps-cdcl"
   solver-version = 1

@@ -48,9 +48,9 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 		5,                      // count
 		5e-05,                  // max
 		-4.5841637507904744,    // meanlogs
-		3.0000000000000004e-05, //mean
+		3.0000000000000004e-05, // mean
 		1e-5, // min
-		1.5000000000000001e-4, //sum
+		1.5000000000000001e-4, // sum
 		2.5e-10,               // variance
 	})
 }
