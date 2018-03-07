@@ -128,17 +128,6 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	// The LUCI authenticator used to authenticate the request. Silent login
 	// prevents an interactive login session when running from CI bots.
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, authOpts)
-
-	// Generate the OAuth token used to authenticate the request.
-	oauthToken, err := authenticator.GetAccessToken(time.Minute)
-	if err != nil {
-		return fmt.Errorf("create token: %v", err.Error())
-	}
-
-	// Set an auth header on the request, containing the token generated from the
-	// provided service account information.
-	oauthToken.SetAuthHeader(req)
-
 	client, err := authenticator.Client()
 	if err != nil {
 		return err
