@@ -24,6 +24,14 @@ import (
 	"go.chromium.org/luci/auth/client/authcli"
 )
 
+// FuchsiaUserAgent is used to set Fuchsia's User-Agent HTTP header for requests
+// to the Catapult dashboard. The User-Agent header helps distinguish this
+// uploader's entries from other entries in the Catapult logs. If left empty, Go
+// inserts its own header "Go-http-client/XX" where XX is the version of the
+// agent. The generic header makes our requests indistinguishable from other Go
+// HTTP clients' requests.
+const FuchsiaUserAgent = "Fuchsia-Uploader/1.0"
+
 // UploadCommand uploads a data file to a URL when executed.
 type UploadCommand struct {
 	// The timeout for HTTP requests.
@@ -49,11 +57,16 @@ func (*UploadCommand) Synopsis() string {
 }
 
 func (cmd *UploadCommand) SetFlags(flags *flag.FlagSet) {
+	// TODO(kjharland): For CI builders an --output flag that writes to an
+	// output file would be a cleaner solution than writing to stdout and
+	// having the caller stream or store the output. Add a flag for this
+	// here.
 	cmd.authFlags = authcli.Flags{}
 	cmd.authFlags.Register(flags, auth.Options{})
 	flags.DurationVar(&cmd.timeout, "timeout", 10*time.Second,
 		"Request timeout duration string. e.g. 12s or 1m")
-	flags.StringVar(&cmd.url, "url", "", "(required) The URL to upload data to")
+	flags.StringVar(&cmd.url, "url", "",
+		"(required) The URL to upload to. Must have the format 'scheme://host[:port]'")
 }
 
 func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
@@ -69,6 +82,7 @@ func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...int
 		fmt.Fprintln(os.Stderr, "url is required")
 		return subcommands.ExitFailure
 	}
+
 	if cmd.timeout <= 0 {
 		fmt.Fprintf(os.Stderr, "timeout must be positive. Got %v\n", cmd.timeout)
 		return subcommands.ExitFailure
@@ -89,6 +103,43 @@ func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...int
 	return subcommands.ExitSuccess
 }
 
+// CreateUploadRequest creates an HTTP request to upload the given data to the
+// given catapultURL.
+func CreateUploadRequest(catapultURL string, data string) (*http.Request, error) {
+	// TODO(kjharland): Use a custom Flag variable to verify the URL instead of
+	// a string.
+	u, err := url.ParseRequestURI(catapultURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse url: %v", err)
+	}
+	if len(u.RawQuery) > 0 || len(u.Fragment) > 0 || (len(u.Path) > 0 && u.Path != "/") {
+		return nil, fmt.Errorf(
+			"url must have format: scheme://host[:port]. Got %s",
+			u.String())
+	}
+
+	u.Path = "add_histograms"
+
+	// URL encode the request body. This is weird but the Catapult dashboard
+	// will reject the request because it expects a body of the form:
+	// `data=url-encoded-histogramset` instead of the more usual JSON body:
+	// `{data: ...}`.
+	params := url.Values{}
+	params.Set("data", data)
+	content := params.Encode()
+
+	req, err := http.NewRequest(http.MethodPost, u.String(), strings.NewReader(content))
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("User-Agent", FuchsiaUserAgent)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Length", strconv.Itoa(len(content)))
+
+	return req, nil
+}
+
 func uploadData(ctx context.Context, catapultURL string, filepath string, timeout time.Duration, authOpts auth.Options) error {
 	requestBody, err := ioutil.ReadFile(filepath)
 	if err != nil {
@@ -105,25 +156,10 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 		return fmt.Errorf("input is not valid JSON: %v", err)
 	}
 
-	// URL encode the request body. This is weird but the Catapult dashboard
-	// will reject the request because it expects a body of the form:
-	// `data=url-encoded-histogramset` instead of the more usual JSON body:
-	// `{data: ...}`.
-	params := url.Values{}
-	params.Set("data", string(requestBody))
-	content := params.Encode()
-
-	req, err := http.NewRequest(http.MethodPost, catapultURL, strings.NewReader(content))
+	req, err := CreateUploadRequest(catapultURL, string(requestBody))
 	if err != nil {
 		return fmt.Errorf("create request: %v", err.Error())
 	}
-	// The User-Agent header helps distinguish this uploader's entries from
-	// other entries in the Catapult logs. If left empty, Go inserts its
-	// own header "Go-http-client/XX" where XX is the version of the agent.
-	// This is indistinguishable from other Go http clients.
-	req.Header.Set("User-Agent", "Fuchsia-Uploader/1.0")
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Content-Length", strconv.Itoa(len(content)))
 
 	// The LUCI authenticator used to authenticate the request. Silent login
 	// prevents an interactive login session when running from CI bots.
@@ -134,6 +170,7 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	}
 	client.Timeout = timeout
 
+	// TODO(kjharland): Add retry functionality here.
 	response, err := client.Do(req)
 	if err != nil {
 		return err
