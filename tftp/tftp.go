@@ -38,21 +38,23 @@ const (
 )
 
 const (
-	ErrorNotDefined        = uint16(0) // Not defined, see error message (if any)
-	ErrorFileNotFound      = uint16(1) // File not found
-	ErrorAccessViolation   = uint16(2) // Access violation
-	ErrorDiskFull          = uint16(3) // Disk full or allocation exceeded
-	ErrorIllegalOperation  = uint16(4) // Illegal TFTP operation
-	ErrorUnknownTransferID = uint16(5) // Unknown transfer ID
-	ErrorFileExists        = uint16(6) // File already exists
-	ErrorNoSuchUser        = uint16(7) // No such user
+	ErrorUndefined        = uint16(0)     // Not defined, see error message (if any)
+	ErrorFileNotFound     = uint16(1)     // File not found
+	ErrorAccessViolation  = uint16(2)     // Access violation
+	ErrorDiskFull         = uint16(3)     // Disk full or allocation exceeded
+	ErrorIllegalOperation = uint16(4)     // Illegal TFTP operation
+	ErrorUnknownID        = uint16(5)     // Unknown transfer ID
+	ErrorFileExists       = uint16(6)     // File already exists
+	ErrorNoSuchUser       = uint16(7)     // No such user
+	ErrorBadOptions       = uint16(8)     // Bad options
+	ErrorBusy             = uint16(0x143) // 'B' + 'U' + 'S' + 'Y'
 )
 
 type Client struct {
 	Timeout    time.Duration // duration to wait for the client to ack a packet
 	Retries    int           // how many times a packet will be resent
-	BlockSize  int64         // maximum block size used for file transfers
-	WindowSize int64         // window size used for file transfers.
+	BlockSize  uint16        // maximum block size used for file transfers
+	WindowSize uint16        // window size used for file transfers.
 }
 
 func NewClient() *Client {
@@ -66,8 +68,8 @@ func NewClient() *Client {
 
 type options struct {
 	timeout      time.Duration
-	blockSize    int64
-	windowSize   int64
+	blockSize    uint16
+	windowSize   uint16
 	transferSize int64
 }
 
@@ -80,7 +82,7 @@ func (c *Client) Send(addr *net.UDPAddr, filename string, r io.Reader) error {
 	}
 	defer conn.Close()
 
-	size := int64(0)
+	var size int64
 	if rs, ok := r.(io.Seeker); ok {
 		// Get the current position.
 		pos, err := rs.Seek(0, 1)
@@ -164,9 +166,9 @@ func writeRequest(b *bytes.Buffer, op uint8, filename string, o *options) {
 	// only remaining sensible use of TFTP.
 	writeString(b, "octet")
 	writeOption(b, "tsize", o.transferSize)
-	writeOption(b, "blksize", o.blockSize)
+	writeOption(b, "blksize", int64(o.blockSize))
 	writeOption(b, "timeout", int64(o.timeout/time.Second))
-	writeOption(b, "windowsize", o.windowSize)
+	writeOption(b, "windowsize", int64(o.windowSize))
 }
 
 func writeOption(b *bytes.Buffer, name string, value int64) {
@@ -215,7 +217,7 @@ func (c *Client) sendRequest(conn *net.UDPConn, addr *net.UDPAddr, b []byte) (*o
 }
 
 func (c *Client) sendData(conn *net.UDPConn, addr *net.UDPAddr, o *options, reader *WindowReader) error {
-	seq := uint16(0)
+	seq := uint64(0)
 	b := make([]byte, o.blockSize+4)
 
 Loop:
@@ -230,7 +232,7 @@ Loop:
 				b[0] = uint8(attempt)
 				b[1] = opData
 				seq++
-				binary.BigEndian.PutUint16(b[2:], seq)
+				binary.BigEndian.PutUint16(b[2:], uint16(seq))
 				var err error
 				n, err = reader.Read(b[4:])
 				if err != nil && err != io.EOF {
@@ -239,7 +241,7 @@ Loop:
 				if _, err := conn.WriteToUDP(b[:n+4], addr); err != nil {
 					return fmt.Errorf("sending block %d: %s", seq, err)
 				}
-				if int64(n) < o.blockSize {
+				if n < int(o.blockSize) {
 					break
 				}
 			}
@@ -252,7 +254,7 @@ Loop:
 				if err != nil {
 					if t, ok := err.(net.Error); ok && t.Timeout() {
 						reader.Unread(int(o.windowSize))
-						seq -= uint16(o.windowSize)
+						seq -= uint64(o.windowSize)
 						continue Attempt
 					}
 					return err
@@ -265,22 +267,20 @@ Loop:
 
 			switch b[1] {
 			case opAck:
-				if num := binary.BigEndian.Uint16(b[2:4]); num != seq {
-					if num < (seq - uint16(o.windowSize)) {
+				num := binary.BigEndian.Uint16(b[2:4])
+				off := uint16(seq) - num
+				if off != 0 {
+					if off > o.windowSize {
 						return fmt.Errorf("invalid ACK: %q", num)
+					} else if off == o.windowSize {
+						// We ignore repeated ACK with the same block number
+						// to avoid the Sorcerer's Apprentice Syndrome.
+						continue Loop
 					}
-					// We ignore repeated ACK with the same block number
-					// to avoid the Sorcerer's Apprentice Syndrome.
-					if num == (seq - uint16(o.windowSize)) {
-						continue
-					}
-					if num > seq {
-						// Out-of-order ack?
-						continue
-					}
-					reader.Unread(int(seq - num))
-					seq = num
-				} else if int64(n) < o.blockSize {
+					// Some of the data might have been dropped, resend them.
+					reader.Unread(int(seq) - int(off))
+					seq -= uint64(off)
+				} else if n < int(o.blockSize) {
 					return nil
 				}
 				continue Loop
@@ -294,7 +294,7 @@ Loop:
 }
 
 func (c *Client) recvData(conn *net.UDPConn, addr *net.UDPAddr, o *options, w io.Writer) error {
-	seq := uint16(0)
+	seq := uint64(0)
 	recv := make([]byte, o.blockSize+4)
 Loop:
 	for {
@@ -305,16 +305,16 @@ Loop:
 				n, addr, err := conn.ReadFromUDP(recv[:])
 				if err != nil {
 					if t, ok := err.(net.Error); ok && t.Timeout() {
-						acknowledge(conn, addr, seq)
+						acknowledge(conn, addr, uint16(seq))
 						continue Attempt
 					}
 					return err
 				}
 				switch recv[1] {
 				case opData:
-					if num := binary.BigEndian.Uint16(recv[2:4]); num != seq+1 {
-						if num-seq < uint16(o.windowSize) {
-							acknowledge(conn, addr, seq)
+					if num := binary.BigEndian.Uint16(recv[2:4]); num != uint16(seq) + 1 {
+						if num - uint16(seq) < uint16(o.windowSize) {
+							acknowledge(conn, addr, uint16(seq))
 						}
 						continue Loop
 					}
@@ -322,8 +322,8 @@ Loop:
 					if _, err := w.Write(recv[4:n]); err != nil {
 						return fmt.Errorf("writing bytes for block %d: %v", seq, err)
 					}
-					if int64(n) < o.blockSize+4 {
-						acknowledge(conn, addr, seq)
+					if n < int(o.blockSize+4) {
+						acknowledge(conn, addr, uint16(seq))
 						return nil
 					}
 				case opError:
@@ -331,7 +331,7 @@ Loop:
 					return fmt.Errorf("server aborted transfer: %s", msg)
 				}
 			}
-			acknowledge(conn, addr, seq)
+			acknowledge(conn, addr, uint16(seq))
 			continue Loop
 		}
 		return errors.New("timeout waiting for DATA")
@@ -358,7 +358,7 @@ func parseOACK(bs []byte) (*options, error) {
 			if err != nil {
 				return nil, fmt.Errorf("unsupported block size %q", val)
 			}
-			o.blockSize = int64(size)
+			o.blockSize = uint16(size)
 		case "timeout":
 			seconds, err := strconv.ParseUint(val, 10, 8)
 			if err != nil {
@@ -376,7 +376,7 @@ func parseOACK(bs []byte) (*options, error) {
 			if err != nil {
 				return nil, fmt.Errorf("unsupported window size %q", val)
 			}
-			o.windowSize = int64(size)
+			o.windowSize = uint16(size)
 		}
 	}
 
