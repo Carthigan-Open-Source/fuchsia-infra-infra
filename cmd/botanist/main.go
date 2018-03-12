@@ -19,6 +19,7 @@ import (
 
 	"fuchsia.googlesource.com/infra/infra/netboot"
 	"fuchsia.googlesource.com/infra/infra/pdu"
+	"fuchsia.googlesource.com/infra/infra/retry"
 	"fuchsia.googlesource.com/infra/infra/telnet"
 	"fuchsia.googlesource.com/infra/infra/tftp"
 )
@@ -89,7 +90,14 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	var addr *net.UDPAddr
 	var err error
 	if config.Nodename != "" {
-		addr, err = n.Discover(config.Nodename, false)
+		// We need to retry here because botanist might try to discover before
+		// zedboot is fully ready, so the packet that's sent out doesn't result
+		// in any reply. We don't need to wait between calls because Discover
+		// already has a 1 minute timeout for reading a UDP packet from zedboot.
+		err = retry.Retry(ctx, retry.WithMaxRetries(&retry.ZeroBackoff{}, 5), func() error {
+			addr, err = n.Discover(config.Nodename, false)
+			return err
+		})
 		if err != nil {
 			return fmt.Errorf("cannot find node \"%s\": %v\n", config.Nodename, err)
 		}
@@ -134,12 +142,9 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	// Poll for summary.json; this relies on runtest being executed using
 	// autorun and it eventually producing the summary.json file.
 	var buffer bytes.Buffer
-	for _ = range time.Tick(1 * time.Second) {
-		// TODO(phosek): we should use a timeout here.
-		if err := client.Receive(tftpaddr, path.Join(testdir, summaryFilename), &buffer); err == nil {
-			break
-		}
-	}
+	err = retry.Retry(ctx, retry.NewConstantBackoff(time.Second), func() error {
+		return client.Receive(tftpaddr, path.Join(testdir, summaryFilename), &buffer)
+	})
 
 	// Parse and save the summary.json file.
 	var result Summary
@@ -225,24 +230,15 @@ func loadConfig(ctx context.Context, path string) (*Config, error) {
 }
 
 func rebootDevice(ctx context.Context, config *Config) error {
-	var (
-		conn *telnet.Conn
-		err error
-		tries int
-	)
+	var conn *telnet.Conn
+	var err error
 	// The CyberPower PDU telnet connection only allows one peer to be
 	// connected at a given time. For this reason, let's poll for up to
 	// 30 seconds to see if we can try to get in.
-	for _ = range time.Tick(1 * time.Second) {
+	err = retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 5), func() error {
 		conn, err = telnet.DialTimeout(config.PDU.Host, timeout)
-		if err == nil {
-			break
-		}
-		tries += 1
-		if tries > 30 {
-			return err
-		}
-	}
+		return err
+	})
 	conn.Output = os.Stderr
 	port, err := strconv.Atoi(config.PDU.DevicePort)
 	if err != nil {
