@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
 	"net"
@@ -142,9 +143,14 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	// Poll for summary.json; this relies on runtest being executed using
 	// autorun and it eventually producing the summary.json file.
 	var buffer bytes.Buffer
+	var writer io.WriterTo
 	err = retry.Retry(ctx, retry.NewConstantBackoff(time.Second), func() error {
-		return client.Receive(tftpaddr, path.Join(testdir, summaryFilename), &buffer)
+		writer, err = client.Receive(tftpaddr, path.Join(testdir, summaryFilename))
+		return err
 	})
+	if _, err := writer.WriteTo(&buffer); err != nil {
+		return fmt.Errorf("failed to receive summary file: %v\n", err)
+	}
 
 	// Parse and save the summary.json file.
 	var result Summary
@@ -168,8 +174,12 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 			return fmt.Errorf("failed to create file: %v\n", err)
 		}
 		defer file.Close()
-		if err := client.Receive(tftpaddr, path.Join(testdir, test.OutputFile), file); err != nil {
+		writer, err := client.Receive(tftpaddr, path.Join(testdir, test.OutputFile))
+		if err != nil {
 			return fmt.Errorf("failed to receive file %s: %v\n", test.OutputFile, err)
+		}
+		if _, err := writer.WriteTo(file); err != nil {
+			return fmt.Errorf("failed to write file content: %v\n", err)
 		}
 	}
 
@@ -186,8 +196,17 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 		}
 		defer file.Close()
 
-		if err := client.Send(addr, ramdiskFilename, file); err != nil {
-			return fmt.Errorf("failed to send ramdisk: %s\n", err)
+		fi, err := file.Stat()
+		if err != nil {
+			return fmt.Errorf("cannot stat ramdisk: %v\n", err)
+		}
+
+		reader, err := client.Send(addr, ramdiskFilename, fi.Size())
+		if err != nil {
+			return fmt.Errorf("failed to send ramdisk: %v\n", err)
+		}
+		if _, err := reader.ReadFrom(file); err != nil {
+			return fmt.Errorf("failed to read ramdisk data: %v\n", err)
 		}
 	}
 
@@ -197,8 +216,17 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 	}
 	defer file.Close()
 
-	if err := client.Send(addr, kernelFilename, file); err != nil {
-		return fmt.Errorf("failed to send kernel: %s\n", err)
+	fi, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("cannot stat kernel: %v\n", err)
+	}
+
+	reader, err := client.Send(addr, kernelFilename, fi.Size())
+	if err != nil {
+		return fmt.Errorf("failed to send kernel: %v\n", err)
+	}
+	if _, err := reader.ReadFrom(file); err != nil {
+		return fmt.Errorf("failed to read kernel data: %v\n", err)
 	}
 
 	if len(cmdline) > 0 {
@@ -206,9 +234,12 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 		for _, arg := range cmdline {
 			fmt.Fprintf(&b, "%s\n", arg)
 		}
-		r := bytes.NewReader(b.Bytes())
-		if err := client.Send(addr, cmdlineFilename, r); err != nil {
-			return fmt.Errorf("failed to send cmdline: %s\n", err)
+		reader, err := client.Send(addr, cmdlineFilename, int64(b.Len()))
+		if err != nil {
+			return fmt.Errorf("failed to send cmdline: %v\n", err)
+		}
+		if _, err := reader.ReadFrom(bytes.NewReader(b.Bytes())); err != nil {
+			return fmt.Errorf("failed to read cmdline data: %v\n", err)
 		}
 	}
 
@@ -245,7 +276,7 @@ func rebootDevice(ctx context.Context, config *Config) error {
 		return err
 	}
 	pduConn := pdu.CyberPowerConn{
-		Conn: conn,
+		Conn:     conn,
 		Username: config.PDU.Username,
 		Password: config.PDU.Password,
 	}

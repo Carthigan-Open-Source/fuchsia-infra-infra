@@ -73,32 +73,20 @@ type options struct {
 	transferSize int64
 }
 
+type Session interface {
+	// Size returns the transfer size, if set.
+	Size() int64
+
+	// RemoteAddr returns the remote adderss.
+	RemoteAddr() net.UDPAddr
+}
+
 // Send sends the filename of length size to server addr with the content being
 // read from the reader.
-func (c *Client) Send(addr *net.UDPAddr, filename string, r io.Reader) error {
+func (c *Client) Send(addr *net.UDPAddr, filename string, size int64) (io.ReaderFrom, error) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: ServerPort})
 	if err != nil {
-		return fmt.Errorf("creating socket: %s", err)
-	}
-	defer conn.Close()
-
-	var size int64
-	if rs, ok := r.(io.Seeker); ok {
-		// Get the current position.
-		pos, err := rs.Seek(0, 1)
-		if err != nil {
-			return err
-		}
-		// Seek to the end to get the size.
-		size, err = rs.Seek(0, 2)
-		if err != nil {
-			return err
-		}
-		// Seek back to the beginning.
-		_, err = rs.Seek(pos, 0)
-		if err != nil {
-			return err
-		}
+		return nil, fmt.Errorf("creating socket: %s", err)
 	}
 
 	var b bytes.Buffer
@@ -109,31 +97,138 @@ func (c *Client) Send(addr *net.UDPAddr, filename string, r io.Reader) error {
 		transferSize: size,
 	})
 
-	options, addr, err := c.sendRequest(conn, addr, b.Bytes())
+	opts, addr, err := c.sendRequest(conn, addr, b.Bytes())
 	if err != nil {
-		return fmt.Errorf("sending WRQ: %s", err)
+		return nil, fmt.Errorf("sending WRQ: %s", err)
 	}
 	b.Reset()
-	if options.transferSize != size {
-		return fmt.Errorf("transfer size mismatch: %d != %d", options.transferSize, size)
+	if opts.transferSize != size {
+		err := errors.New("transfer size mismatch")
+		abort(conn, addr, ErrorBadOptions, err)
+		return nil, err
 	}
 
-	ring := NewWindowReader(r, int(options.windowSize), int(options.blockSize))
-	if err := c.sendData(conn, addr, options, ring); err != nil {
-		return fmt.Errorf("sending data: %s", err)
-	}
+	return &sender{
+		addr: addr,
+		conn: conn,
+		opts: opts,
+		retry: c.Retries,
+	}, nil
+}
 
-	return nil
+type sender struct {
+	addr *net.UDPAddr
+	conn *net.UDPConn
+	opts *options
+	retry int
+}
+
+func (s *sender) Size() (n int64) {
+	return s.opts.transferSize
+}
+
+func (s *sender) RemoteAddr() net.UDPAddr {
+	return *s.addr
+}
+
+func (s *sender) ReadFrom(r io.Reader) (int64, error) {
+	l, err := s.send(r)
+	if err != nil {
+		abort(s.conn, s.addr, ErrorUndefined, err)
+		return l, err
+	}
+	s.conn.Close()
+	return l, nil
+}
+
+func (s *sender) send(r io.Reader) (int64, error) {
+	var n int64
+	var seq uint64
+	b := make([]byte, s.opts.blockSize+4)
+	reader := NewWindowReader(r, int(s.opts.windowSize), int(s.opts.blockSize))
+
+Loop:
+	for {
+		var l int
+	Attempt:
+		for attempt := 0; attempt < s.retry; attempt++ {
+			for i := uint16(0); i < uint16(s.opts.windowSize); i++ {
+				// Fill the first byte of the command with an arbitrary value to
+				// work around the issue where certain ethernet adapters would
+				// refuse to send the packet on retransmission.
+				b[0] = uint8(attempt)
+				b[1] = opData
+				seq++
+				binary.BigEndian.PutUint16(b[2:], uint16(seq))
+				var err error
+				l, err = reader.Read(b[4:])
+				n += int64(l)
+				if err != nil && err != io.EOF {
+					return n, fmt.Errorf("reading bytes for block %d: %s", seq, err)
+				}
+				if _, err := s.conn.WriteToUDP(b[:l+4], s.addr); err != nil {
+					return n, fmt.Errorf("sending block %d: %s", seq, err)
+				}
+				// TODO: we should still wait for confirmation
+				if l < int(s.opts.blockSize) {
+					break
+				}
+			}
+
+			s.conn.SetReadDeadline(time.Now().Add(s.opts.timeout))
+
+			m := 0
+			for {
+				m, _, err := s.conn.ReadFromUDP(b[m:])
+				if err != nil {
+					if t, ok := err.(net.Error); ok && t.Timeout() {
+						reader.Unread(int(s.opts.windowSize))
+						seq -= uint64(s.opts.windowSize)
+						continue Attempt
+					}
+					return n, err
+				}
+				if m < 4 { // packet too small
+					continue
+				}
+				break
+			}
+
+			switch b[1] {
+			case opAck:
+				num := binary.BigEndian.Uint16(b[2:4])
+				off := uint16(seq) - num
+				if off != 0 {
+					if off > s.opts.windowSize {
+						return n, fmt.Errorf("invalid ACK: %q", num)
+					} else if off == s.opts.windowSize {
+						// We ignore repeated ACK with the same block number
+						// to avoid the Sorcerer's Apprentice Syndrome.
+						continue Loop
+					}
+					// Some of the data might have been dropped, resend them.
+					reader.Unread(int(seq) - int(off))
+					seq -= uint64(off)
+				} else if l < int(s.opts.blockSize) {
+					return n, nil
+				}
+				continue Loop
+			case opError:
+				msg, _, _ := netasciiString(b[4:])
+				return n, fmt.Errorf("server aborted transfer: %s", msg)
+			}
+		}
+		return n, errors.New("timeout waiting for ACK")
+	}
 }
 
 // Receive reads the data from filename at the server addr with the content
 // being written to the writer.
-func (c *Client) Receive(addr *net.UDPAddr, filename string, writer io.Writer) error {
+func (c *Client) Receive(addr *net.UDPAddr, filename string) (io.WriterTo, error) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{})
 	if err != nil {
-		return fmt.Errorf("creating socket: %s", err)
+		return nil, fmt.Errorf("creating socket: %s", err)
 	}
-	defer conn.Close()
 
 	var b bytes.Buffer
 	writeRequest(&b, opRrq, filename, &options{
@@ -141,21 +236,95 @@ func (c *Client) Receive(addr *net.UDPAddr, filename string, writer io.Writer) e
 		timeout:    c.Timeout,
 		windowSize: c.WindowSize,
 	})
-	options, addr, err := c.sendRequest(conn, addr, b.Bytes())
+	opts, addr, err := c.sendRequest(conn, addr, b.Bytes())
 	if err != nil {
-		return fmt.Errorf("sending RRQ: %s", err)
+		return nil, fmt.Errorf("sending RRQ: %s", err)
 	}
 	b.Reset()
-
 	if err := acknowledge(conn, addr, uint16(0)); err != nil {
-		return fmt.Errorf("sending ACK: %s", err)
+		return nil, fmt.Errorf("sending ACK: %s", err)
 	}
 
-	if err := c.recvData(conn, addr, options, writer); err != nil {
-		return fmt.Errorf("receiving data: %s", err)
-	}
+	return &receiver{
+		addr: addr,
+		conn: conn,
+		opts: opts,
+		retry: c.Retries,
+	}, nil
+}
 
-	return nil
+type receiver struct {
+	addr *net.UDPAddr
+	conn *net.UDPConn
+	opts *options
+	retry int
+}
+
+func (r *receiver) Size() (n int64) {
+	return r.opts.transferSize
+}
+
+func (r *receiver) RemoteAddr() net.UDPAddr {
+	return *r.addr
+}
+
+func (r *receiver) WriteTo(w io.Writer) (int64, error) {
+	l, err := r.receive(w)
+	if err != nil {
+		abort(r.conn, r.addr, ErrorUndefined, err)
+		return l, err
+	}
+	r.conn.Close()
+	return l, nil
+}
+
+func (r *receiver) receive(w io.Writer) (int64, error) {
+	var n int64
+	var seq uint64
+	recv := make([]byte, r.opts.blockSize+4)
+
+Loop:
+	for {
+	Attempt:
+		for attempt := 0; attempt < r.retry; attempt++ {
+			for i := uint16(0); i < uint16(r.opts.windowSize); i++ {
+				r.conn.SetReadDeadline(time.Now().Add(r.opts.timeout))
+				l, addr, err := r.conn.ReadFromUDP(recv[:])
+				n += int64(l)
+				if err != nil {
+					if t, ok := err.(net.Error); ok && t.Timeout() {
+						acknowledge(r.conn, addr, uint16(seq))
+						continue Attempt
+					}
+					return n, err
+				}
+				switch recv[1] {
+				case opData:
+					if num := binary.BigEndian.Uint16(recv[2:4]); num != uint16(seq) + 1 {
+						if num - uint16(seq) < uint16(r.opts.windowSize) {
+							acknowledge(r.conn, addr, uint16(seq))
+						}
+						continue Loop
+					}
+					seq++
+					if _, err := w.Write(recv[4:l]); err != nil {
+						return n, fmt.Errorf("writing bytes for block %d: %v", seq, err)
+					}
+					if l < int(r.opts.blockSize+4) {
+						acknowledge(r.conn, addr, uint16(seq))
+						return n, nil
+					}
+				case opError:
+					msg, _, _ := netasciiString(recv[4:])
+					return n, fmt.Errorf("server aborted transfer: %s", msg)
+				}
+			}
+			// TODO: this should be addr
+			acknowledge(r.conn, r.addr, uint16(seq))
+			continue Loop
+		}
+		return n, errors.New("timeout waiting for DATA")
+	}
 }
 
 func writeRequest(b *bytes.Buffer, op uint8, filename string, o *options) {
@@ -214,128 +383,6 @@ func (c *Client) sendRequest(conn *net.UDPConn, addr *net.UDPAddr, b []byte) (*o
 	}
 
 	return nil, nil, errors.New("timeout waiting for OACK")
-}
-
-func (c *Client) sendData(conn *net.UDPConn, addr *net.UDPAddr, o *options, reader *WindowReader) error {
-	seq := uint64(0)
-	b := make([]byte, o.blockSize+4)
-
-Loop:
-	for {
-		var n int
-	Attempt:
-		for attempt := 0; attempt < c.Retries; attempt++ {
-			for i := uint16(0); i < uint16(o.windowSize); i++ {
-				// Fill the first byte of the command with an arbitrary value to
-				// work around the issue where certain ethernet adapters would
-				// refuse to send the packet on retransmission.
-				b[0] = uint8(attempt)
-				b[1] = opData
-				seq++
-				binary.BigEndian.PutUint16(b[2:], uint16(seq))
-				var err error
-				n, err = reader.Read(b[4:])
-				if err != nil && err != io.EOF {
-					return fmt.Errorf("reading bytes for block %d: %s", seq, err)
-				}
-				if _, err := conn.WriteToUDP(b[:n+4], addr); err != nil {
-					return fmt.Errorf("sending block %d: %s", seq, err)
-				}
-				if n < int(o.blockSize) {
-					break
-				}
-			}
-
-			conn.SetReadDeadline(time.Now().Add(o.timeout))
-
-			m := 0
-			for {
-				m, _, err := conn.ReadFromUDP(b[m:])
-				if err != nil {
-					if t, ok := err.(net.Error); ok && t.Timeout() {
-						reader.Unread(int(o.windowSize))
-						seq -= uint64(o.windowSize)
-						continue Attempt
-					}
-					return err
-				}
-				if m < 4 { // packet too small
-					continue
-				}
-				break
-			}
-
-			switch b[1] {
-			case opAck:
-				num := binary.BigEndian.Uint16(b[2:4])
-				off := uint16(seq) - num
-				if off != 0 {
-					if off > o.windowSize {
-						return fmt.Errorf("invalid ACK: %q", num)
-					} else if off == o.windowSize {
-						// We ignore repeated ACK with the same block number
-						// to avoid the Sorcerer's Apprentice Syndrome.
-						continue Loop
-					}
-					// Some of the data might have been dropped, resend them.
-					reader.Unread(int(seq) - int(off))
-					seq -= uint64(off)
-				} else if n < int(o.blockSize) {
-					return nil
-				}
-				continue Loop
-			case opError:
-				msg, _, _ := netasciiString(b[4:])
-				return fmt.Errorf("server aborted transfer: %s", msg)
-			}
-		}
-		return errors.New("timeout waiting for ACK")
-	}
-}
-
-func (c *Client) recvData(conn *net.UDPConn, addr *net.UDPAddr, o *options, w io.Writer) error {
-	seq := uint64(0)
-	recv := make([]byte, o.blockSize+4)
-Loop:
-	for {
-	Attempt:
-		for attempt := 0; attempt < c.Retries; attempt++ {
-			for i := uint16(0); i < uint16(o.windowSize); i++ {
-				conn.SetReadDeadline(time.Now().Add(o.timeout))
-				n, addr, err := conn.ReadFromUDP(recv[:])
-				if err != nil {
-					if t, ok := err.(net.Error); ok && t.Timeout() {
-						acknowledge(conn, addr, uint16(seq))
-						continue Attempt
-					}
-					return err
-				}
-				switch recv[1] {
-				case opData:
-					if num := binary.BigEndian.Uint16(recv[2:4]); num != uint16(seq) + 1 {
-						if num - uint16(seq) < uint16(o.windowSize) {
-							acknowledge(conn, addr, uint16(seq))
-						}
-						continue Loop
-					}
-					seq++
-					if _, err := w.Write(recv[4:n]); err != nil {
-						return fmt.Errorf("writing bytes for block %d: %v", seq, err)
-					}
-					if n < int(o.blockSize+4) {
-						acknowledge(conn, addr, uint16(seq))
-						return nil
-					}
-				case opError:
-					msg, _, _ := netasciiString(recv[4:])
-					return fmt.Errorf("server aborted transfer: %s", msg)
-				}
-			}
-			acknowledge(conn, addr, uint16(seq))
-			continue Loop
-		}
-		return errors.New("timeout waiting for DATA")
-	}
 }
 
 func parseOACK(bs []byte) (*options, error) {
