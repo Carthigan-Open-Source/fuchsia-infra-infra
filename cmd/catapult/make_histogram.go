@@ -70,6 +70,9 @@ type sharedDiagnostics struct {
 
 type MakeHistogramCommand struct {
 	sharedDiagnostics sharedDiagnostics
+
+	// The filepath to write output to.  If unspecified, stdout is used.
+	output string
 }
 
 func (*MakeHistogramCommand) Name() string {
@@ -94,6 +97,8 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 	flags.Uint64Var(&cmd.sharedDiagnostics.dateTime,
 		"datetime", 0,
 		"The date (in ms since epoch) the given tests were executed")
+	flags.StringVar(&cmd.output, "output", "",
+		"filepath to write output to. If unspecified, stdout is used.")
 }
 
 // Execute converts performance test output to a catapult HistogramSet.
@@ -161,15 +166,24 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		})
 	}
 
-	// Serialize and log the new HistogramSet.
 	js, err := json.Marshal(histogramSet.ToJSON())
 	if err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
 	}
 
-	// TODO(kjharland): Add option to write to a file so this can be used
-	// from a recipe.
-	fmt.Println(string(js))
+	// Log the serialized HistogramSet.
+	if cmd.output == "" {
+		fmt.Println(string(js))
+
+	} else {
+		// Write the file with permissions:
+		// user: read, write
+		// group: read, write
+		// others: read
+		if err := ioutil.WriteFile(cmd.output, js, 0664); err != nil {
+			log.Fatal("failed to write histogram set to file:", err)
+		}
+	}
 	return subcommands.ExitSuccess
 }
