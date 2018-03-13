@@ -14,44 +14,123 @@ import (
 
 // TODO(kjharland): After writing this test the team decided we shouldn't use
 //  assertion libraries. Remove `assert.*` references in a later change.
-// TODO(kjharland): Add separate test cases for converting data with one,
-//  many, and zero samples.
 // TODO(kjharland): Add tests to handle corner cases for running statistics
 //  computations.
 func TestConvertVariantsToHistograms(t *testing.T) {
-	benchmarkData := []schema.BenchmarkData{
-		{
-			Label: "example_benchmark_data",
-			Unit:  "ns",
-			Samples: []schema.Sample{
-				{
-					Label:  "example_sample",
-					Values: []float64{10, 20, 30, 40, 50},
+	// Returns a slice of BenchmarkData for testing with the given sample values.
+	createBenchmarkData := func(sampleValues []float64) []schema.BenchmarkData {
+		return []schema.BenchmarkData{
+			{
+				Label: "example_benchmark_data",
+				Unit:  "ns",
+				Samples: []schema.Sample{
+					{
+						Label:  "example_sample",
+						Values: sampleValues,
+					},
 				},
 			},
-		},
+		}
 	}
 
-	histograms := ConvertBenchmarkDataToHistograms(benchmarkData)
-	assert.Equal(t, len(histograms), 1)
+	// Expects that the actual Histogram matches the expected Histogram.
+	expectHistogram := func(actual *Histogram, expected *Histogram) {
+		assert.Equal(t, actual.Name, expected.Name)
+		assert.Equal(t, actual.Unit, expected.Unit)
+		assert.Equal(t, actual.MaxNumSampleValues, expected.MaxNumSampleValues)
+		assert.Equal(t, actual.NumNans, expected.NumNans)
+		assert.Equal(t, actual.Description, expected.Description)
+		assert.Equal(t, actual.Diagnostics, expected.Diagnostics)
+		assert.ElementsMatch(t, actual.Running, expected.Running)
 
-	histogram := histograms[0]
-	assert.Equal(t, histogram.Name, "example_benchmark_data")
-	assert.Len(t, histogram.GUID, 36)
-	assert.Equal(t, histogram.Unit, "ms_smallerIsBetter")
-	assert.Empty(t, histogram.Description)
-	assert.Empty(t, histogram.Diagnostics)
-	assert.Equal(t, histogram.MaxNumSampleValues, 5)
-	assert.Equal(t, histogram.NumNans, 0)
+		// TODO(kjharland): Mock this so that we don't have to directly assert that the
+		// GUID is 36 chars.
+		assert.Len(t, actual.GUID, 36)
+	}
 
-	assert.ElementsMatch(t, histogram.Running, []float64{
-		5,                      // count
-		5e-05,                  // max
-		-4.5841637507904744,    // meanlogs
-		3.0000000000000004e-05, // mean
-		1e-5, // min
-		1.5000000000000001e-4, // sum
-		2.5e-10,               // variance
+	t.Run("with no sample values", func(t *testing.T) {
+		if _, err := ConvertBenchmarkDataToHistograms(
+			createBenchmarkData([]float64{})); err == nil {
+			t.Errorf("expected an error")
+		}
+	})
+
+	t.Run("with one sample value", func(t *testing.T) {
+		histograms, err := ConvertBenchmarkDataToHistograms(
+			createBenchmarkData([]float64{5}))
+		if err != nil {
+			t.Fatal("failed to create histogram: ", err)
+		}
+
+		assert.Equal(t, len(histograms), 1)
+
+		expectHistogram(&histograms[0], &Histogram{
+			Name:               "example_benchmark_data",
+			Unit:               "ms_smallerIsBetter",
+			MaxNumSampleValues: 1,
+			NumNans:            0,
+			Running: []float64{
+				1,                  // count
+				5e-06,              // max
+				-5.301029995663981, // meanlogs
+				5e-06,              // mean
+				5e-06,              // min
+				5e-06,              // sum
+				0,                  // variance
+			},
+		})
+	})
+
+	t.Run("with two sample values", func(t *testing.T) {
+		histograms, err := ConvertBenchmarkDataToHistograms(
+			createBenchmarkData([]float64{7, 11}))
+		if err != nil {
+			t.Fatal("failed to create histogram: ", err)
+		}
+
+		assert.Equal(t, len(histograms), 1)
+
+		expectHistogram(&histograms[0], &Histogram{
+			Name:               "example_benchmark_data",
+			Unit:               "ms_smallerIsBetter",
+			MaxNumSampleValues: 2,
+			NumNans:            0,
+			Running: []float64{
+				2,                  // count
+				11e-6,              // max
+				-5.056754637413759, // meanlogs
+				9e-6,               // mean
+				7e-6,               // min
+				1.8e-5,             // sum
+				8e-12,              // variance
+			},
+		})
+	})
+
+	t.Run("with greater than two sample values", func(t *testing.T) {
+		histograms, err := ConvertBenchmarkDataToHistograms(
+			createBenchmarkData([]float64{10, 20, 30, 40, 50}))
+		if err != nil {
+			t.Fatal("failed to create histogram: ", err)
+		}
+
+		assert.Equal(t, len(histograms), 1)
+
+		expectHistogram(&histograms[0], &Histogram{
+			Name:               "example_benchmark_data",
+			Unit:               "ms_smallerIsBetter",
+			MaxNumSampleValues: 5,
+			NumNans:            0,
+			Running: []float64{
+				5,                      // count
+				5e-05,                  // max
+				-4.5841637507904744,    // meanlogs
+				3.0000000000000004e-05, // mean
+				1e-5, // min
+				1.5000000000000001e-4, // sum
+				2.5e-10,               // variance
+			},
+		})
 	})
 }
 

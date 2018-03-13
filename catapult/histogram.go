@@ -5,6 +5,7 @@
 package catapult
 
 import (
+	"errors"
 	"log"
 	"math"
 
@@ -60,22 +61,26 @@ func (h *Histogram) AddDiagnostic(name string, guid string) {
 	h.Diagnostics[name] = guid
 }
 
-// ConvertVariantsToHistograms converts a collection of Fuchsia benchmark
+// ConvertBenchmarkDataToHistograms converts a collection of Fuchsia benchmark
 // variants into a list of Catapult Histograms.
-func ConvertBenchmarkDataToHistograms(data []schema.BenchmarkData) []Histogram {
+func ConvertBenchmarkDataToHistograms(data []schema.BenchmarkData) ([]Histogram, error) {
 	var histograms []Histogram
 	for _, benchmarkData := range data {
-		histograms = append(histograms, createHistogram(benchmarkData))
+		histogram, err := createHistogram(benchmarkData)
+		if err != nil {
+			return []Histogram{}, err
+		}
+		histograms = append(histograms, histogram)
 	}
 
-	return histograms
+	return histograms, nil
 }
 
 // Creates a histogram from the given variant and benchmark data set.
 //
 // TODO(kjharland): Generalize to support non-zircon benchmarks once I have
 // a better idea of how other benchmarks will be converted.
-func createHistogram(d schema.BenchmarkData) Histogram {
+func createHistogram(d schema.BenchmarkData) (Histogram, error) {
 	var sampleValues []float64
 	for _, sample := range d.Samples {
 		for _, value := range sample.Values {
@@ -83,6 +88,10 @@ func createHistogram(d schema.BenchmarkData) Histogram {
 			// so convert to milliseconds instead.
 			sampleValues = append(sampleValues, value/1e6)
 		}
+	}
+
+	if len(sampleValues) == 0 {
+		return Histogram{}, errors.New("at least one sample value required")
 	}
 
 	return Histogram{
@@ -93,7 +102,7 @@ func createHistogram(d schema.BenchmarkData) Histogram {
 		// TODO(kjharland): Compute AllBins.
 		MaxNumSampleValues: len(sampleValues),
 		Running:            computeRunningStatistics(sampleValues),
-	}
+	}, nil
 }
 
 // Computes an ordered set of 7 statistics for the given set of values:
@@ -134,6 +143,12 @@ func meanVariance(vals []float64) (mean, variance float64) {
 	valsCount := float64(len(vals))
 	mean = sum / valsCount
 
+	// A single value has no variance. Leave it as 0 unless there are
+	// multiple values.
+	if valsCount < 2 {
+		return
+	}
+
 	// Compute variance using the "Two-pass algorithm". See
 	// https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance
 	var sumOfSquaredDiffs float64
@@ -141,7 +156,7 @@ func meanVariance(vals []float64) (mean, variance float64) {
 	for _, val := range vals {
 		sumOfSquaredDiffs += (val - mean) * (val - mean)
 	}
-
 	variance = sumOfSquaredDiffs / (valsCount - 1)
+
 	return
 }

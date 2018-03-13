@@ -131,7 +131,11 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	}
 
 	// Generate Histograms from test results.
-	histograms := catapult.ConvertBenchmarkDataToHistograms(benchmarkData)
+	histograms, err := catapult.ConvertBenchmarkDataToHistograms(benchmarkData)
+	if err != nil {
+		log.Println("failed to create histograms:", err)
+		return subcommands.ExitFailure
+	}
 
 	// Track whether any single Histogram addition failed. We do this instead of
 	// exiting after a single error to expose as many errors as possible.
