@@ -25,6 +25,10 @@ const (
 	optEcho = 1
 )
 
+const (
+	DefaultPort uint16 = 23
+)
+
 // Conn represents a telnet connection.
 //
 // At its core, telnet is just a regular TCP connection that only
@@ -68,10 +72,10 @@ type Conn struct {
 	Output io.Writer
 }
 
-// DialTimeout dials a telnet connection for the given network type,
-// network address, and timeout, returning a new telnet Conn on success.
-func DialTimeout(addr string, timeout time.Duration) (*Conn, error) {
-	c, err := net.DialTimeout("tcp", addr, timeout)
+// DialTimeout dials a telnet connection for the given host, port,
+// and timeout, returning a new telnet Conn on success.
+func DialTimeout(host string, port uint16, timeout time.Duration) (*Conn, error) {
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", host, port), timeout)
 	if err != nil {
 		return nil, err
 	}

@@ -58,8 +58,7 @@ type Config struct {
 
 	// PDU is the configuration for the PDU attached to the hardware device.
 	PDU *struct {
-		// Host is the network host string of the PDU, must include port number.
-		// e.g. fuchsia-tests-pdu-001:23.
+		// Host is the network hostname of the PDU e.g. fuchsia-tests-pdu-001.
 		Host string `json:"host"`
 
 		// Username is the username used to log in to the PDU.
@@ -284,7 +283,7 @@ func rebootDevice(ctx context.Context, config *Config) error {
 	// connected at a given time. For this reason, let's poll for up to
 	// 30 seconds to see if we can try to get in.
 	err = retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 5), func() error {
-		conn, err = telnet.DialTimeout(config.PDU.Host, timeout)
+		conn, err = telnet.DialTimeout(config.PDU.Host, telnet.DefaultPort, timeout)
 		return err
 	})
 	conn.Output = os.Stderr
