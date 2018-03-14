@@ -4,13 +4,13 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"net"
 	"os"
@@ -38,17 +38,16 @@ var (
 	kernel  string        // path to kernel image
 	ramdisk string        // path to ramdisk image
 	testdir string        // path to test directory
-	outdir  string        // path to output directory
+	outfile string        // path to output file
 	timeout time.Duration // global timeout
 )
 
 func init() {
-	wd, _ := os.Getwd()
 	flag.StringVar(&config, "config", "/etc/botanist/config.json", "config file path")
 	flag.StringVar(&kernel, "kernel", "", "path to kernel image")
 	flag.StringVar(&ramdisk, "ramdisk", "", "path to ramdisk image")
 	flag.StringVar(&testdir, "test", "/test", "path to test directory")
-	flag.StringVar(&outdir, "out", wd, "path to output directory")
+	flag.StringVar(&outfile, "out", "output.tar", "path to output file")
 	flag.DurationVar(&timeout, "timeout", 1*time.Minute, "timeout")
 }
 
@@ -158,27 +157,41 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		return fmt.Errorf("cannot unmarshall test results: %v\n", err)
 	}
 
-	if err := os.MkdirAll(outdir, 0755); err != nil {
-		return fmt.Errorf("cannot create directory: %v\n", err)
+	file, err := os.OpenFile(outfile, os.O_WRONLY|os.O_CREATE, 0666)
+	if err != nil {
+		return fmt.Errorf("failed to create file %s: %v\n", outfile, err)
 	}
-	ioutil.WriteFile(path.Join(outdir, summaryFilename), buffer.Bytes(), 0666)
+	tw := tar.NewWriter(file)
+	defer tw.Close()
+
+	hdr := &tar.Header{
+		Name: summaryFilename,
+		Size: int64(buffer.Len()),
+		Mode: 0666,
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return fmt.Errorf("failed to write summary header: %v\n", err)
+	}
+	if _, err := tw.Write(buffer.Bytes()); err != nil {
+		return fmt.Errorf("failed to write summary content: %v\n", err)
+		log.Fatal(err)
+	}
 
 	// Copy test output from the node.
 	for _, test := range result.Tests {
-		filepath := path.Join(outdir, test.OutputFile)
-		if err := os.MkdirAll(path.Dir(filepath), 0755); err != nil {
-			return fmt.Errorf("cannot create directory: %v\n", err)
-		}
-		file, err := os.OpenFile(filepath, os.O_WRONLY|os.O_CREATE, 0666)
-		if err != nil {
-			return fmt.Errorf("failed to create file: %v\n", err)
-		}
-		defer file.Close()
 		writer, err := client.Receive(tftpaddr, path.Join(testdir, test.OutputFile))
 		if err != nil {
 			return fmt.Errorf("failed to receive file %s: %v\n", test.OutputFile, err)
 		}
-		if _, err := writer.WriteTo(file); err != nil {
+		hdr := &tar.Header{
+			Name: test.OutputFile,
+			Size: writer.(tftp.Session).Size(),
+			Mode: 0666,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return fmt.Errorf("failed to write file header: %v\n", err)
+		}
+		if _, err := writer.WriteTo(tw); err != nil {
 			return fmt.Errorf("failed to write file content: %v\n", err)
 		}
 	}
