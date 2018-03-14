@@ -177,9 +177,11 @@ Loop:
 
 			s.conn.SetReadDeadline(time.Now().Add(s.opts.timeout))
 
-			m := 0
+			var m int
 			for {
-				m, _, err := s.conn.ReadFromUDP(b[m:])
+				var addr *net.UDPAddr
+				var err error
+				m, addr, err = s.conn.ReadFromUDP(b[m:])
 				if err != nil {
 					if t, ok := err.(net.Error); ok && t.Timeout() {
 						reader.Unread(int(s.opts.windowSize))
@@ -191,6 +193,9 @@ Loop:
 				if m < 4 { // packet too small
 					continue
 				}
+				if !addr.IP.Equal(s.addr.IP) || addr.Port != s.addr.Port {
+					continue
+				}
 				break
 			}
 
@@ -200,7 +205,7 @@ Loop:
 				off := uint16(seq) - num
 				if off != 0 {
 					if off > s.opts.windowSize {
-						return n, fmt.Errorf("invalid ACK: %q", num)
+						return n, fmt.Errorf("invalid ACK: %d (%d)", num, seq)
 					} else if off == s.opts.windowSize {
 						// We ignore repeated ACK with the same block number
 						// to avoid the Sorcerer's Apprentice Syndrome.
@@ -289,29 +294,44 @@ Loop:
 		for attempt := 0; attempt < r.retry; attempt++ {
 			for i := uint16(0); i < uint16(r.opts.windowSize); i++ {
 				r.conn.SetReadDeadline(time.Now().Add(r.opts.timeout))
-				l, addr, err := r.conn.ReadFromUDP(recv[:])
-				n += int64(l)
-				if err != nil {
-					if t, ok := err.(net.Error); ok && t.Timeout() {
-						acknowledge(r.conn, addr, uint16(seq))
-						continue Attempt
+
+				var m int
+				for {
+					var addr *net.UDPAddr
+					var err error
+					m, addr, err = r.conn.ReadFromUDP(recv[m:])
+					if err != nil {
+						if t, ok := err.(net.Error); ok && t.Timeout() {
+							acknowledge(r.conn, r.addr, uint16(seq))
+							continue Attempt
+						}
+						return n, err
 					}
-					return n, err
+					if m < 4 { // packet too small
+						continue
+					}
+					if !addr.IP.Equal(r.addr.IP) || addr.Port != r.addr.Port {
+						continue
+					}
+					break
 				}
+
+				n += int64(m)
+
 				switch recv[1] {
 				case opData:
 					if num := binary.BigEndian.Uint16(recv[2:4]); num != uint16(seq) + 1 {
 						if num - uint16(seq) < uint16(r.opts.windowSize) {
-							acknowledge(r.conn, addr, uint16(seq))
+							acknowledge(r.conn, r.addr, uint16(seq))
 						}
 						continue Loop
 					}
 					seq++
-					if _, err := w.Write(recv[4:l]); err != nil {
+					if _, err := w.Write(recv[4:m]); err != nil {
 						return n, fmt.Errorf("writing bytes for block %d: %v", seq, err)
 					}
-					if l < int(r.opts.blockSize+4) {
-						acknowledge(r.conn, addr, uint16(seq))
+					if m < int(r.opts.blockSize+4) {
+						acknowledge(r.conn, r.addr, uint16(seq))
 						return n, nil
 					}
 				case opError:
