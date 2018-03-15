@@ -203,20 +203,15 @@ Loop:
 			case opAck:
 				num := binary.BigEndian.Uint16(b[2:4])
 				off := uint16(seq) - num
-				if off != 0 {
-					if off > s.opts.windowSize {
-						return n, fmt.Errorf("invalid ACK: %d (%d)", num, seq)
-					} else if off == s.opts.windowSize {
-						// We ignore repeated ACK with the same block number
-						// to avoid the Sorcerer's Apprentice Syndrome.
-						continue Loop
-					}
+				if off > 0 && off < s.opts.windowSize {
 					// Some of the data might have been dropped, resend them.
 					reader.Unread(int(seq) - int(off))
 					seq -= uint64(off)
 				} else if l < int(s.opts.blockSize) {
 					return n, nil
 				}
+				// We ignore repeated ACK with the same block number
+				// to avoid the Sorcerer's Apprentice Syndrome.
 				continue Loop
 			case opError:
 				msg, _, _ := netasciiString(b[4:])
