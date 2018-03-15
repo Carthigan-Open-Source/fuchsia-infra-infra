@@ -88,7 +88,7 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	}
 
 	// Find the node address UDP address.
-	n := netboot.NewClient(timeout)
+	n := netboot.NewClient(time.Second)
 
 	var addr *net.UDPAddr
 	var err error
@@ -97,7 +97,7 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		// zedboot is fully ready, so the packet that's sent out doesn't result
 		// in any reply. We don't need to wait between calls because Discover
 		// already has a 1 minute timeout for reading a UDP packet from zedboot.
-		err = retry.Retry(ctx, retry.WithMaxRetries(&retry.ZeroBackoff{}, 5), func() error {
+		err = retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 60), func() error {
 			addr, err = n.Discover(config.Nodename, false)
 			return err
 		})
