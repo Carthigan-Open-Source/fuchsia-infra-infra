@@ -84,7 +84,11 @@ type Summary struct {
 
 func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args []string) error {
 	if config.PDU != nil {
-		defer rebootDevice(ctx, config)
+		defer func() {
+			if err := rebootDevice(ctx, config); err != nil {
+				log.Fatalf("failed to reboot the device: %v", err)
+			}
+		}()
 	}
 
 	// Find the node address UDP address.
