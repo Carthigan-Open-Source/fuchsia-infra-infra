@@ -286,6 +286,9 @@ func rebootDevice(ctx context.Context, config *Config) error {
 		conn, err = telnet.DialTimeout(config.PDU.Host, telnet.DefaultPort, timeout)
 		return err
 	})
+	if err != nil {
+		return err
+	}
 	conn.Output = os.Stderr
 	port, err := strconv.Atoi(config.PDU.DevicePort)
 	if err != nil {
