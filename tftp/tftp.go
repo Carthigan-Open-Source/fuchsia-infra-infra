@@ -520,6 +520,9 @@ func (r *WindowReader) Read(p []byte) (int, error) {
 	}
 
 	n, err := r.reader.Read(p)
+	if err != nil {
+		return n, err
+	}
 	n = copy(r.buf[offset:offset+n], p[:n])
 	r.len[slot] = n
 
