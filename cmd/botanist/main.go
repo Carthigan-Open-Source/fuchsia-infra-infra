@@ -14,8 +14,10 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"path"
 	"strconv"
+	"syscall"
 	"time"
 
 	"fuchsia.googlesource.com/infra/infra/netboot"
@@ -314,6 +316,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	// Handle SIGTERM and make sure we send a reboot to the device.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM)
+	go func() {
+		<-sigs
+		if err := rebootDevice(ctx, config); err != nil {
+			log.Fatalf("failed to reboot the device: %v", err)
+		}
+	}()
 
 	if err := runTests(ctx, config, kernel, ramdisk, flag.Args()); err != nil {
 		log.Fatal(err)
