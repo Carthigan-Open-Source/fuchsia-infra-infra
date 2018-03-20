@@ -36,12 +36,14 @@ const (
 )
 
 var (
-	config  string        // config file path
-	kernel  string        // path to kernel image
-	ramdisk string        // path to ramdisk image
-	testdir string        // path to test directory
-	outfile string        // path to output file
-	timeout time.Duration // global timeout
+	config  string                 // config file path
+	kernel  string                 // path to kernel image
+	ramdisk string                 // path to ramdisk image
+	testdir string                 // path to test directory
+	outfile string                 // path to output file
+	fileName string                // name of the file in the test directory
+	filePollInterval time.Duration // poll interval for file on device
+	timeout time.Duration          // global timeout
 )
 
 func init() {
@@ -49,6 +51,8 @@ func init() {
 	flag.StringVar(&kernel, "kernel", "", "path to kernel image")
 	flag.StringVar(&ramdisk, "ramdisk", "", "path to ramdisk image")
 	flag.StringVar(&testdir, "test", "/test", "path to test directory")
+	flag.StringVar(&fileName, "file-name", summaryFilename, "name of the file in the test directory")
+	flag.DurationVar(&filePollInterval, "file-poll-interval", 1*time.Minute, "time between checking for summary.json on the target")
 	flag.StringVar(&outfile, "out", "output.tar", "path to output file")
 	flag.DurationVar(&timeout, "timeout", 1*time.Minute, "timeout")
 }
@@ -152,8 +156,8 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	// autorun and it eventually producing the summary.json file.
 	var buffer bytes.Buffer
 	var writer io.WriterTo
-	err = retry.Retry(ctx, retry.NewConstantBackoff(time.Second), func() error {
-		writer, err = client.Receive(tftpaddr, path.Join(testdir, summaryFilename))
+	err = retry.Retry(ctx, retry.NewConstantBackoff(filePollInterval), func() error {
+		writer, err = client.Receive(tftpaddr, path.Join(testdir, fileName))
 		return err
 	})
 	if _, err := writer.WriteTo(&buffer); err != nil {
