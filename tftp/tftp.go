@@ -109,17 +109,17 @@ func (c *Client) Send(addr *net.UDPAddr, filename string, size int64) (io.Reader
 	}
 
 	return &sender{
-		addr: addr,
-		conn: conn,
-		opts: opts,
+		addr:  addr,
+		conn:  conn,
+		opts:  opts,
 		retry: c.Retries,
 	}, nil
 }
 
 type sender struct {
-	addr *net.UDPAddr
-	conn *net.UDPConn
-	opts *options
+	addr  *net.UDPAddr
+	conn  *net.UDPConn
+	opts  *options
 	retry int
 }
 
@@ -142,50 +142,47 @@ func (s *sender) ReadFrom(r io.Reader) (int64, error) {
 }
 
 func (s *sender) send(r io.Reader) (int64, error) {
-	var n int64
-	var seq uint64
+	var n int64    // total number of bytes read
+	var seq uint64 // sequence number denoting the beginning of window
 	b := make([]byte, s.opts.blockSize+4)
-	reader := NewWindowReader(r, int(s.opts.windowSize), int(s.opts.blockSize))
+	ra, ok := r.(io.ReaderAt)
+	if !ok {
+		return n, fmt.Errorf("%t does not implement io.ReaderAt", r)
+	}
 
 Loop:
 	for {
-		var l int
 	Attempt:
 		for attempt := 0; attempt < s.retry; attempt++ {
-			for i := uint16(0); i < uint16(s.opts.windowSize); i++ {
+			for i := uint16(0); uint16(i) <= s.opts.windowSize; i++ {
+				block := uint16(seq + uint64(i+1))
 				// Fill the first byte of the command with an arbitrary value to
 				// work around the issue where certain ethernet adapters would
 				// refuse to send the packet on retransmission.
 				b[0] = uint8(attempt)
 				b[1] = opData
-				seq++
-				binary.BigEndian.PutUint16(b[2:], uint16(seq))
-				var err error
-				l, err = reader.Read(b[4:])
+				binary.BigEndian.PutUint16(b[2:], block)
+				off := (seq + uint64(i)) * uint64(s.opts.blockSize)
+				l, err := ra.ReadAt(b[4:], int64(off))
 				n += int64(l)
 				if err != nil && err != io.EOF {
-					return n, fmt.Errorf("reading bytes for block %d: %s", seq, err)
+					return n, fmt.Errorf("reading bytes for block %d: %s", block, err)
 				}
+				isEOF := err == io.EOF
 				if _, err := s.conn.WriteToUDP(b[:l+4], s.addr); err != nil {
-					return n, fmt.Errorf("sending block %d: %s", seq, err)
+					return n, fmt.Errorf("sending block %d: %s", block, err)
 				}
-				// TODO: we should still wait for confirmation
-				if l < int(s.opts.blockSize) {
+				if isEOF {
 					break
 				}
 			}
 
 			s.conn.SetReadDeadline(time.Now().Add(s.opts.timeout))
 
-			var m int
 			for {
-				var addr *net.UDPAddr
-				var err error
-				m, addr, err = s.conn.ReadFromUDP(b[m:])
+				m, addr, err := s.conn.ReadFromUDP(b[:])
 				if err != nil {
 					if t, ok := err.(net.Error); ok && t.Timeout() {
-						reader.Unread(int(s.opts.windowSize))
-						seq -= uint64(s.opts.windowSize)
 						continue Attempt
 					}
 					return n, err
@@ -202,16 +199,13 @@ Loop:
 			switch b[1] {
 			case opAck:
 				num := binary.BigEndian.Uint16(b[2:4])
-				off := uint16(seq) - num
-				if off > 0 && off < s.opts.windowSize {
-					// Some of the data might have been dropped, resend them.
-					reader.Unread(int(seq) - int(off))
-					seq -= uint64(off)
-				} else if l < int(s.opts.blockSize) {
-					return n, nil
+				off := num - uint16(seq) // offset from the start of the window
+				if off > 0 && off <= s.opts.windowSize {
+					seq += uint64(off)
+					if seq*uint64(s.opts.blockSize) >= uint64(s.opts.transferSize) {
+						return n, nil // all data transfered, return number of bytes
+					}
 				}
-				// We ignore repeated ACK with the same block number
-				// to avoid the Sorcerer's Apprentice Syndrome.
 				continue Loop
 			case opError:
 				msg, _, _ := netasciiString(b[4:])
@@ -246,17 +240,17 @@ func (c *Client) Receive(addr *net.UDPAddr, filename string) (io.WriterTo, error
 	}
 
 	return &receiver{
-		addr: addr,
-		conn: conn,
-		opts: opts,
+		addr:  addr,
+		conn:  conn,
+		opts:  opts,
 		retry: c.Retries,
 	}, nil
 }
 
 type receiver struct {
-	addr *net.UDPAddr
-	conn *net.UDPConn
-	opts *options
+	addr  *net.UDPAddr
+	conn  *net.UDPConn
+	opts  *options
 	retry int
 }
 
@@ -315,8 +309,8 @@ Loop:
 
 				switch recv[1] {
 				case opData:
-					if num := binary.BigEndian.Uint16(recv[2:4]); num != uint16(seq) + 1 {
-						if num - uint16(seq) < uint16(r.opts.windowSize) {
+					if num := binary.BigEndian.Uint16(recv[2:4]); num != uint16(seq)+1 {
+						if num-uint16(seq) < uint16(r.opts.windowSize) {
 							acknowledge(r.conn, r.addr, uint16(seq))
 						}
 						continue Loop
