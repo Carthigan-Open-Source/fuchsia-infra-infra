@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path"
@@ -23,7 +24,6 @@ import (
 	"fuchsia.googlesource.com/infra/infra/netboot"
 	"fuchsia.googlesource.com/infra/infra/pdu"
 	"fuchsia.googlesource.com/infra/infra/retry"
-	"fuchsia.googlesource.com/infra/infra/telnet"
 	"fuchsia.googlesource.com/infra/infra/tftp"
 )
 
@@ -36,14 +36,14 @@ const (
 )
 
 var (
-	config  string                 // config file path
-	kernel  string                 // path to kernel image
-	ramdisk string                 // path to ramdisk image
-	testdir string                 // path to test directory
-	outfile string                 // path to output file
-	fileName string                // name of the file in the test directory
+	config           string        // config file path
+	kernel           string        // path to kernel image
+	ramdisk          string        // path to ramdisk image
+	testdir          string        // path to test directory
+	outfile          string        // path to output file
+	fileName         string        // name of the file in the test directory
 	filePollInterval time.Duration // poll interval for file on device
-	timeout time.Duration          // global timeout
+	timeout          time.Duration // global timeout
 )
 
 func init() {
@@ -287,29 +287,28 @@ func loadConfig(ctx context.Context, path string) (*Config, error) {
 }
 
 func rebootDevice(ctx context.Context, config *Config) error {
-	var conn *telnet.Conn
-	var err error
-	// The CyberPower PDU telnet connection only allows one peer to be
-	// connected at a given time. For this reason, let's poll for up to
-	// 30 seconds to see if we can try to get in.
-	err = retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 5), func() error {
-		conn, err = telnet.DialTimeout(config.PDU.Host, telnet.DefaultPort, timeout)
-		return err
-	})
-	if err != nil {
+	wc := &pdu.Webcardlx{
+		Client:   &http.Client{},
+		Host:     config.PDU.Host,
+		Username: config.PDU.Username,
+		Password: config.PDU.Password,
+	}
+
+	if err := wc.Login(); err != nil {
 		return err
 	}
-	conn.Output = os.Stderr
+	defer wc.Logout()
+
 	port, err := strconv.Atoi(config.PDU.DevicePort)
 	if err != nil {
 		return err
 	}
-	pduConn := pdu.CyberPowerConn{
-		Conn:     conn,
-		Username: config.PDU.Username,
-		Password: config.PDU.Password,
+
+	if err := wc.Loads(port, pdu.Cycle); err != nil {
+		return err
 	}
-	return pduConn.Reboot(port)
+
+	return nil
 }
 
 func main() {
