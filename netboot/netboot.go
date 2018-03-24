@@ -287,13 +287,6 @@ func (c *Client) Listen(ctx context.Context, nodename string) (chan string, erro
 		seqno := uint32(0)
 		b := make([]byte, 4096)
 		for {
-			select {
-			case <-ctx.Done():
-				// We're done here.
-				return
-			default:
-			}
-
 			// Clear the array.
 			for i := range b {
 				b[i] = 0
@@ -304,6 +297,12 @@ func (c *Client) Listen(ctx context.Context, nodename string) (chan string, erro
 			if err != nil {
 				log.Print(err)
 				return
+			}
+
+			select {
+			case <-ctx.Done():
+				return
+			default:
 			}
 
 			buf := bytes.NewReader(b)

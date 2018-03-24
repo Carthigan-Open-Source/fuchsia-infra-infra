@@ -142,8 +142,13 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		return fmt.Errorf("cannot listen: %v\n", err)
 	}
 	go func() {
-		for s := range ch {
-			fmt.Print(s)
+		for {
+			select {
+			case s := <-ch:
+				fmt.Print(s)
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 
