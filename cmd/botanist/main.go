@@ -154,6 +154,9 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		writer, err = client.Receive(tftpaddr, path.Join(testdir, fileName))
 		return err
 	})
+	if err != nil {
+		return err
+	}
 	if _, err := writer.WriteTo(&buffer); err != nil {
 		return fmt.Errorf("failed to receive summary file: %v\n", err)
 	}
