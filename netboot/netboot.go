@@ -29,8 +29,6 @@ const (
 	serverPort   = 33330 // netboot server port
 	advertPort   = 33331 // advertisement port
 	debugPort    = 33337 // debugging log port
-	cmdPortStart = 33332 // lowest possible command port
-	cmdPortEnd   = 33339 // highest possible command port
 )
 
 // Commands supported by the netboot protocol.
@@ -86,21 +84,10 @@ func NewClient(timeout time.Duration) *Client {
 	}
 }
 
-// bind binds the Client to the first available port.
-func (n *Client) bind() (conn *net.UDPConn, err error) {
-	for p := cmdPortStart; p <= cmdPortEnd; p++ {
-		conn, err = net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: p})
-		if err == nil {
-			break
-		}
-	}
-	return
-}
-
 // Discover resolves the address of host and returns either the netsvc or
 // Fuchsia address dependending on the value of fuchsia.
 func (n *Client) Discover(nodename string, fuchsia bool) (*net.UDPAddr, error) {
-	conn, err := n.bind()
+	conn, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero})
 	if err != nil {
 		return nil, fmt.Errorf("failed to bind to udp6 port: %v\n", err)
 	}
