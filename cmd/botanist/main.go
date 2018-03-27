@@ -89,14 +89,6 @@ type Summary struct {
 }
 
 func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args []string) error {
-	if config.PDU != nil {
-		defer func() {
-			if err := rebootDevice(ctx, config); err != nil {
-				log.Fatalf("failed to reboot the device: %v", err)
-			}
-		}()
-	}
-
 	// Find the node address UDP address.
 	n := netboot.NewClient(time.Second)
 
@@ -132,9 +124,6 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	if err := transferFiles(client, tftpaddr, kernel, ramdisk, args); err != nil {
 		return fmt.Errorf("cannot transfer files: %v\n", err)
 	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 
 	// Set up log listener and dump kernel output to stdout.
 	ch, err := n.Listen(ctx, config.Nodename)
@@ -316,6 +305,36 @@ func rebootDevice(ctx context.Context, config *Config) error {
 	return nil
 }
 
+func run(ctx context.Context, config *Config) error {
+	if config.PDU != nil {
+		defer func() {
+			if err := rebootDevice(ctx, config); err != nil {
+				log.Fatalf("failed to reboot the device: %v", err)
+			}
+		}()
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+
+	// Handle SIGTERM and make sure we send a reboot to the device.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM)
+
+	errs := make(chan error)
+	go func() {
+		errs <- runTests(ctx, config, kernel, ramdisk, flag.Args())
+	}()
+
+	select {
+	case err := <-errs:
+		return err
+	case <-signals:
+		cancel()
+	}
+
+	return nil
+}
+
 func main() {
 	flag.Parse()
 	ctx := context.Background()
@@ -325,17 +344,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Handle SIGTERM and make sure we send a reboot to the device.
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGTERM)
-	go func() {
-		<-sigs
-		if err := rebootDevice(ctx, config); err != nil {
-			log.Fatalf("failed to reboot the device: %v", err)
-		}
-	}()
-
-	if err := runTests(ctx, config, kernel, ramdisk, flag.Args()); err != nil {
+	if err := run(ctx, config); err != nil {
 		log.Fatal(err)
 	}
 }
