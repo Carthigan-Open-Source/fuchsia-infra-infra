@@ -59,7 +59,6 @@
   name = "github.com/satori/go.uuid"
   packages = ["."]
   revision = "f58768cc1a7a7e77a3bd49e98cdd21419399b6a3"
-  source = "https://github.com/satori/go.uuid.git"
   version = "v1.2.0"
 
 [[projects]]
@@ -114,6 +113,7 @@
     "context/ctxhttp"
   ]
   revision = "cbe0f9307d0156177f9dd5dc85da1a31abc5f2fb"
+  source = "https://go.googlesource.com/net.git"
 
 [[projects]]
   branch = "master"
@@ -126,6 +126,14 @@
     "jwt"
   ]
   revision = "543e37812f10c46c622c9575afd7ad22f22a12ba"
+  source = "https://go.googlesource.com/oauth2.git"
+
+[[projects]]
+  branch = "master"
+  name = "golang.org/x/sys"
+  packages = ["unix"]
+  revision = "13d03a9a82fba647c21a0ef8fba44a795d0f0835"
+  source = "https://go.googlesource.com/sys.git"
 
 [[projects]]
   branch = "master"
@@ -135,8 +143,10 @@
     "googleapi/internal/uritemplates"
   ]
   revision = "ab90adb3efa287b869ecb698db42f923cc734972"
+  source = "https://code.googlesource.com/google-api-go-client.git"
 
 [[projects]]
+  branch = "master"
   name = "google.golang.org/appengine"
   packages = [
     ".",
@@ -150,8 +160,8 @@
     "internal/urlfetch",
     "urlfetch"
   ]
-  revision = "150dc57a1b433e64154302bdc40b6bb8aefa313a"
-  version = "v1.0.0"
+  revision = "d9a072cfa7b9736e44311ef77b3e09d804bfa599"
+  source = "https://fuchsia.googlesource.com/third_party/github.com/golang/appengine.git"
 
 [[projects]]
   name = "google.golang.org/grpc"
@@ -162,6 +172,6 @@
 [solve-meta]
   analyzer-name = "dep"
   analyzer-version = 1
-  inputs-digest = "24c108bd91660bc548a81b76442f6bf62e9b18d5b47d8b6157fddcc536123f7d"
+  inputs-digest = "abadaae85b26609c092cc23ace68828774fff5aface355eefa5f93198631f143"
   solver-name = "gps-cdcl"
   solver-version = 1

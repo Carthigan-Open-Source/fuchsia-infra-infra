@@ -1,4 +1,28 @@
 [[constraint]]
   name = "github.com/satori/go.uuid"
   version = "1.1.0"
-  source = "https://github.com/satori/go.uuid.git"
+
+[[constraint]]
+  name = "golang.org/x/sys"
+  branch = "master"
+  source = "https://go.googlesource.com/sys.git"
+
+[[override]]
+  name = "golang.org/x/net"
+  branch = "master"
+  source = "https://go.googlesource.com/net.git"
+
+[[override]]
+  name = "golang.org/x/oauth2"
+  branch = "master"
+  source = "https://go.googlesource.com/oauth2.git"
+
+[[override]]
+  name = "google.golang.org/api"
+  branch = "master"
+  source = "https://code.googlesource.com/google-api-go-client.git"
+
+[[override]]
+  name = "google.golang.org/appengine"
+  branch = "master"
+  source = "https://fuchsia.googlesource.com/third_party/github.com/golang/appengine.git"

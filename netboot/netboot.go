@@ -15,7 +15,10 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Magic constants used by the netboot protocol.
@@ -260,16 +263,41 @@ func (n *Client) Boot(addr *net.UDPAddr) error {
 
 // Listen receives debug log packets.
 func (c *Client) Listen(ctx context.Context, nodename string) (chan string, error) {
-	conn, err := net.ListenUDP("udp6", &net.UDPAddr{
-		IP:   net.IPv6zero,
-		Port: debugPort,
-	})
+	syscall.ForkLock.RLock()
+	fd, err := syscall.Socket(syscall.AF_INET6, syscall.SOCK_DGRAM, syscall.IPPROTO_UDP)
+	if err == nil {
+		unix.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+
+	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+
+	if err := syscall.Bind(fd, &syscall.SockaddrInet6{Port: debugPort}); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+
+	f := os.NewFile(uintptr(fd), "")
+	conn, err := net.FilePacketConn(f)
+	f.Close()
 	if err != nil {
 		return nil, err
 	}
 
 	ch := make(chan string)
 	go func() {
+		defer conn.Close()
 		log := log.New(os.Stderr, "", 0)
 		seqno := uint32(0)
 		b := make([]byte, 4096)
@@ -280,7 +308,7 @@ func (c *Client) Listen(ctx context.Context, nodename string) (chan string, erro
 			}
 
 			// Wait for logpacket.
-			_, addr, err := conn.ReadFromUDP(b)
+			_, addr, err := conn.ReadFrom(b)
 			if err != nil {
 				log.Print(err)
 				return
@@ -333,7 +361,7 @@ func (c *Client) Listen(ctx context.Context, nodename string) (chan string, erro
 				log.Println(err)
 				continue
 			}
-			_, err = conn.WriteToUDP(outbuf.Bytes(), addr)
+			_, err = conn.WriteTo(outbuf.Bytes(), addr)
 			if err != nil {
 				log.Println(err)
 				return
