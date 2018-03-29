@@ -7,31 +7,23 @@ package netboot
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"log"
 	"net"
-	"os"
 	"strings"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // Magic constants used by the netboot protocol.
 const (
 	magic      = 0xAA774217 // see system/public/zircon/boot/netboot.h
-	debugMagic = 0xAEAE1123 // see system/public/zircon/boot/netboot.h
 )
 
 // Port numbers used by the netboot protocol.
 const (
 	serverPort   = 33330 // netboot server port
 	advertPort   = 33331 // advertisement port
-	debugPort    = 33337 // debugging log port
 )
 
 // Commands supported by the netboot protocol.
@@ -69,14 +61,6 @@ type netbootHeader struct {
 type netbootMessage struct {
 	Header netbootHeader
 	Data   [1024]byte
-}
-
-// logpacket is the network logging protocol packet.
-type logpacket struct {
-	Magic    uint32
-	Seqno    uint32
-	Nodename [64]byte
-	Data     [1216]byte
 }
 
 // NewClient creates a new Client instance.
@@ -259,117 +243,6 @@ func (n *Client) Boot(addr *net.UDPAddr) error {
 	}
 
 	return nil
-}
-
-// Listen receives debug log packets.
-func (c *Client) Listen(ctx context.Context, nodename string) (chan string, error) {
-	syscall.ForkLock.RLock()
-	fd, err := syscall.Socket(syscall.AF_INET6, syscall.SOCK_DGRAM, syscall.IPPROTO_UDP)
-	if err == nil {
-		unix.CloseOnExec(fd)
-	}
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		return nil, err
-	}
-
-	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
-		syscall.Close(fd)
-		return nil, err
-	}
-
-	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
-		syscall.Close(fd)
-		return nil, err
-	}
-
-	if err := syscall.Bind(fd, &syscall.SockaddrInet6{Port: debugPort}); err != nil {
-		syscall.Close(fd)
-		return nil, err
-	}
-
-	f := os.NewFile(uintptr(fd), "")
-	conn, err := net.FilePacketConn(f)
-	f.Close()
-	if err != nil {
-		return nil, err
-	}
-
-	ch := make(chan string)
-	go func() {
-		defer conn.Close()
-		log := log.New(os.Stderr, "", 0)
-		seqno := uint32(0)
-		b := make([]byte, 4096)
-		for {
-			// Clear the array.
-			for i := range b {
-				b[i] = 0
-			}
-
-			// Wait for logpacket.
-			_, addr, err := conn.ReadFrom(b)
-			if err != nil {
-				log.Print(err)
-				return
-			}
-
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-
-			buf := bytes.NewReader(b)
-
-			var pkt logpacket
-			if err := binary.Read(buf, binary.LittleEndian, &pkt); err != nil {
-				log.Println(err)
-				continue
-			}
-			if pkt.Magic != debugMagic { // Not a valid debug packet.
-				continue
-			}
-			name, err := netbootString(pkt.Nodename[:])
-			if err != nil {
-				log.Println(err)
-				continue
-			}
-			if name != nodename { // Not our node.
-				continue
-			}
-			if pkt.Seqno != seqno {
-				data, err := netbootString(pkt.Data[:])
-				if err != nil {
-					log.Println(err)
-					continue
-				}
-				ch <- data
-				seqno = seqno
-			}
-
-			// Acknowledge the packet.
-			ack := struct {
-				Magic uint32
-				Seqno uint32
-			}{
-				pkt.Magic,
-				pkt.Seqno,
-			}
-			outbuf := new(bytes.Buffer)
-			if err := binary.Write(outbuf, binary.LittleEndian, &ack); err != nil {
-				log.Println(err)
-				continue
-			}
-			_, err = conn.WriteTo(outbuf.Bytes(), addr)
-			if err != nil {
-				log.Println(err)
-				return
-			}
-		}
-	}()
-
-	return ch, nil
 }
 
 func netbootString(bs []byte) (string, error) {

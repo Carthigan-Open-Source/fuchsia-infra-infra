@@ -94,23 +94,16 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 
 	var addr *net.UDPAddr
 	var err error
-	if config.Nodename != "" {
-		// We need to retry here because botanist might try to discover before
-		// zedboot is fully ready, so the packet that's sent out doesn't result
-		// in any reply. We don't need to wait between calls because Discover
-		// already has a 1 minute timeout for reading a UDP packet from zedboot.
-		err = retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 60), func() error {
-			addr, err = n.Discover(config.Nodename, false)
-			return err
-		})
-		if err != nil {
-			return fmt.Errorf("cannot find node \"%s\": %v\n", config.Nodename, err)
-		}
-	} else {
-		addr, err = n.Beacon()
-		if err != nil {
-			return fmt.Errorf("cannot get beacon: %v\n", err)
-		}
+	// We need to retry here because botanist might try to discover before
+	// zedboot is fully ready, so the packet that's sent out doesn't result
+	// in any reply. We don't need to wait between calls because Discover
+	// already has a 1 minute timeout for reading a UDP packet from zedboot.
+	err = retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 60), func() error {
+		addr, err = n.Discover(config.Nodename, false)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("cannot find node \"%s\": %v\n", config.Nodename, err)
 	}
 
 	// Transfer kernel, ramdisk, and command line args onto the node.
@@ -126,17 +119,22 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	}
 
 	// Set up log listener and dump kernel output to stdout.
-	ch, err := n.Listen(ctx, config.Nodename)
+	l, err := netboot.NewLogListener(config.Nodename)
 	if err != nil {
 		return fmt.Errorf("cannot listen: %v\n", err)
 	}
 	go func() {
+		defer l.Close()
 		for {
+			data, err := l.Listen()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "failed to listen: %v\n", err)
+			}
+			fmt.Print(data)
 			select {
-			case s := <-ch:
-				fmt.Print(s)
 			case <-ctx.Done():
 				return
+			default:
 			}
 		}
 	}()
@@ -154,9 +152,6 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		writer, err = client.Receive(tftpaddr, path.Join(testdir, fileName))
 		return err
 	})
-	if err != nil {
-		return err
-	}
 	if _, err := writer.WriteTo(&buffer); err != nil {
 		return fmt.Errorf("failed to receive summary file: %v\n", err)
 	}
