@@ -16,6 +16,8 @@ import (
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/google/subcommands"
 	uuid "github.com/satori/go.uuid"
+	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
+	"go.chromium.org/luci/logdog/client/butlerlib/streamproto"
 )
 
 // sharedDiagnostics contains the values to use in the HistogramSet generated
@@ -73,6 +75,9 @@ type MakeHistogramCommand struct {
 
 	// The filepath to write output to.  If unspecified, stdout is used.
 	output string
+
+	// Optional name of the LogDog stream to write the input file to.
+	logName string
 }
 
 func (*MakeHistogramCommand) Name() string {
@@ -99,6 +104,8 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		"The date (in ms since epoch) the given tests were executed")
 	flags.StringVar(&cmd.output, "output", "",
 		"filepath to write output to. If unspecified, stdout is used.")
+	flags.StringVar(&cmd.logName, "log", "",
+		"Name of the LogDog stream to write file contents to. If empty, no log is written")
 }
 
 // Execute converts performance test output to a catapult HistogramSet.
@@ -119,6 +126,13 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	if err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
+	}
+
+	if cmd.logName != "" {
+		if _, err := writeToLogDog(cmd.logName, blob); err != nil {
+			log.Printf("failed to log input: %v\n", err)
+			return subcommands.ExitFailure
+		}
 	}
 
 	histogramSet := new(catapult.HistogramSet)
@@ -190,4 +204,23 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		}
 	}
 	return subcommands.ExitSuccess
+}
+
+// writeToLogDog writes content to a LogDog stream named streamName.  Returns
+// the number of bytes written. If the write fails, an error is returned with a
+// byte count of 0.
+func writeToLogDog(streamName string, content []byte) (int, error) {
+	boot, err := bootstrap.Get()
+	if err != nil {
+		return 0, err
+	}
+
+	stream, err := boot.Client.NewStream(streamproto.Flags{
+		Name: streamproto.StreamNameFlag(streamName),
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return stream.Write(content)
 }
