@@ -128,7 +128,7 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		for {
 			data, err := l.Listen()
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "failed to listen: %v\n", err)
+				continue
 			}
 			fmt.Print(data)
 			select {
