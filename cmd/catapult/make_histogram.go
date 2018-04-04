@@ -11,11 +11,14 @@ import (
 	"fmt"
 	"io/ioutil"
 	"log"
+	"time"
 
 	"fuchsia.googlesource.com/infra/infra/catapult"
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/google/subcommands"
 	uuid "github.com/satori/go.uuid"
+	"go.chromium.org/luci/common/clock/clockflag"
+	"go.chromium.org/luci/logdog/api/logpb"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamproto"
 )
@@ -104,7 +107,7 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		"The date (in ms since epoch) the given tests were executed")
 	flags.StringVar(&cmd.output, "output", "",
 		"filepath to write output to. If unspecified, stdout is used.")
-	flags.StringVar(&cmd.logName, "log", "",
+	flags.StringVar(&cmd.logName, "logdog-stream-name", "",
 		"Name of the LogDog stream to write file contents to. If empty, no log is written")
 }
 
@@ -216,8 +219,14 @@ func writeToLogDog(streamName string, content []byte) (int, error) {
 	}
 
 	stream, err := boot.Client.NewStream(streamproto.Flags{
-		Name: streamproto.StreamNameFlag(streamName),
+		Name:      streamproto.StreamNameFlag(streamName),
+		Timestamp: clockflag.Time(time.Now()),
+		// For now, all Fuchsia benchmark output is JSON.
+		ContentType: "application/histogram-set+json",
+		Type:        streamproto.StreamType(logpb.StreamType_TEXT),
 	})
+        defer stream.Close()
+
 	if err != nil {
 		return 0, err
 	}
