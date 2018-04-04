@@ -125,6 +125,7 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	}
 	go func() {
 		defer l.Close()
+		log.Printf("starting log listener\n")
 		for {
 			data, err := l.Listen()
 			if err != nil {
@@ -139,10 +140,14 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		}
 	}()
 
+	log.Printf("sending boot command\n")
+
 	// Boot Fuchsia.
 	if err := n.Boot(addr); err != nil {
 		return fmt.Errorf("cannot boot: %v\n", err)
 	}
+
+	log.Printf("waiting for \"%s\"\n", fileName)
 
 	// Poll for summary.json; this relies on runtest being executed using
 	// autorun and it eventually producing the summary.json file.
@@ -155,6 +160,9 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 	if err != nil {
 		return fmt.Errorf("timed out waiting for tests to complete: %v", err)
 	}
+
+	log.Printf("reading \"%s\"\n", fileName)
+
 	if _, err := writer.WriteTo(&buffer); err != nil {
 		return fmt.Errorf("failed to receive summary file: %v\n", err)
 	}
@@ -184,6 +192,8 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		return fmt.Errorf("failed to write summary content: %v\n", err)
 		log.Fatal(err)
 	}
+
+	log.Printf("copying test output\n")
 
 	// Copy test output from the node.
 	for _, test := range result.Tests {
@@ -222,12 +232,14 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 			return fmt.Errorf("cannot stat ramdisk: %v\n", err)
 		}
 
+		log.Printf("sending ramdisk \"%s\"", ramdisk)
+
 		reader, err := client.Send(addr, ramdiskFilename, fi.Size())
 		if err != nil {
 			return fmt.Errorf("failed to send ramdisk: %v\n", err)
 		}
 		if _, err := reader.ReadFrom(file); err != nil {
-			return fmt.Errorf("failed to read ramdisk data: %v\n", err)
+			return fmt.Errorf("failed to send ramdisk data: %v\n", err)
 		}
 	}
 
@@ -242,12 +254,14 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 		return fmt.Errorf("cannot stat kernel: %v\n", err)
 	}
 
+	log.Printf("sending kernel \"%s\"", kernel)
+
 	reader, err := client.Send(addr, kernelFilename, fi.Size())
 	if err != nil {
 		return fmt.Errorf("failed to send kernel: %v\n", err)
 	}
 	if _, err := reader.ReadFrom(file); err != nil {
-		return fmt.Errorf("failed to read kernel data: %v\n", err)
+		return fmt.Errorf("failed to send kernel data: %v\n", err)
 	}
 
 	if len(cmdline) > 0 {
@@ -255,6 +269,9 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 		for _, arg := range cmdline {
 			fmt.Fprintf(&b, "%s\n", arg)
 		}
+
+		log.Printf("sending cmdline \"%s\"", b.String())
+
 		reader, err := client.Send(addr, cmdlineFilename, int64(b.Len()))
 		if err != nil {
 			return fmt.Errorf("failed to send cmdline: %v\n", err)
@@ -309,6 +326,8 @@ func rebootDevice(ctx context.Context, config *Config) error {
 func run(ctx context.Context, config *Config) error {
 	if config.PDU != nil {
 		defer func() {
+			log.Printf("rebooting the node \"%s\"\n", config.Nodename)
+
 			if err := rebootDevice(ctx, config); err != nil {
 				log.Fatalf("failed to reboot the device: %v", err)
 			}
