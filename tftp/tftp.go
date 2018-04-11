@@ -84,7 +84,7 @@ type Session interface {
 // Send sends the filename of length size to server addr with the content being
 // read from the reader.
 func (c *Client) Send(addr *net.UDPAddr, filename string, size int64) (io.ReaderFrom, error) {
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: ServerPort})
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv6zero})
 	if err != nil {
 		return nil, fmt.Errorf("creating socket: %s", err)
 	}
@@ -219,7 +219,7 @@ Loop:
 // Receive reads the data from filename at the server addr with the content
 // being written to the writer.
 func (c *Client) Receive(addr *net.UDPAddr, filename string) (io.WriterTo, error) {
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{})
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv6zero})
 	if err != nil {
 		return nil, fmt.Errorf("creating socket: %s", err)
 	}
