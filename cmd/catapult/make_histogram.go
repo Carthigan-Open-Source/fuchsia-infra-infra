@@ -140,18 +140,22 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 
 	histogramSet := new(catapult.HistogramSet)
 
-	var benchmarkData []schema.BenchmarkData
+	var benchmarkDatas []schema.BenchmarkData
 
-	if err := json.Unmarshal(blob, &benchmarkData); err != nil {
+	if err := json.Unmarshal(blob, &benchmarkDatas); err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
 	}
 
 	// Generate Histograms from test results.
-	histograms, err := catapult.ConvertBenchmarkDataToHistograms(benchmarkData)
-	if err != nil {
-		log.Println("failed to create histograms:", err)
-		return subcommands.ExitFailure
+	var histograms []catapult.Histogram
+	for _, benchmarkData := range benchmarkDatas {
+		newHistograms, err := catapult.ConvertBenchmarkDataToHistograms(benchmarkData)
+		if err != nil {
+			log.Println("failed to create histograms:", err)
+			return subcommands.ExitFailure
+		}
+		histograms = append(histograms, newHistograms...)
 	}
 
 	// Track whether any single Histogram addition failed. We do this instead of
@@ -225,7 +229,7 @@ func writeToLogDog(streamName string, content []byte) (int, error) {
 		ContentType: "application/histogram-set+json",
 		Type:        streamproto.StreamType(logpb.StreamType_TEXT),
 	})
-        defer stream.Close()
+	defer stream.Close()
 
 	if err != nil {
 		return 0, err

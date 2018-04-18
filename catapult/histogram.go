@@ -61,41 +61,84 @@ func (h *Histogram) AddDiagnostic(name string, guid string) {
 	h.Diagnostics[name] = guid
 }
 
-// ConvertBenchmarkDataToHistograms converts a collection of Fuchsia benchmark
-// variants into a list of Catapult Histograms.
-func ConvertBenchmarkDataToHistograms(data []schema.BenchmarkData) ([]Histogram, error) {
-	var histograms []Histogram
-	for _, benchmarkData := range data {
-		histogram, err := createHistogram(benchmarkData)
-		if err != nil {
-			return []Histogram{}, err
-		}
-		histograms = append(histograms, histogram)
+// ConvertBenchmarkDataToHistograms converts BenchmarkData to Histograms.
+//
+// A BenchmarkData contains one or more Sample objects. This conversion works
+// differently based on the labels of those samples:
+//
+// * If all sample labels are empty, a single Histogram is created for the
+//   BenchmarkData. It contains all sample values and its name is set to
+//   BenchmarkData.Label. Zircon benchmarks results are an example of samples
+//   without labels.
+// * If all sample labels are non-empty, a Histogram is created for each sample.
+//   It contains only that sample's values and its name is set to
+//   "{BenchmarkData.Label}_{Sample.Label}".  Some tracing-based benchmark
+//   results are examples of samples with labels.
+//
+// It does not make sense for some labels to be non-empty while others are empty
+// because there is no way to determine how the benchmark author really wants
+// this information to be organized in the Catapult dashboard. An error is
+// returned in this case.
+//
+// This function assumes that all non-empty sample labels are unique to their
+// parent BenchmarkData. Non-unique names may result in confusing data in the
+// Catapult dashboard.
+//
+// TODO(IN-330): We should have a schema that removes this ambiguity in sample
+// labelling.
+func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, error) {
+	if len(d.Samples) == 0 {
+		return nil, errors.New("BenchmarkData has no samples")
 	}
 
-	return histograms, nil
+	samplesHaveLabels, err := checkSampleLabels(d.Samples)
+	if err != nil {
+		return nil, err
+	}
+
+	if samplesHaveLabels {
+		// Samples are labeled.  Create a Histogram for each one.
+		var histograms []Histogram
+		for _, sample := range d.Samples {
+			histogram, err := createHistogram(d.Label+"_"+sample.Label, sample.Values)
+			if err != nil {
+				return nil, err
+			}
+			histograms = append(histograms, histogram)
+		}
+		return histograms, nil
+	} else {
+		// Samples are unlabeled. Concat all data into a single Histogram.
+		var sampleValues []float64
+		for _, sample := range d.Samples {
+			sampleValues = append(sampleValues, sample.Values...)
+		}
+		histogram, err := createHistogram(d.Label, sampleValues)
+		return []Histogram{histogram}, err
+	}
 }
 
-// Creates a histogram from the given variant and benchmark data set.
+// createHistogram creates a Histogram with the given name.
 //
-// TODO(kjharland): Generalize to support non-zircon benchmarks once I have
-// a better idea of how other benchmarks will be converted.
-func createHistogram(d schema.BenchmarkData) (Histogram, error) {
+// The histogram's statistics are computed from the given slice of values, which
+// are assumed to be nanosecond measurements.
+//
+// Returns an error if values is empty.
+func createHistogram(name string, values []float64) (Histogram, error) {
 	var sampleValues []float64
-	for _, sample := range d.Samples {
-		for _, value := range sample.Values {
-			// All zircon benchmarks use nanoseconds. Catapult doesn't support this,
-			// so convert to milliseconds instead.
-			sampleValues = append(sampleValues, value/1e6)
-		}
-	}
 
-	if len(sampleValues) == 0 {
+	if len(values) == 0 {
 		return Histogram{}, errors.New("at least one sample value required")
 	}
 
+	for _, value := range values {
+		// Fuchsia benchmarks use nanoseconds. Catapult doesn't support this,
+		// so convert to milliseconds instead.
+		sampleValues = append(sampleValues, value/1e6)
+	}
+
 	return Histogram{
-		Name:    d.Label,
+		Name:    name,
 		Unit:    "ms_smallerIsBetter",
 		GUID:    uuid.NewV4().String(),
 		NumNans: 0, // All samples are numeric values
@@ -159,4 +202,27 @@ func meanVariance(vals []float64) (mean, variance float64) {
 	variance = sumOfSquaredDiffs / (valsCount - 1)
 
 	return
+}
+
+// checkSampleLabels checks whether the given samples have non-empty labels.
+//
+// Returns true iff all samples are labeled. Returns an error if samples are
+// inconsistently labeled or samples is empty.
+func checkSampleLabels(samples []schema.Sample) (bool, error) {
+	if len(samples) == 0 {
+		return false, errors.New("sample list is empty")
+	}
+
+	samplesShouldHaveLabels := samples[0].Label != ""
+
+	// Verify that all samples are consistently labeled.
+	for _, sample := range samples {
+		// Return an error if the samples are inconsistently labeled.
+		sampleHasLabel := sample.Label != ""
+		if samplesShouldHaveLabels != sampleHasLabel {
+			return false, errors.New("some samples are missing labels")
+		}
+	}
+
+	return samplesShouldHaveLabels, nil
 }
