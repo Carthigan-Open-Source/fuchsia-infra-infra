@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"strings"
 
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	uuid "github.com/satori/go.uuid"
@@ -123,6 +124,13 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 // The histogram's statistics are computed from the given slice of values, which
 // are assumed to be nanosecond measurements.
 //
+// This also performs the following normalizations on the input:
+//
+// * Converts values to milliseconds: Catapult doesn't support nanoseconds.
+// * Converts label whitespace to underscores: Catpapult forms a unique key
+//   for fetching graph data using the Histogram name. Whitespace breaks this
+//   key and causes Catapult to incorrectly process the data.
+//
 // Returns an error if values is empty.
 func createHistogram(name string, values []float64) (Histogram, error) {
 	var sampleValues []float64
@@ -131,11 +139,15 @@ func createHistogram(name string, values []float64) (Histogram, error) {
 		return Histogram{}, errors.New("at least one sample value required")
 	}
 
+	// Fuchsia benchmarks use nanoseconds. Catapult doesn't support this,
+	// so convert to milliseconds instead.
 	for _, value := range values {
-		// Fuchsia benchmarks use nanoseconds. Catapult doesn't support this,
-		// so convert to milliseconds instead.
 		sampleValues = append(sampleValues, value/1e6)
 	}
+
+	// Catapult does not support whitespace in the Histogram name. Replace with
+	// underscores.  -1 specifies no limit on the number of replacements.
+	name = strings.Replace(name, " ", "_", -1)
 
 	return Histogram{
 		Name:    name,

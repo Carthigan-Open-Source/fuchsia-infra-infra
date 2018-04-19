@@ -241,6 +241,40 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			},
 		})
 	})
+
+	t.Run("when labels contain whitespace", func(t *testing.T) {
+		histograms, err := ConvertBenchmarkDataToHistograms(schema.BenchmarkData{
+			Label: "benchmark data label",
+			Unit:  "ns",
+			Samples: []schema.Sample{{
+				Label:  "sample label a",
+				Values: []float64{0},
+			}, {
+				Label:  "sample label b",
+				Values: []float64{0},
+			}},
+		})
+
+		if err != nil {
+			t.Fatal("failed to create histogram", err)
+		}
+
+		if len(histograms) != 2 {
+			t.Fatalf("should have created two histograms, instead got %v", histograms)
+		}
+
+		expectedName := "benchmark_data_label_sample_label_a"
+		if histograms[0].Name != expectedName {
+			t.Errorf("expect histogram to be named %s. Got %s",
+				expectedName, histograms[0].Name)
+		}
+
+		expectedName = "benchmark_data_label_sample_label_b"
+		if histograms[1].Name != expectedName {
+			t.Errorf("expect histogram to be named %s. Got %s",
+				expectedName, histograms[1].Name)
+		}
+	})
 }
 
 func TestHistogram_AddDiagnostic(t *testing.T) {
