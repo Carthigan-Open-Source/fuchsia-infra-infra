@@ -9,8 +9,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"fuchsia.googlesource.com/infra/infra/catapult"
@@ -45,6 +46,9 @@ import (
 // of them so long as the names are mapped back to their counterparts when the
 // HistogramSet is constructed.
 //
+// Forward slashes are not allowed in diagnostic values.  They would break the
+// way Catapult indexes data.
+//
 // To learn more about Catapult Diagnostics, see:
 // https://github.com/catapult-project/catapult/blob/master/docs/how-to-write-metrics.md
 type sharedDiagnostics struct {
@@ -52,28 +56,53 @@ type sharedDiagnostics struct {
 	// HistogramSet for. e.g. "zircon" "ledger"
 	//
 	// Corresponds to the diagnostic "benchmarks".
-	testSuite string
+	testSuite diagnosticFlag
 
 	// builder specifies the LUCI builder that ran these tests.
 	//
 	// Corresponds to the diagnostic "bots".
-	builder string
+	builder diagnosticFlag
 
 	// bucket specifies the LUCI bucket containing the job that ran
 	// these tests.
 	//
 	// Corresponds to the diagnostic "masters".
-	bucket string
+	bucket diagnosticFlag
 
-	// dateTime marks the time when tests were executed in ms since the UNIX
-	// Epoch. The Catapult dashboard uses this value to order sample points in
+	// The time when tests were executed, expressed in ms since the UNIX Epoch.
+	//
+	// The Catapult dashboard uses this value to order sample points in
 	// a graph.
 	//
 	// Corresponds to the diagnostic "chromiumCommitPositions".
+	// TODO(kjharland): Rename to executionTimestamp.
 	dateTime uint64
 }
 
+// diagnosticFlag is a flags.Value for a shared diagnostic. (See sharedDiagnotics docs).
+type diagnosticFlag string
+
+// String implements flags.Value
+func (df *diagnosticFlag) String() string {
+	return string(*df)
+}
+
+// Set implements flags.Value
+func (df *diagnosticFlag) Set(value string) error {
+	if strings.Contains(value, "/") {
+		return fmt.Errorf("cannot have forward slash, got %s", value)
+	}
+	*df = diagnosticFlag(value)
+	return nil
+}
+
 type MakeHistogramCommand struct {
+	// ReadFile is the callback that this command uses to read the input file.
+	ReadFile func(filepath string) ([]byte, error)
+
+	// WriteFile is the callback that this command uses to write the output file.
+	WriteFile func(filepath string, content []byte, mode os.FileMode) error
+
 	sharedDiagnostics sharedDiagnostics
 
 	// The filepath to write output to.  If unspecified, stdout is used.
@@ -96,14 +125,20 @@ func (*MakeHistogramCommand) Synopsis() string {
 }
 
 func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
-	flags.StringVar(&cmd.sharedDiagnostics.testSuite, "test-suite", "",
+	flags.Var(
+		&cmd.sharedDiagnostics.testSuite,
+		"test-suite",
 		"Test suite corresponding to the input file")
-	flags.StringVar(&cmd.sharedDiagnostics.builder, "builder", "",
+	flags.Var(
+		&cmd.sharedDiagnostics.builder,
+		"builder",
 		"LUCI builder that generated the test results")
-	flags.StringVar(&cmd.sharedDiagnostics.bucket, "bucket", "",
+	flags.Var(
+		&cmd.sharedDiagnostics.bucket,
+		"bucket",
 		"Buildbucket bucket containing the job that ran the test")
-	flags.Uint64Var(&cmd.sharedDiagnostics.dateTime,
-		"datetime", 0,
+	flags.Uint64Var(
+		&cmd.sharedDiagnostics.dateTime, "datetime", 0,
 		"The date (in ms since epoch) the given tests were executed")
 	flags.StringVar(&cmd.output, "output", "",
 		"filepath to write output to. If unspecified, stdout is used.")
@@ -124,8 +159,29 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		return subcommands.ExitFailure
 	}
 
+	// Verify that all diagnostics were specified. We can't do this in
+	// diagnosticFlag.Set because it is not called unless the flag is specified
+	// on the command line.
+	if cmd.sharedDiagnostics.bucket == "" {
+		log.Println("-bucket is required")
+		return subcommands.ExitFailure
+	}
+	if cmd.sharedDiagnostics.builder == "" {
+		log.Println("-builder is required")
+		return subcommands.ExitFailure
+	}
+	if cmd.sharedDiagnostics.dateTime == 0 {
+		// TODO(kjharland): "-execution-timestamp-ms"
+		log.Println("-datetime is required")
+		return subcommands.ExitFailure
+	}
+	if cmd.sharedDiagnostics.testSuite == "" {
+		log.Println("-test-suite is required")
+		return subcommands.ExitFailure
+	}
+
 	inputFile := f.Arg(0)
-	blob, err := ioutil.ReadFile(inputFile)
+	blob, err := cmd.ReadFile(inputFile)
 	if err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
@@ -139,9 +195,7 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	}
 
 	histogramSet := new(catapult.HistogramSet)
-
 	var benchmarkDatas []schema.BenchmarkData
-
 	if err := json.Unmarshal(blob, &benchmarkDatas); err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
@@ -200,13 +254,12 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	// Log the serialized HistogramSet.
 	if cmd.output == "" {
 		fmt.Println(string(js))
-
 	} else {
 		// Write the file with permissions:
 		// user: read, write
 		// group: read, write
 		// others: read
-		if err := ioutil.WriteFile(cmd.output, js, 0664); err != nil {
+		if err := cmd.WriteFile(cmd.output, js, 0664); err != nil {
 			log.Fatal("failed to write histogram set to file:", err)
 		}
 	}
