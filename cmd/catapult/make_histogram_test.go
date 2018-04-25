@@ -68,9 +68,9 @@ func TestMakeHistogram(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			// Diagnostic flags with slashes
 			"-test-suite", "test/test/suite",
-			"-bucket", "test/bucket",
-			"-builder", "test/builder",
-			"-datetime", "123456789",
+			"-bots", "test/bucket",
+			"-masters", "test/builder",
+			"-execution-timestamp-ms", "123456789",
 			// input file
 			"filename_not_important",
 		}) != CmdArgsErr {
@@ -82,9 +82,9 @@ func TestMakeHistogram(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			// Diagnostic flags, no slashes.
 			"-test-suite", "test_suite",
-			"-bucket", "test_bucket",
-			"-builder", "test_builder",
-			"-datetime", "123456789",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "123456789",
 			"filename_not_important",
 		}) == CmdArgsErr {
 			t.Fatal("should have successfully parsed flags")
@@ -94,9 +94,9 @@ func TestMakeHistogram(t *testing.T) {
 	t.Run("fails when -bucket flag is empty", func(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			"-test-suite", "test_suite",
-			"-bucket", "",
-			"-builder", "test_builder",
-			"-datetime", "123456789",
+			"-bots", "",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "123456789",
 			"filename_not_important",
 		}) != CmdExecErr {
 			t.Fatal("should have failed to execute")
@@ -106,9 +106,9 @@ func TestMakeHistogram(t *testing.T) {
 	t.Run("fails when -builder flag is empty", func(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			"-test-suite", "test_suite",
-			"-bucket", "test_bucket",
-			"-builder", "",
-			"-datetime", "123456789",
+			"-bots", "test_bucket",
+			"-masters", "",
+			"-execution-timestamp-ms", "123456789",
 			"filename_not_important",
 		}) != CmdExecErr {
 			t.Fatal("should have failed to execute")
@@ -118,34 +118,32 @@ func TestMakeHistogram(t *testing.T) {
 	t.Run("fails when -test-suite flag is empty", func(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			"-test-suite", "",
-			"-bucket", "test_bucket",
-			"-builder", "test_builder",
-			"-datetime", "123456789",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "123456789",
 			"filename_not_important",
 		}) != CmdExecErr {
 			t.Fatal("should have failed to execute")
 		}
 	})
 
-	// TODO(kjharland): Replace with execution-timestamp-ms
-	t.Run("fails when -datetime flag is not a valid uint", func(t *testing.T) {
+	t.Run("fails when -execution-timestamp-ms flag is not a valid uint", func(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			"-test-suite", "test_suite",
-			"-bucket", "test_bucket",
-			"-builder", "test_builder",
-			"-datetime", "not_a_number",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "not_a_number",
 			"filename_not_important",
 		}) != CmdArgsErr {
 			t.Fatal("should have failed to parse_flags")
 		}
 	})
 
-	// TODO(kjharland): Replace with execution-timestamp-ms
-	t.Run("fails when -datetime flag is unspecified", func(t *testing.T) {
+	t.Run("fails when -execution-timestamp-ms flag is unspecified", func(t *testing.T) {
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			"-test-suite", "test_suite",
-			"-bucket", "test_bucket",
-			"-builder", "test_builder",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
 			"filename_not_important",
 		}) != CmdExecErr {
 			t.Fatal("should have failed to execute")
@@ -169,9 +167,9 @@ func TestMakeHistogram(t *testing.T) {
 		result := runCommand(cmd, []string{
 			// Diagnostic flags
 			"-test-suite", "test_suite",
-			"-bucket", "test_bucket",
-			"-builder", "test_builder",
-			"-datetime", "123456789",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "123456789",
 			// Specify -output so cmd.WriteFile is called.
 			"-output", "output_filename_not_important",
 			// input file

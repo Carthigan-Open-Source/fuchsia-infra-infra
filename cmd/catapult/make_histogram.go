@@ -52,22 +52,22 @@ import (
 // To learn more about Catapult Diagnostics, see:
 // https://github.com/catapult-project/catapult/blob/master/docs/how-to-write-metrics.md
 type sharedDiagnostics struct {
-	// testSuite specifies the test suite that we are creating a
-	// HistogramSet for. e.g. "zircon" "ledger"
+	// Specifies the test suite that we are creating a HistogramSet for. e.g.
+	// "zircon" "ledger".
 	//
 	// Corresponds to the diagnostic "benchmarks".
 	testSuite diagnosticFlag
 
-	// builder specifies the LUCI builder that ran these tests.
+	// Specifies the LUCI builder that ran these tests.
 	//
 	// Corresponds to the diagnostic "bots".
-	builder diagnosticFlag
+	bots diagnosticFlag
 
-	// bucket specifies the LUCI bucket containing the job that ran
+	// Specifies the LUCI bucket containing the job that ran
 	// these tests.
 	//
 	// Corresponds to the diagnostic "masters".
-	bucket diagnosticFlag
+	masters diagnosticFlag
 
 	// The time when tests were executed, expressed in ms since the UNIX Epoch.
 	//
@@ -75,8 +75,7 @@ type sharedDiagnostics struct {
 	// a graph.
 	//
 	// Corresponds to the diagnostic "chromiumCommitPositions".
-	// TODO(kjharland): Rename to executionTimestamp.
-	dateTime uint64
+	executionTimestampMs uint64
 }
 
 // diagnosticFlag is a flags.Value for a shared diagnostic. (See sharedDiagnotics docs).
@@ -129,17 +128,32 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		&cmd.sharedDiagnostics.testSuite,
 		"test-suite",
 		"Test suite corresponding to the input file")
+
+	// TODO(kjharland): Delete, use -bots, update in Execute().
 	flags.Var(
-		&cmd.sharedDiagnostics.builder,
+		&cmd.sharedDiagnostics.bots,
 		"builder",
 		"LUCI builder that generated the test results")
+	// TODO(kjharland): Delete, use -masters, update in Execute().
 	flags.Var(
-		&cmd.sharedDiagnostics.bucket,
+		&cmd.sharedDiagnostics.masters,
 		"bucket",
 		"Buildbucket bucket containing the job that ran the test")
+	// TODO(kjharland): Delete, use -execution-timestamp-ms, update in Execute().
 	flags.Uint64Var(
-		&cmd.sharedDiagnostics.dateTime, "datetime", 0,
+		&cmd.sharedDiagnostics.executionTimestampMs, "datetime", 0,
 		"The date (in ms since epoch) the given tests were executed")
+
+	flags.Var(
+		&cmd.sharedDiagnostics.bots, "bots",
+		"LUCI builder that generated the test results")
+	flags.Var(
+		&cmd.sharedDiagnostics.masters, "masters",
+		"Buildbucket bucket containing the job that ran the test")
+	flags.Uint64Var(
+		&cmd.sharedDiagnostics.executionTimestampMs, "execution-timestamp-ms", 0,
+		"The time at which the tests were executed, expressed as ms since the UNIX epoch")
+
 	flags.StringVar(&cmd.output, "output", "",
 		"filepath to write output to. If unspecified, stdout is used.")
 	flags.StringVar(&cmd.logName, "logdog-stream-name", "",
@@ -162,17 +176,16 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	// Verify that all diagnostics were specified. We can't do this in
 	// diagnosticFlag.Set because it is not called unless the flag is specified
 	// on the command line.
-	if cmd.sharedDiagnostics.bucket == "" {
-		log.Println("-bucket is required")
+	if cmd.sharedDiagnostics.masters == "" {
+		log.Println("-masters is required")
 		return subcommands.ExitFailure
 	}
-	if cmd.sharedDiagnostics.builder == "" {
-		log.Println("-builder is required")
+	if cmd.sharedDiagnostics.bots == "" {
+		log.Println("-bots is required")
 		return subcommands.ExitFailure
 	}
-	if cmd.sharedDiagnostics.dateTime == 0 {
-		// TODO(kjharland): "-execution-timestamp-ms"
-		log.Println("-datetime is required")
+	if cmd.sharedDiagnostics.executionTimestampMs == 0 {
+		log.Println("-execution-timestamp-ms is required")
 		return subcommands.ExitFailure
 	}
 	if cmd.sharedDiagnostics.testSuite == "" {
@@ -232,10 +245,10 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		Value interface{}
 	}{
 		// chromiumCommitPositions must come first or Catapult will reject the upload.
-		{"chromiumCommitPositions", cmd.sharedDiagnostics.dateTime},
+		{"chromiumCommitPositions", cmd.sharedDiagnostics.executionTimestampMs},
 		{"benchmarks", cmd.sharedDiagnostics.testSuite},
-		{"bots", cmd.sharedDiagnostics.builder},
-		{"masters", cmd.sharedDiagnostics.bucket},
+		{"bots", cmd.sharedDiagnostics.bots},
+		{"masters", cmd.sharedDiagnostics.masters},
 	}
 	for _, info := range diagnosticInfoPairs {
 		histogramSet.AddSharedDiagnostic(info.Name, &catapult.GenericSetDiagnostic{
