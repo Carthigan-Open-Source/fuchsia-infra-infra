@@ -52,29 +52,33 @@ import (
 // To learn more about Catapult Diagnostics, see:
 // https://github.com/catapult-project/catapult/blob/master/docs/how-to-write-metrics.md
 type sharedDiagnostics struct {
-	// Specifies the test suite that we are creating a HistogramSet for. e.g.
-	// "zircon" "ledger".
+	// The value displayed in the "test-suite" field in the Catapult dashboard.
 	//
-	// Corresponds to the diagnostic "benchmarks".
+	// This is written to the "test-suite" diagnostic in the resulting
+	// HistogramSet. This should be set to the name of the test suite we're
+	// creating a HistogramSet for. e.g. "my_tests".
 	testSuite diagnosticFlag
 
-	// Specifies the LUCI builder that ran these tests.
+	// The value displayed in the "bots" field in the Catapult dashboard.
 	//
-	// Corresponds to the diagnostic "bots".
+	// This is written to the "bots" diagnostic in the resulting HistogramSet.
+	// Since "bot" is an outdated term from the days when BuildBot was still in
+	// use, convention is to use the name of the builder that ran the tests.
 	bots diagnosticFlag
 
-	// Specifies the LUCI bucket containing the job that ran
-	// these tests.
+	// The value dispalyed in the "masters" field in the Catpult dashboard.
 	//
-	// Corresponds to the diagnostic "masters".
+	// This is written to the "masters" diagnostic in the resulting HistogramSet.
+	// Since "master" is an outdated term from the days when BuildBot was still
+	// in use, convention is to use the name of the bucket containing the builder
+	// that ran the tests.
 	masters diagnosticFlag
 
 	// The time when tests were executed, expressed in ms since the UNIX Epoch.
 	//
-	// The Catapult dashboard uses this value to order sample points in
-	// a graph.
-	//
-	// Corresponds to the diagnostic "chromiumCommitPositions".
+	// This is written to the "chromiumCommitPositions" diagnostic in the
+	// resulting histogram set. The Catapult dashboard uses this value to order
+	// sample points in a graph.
 	executionTimestampMs uint64
 }
 
@@ -127,29 +131,13 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 	flags.Var(
 		&cmd.sharedDiagnostics.testSuite,
 		"test-suite",
-		"Test suite corresponding to the input file")
-
-	// TODO(kjharland): Delete, use -bots, update in Execute().
-	flags.Var(
-		&cmd.sharedDiagnostics.bots,
-		"builder",
-		"LUCI builder that generated the test results")
-	// TODO(kjharland): Delete, use -masters, update in Execute().
-	flags.Var(
-		&cmd.sharedDiagnostics.masters,
-		"bucket",
-		"Buildbucket bucket containing the job that ran the test")
-	// TODO(kjharland): Delete, use -execution-timestamp-ms, update in Execute().
-	flags.Uint64Var(
-		&cmd.sharedDiagnostics.executionTimestampMs, "datetime", 0,
-		"The date (in ms since epoch) the given tests were executed")
-
+		"The 'test-suite' value to use in the dashboard")
 	flags.Var(
 		&cmd.sharedDiagnostics.bots, "bots",
-		"LUCI builder that generated the test results")
+		"The 'bots' value to use in the dashboard. Often corresponds to a builder name")
 	flags.Var(
 		&cmd.sharedDiagnostics.masters, "masters",
-		"Buildbucket bucket containing the job that ran the test")
+		"The 'masters' value to use in the dashboard. Often corresponds to a bucket name")
 	flags.Uint64Var(
 		&cmd.sharedDiagnostics.executionTimestampMs, "execution-timestamp-ms", 0,
 		"The time at which the tests were executed, expressed as ms since the UNIX epoch")
