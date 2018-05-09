@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"fuchsia.googlesource.com/infra/infra/pdu/arduinorelay"
 	"fuchsia.googlesource.com/infra/infra/pdu/webcardlx"
 )
 
@@ -25,6 +26,9 @@ type Config struct {
 	// Password is the password used to log in to the PDU.
 	Password string `json:"password"`
 
+	// DevicePath is the path to the device on the local machine.
+	DevicePath string `json:"device_path"`
+
 	// DevicePort is the PDU-specific string which identifies the
 	// hardware device we're testing on in the PDU.
 	DevicePort string `json:"device_port"`
@@ -33,6 +37,8 @@ type Config struct {
 // RebootDevice uses the given configuration to reboot the device.
 func RebootDevice(cfg *Config) error {
 	switch cfg.Type {
+	case "arduinorelay":
+		return arduinorelay.Reboot(cfg.DevicePath, cfg.DevicePort)
 	case "webcardlx":
 		fallthrough
 	default:
