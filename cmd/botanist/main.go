@@ -13,11 +13,9 @@ import (
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -63,20 +61,7 @@ type Config struct {
 	Nodename string `json:"nodename"`
 
 	// PDU is the configuration for the PDU attached to the hardware device.
-	PDU *struct {
-		// Host is the network hostname of the PDU e.g. fuchsia-tests-pdu-001.
-		Host string `json:"host"`
-
-		// Username is the username used to log in to the PDU.
-		Username string `json:"username"`
-
-		// Password is the password used to log in to the PDU.
-		Password string `json:"password"`
-
-		// DevicePort is the PDU-specific string which identifies the
-		// hardware device we're testing on in the PDU.
-		DevicePort string `json:"device_port"`
-	} `json:"pdu,omitempty"`
+	PDU *pdu.Config `json:"pdu,omitempty"`
 }
 
 // Summary is the runtest summary output file format.
@@ -312,37 +297,12 @@ func loadConfig(ctx context.Context, path string) (*Config, error) {
 	return &config, err
 }
 
-func rebootDevice(ctx context.Context, config *Config) error {
-	wc := &pdu.Webcardlx{
-		Client:   &http.Client{},
-		Host:     config.PDU.Host,
-		Username: config.PDU.Username,
-		Password: config.PDU.Password,
-	}
-
-	if err := wc.Login(); err != nil {
-		return err
-	}
-	defer wc.Logout()
-
-	port, err := strconv.Atoi(config.PDU.DevicePort)
-	if err != nil {
-		return err
-	}
-
-	if err := wc.Loads(port, pdu.Cycle); err != nil {
-		return err
-	}
-
-	return nil
-}
-
 func run(ctx context.Context, config *Config) error {
 	if config.PDU != nil {
 		defer func() {
 			log.Printf("rebooting the node \"%s\"\n", config.Nodename)
 
-			if err := rebootDevice(ctx, config); err != nil {
+			if err := pdu.RebootDevice(config.PDU); err != nil {
 				log.Fatalf("failed to reboot the device: %v", err)
 			}
 		}()
