@@ -52,6 +52,8 @@ import (
 // To learn more about Catapult Diagnostics, see:
 // https://github.com/catapult-project/catapult/blob/master/docs/how-to-write-metrics.md
 type sharedDiagnostics struct {
+	// Required diagnostics.
+
 	// The value displayed in the "test-suite" field in the Catapult dashboard.
 	//
 	// This is written to the "test-suite" diagnostic in the resulting
@@ -80,6 +82,20 @@ type sharedDiagnostics struct {
 	// resulting histogram set. The Catapult dashboard uses this value to order
 	// sample points in a graph.
 	executionTimestampMs uint64
+
+	// Fuchsia-specific diagnostic flags.
+
+	// The name of the Catapult diagnostic which contains the project revision.
+	//
+	// This information is used to display the project and revision of the given
+	// data in the perf dashboard, and shows up under the sample point's tooltip.
+	// If this is provided, revision must also be provided.
+	revisionDiagnostic string
+
+	// The revision corresponding to the given data.
+	//
+	// If this is provided, revisionDiagnostic must also be provided.
+	revision string
 }
 
 // diagnosticFlag is a flags.Value for a shared diagnostic. (See sharedDiagnotics docs).
@@ -146,6 +162,19 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		"filepath to write output to. If unspecified, stdout is used.")
 	flags.StringVar(&cmd.logName, "logdog-stream-name", "",
 		"Name of the LogDog stream to write file contents to. If empty, no log is written")
+
+	// TODO(kharland): Add a snippet which points to all of the registered Fuchsia diagnostic
+	// names that can be used here.
+	flags.StringVar(&cmd.sharedDiagnostics.revisionDiagnostic,
+		"revision-diagnostic", "",
+		"Name of diagnostic which holds the revision number corresponding to the given "+
+			"data.  If set, -revision must also be set.  This name must be registered "+
+			"with the Catapult dashboard or the upload will fail silently. See the "+
+			"README.md for a list of acceptable values.")
+	flags.StringVar(&cmd.sharedDiagnostics.revision,
+		"revision", "",
+		"The revision correpsonding to the given sample data.  If set, "+
+			"-revision-diagnostic must also be set.")
 }
 
 // Execute converts performance test output to a catapult HistogramSet.
@@ -156,6 +185,10 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 // For more information about the HistogramSet format, See
 // https://github.com/catapult-project/catapult/blob/master/docs/histogram-set-json-format.md
 func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+	// A mapping of diagnostic names to values.  The key-value pairs of this map
+	// are converted into Diagnostics and attached to the resulting HistogramSet
+	diagnosticNameToValue := make(map[string]interface{})
+
 	if f.NArg() != 1 {
 		log.Println("missing input_file")
 		return subcommands.ExitFailure
@@ -179,6 +212,22 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	if cmd.sharedDiagnostics.testSuite == "" {
 		log.Println("-test-suite is required")
 		return subcommands.ExitFailure
+	}
+
+	// Record all required diagnostic values.
+	diagnosticNameToValue["chromiumCommitPositions"] = cmd.sharedDiagnostics.executionTimestampMs
+	diagnosticNameToValue["benchmarks"] = cmd.sharedDiagnostics.testSuite
+	diagnosticNameToValue["bots"] = cmd.sharedDiagnostics.bots
+	diagnosticNameToValue["masters"] = cmd.sharedDiagnostics.masters
+
+	// Verify and record the optional revision diagnostic.
+	revisionDiagnostic := cmd.sharedDiagnostics.revisionDiagnostic
+	revision := cmd.sharedDiagnostics.revision
+	if (revisionDiagnostic == "") != (revision == "") {
+		log.Println("specify -revision-diagnostic and -revision together or not at all")
+		return subcommands.ExitFailure
+	} else if revisionDiagnostic != "" {
+		diagnosticNameToValue[revisionDiagnostic] = revision
 	}
 
 	inputFile := f.Arg(0)
@@ -226,25 +275,8 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		return subcommands.ExitFailure
 	}
 
-	// Add all shared diagnostics, mapping to the appropriate Catapult
-	// diagnostic names.
-	diagnosticInfoPairs := []struct {
-		Name  string
-		Value interface{}
-	}{
-		// chromiumCommitPositions must come first or Catapult will reject the upload.
-		{"chromiumCommitPositions", cmd.sharedDiagnostics.executionTimestampMs},
-		{"benchmarks", cmd.sharedDiagnostics.testSuite},
-		{"bots", cmd.sharedDiagnostics.bots},
-		{"masters", cmd.sharedDiagnostics.masters},
-	}
-	for _, info := range diagnosticInfoPairs {
-		histogramSet.AddSharedDiagnostic(info.Name, &catapult.GenericSetDiagnostic{
-			Type:   catapult.DiagnosticTypeGenericSet,
-			GUID:   uuid.NewV4().String(),
-			Values: []interface{}{info.Value},
-		})
-	}
+	// Add all shared diagnostics to the HistogramSet.
+	addSharedDiagnostics(histogramSet, diagnosticNameToValue)
 
 	js, err := json.Marshal(histogramSet.ToJSON())
 	if err != nil {
@@ -265,6 +297,32 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		}
 	}
 	return subcommands.ExitSuccess
+}
+
+func addSharedDiagnostics(histogramSet *catapult.HistogramSet, diagnosticNameToValue map[string]interface{}) {
+	// Helper to add a diagnostic with the given name and value.
+	doAdd := func(diagName string, diagValue interface{}) {
+		histogramSet.AddSharedDiagnostic(diagName, &catapult.GenericSetDiagnostic{
+			Type:   catapult.DiagnosticTypeGenericSet,
+			GUID:   uuid.NewV4().String(),
+			Values: []interface{}{diagValue},
+		})
+	}
+
+	// chromiumCommitPositions must come first or Catapult will reject the upload.
+	// Explicity add it before continuing.
+	ccpName := "chromiumCommitPositions"
+	ccpValue, ok := diagnosticNameToValue[ccpName]
+	if !ok {
+		panic(fmt.Sprintf("missing required diagnostic %s", ccpName))
+	}
+	doAdd(ccpName, ccpValue)
+	delete(diagnosticNameToValue, ccpName)
+
+	// Add all remaining diagnostics to the HistogramSet.
+	for name, value := range diagnosticNameToValue {
+		doAdd(name, value)
+	}
 }
 
 // writeToLogDog writes content to a LogDog stream named streamName.  Returns

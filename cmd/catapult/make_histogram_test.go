@@ -150,8 +150,35 @@ func TestMakeHistogram(t *testing.T) {
 		}
 	})
 
+	t.Run("fails when given only one of -revision-diagnostic or -revision", func(t *testing.T) {
+		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
+			"-test-suite", "test_suite",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "123456789",
+			"-revision-diagnostic", "fuchsiaGarnetRevisions",
+			"filename_not_important",
+		}) != CmdExecErr {
+			t.Fatal("should have failed to execute")
+		}
+
+		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
+			"-test-suite", "test_suite",
+			"-bots", "test_bucket",
+			"-masters", "test_builder",
+			"-execution-timestamp-ms", "123456789",
+			"-revision", "deadbeef",
+			"filename_not_important",
+		}) != CmdExecErr {
+			t.Fatal("should have failed to execute")
+		}
+	})
+
 	// This is really just a smoke test since we can't parse the output
 	// HistogramSet or expect values for things like GUIDs.
+	//
+	// TODO(kjharland): Make GUID fn injectable and write an actual test for the
+	// output of this command.
 	t.Run("produces a HistogramSet", func(t *testing.T) {
 		// The output of the command.
 		var output string
@@ -170,6 +197,8 @@ func TestMakeHistogram(t *testing.T) {
 			"-bots", "test_bucket",
 			"-masters", "test_builder",
 			"-execution-timestamp-ms", "123456789",
+			"-revision-diagnostic", "fuchsiaGarnetRevisions",
+			"-revision", "deadbeef",
 			// Specify -output so cmd.WriteFile is called.
 			"-output", "output_filename_not_important",
 			// input file
