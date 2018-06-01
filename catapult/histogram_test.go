@@ -69,7 +69,7 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			Running: []float64{
 				1,                  // count
 				5e-06,              // max
-				-5.301029995663981, // meanlogs
+				-12.206072645530174, // meanlogs
 				5e-06,              // mean
 				5e-06,              // min
 				5e-06,              // sum
@@ -98,7 +98,7 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			Running: []float64{
 				2,                  // count
 				11e-6,              // max
-				-5.056754637413759, // meanlogs
+				-11.643607847037432, // meanlogs
 				9e-6,               // mean
 				7e-6,               // min
 				1.8e-5,             // sum
@@ -124,7 +124,7 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			Running: []float64{
 				5,                      // count
 				5e-05,                  // max
-				-4.5841637507904744,    // meanlogs
+				-10.55542711641382,     // meanlogs
 				3.0000000000000004e-05, // mean
 				1e-5, // min
 				1.5000000000000001e-4, // sum
@@ -180,7 +180,7 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			Running: []float64{
 				5,                      // count
 				5e-05,                  // max
-				-4.5841637507904744,    // meanlogs
+				-10.55542711641382,     // meanlogs
 				3.0000000000000004e-05, // mean
 				1e-5, // min
 				1.5000000000000001e-4, // sum
@@ -196,7 +196,7 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			Running: []float64{
 				5,                      // count
 				5e-05,                  // max
-				-4.5841637507904744,    // meanlogs
+				-10.55542711641382,     // meanlogs
 				3.0000000000000004e-05, // mean
 				1e-5, // min
 				1.5000000000000001e-4, // sum
@@ -233,7 +233,7 @@ func TestConvertVariantsToHistograms(t *testing.T) {
 			Running: []float64{
 				10,                     // count
 				2.5e-5,                 // max
-				-4.885193746454457,     // meanlogs
+				-11.248574296973766,    // meanlogs
 				1.5000000000000002e-05, // mean
 				5e-06, // min
 				0.00015000000000000001, // sum
