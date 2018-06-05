@@ -293,7 +293,7 @@ func dumpSymbolData(binaryPath, symbolFile, dumpSymsPath string) error {
 	// the .sym file must match, so if the first header line ends in ".elf"
 	// strip it off.  This line usually looks something like:
 	// MODULE Linux x86_64 094B63014248508BA0636AD3AC3E81D10 sysconf.elf
-	lines := strings.SplitN(string(symbolData), "\n", 1)
+	lines := strings.SplitN(string(symbolData), "\n", 2)
 	if len(lines) != 2 {
 		return fmt.Errorf("got <2 lines in symbol data for %s", binaryPath)
 	}
