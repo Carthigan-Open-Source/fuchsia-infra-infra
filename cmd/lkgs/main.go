@@ -24,6 +24,7 @@ import (
 	"go.chromium.org/luci/auth/client/authcli"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/grpc/prpc"
+	"go.chromium.org/luci/hardcoded/chromeinfra"
 	"go.chromium.org/luci/logdog/client/coordinator"
 	"go.chromium.org/luci/logdog/common/renderer"
 	"go.chromium.org/luci/logdog/common/types"
@@ -44,7 +45,7 @@ func init() {
 	flag.StringVar(&output, "output-file", "", "name of the file to write snapshot to (default is stdout)")
 
 	authFlags = authcli.Flags{}
-	authFlags.Register(flag.CommandLine, auth.Options{})
+	authFlags.Register(flag.CommandLine, chromeinfra.DefaultAuthOptions())
 }
 
 // praseBuilderID parses a builder ID of the form "fuchsia/ci/garnet-x64".
