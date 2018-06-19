@@ -6,6 +6,7 @@ package catapult
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"strings"
@@ -47,7 +48,6 @@ type Histogram struct {
 //
 // If the the new entry overwrites an existing entry, a warning is logged.
 func (h *Histogram) AddDiagnostic(name string, guid string) {
-
 	if h.Diagnostics == nil {
 		h.Diagnostics = make(map[string]string)
 	}
@@ -101,7 +101,7 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 		// Samples are labeled.  Create a Histogram for each one.
 		var histograms []Histogram
 		for _, sample := range d.Samples {
-			histogram, err := createHistogram(d.Label+"_"+sample.Label, sample.Values)
+			histogram, err := createHistogram(d.Label+"_"+sample.Label, sample.Values, d.Unit)
 			if err != nil {
 				return nil, err
 			}
@@ -114,7 +114,7 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 		for _, sample := range d.Samples {
 			sampleValues = append(sampleValues, sample.Values...)
 		}
-		histogram, err := createHistogram(d.Label, sampleValues)
+		histogram, err := createHistogram(d.Label, sampleValues, d.Unit)
 		return []Histogram{histogram}, err
 	}
 }
@@ -132,17 +132,23 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 //   key and causes Catapult to incorrectly process the data.
 //
 // Returns an error if values is empty.
-func createHistogram(name string, values []float64) (Histogram, error) {
-	var sampleValues []float64
-
+func createHistogram(name string, values []float64, unit string) (Histogram, error) {
 	if len(values) == 0 {
 		return Histogram{}, errors.New("at least one sample value required")
 	}
 
-	// Fuchsia benchmarks use nanoseconds. Catapult doesn't support this,
-	// so convert to milliseconds instead.
-	for _, value := range values {
-		sampleValues = append(sampleValues, value/1e6)
+	// Check units.
+	switch strings.ToLower(unit) {
+	case "ns", "nanoseconds":
+		// Catapult doesn't accept nanoseconds. Convert to milliseconds instead.
+		for i := range values {
+			values[i] /= 1e6
+		}
+		break
+	case "ms", "milliseconds":
+		break
+	default:
+		return Histogram{}, fmt.Errorf("unrecognized unit: %s", unit)
 	}
 
 	// Catapult does not support whitespace in the Histogram name. Replace with
@@ -155,8 +161,8 @@ func createHistogram(name string, values []float64) (Histogram, error) {
 		GUID:    uuid.NewV4().String(),
 		NumNans: 0, // All samples are numeric values
 		// TODO(kjharland): Compute AllBins.
-		MaxNumSampleValues: len(sampleValues),
-		Running:            computeRunningStatistics(sampleValues),
+		MaxNumSampleValues: len(values),
+		Running:            computeRunningStatistics(values),
 	}, nil
 }
 
