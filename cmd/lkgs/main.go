@@ -48,12 +48,12 @@ func init() {
 }
 
 // praseBuilderID parses a builder ID of the form "fuchsia/ci/garnet-x64".
-func parseBuilderID(builderID string) (*buildbucketpb.Builder_ID, error) {
+func parseBuilderID(builderID string) (*buildbucketpb.BuilderID, error) {
 	components := strings.SplitN(builderID, "/", 3)
 	if len(components) != 3 {
 		return nil, fmt.Errorf("failed to parse builder ID")
 	}
-	return &buildbucketpb.Builder_ID{
+	return &buildbucketpb.BuilderID{
 		Project: components[0],
 		Bucket:  components[1],
 		Builder: components[2],
@@ -61,7 +61,7 @@ func parseBuilderID(builderID string) (*buildbucketpb.Builder_ID, error) {
 }
 
 // getLastKnownGoodBuild retrieves the last known good build for a particular builder ID.
-func getLastKnownGoodBuild(ctx context.Context, client *http.Client, builderID *buildbucketpb.Builder_ID) (*buildbucketpb.Build, error) {
+func getLastKnownGoodBuild(ctx context.Context, client *http.Client, builderID *buildbucketpb.BuilderID) (*buildbucketpb.Build, error) {
 	buildsClient := buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
 		C:    client,
 		Host: host,

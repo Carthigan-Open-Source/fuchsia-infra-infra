@@ -38,7 +38,7 @@
   branch = "master"
   name = "github.com/google/subcommands"
   packages = ["."]
-  revision = "a3682377147edf596d303faabd89f81977b3f678"
+  revision = "5bae204cdfb2d92dcc333d56014bae6a2f6c58b1"
 
 [[projects]]
   name = "github.com/julienschmidt/httprouter"
@@ -140,7 +140,7 @@
     "lucictx",
     "server/router"
   ]
-  revision = "ad2451d6ce1f9055c1b8f69f382c55eb2c941b13"
+  revision = "8acab14f36eb0e48a8521720d30f77deae4a9339"
 
 [[projects]]
   branch = "master"
@@ -168,7 +168,7 @@
     "jws",
     "jwt"
   ]
-  revision = "1e0a3fa8ba9a5c9eb35c271780101fdaf1b205d7"
+  revision = "113ce6928c4638e14fd5eba69b9e6ec899d5dd83"
   source = "https://go.googlesource.com/oauth2.git"
 
 [[projects]]
@@ -178,7 +178,7 @@
     "unix",
     "windows"
   ]
-  revision = "a9e25c09b96b8870693763211309e213c6ef299d"
+  revision = "fc8bd948cf46f9c7af0f07d34151ce25fe90e477"
   source = "https://go.googlesource.com/sys.git"
 
 [[projects]]
@@ -209,7 +209,7 @@
     "googleapi",
     "googleapi/internal/uritemplates"
   ]
-  revision = "615303b5b813ad1dfe4d9c804d8397610a6c33b9"
+  revision = "2eea9ba0a3d94f6ab46508083e299a00bbbc65f6"
   source = "https://code.googlesource.com/google-api-go-client.git"
 
 [[projects]]
