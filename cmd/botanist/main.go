@@ -123,6 +123,10 @@ type Summary struct {
 		Name       string `json:"name"`
 		OutputFile string `json:"output_file"`
 		Result     string `json:"result"`
+		DataSinks  map[string][]struct {
+			Name string `json:"name"`
+			File string `json:"file"`
+		} `json:"data_sinks,omitempty"`
 	} `json:"tests"`
 	Outputs map[string]string `json:"outputs,omitempty"`
 }
@@ -263,6 +267,14 @@ func runTests(ctx context.Context, config *Config, files *Files, args []string) 
 	for _, test := range result.Tests {
 		if err = writeFileToTar(client, tftpAddr, tw, testdir, test.OutputFile); err != nil {
 			return err
+		}
+		// Copy data sinks if any are present.
+		for _, sinks := range test.DataSinks {
+			for _, sink := range sinks {
+				if err = writeFileToTar(client, tftpAddr, tw, testdir, sink.File); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
