@@ -199,6 +199,7 @@ func TestMakeHistogram(t *testing.T) {
 			"-execution-timestamp-ms", "123456789",
 			"-revision-diagnostic", "fuchsiaGarnetRevisions",
 			"-revision", "deadbeef",
+			"-log-url", "https://ci.chromium.org/p/fuchsia/builders/bucket/builder/b123",
 			// Specify -output so cmd.WriteFile is called.
 			"-output", "output_filename_not_important",
 			// input file

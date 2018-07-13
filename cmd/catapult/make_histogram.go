@@ -96,6 +96,12 @@ type sharedDiagnostics struct {
 	//
 	// If this is provided, revisionDiagnostic must also be provided.
 	revision string
+
+	// A link to the LUCI build log page.
+	//
+	// This is rendered as a link on the corresponding sample points in the
+	// performance dashboard.
+	logURL string
 }
 
 // diagnosticFlag is a flags.Value for a shared diagnostic. (See sharedDiagnotics docs).
@@ -175,6 +181,10 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 		"revision", "",
 		"The revision correpsonding to the given sample data.  If set, "+
 			"-revision-diagnostic must also be set.")
+
+	// TODO(kjharland): Make this required once builders have been updated.
+	flags.StringVar(&cmd.sharedDiagnostics.logURL,
+		"log-url", "", "URL to the LUCI build log page.")
 }
 
 // Execute converts performance test output to a catapult HistogramSet.
@@ -212,6 +222,10 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 	if cmd.sharedDiagnostics.testSuite == "" {
 		log.Println("-test-suite is required")
 		return subcommands.ExitFailure
+	}
+	// TODO(kjharland): Make this required once builders have been updated.
+	if cmd.sharedDiagnostics.logURL != "" {
+		diagnosticNameToValue["log_url"] = cmd.sharedDiagnostics.logURL
 	}
 
 	// Record all required diagnostic values.
