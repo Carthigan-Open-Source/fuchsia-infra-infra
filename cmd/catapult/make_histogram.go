@@ -16,7 +16,6 @@ import (
 	"fuchsia.googlesource.com/infra/infra/catapult"
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/google/subcommands"
-	uuid "github.com/satori/go.uuid"
 )
 
 // sharedDiagnostics contains the values to use in the HistogramSet generated
@@ -127,6 +126,9 @@ type MakeHistogramCommand struct {
 
 	// The filepath to write output to.  If unspecified, stdout is used.
 	output string
+
+	// Whether to use dummy guids for testing.
+	UseDummyGuids bool
 }
 
 func (*MakeHistogramCommand) Name() string {
@@ -190,11 +192,9 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 //
 // For more information about the HistogramSet format, See
 // https://github.com/catapult-project/catapult/blob/master/docs/histogram-set-json-format.md
+//
+// TODO(kjharland): This method is pretty big. Split it up into smaller pieces.
 func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
-	// A mapping of diagnostic names to values.  The key-value pairs of this map
-	// are converted into Diagnostics and attached to the resulting HistogramSet
-	diagnosticNameToValue := make(map[string]interface{})
-
 	if f.NArg() != 1 {
 		log.Println("missing input_file")
 		return subcommands.ExitFailure
@@ -219,27 +219,15 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		log.Println("-test-suite is required")
 		return subcommands.ExitFailure
 	}
-	// TODO(kjharland): Make this required once builders have been updated.
-	if cmd.sharedDiagnostics.logURL != "" {
-		diagnosticNameToValue["log_url"] = cmd.sharedDiagnostics.logURL
-	}
 
-	// Record all required diagnostic values.
-	diagnosticNameToValue["chromiumCommitPositions"] = cmd.sharedDiagnostics.executionTimestampMs
-	diagnosticNameToValue["benchmarks"] = cmd.sharedDiagnostics.testSuite
-	diagnosticNameToValue["bots"] = cmd.sharedDiagnostics.bots
-	diagnosticNameToValue["masters"] = cmd.sharedDiagnostics.masters
-
-	// Verify and record the optional revision diagnostic.
 	revisionDiagnostic := cmd.sharedDiagnostics.revisionDiagnostic
 	revision := cmd.sharedDiagnostics.revision
 	if (revisionDiagnostic == "") != (revision == "") {
 		log.Println("specify -revision-diagnostic and -revision together or not at all")
 		return subcommands.ExitFailure
-	} else if revisionDiagnostic != "" {
-		diagnosticNameToValue[revisionDiagnostic] = revision
 	}
 
+	// Read the input file.
 	inputFile := f.Arg(0)
 	blob, err := cmd.ReadFile(inputFile)
 	if err != nil {
@@ -254,10 +242,16 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		return subcommands.ExitFailure
 	}
 
-	// Generate Histograms from test results.
+	// Generate Histograms from test results.  Use dummy GUIDs if specified.
+	var uuidGenerator catapult.UUIDGenerator = &catapult.DefaultUUIDGenerator{}
+	if cmd.UseDummyGuids {
+		uuidGenerator = &catapult.FakeUUIDGenerator{}
+	}
+
 	var histograms []catapult.Histogram
 	for _, benchmarkData := range benchmarkDatas {
-		newHistograms, err := catapult.ConvertBenchmarkDataToHistograms(benchmarkData)
+		newHistograms, err := catapult.ConvertBenchmarkDataToHistograms(
+			benchmarkData, uuidGenerator)
 		if err != nil {
 			log.Println("failed to create histograms:", err)
 			return subcommands.ExitFailure
@@ -278,8 +272,30 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		return subcommands.ExitFailure
 	}
 
+	// Helper function to add shared diagnostics to the HistogramSet.
+	add := func(name string, value interface{}) {
+		histogramSet.AddSharedDiagnostic(name, &catapult.GenericSetDiagnostic{
+			Type:   catapult.DiagnosticTypeGenericSet,
+			GUID:   uuidGenerator.Create(),
+			Values: []interface{}{value},
+		})
+	}
+
 	// Add all shared diagnostics to the HistogramSet.
-	addSharedDiagnostics(histogramSet, diagnosticNameToValue)
+	// chromiumCommitPositions must come first or the upload will fail.
+	add("chromiumCommitPositions", cmd.sharedDiagnostics.executionTimestampMs)
+	add("benchmarks", cmd.sharedDiagnostics.testSuite)
+	add("bots", cmd.sharedDiagnostics.bots)
+	add("masters", cmd.sharedDiagnostics.masters)
+
+	if revisionDiagnostic != "" {
+		add(revisionDiagnostic, revision)
+	}
+
+	if cmd.sharedDiagnostics.logURL != "" {
+		// logUrls is a list of ["name", "url"] tuples.
+		add("logUrls", []interface{}{"Build Log", cmd.sharedDiagnostics.logURL})
+	}
 
 	js, err := json.Marshal(histogramSet.ToJSON())
 	if err != nil {
@@ -300,30 +316,4 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		}
 	}
 	return subcommands.ExitSuccess
-}
-
-func addSharedDiagnostics(histogramSet *catapult.HistogramSet, diagnosticNameToValue map[string]interface{}) {
-	// Helper to add a diagnostic with the given name and value.
-	doAdd := func(diagName string, diagValue interface{}) {
-		histogramSet.AddSharedDiagnostic(diagName, &catapult.GenericSetDiagnostic{
-			Type:   catapult.DiagnosticTypeGenericSet,
-			GUID:   uuid.NewV4().String(),
-			Values: []interface{}{diagValue},
-		})
-	}
-
-	// chromiumCommitPositions must come first or Catapult will reject the upload.
-	// Explicity add it before continuing.
-	ccpName := "chromiumCommitPositions"
-	ccpValue, ok := diagnosticNameToValue[ccpName]
-	if !ok {
-		panic(fmt.Sprintf("missing required diagnostic %s", ccpName))
-	}
-	doAdd(ccpName, ccpValue)
-	delete(diagnosticNameToValue, ccpName)
-
-	// Add all remaining diagnostics to the HistogramSet.
-	for name, value := range diagnosticNameToValue {
-		doAdd(name, value)
-	}
 }

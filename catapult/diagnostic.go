@@ -21,9 +21,9 @@ type Diagnostic interface {
 
 // GenericSetDiagnostic stores arbitary untyped data in Histograms.
 type GenericSetDiagnostic struct {
-	Type   string        `json:"type"`
-	GUID   string        `json:"guid"`
-	Values []interface{} `json:"values"`
+	GUID   string      `json:"guid"`
+	Type   string      `json:"type"`
+	Values interface{} `json:"values"`
 }
 
 func (d *GenericSetDiagnostic) GetGUID() string {

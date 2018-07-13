@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
-	uuid "github.com/satori/go.uuid"
 )
 
 // Histogram is a Catapult histogram object.
@@ -28,19 +27,19 @@ import (
 //   SummaryOptions
 //   SampleValues
 type Histogram struct {
-	Name               string    `json:"name"`
-	GUID               string    `json:"guid"`
-	Unit               string    `json:"unit"`
-	Description        string    `json:"description"`
-	MaxNumSampleValues int       `json:"maxNumSampleValues"`
-	NumNans            int       `json:"numNans"`
-	Running            []float64 `json:"running"`
+	Description string `json:"description"`
 	// Diagnostics maps a Diagnostic's name to its GUID.
 	//
 	// These map entries communicate that the diagnostic with the given
 	// name and GUID contains metadata that can help debug regressions and
 	// other issues with this Histogram in the Catapult Dashboard.
-	Diagnostics map[string]string `json:"diagnostics"`
+	Diagnostics        map[string]string `json:"diagnostics"`
+	GUID               string            `json:"guid"`
+	MaxNumSampleValues int               `json:"maxNumSampleValues"`
+	Name               string            `json:"name"`
+	NumNans            int               `json:"numNans"`
+	Running            []float64         `json:"running"`
+	Unit               string            `json:"unit"`
 }
 
 // AddDiagnostic associates name with the given GUID in this Histogram's
@@ -87,7 +86,7 @@ func (h *Histogram) AddDiagnostic(name string, guid string) {
 //
 // TODO(IN-330): We should have a schema that removes this ambiguity in sample
 // labelling.
-func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, error) {
+func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData, uuidGenerator UUIDGenerator) ([]Histogram, error) {
 	if len(d.Samples) == 0 {
 		return nil, errors.New("BenchmarkData has no samples")
 	}
@@ -101,7 +100,8 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 		// Samples are labeled.  Create a Histogram for each one.
 		var histograms []Histogram
 		for _, sample := range d.Samples {
-			histogram, err := createHistogram(d.Label+"_"+sample.Label, sample.Values, d.Unit)
+			histogram, err := createHistogram(d.Label+"_"+sample.Label,
+				sample.Values, d.Unit, uuidGenerator)
 			if err != nil {
 				return nil, err
 			}
@@ -114,7 +114,8 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 		for _, sample := range d.Samples {
 			sampleValues = append(sampleValues, sample.Values...)
 		}
-		histogram, err := createHistogram(d.Label, sampleValues, d.Unit)
+		histogram, err := createHistogram(
+			d.Label, sampleValues, d.Unit, uuidGenerator)
 		return []Histogram{histogram}, err
 	}
 }
@@ -132,7 +133,7 @@ func ConvertBenchmarkDataToHistograms(d schema.BenchmarkData) ([]Histogram, erro
 //   key and causes Catapult to incorrectly process the data.
 //
 // Returns an error if values is empty.
-func createHistogram(name string, values []float64, unit string) (Histogram, error) {
+func createHistogram(name string, values []float64, unit string, uuidGenerator UUIDGenerator) (Histogram, error) {
 	if len(values) == 0 {
 		return Histogram{}, errors.New("at least one sample value required")
 	}
@@ -158,7 +159,7 @@ func createHistogram(name string, values []float64, unit string) (Histogram, err
 	return Histogram{
 		Name:    name,
 		Unit:    "ms_smallerIsBetter",
-		GUID:    uuid.NewV4().String(),
+		GUID:    uuidGenerator.Create(),
 		NumNans: 0, // All samples are numeric values
 		// TODO(kjharland): Compute AllBins.
 		MaxNumSampleValues: len(values),

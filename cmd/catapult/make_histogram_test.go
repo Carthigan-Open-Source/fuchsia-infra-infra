@@ -2,13 +2,18 @@ package main_test
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	main "fuchsia.googlesource.com/infra/infra/cmd/catapult"
+	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/google/subcommands"
+	"github.com/kr/pretty"
 )
 
 // CmdTestResult describes the result of invoking a command line app.
@@ -24,12 +29,30 @@ const (
 	CmdSuccess
 )
 
+// runCommand runs MakeHistogramCommand with the given arguments and returns
+// the CmdTestResult describing the outcome.
+func runCommand(cmd main.MakeHistogramCommand, argv []string) CmdTestResult {
+	// Parse the given flags.
+	flagSet := flag.NewFlagSet("", flag.ContinueOnError)
+	cmd.SetFlags(flagSet)
+	if err := flagSet.Parse(argv); err != nil {
+		// Flag parsing failed.
+		return CmdArgsErr
+	}
+
+	// Invoke the command with the parsed flags.
+	if cmd.Execute(context.Background(), flagSet) != subcommands.ExitSuccess {
+		return CmdExecErr
+	}
+	return CmdSuccess
+}
+
 // TestMakeHistogram tests the make_histogram subcommand.
 //
 // Error messages throughout this test are intentionally vague and that is ok,
 // since the subcommand itself should be logging descriptive failure messages
 // when things go wrong.
-func TestMakeHistogram(t *testing.T) {
+func TestMakeHistogramExecution(t *testing.T) {
 	// Testing MakeHistogramCommand.ReadFile callback.
 	//
 	// Returns JSON benchmark output.
@@ -44,24 +67,6 @@ func TestMakeHistogram(t *testing.T) {
 			}]
 		}]
 		`, " ")), nil
-	}
-
-	// runCommand runs MakeHistogramCommand with the given arguments and returns
-	// the CmdTestResult describing the outcome.
-	runCommand := func(cmd main.MakeHistogramCommand, argv []string) CmdTestResult {
-		// Parse the given flags.
-		flagSet := flag.NewFlagSet("", flag.ContinueOnError)
-		cmd.SetFlags(flagSet)
-		if err := flagSet.Parse(argv); err != nil {
-			// Flag parsing failed.
-			return CmdArgsErr
-		}
-
-		// Invoke the command with the parsed flags.
-		if cmd.Execute(context.Background(), flagSet) != subcommands.ExitSuccess {
-			return CmdExecErr
-		}
-		return CmdSuccess
 	}
 
 	t.Run("fails when diagnostics contain '/'", func(t *testing.T) {
@@ -164,8 +169,8 @@ func TestMakeHistogram(t *testing.T) {
 
 		if runCommand(main.MakeHistogramCommand{ReadFile: testReadFile}, []string{
 			"-test-suite", "test_suite",
-			"-bots", "test_bucket",
-			"-masters", "test_builder",
+			"-bots", "test_builder",
+			"-masters", "test_bucket",
 			"-execution-timestamp-ms", "123456789",
 			"-revision", "deadbeef",
 			"filename_not_important",
@@ -173,34 +178,104 @@ func TestMakeHistogram(t *testing.T) {
 			t.Fatal("should have failed to execute")
 		}
 	})
+}
 
-	// This is really just a smoke test since we can't parse the output
-	// HistogramSet or expect values for things like GUIDs.
-	//
-	// TODO(kjharland): Make GUID fn injectable and write an actual test for the
-	// output of this command.
+func TestMakeHistogramOutput(t *testing.T) {
 	t.Run("produces a HistogramSet", func(t *testing.T) {
+		input, err := json.Marshal([]schema.BenchmarkData{{
+			Label: "foo_test_suite",
+			Unit:  "ns",
+			Samples: []schema.Sample{
+				{Label: "foo_test_a", Values: []float64{1, 2, 3}},
+			},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var expected []map[string]interface{}
+		if err := json.Unmarshal([]byte(`[
+			{
+				"guid":   "dummy_guid_1",
+				"type":   "GenericSet",
+				"values": [123456789]
+			},
+			{
+				"guid":   "dummy_guid_2",
+				"type":   "GenericSet",
+				"values": ["test_suite"]
+			},
+
+			{
+				"guid":   "dummy_guid_3",
+				"type":   "GenericSet",
+				"values": ["test_builder"]
+			},
+			{
+				"guid":   "dummy_guid_4",
+				"type":   "GenericSet",
+				"values": ["test_bucket"]
+			},
+			{
+				"guid":   "dummy_guid_5",
+				"type":   "GenericSet",
+				"values": ["deadbeef"]
+			},
+			{
+				"guid":   "dummy_guid_6",
+				"type":   "GenericSet",
+				"values": [["Build Log", "test_log_url"]]
+			},
+			{
+				"description": "",
+				"diagnostics": {
+					"benchmarks": "dummy_guid_2",
+					"bots":       "dummy_guid_3",
+					"chromiumCommitPositions": "dummy_guid_1",
+					"fuchsiaGarnetRevisions":  "dummy_guid_5",
+					"logUrls":                 "dummy_guid_6",
+					"masters":                 "dummy_guid_4"
+				},
+				"guid":               "dummy_guid_0",
+				"maxNumSampleValues": 3,
+				"name":               "foo_test_suite_foo_test_a",
+				"numNans":            0,
+				"running": [
+					3,
+					0.000003,
+					-13.218257401554922,
+					0.000002,
+					0.000001,
+					0.000006,
+					1.0000000000000002e-12
+				],
+				"unit": "ms_smallerIsBetter"
+			}]`), &expected); err != nil {
+			t.Fatal(err)
+		}
+
 		// The output of the command.
-		var output string
+		var actual []map[string]interface{}
 		cmd := main.MakeHistogramCommand{
-			ReadFile: testReadFile,
+			UseDummyGuids: true,
+			ReadFile: func(_ string) ([]byte, error) {
+				return input, nil
+			},
 			WriteFile: func(_ string, content []byte, _ os.FileMode) error {
 				// Save file contents.
-				output = string(content)
-				return nil
+				return json.Unmarshal(content, &actual)
 			},
 		}
 
 		result := runCommand(cmd, []string{
 			// Diagnostic flags
 			"-test-suite", "test_suite",
-			"-bots", "test_bucket",
-			"-masters", "test_builder",
+			"-bots", "test_builder",
+			"-masters", "test_bucket",
 			"-execution-timestamp-ms", "123456789",
 			"-revision-diagnostic", "fuchsiaGarnetRevisions",
 			"-revision", "deadbeef",
-			"-logdog-stream-name", "TODO-kendal-delete-this-field",
-			"-log-url", "https://ci.chromium.org/p/fuchsia/builders/bucket/builder/b123",
+			"-log-url", "test_log_url",
 			// Specify -output so cmd.WriteFile is called.
 			"-output", "output_filename_not_important",
 			// input file
@@ -216,8 +291,14 @@ func TestMakeHistogram(t *testing.T) {
 			break
 		}
 
-		if output == "" {
-			t.Errorf("command produced empty output")
+		if !reflect.DeepEqual(expected, actual) {
+			// Print the diff ourselves, since pretty.Pdiff and pretty.Ldiff
+			// don't format nicely.
+			failure := "expect HistogramSet differs from output at:\n"
+			for i, diff := range pretty.Diff(expected, actual) {
+				failure += fmt.Sprintf("%d: %v\n", i, diff)
+			}
+			t.Errorf(failure)
 		}
 	})
 }
