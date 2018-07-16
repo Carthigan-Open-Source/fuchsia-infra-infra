@@ -12,16 +12,11 @@ import (
 	"log"
 	"os"
 	"strings"
-	"time"
 
 	"fuchsia.googlesource.com/infra/infra/catapult"
 	schema "fuchsia.googlesource.com/infra/infra/perf/schema/v1"
 	"github.com/google/subcommands"
 	uuid "github.com/satori/go.uuid"
-	"go.chromium.org/luci/common/clock/clockflag"
-	"go.chromium.org/luci/logdog/api/logpb"
-	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
-	"go.chromium.org/luci/logdog/client/butlerlib/streamproto"
 )
 
 // sharedDiagnostics contains the values to use in the HistogramSet generated
@@ -132,9 +127,6 @@ type MakeHistogramCommand struct {
 
 	// The filepath to write output to.  If unspecified, stdout is used.
 	output string
-
-	// Optional name of the LogDog stream to write the input file to.
-	logName string
 }
 
 func (*MakeHistogramCommand) Name() string {
@@ -166,7 +158,11 @@ func (cmd *MakeHistogramCommand) SetFlags(flags *flag.FlagSet) {
 
 	flags.StringVar(&cmd.output, "output", "",
 		"filepath to write output to. If unspecified, stdout is used.")
-	flags.StringVar(&cmd.logName, "logdog-stream-name", "",
+
+	// TODO(kjharland): This flag is ignored because we no longer use it for logging, but
+	// recipes shouldn't break when they pass it.  Delete this once recipes don't pass it
+	// anymore.
+	_ = flags.String("logdog-stream-name", "",
 		"Name of the LogDog stream to write file contents to. If empty, no log is written")
 
 	// TODO(kharland): Add a snippet which points to all of the registered Fuchsia diagnostic
@@ -251,13 +247,6 @@ func (cmd *MakeHistogramCommand) Execute(ctx context.Context, f *flag.FlagSet, _
 		return subcommands.ExitFailure
 	}
 
-	if cmd.logName != "" {
-		if _, err := writeToLogDog(cmd.logName, blob); err != nil {
-			log.Printf("failed to log input: %v\n", err)
-			return subcommands.ExitFailure
-		}
-	}
-
 	histogramSet := new(catapult.HistogramSet)
 	var benchmarkDatas []schema.BenchmarkData
 	if err := json.Unmarshal(blob, &benchmarkDatas); err != nil {
@@ -337,29 +326,4 @@ func addSharedDiagnostics(histogramSet *catapult.HistogramSet, diagnosticNameToV
 	for name, value := range diagnosticNameToValue {
 		doAdd(name, value)
 	}
-}
-
-// writeToLogDog writes content to a LogDog stream named streamName.  Returns
-// the number of bytes written. If the write fails, an error is returned with a
-// byte count of 0.
-func writeToLogDog(streamName string, content []byte) (int, error) {
-	boot, err := bootstrap.Get()
-	if err != nil {
-		return 0, err
-	}
-
-	stream, err := boot.Client.NewStream(streamproto.Flags{
-		Name:      streamproto.StreamNameFlag(streamName),
-		Timestamp: clockflag.Time(time.Now()),
-		// For now, all Fuchsia benchmark output is JSON.
-		ContentType: "application/histogram-set+json",
-		Type:        streamproto.StreamType(logpb.StreamType_TEXT),
-	})
-	defer stream.Close()
-
-	if err != nil {
-		return 0, err
-	}
-
-	return stream.Write(content)
 }
