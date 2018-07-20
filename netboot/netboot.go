@@ -17,13 +17,13 @@ import (
 
 // Magic constants used by the netboot protocol.
 const (
-	magic      = 0xAA774217 // see system/public/zircon/boot/netboot.h
+	magic = 0xAA774217 // see system/public/zircon/boot/netboot.h
 )
 
 // Port numbers used by the netboot protocol.
 const (
-	serverPort   = 33330 // netboot server port
-	advertPort   = 33331 // advertisement port
+	serverPort = 33330 // netboot server port
+	advertPort = 33331 // advertisement port
 )
 
 // Commands supported by the netboot protocol.
@@ -225,10 +225,7 @@ func (n *Client) Boot(addr *net.UDPAddr) error {
 		return err
 	}
 
-	conn, err := net.ListenUDP("udp6", &net.UDPAddr{
-		IP:   net.IPv6zero,
-		Port: advertPort,
-	})
+	conn, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero})
 	if err != nil {
 		return fmt.Errorf("failed to create a socket: %v\n", err)
 	}
