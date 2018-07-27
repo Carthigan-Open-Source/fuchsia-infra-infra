@@ -99,6 +99,7 @@ func (c *Client) Send(addr *net.UDPAddr, filename string, size int64) (io.Reader
 
 	opts, addr, err := c.sendRequest(conn, addr, b.Bytes())
 	if err != nil {
+		conn.Close()
 		return nil, fmt.Errorf("sending WRQ: %s", err)
 	}
 	b.Reset()
