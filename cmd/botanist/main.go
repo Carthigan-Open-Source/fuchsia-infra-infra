@@ -11,11 +11,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"log"
 	"net"
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,33 +29,83 @@ import (
 )
 
 const (
-	filenamePrefix  = "<<netboot>>"
-	kernelFilename  = filenamePrefix + "kernel.bin"
-	ramdiskFilename = filenamePrefix + "ramdisk.bin"
-	cmdlineFilename = filenamePrefix + "cmdline"
+	netbootFilenamePrefix = "<<netboot>>"
+	kernelFilename        = netbootFilenamePrefix + "kernel.bin"
+	ramdiskFilename       = netbootFilenamePrefix + "ramdisk.bin"
+	cmdlineFilename       = netbootFilenamePrefix + "cmdline"
+
+	imageFilenamePrefix = "<<image>>"
+	efiFilename         = imageFilenamePrefix + "efi.img"
+	kerncFilename       = imageFilenamePrefix + "kernc.img"
+	fvmFilename         = imageFilenamePrefix + "sparse.fvm"
+
 	summaryFilename = "summary.json"
 )
 
+type stringsFlag []string
+
+func (s *stringsFlag) Set(val string) error {
+	*s = append(*s, val)
+	return nil
+}
+
+func (s *stringsFlag) String() string {
+	if s == nil {
+		return ""
+	}
+	return strings.Join([]string(*s), ", ")
+}
+
 var (
 	config           string        // config file path
-	kernel           string        // path to kernel image
-	ramdisk          string        // path to ramdisk image
+	kernelImage      string        // path to kernel image
+	ramdiskImage     string        // path to ramdisk image
+	efiImage         string        // path to efi image
+	kerncImage       string        // path to kernc image
+	fvmImages        stringsFlag   // list of paths to fvm images
 	testdir          string        // path to test directory
+	cmdline          string        // path to a file containing kernel cmdline args.
 	outfile          string        // path to output file
 	fileName         string        // name of the file in the test directory
 	filePollInterval time.Duration // poll interval for file on device
-	timeout          time.Duration // global timeout
 )
 
 func init() {
 	flag.StringVar(&config, "config", "/etc/botanist/config.json", "config file path")
-	flag.StringVar(&kernel, "kernel", "", "path to kernel image")
-	flag.StringVar(&ramdisk, "ramdisk", "", "path to ramdisk image")
+	flag.StringVar(&kernelImage, "kernel", "", "path to kernel image")
+	flag.StringVar(&ramdiskImage, "ramdisk", "", "path to ramdisk image")
+	flag.StringVar(&efiImage, "efi", "", "path to efi image to be paved")
+	flag.StringVar(&kerncImage, "kernc", "", "path to kernc image to be paved")
+	flag.Var(&fvmImages, "fvm", "path to a sparse fvm image to be paved (may be specified up to 4 times)")
+	flag.StringVar(&cmdline, "cmdline", "", "path to a file containing command line arguments")
 	flag.StringVar(&testdir, "test", "/test", "path to test directory")
+	flag.StringVar(&outfile, "out", "output.tar", "path to output file")
 	flag.StringVar(&fileName, "file-name", summaryFilename, "name of the file in the test directory")
 	flag.DurationVar(&filePollInterval, "file-poll-interval", 1*time.Minute, "time between checking for summary.json on the target")
-	flag.StringVar(&outfile, "out", "output.tar", "path to output file")
-	flag.DurationVar(&timeout, "timeout", 1*time.Minute, "timeout")
+}
+
+// Files is an ordered map for files which will be TFTP'd over to zedboot.
+type Files struct {
+	remotes []string
+	locals  [][]string
+}
+
+// Set adds a configuration of what files to send for to the remote name.
+func (f *Files) Set(remote string, locals ...string) {
+	f.remotes = append(f.remotes, remote)
+	f.locals = append(f.locals, locals)
+}
+
+// Foreach calls a callback for each file to send in a filesMap.
+func (f *Files) Foreach(c func(remote, local string) error) error {
+	for i := 0; i < len(f.remotes); i++ {
+		for j := 0; j < len(f.locals[i]); j++ {
+			if err := c(f.remotes[i], f.locals[i][j]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Config contains the application configuration.
@@ -94,7 +147,7 @@ func writeFileToTar(client *tftp.Client, tftpAddr *net.UDPAddr, tw *tar.Writer, 
 	return nil
 }
 
-func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args []string) error {
+func runTests(ctx context.Context, config *Config, files *Files, args []string) error {
 	// Find the node address UDP address.
 	n := netboot.NewClient(time.Second)
 
@@ -120,7 +173,7 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 		Zone: addr.Zone,
 	}
 
-	if err := transferFiles(client, tftpAddr, kernel, ramdisk, args); err != nil {
+	if err := transferFiles(ctx, client, tftpAddr, files, args); err != nil {
 		return fmt.Errorf("cannot transfer files: %v\n", err)
 	}
 
@@ -218,51 +271,35 @@ func runTests(ctx context.Context, config *Config, kernel, ramdisk string, args 
 
 // transferFiles sends kernel, optionally ramdisk, and any command line args to
 // node.
-func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdisk string, cmdline []string) error {
-	if ramdisk != "" {
-		file, err := os.Open(ramdisk)
+func transferFiles(ctx context.Context, client *tftp.Client, addr *net.UDPAddr, files *Files, cmdline []string) error {
+	err := files.Foreach(func(remote, local string) error {
+		file, err := os.Open(local)
 		if err != nil {
-			return fmt.Errorf("cannot open ramdisk: %v\n", err)
+			return fmt.Errorf("cannot open %s: %v\n", local, err)
 		}
 		defer file.Close()
 
 		fi, err := file.Stat()
 		if err != nil {
-			return fmt.Errorf("cannot stat ramdisk: %v\n", err)
+			return fmt.Errorf("cannot stat %s: %v\n", local, err)
 		}
-
-		log.Printf("sending ramdisk \"%s\"", ramdisk)
-
-		reader, err := client.Send(addr, ramdiskFilename, fi.Size())
-		if err != nil {
-			return fmt.Errorf("failed to send ramdisk: %v\n", err)
-		}
-		if _, err := reader.ReadFrom(file); err != nil {
-			return fmt.Errorf("failed to send ramdisk data: %v\n", err)
-		}
-	}
-
-	file, err := os.Open(kernel)
+		// We need to retry because in the event of paving, TFTP might tell us
+		// it's not ready yet.
+		return retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 60), func() error {
+			fmt.Printf("attempting to send %s=%s\n", remote, filepath.Base(local))
+			reader, err := client.Send(addr, remote, fi.Size())
+			if err != nil {
+				return fmt.Errorf("failed to send %s: %v\n", remote, err)
+			}
+			if _, err := reader.ReadFrom(file); err != nil {
+				return fmt.Errorf("failed to send %s data: %v\n", local, err)
+			}
+			return nil
+		})
+	})
 	if err != nil {
-		return fmt.Errorf("cannot open kernel: %v\n", err)
+		return err
 	}
-	defer file.Close()
-
-	fi, err := file.Stat()
-	if err != nil {
-		return fmt.Errorf("cannot stat kernel: %v\n", err)
-	}
-
-	log.Printf("sending kernel \"%s\"", kernel)
-
-	reader, err := client.Send(addr, kernelFilename, fi.Size())
-	if err != nil {
-		return fmt.Errorf("failed to send kernel: %v\n", err)
-	}
-	if _, err := reader.ReadFrom(file); err != nil {
-		return fmt.Errorf("failed to send kernel data: %v\n", err)
-	}
-
 	if len(cmdline) > 0 {
 		var b bytes.Buffer
 		for _, arg := range cmdline {
@@ -279,7 +316,6 @@ func transferFiles(client *tftp.Client, addr *net.UDPAddr, kernel string, ramdis
 			return fmt.Errorf("failed to read cmdline data: %v\n", err)
 		}
 	}
-
 	return nil
 }
 
@@ -297,7 +333,7 @@ func loadConfig(ctx context.Context, path string) (*Config, error) {
 	return &config, err
 }
 
-func run(ctx context.Context, config *Config) error {
+func run(ctx context.Context, config *Config, files *Files, cmdline []string) error {
 	if config.PDU != nil {
 		defer func() {
 			log.Printf("rebooting the node \"%s\"\n", config.Nodename)
@@ -316,7 +352,7 @@ func run(ctx context.Context, config *Config) error {
 
 	errs := make(chan error)
 	go func() {
-		errs <- runTests(ctx, config, kernel, ramdisk, flag.Args())
+		errs <- runTests(ctx, config, files, cmdline)
 	}()
 
 	select {
@@ -329,8 +365,16 @@ func run(ctx context.Context, config *Config) error {
 	return nil
 }
 
+func mustExist(filename string) {
+	_, err := os.Stat(filename)
+	if err != nil {
+		log.Fatalf("failed to stat %s: %v", filename, err)
+	}
+}
+
 func main() {
 	flag.Parse()
+
 	ctx := context.Background()
 
 	config, err := loadConfig(ctx, config)
@@ -338,7 +382,45 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if err := run(ctx, config); err != nil {
+	// Files is effectively an ordered map, so the order in which
+	// its contents are added is the order in which they'll be transferred
+	// later.
+	var files Files
+	if ramdiskImage != "" {
+		mustExist(ramdiskImage)
+		files.Set(ramdiskFilename, ramdiskImage)
+	}
+	if len(fvmImages) != 0 {
+		for _, image := range fvmImages {
+			mustExist(image)
+		}
+		files.Set(fvmFilename, fvmImages...)
+	}
+	if efiImage != "" {
+		mustExist(efiImage)
+		files.Set(efiFilename, efiImage)
+	}
+	if kerncImage != "" {
+		mustExist(kerncImage)
+		files.Set(kerncFilename, kerncImage)
+	}
+	if kernelImage == "" {
+		log.Fatal("-kernel is required")
+	}
+	mustExist(kernelImage)
+	files.Set(kernelFilename, kernelImage)
+
+	// Aggregate all cmdline flags.
+	cmdlineArgs := flag.Args()
+	if cmdline != "" {
+		b, err := ioutil.ReadFile(cmdline)
+		if err != nil {
+			log.Fatal("failed to read cmdline file: %v", err)
+		}
+		cmdlineArgs = append(cmdlineArgs, strings.Split(string(b), "\n")...)
+	}
+
+	if err := run(ctx, config, &files, cmdlineArgs); err != nil {
 		log.Fatal(err)
 	}
 }
