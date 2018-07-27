@@ -7,17 +7,12 @@ package main
 import (
 	"context"
 	"flag"
-	"io/ioutil"
 	"os"
 
 	"github.com/google/subcommands"
 )
 
 func main() {
-	subcommands.Register(&MakeHistogramCommand{
-		ReadFile:  ioutil.ReadFile,
-		WriteFile: ioutil.WriteFile,
-	}, "")
 	subcommands.Register(&UploadCommand{}, "")
 
 	flag.Parse()
