@@ -53,8 +53,8 @@ func open(name string, baudRate int, timeoutSecs int) (io.ReadWriteCloser, error
 	if !ok {
 		return nil, fmt.Errorf("unsupported baud rate: %d", baudRate)
 	}
-	if timeoutSecs < 0 || (timeoutSecs * 10) > (1 >> 8) {
-		return nil, fmt.Errorf("timeout must be between 0 and 25: %d", timeoutSecs)
+	if timeoutSecs < 0 || (timeoutSecs * 10) > (1 << 8) {
+		return nil, fmt.Errorf("timeout must be between 0 and 25, got: %d", timeoutSecs)
 	}
 	f, err := os.OpenFile(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0666)
 	if err != nil {
