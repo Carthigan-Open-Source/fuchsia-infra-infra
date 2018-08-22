@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"fuchsia.googlesource.com/infra/infra/pdu/amt"
 	"fuchsia.googlesource.com/infra/infra/pdu/arduinorelay"
 	"fuchsia.googlesource.com/infra/infra/pdu/webcardlx"
 )
@@ -37,6 +38,8 @@ type Config struct {
 // RebootDevice uses the given configuration to reboot the device.
 func RebootDevice(cfg *Config) error {
 	switch cfg.Type {
+	case "amt":
+		return amt.Reboot(cfg.Host, cfg.DevicePort, cfg.Username, cfg.Password)
 	case "arduinorelay":
 		return arduinorelay.Reboot(cfg.DevicePath, cfg.DevicePort)
 	case "webcardlx":
