@@ -315,8 +315,10 @@ func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...in
 
 	select {
 	case err := <-errs:
-		log.Print(err)
-		return subcommands.ExitFailure
+		if err != nil {
+			log.Print(err)
+			return subcommands.ExitFailure
+		}
 	case <-signals:
 		cancel()
 	}
