@@ -270,11 +270,14 @@ func (cmd *ZedbootCommand) runTests(ctx context.Context, nodename string, cmdlin
 	return nil
 }
 
-func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+func (cmd *ZedbootCommand) execute(ctx context.Context, cmdlineArgs []string) error {
 	var properties botanist.DeviceProperties
 	if err := botanist.LoadDeviceProperties(cmd.propertiesFile, &properties); err != nil {
-		log.Printf("ERROR: failed to open device properties file \"%v\"", cmd.propertiesFile)
-		return subcommands.ExitFailure
+		return fmt.Errorf("failed to open device properties file \"%v\"", cmd.propertiesFile)
+	}
+
+	if err := cmd.validateImages(); err != nil {
+		return err
 	}
 
 	if properties.PDU != nil {
@@ -287,21 +290,6 @@ func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...in
 		}()
 	}
 
-	// Aggregate command-line arguments.
-	cmdlineArgs := f.Args()
-	if cmd.cmdlineFile != "" {
-		args, err := ioutil.ReadFile(cmd.cmdlineFile)
-		if err != nil {
-			log.Printf("ERROR: failed to read command-line args file \"%v\": %v", cmd.cmdlineFile, err)
-			return subcommands.ExitFailure
-		}
-		cmdlineArgs = append(cmdlineArgs, strings.Split(string(args), "\n")...)
-	}
-
-	if err := cmd.validateImages(); err != nil {
-		log.Print(err)
-		return subcommands.ExitFailure
-	}
 	ctx, cancel := context.WithCancel(ctx)
 
 	// Handle SIGTERM and make sure we send a reboot to the device.
@@ -315,12 +303,29 @@ func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...in
 
 	select {
 	case err := <-errs:
-		if err != nil {
-			log.Print(err)
-			return subcommands.ExitFailure
-		}
+		return err
 	case <-signals:
 		cancel()
+	}
+
+	return nil
+}
+
+func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+	// Aggregate command-line arguments.
+	cmdlineArgs := f.Args()
+	if cmd.cmdlineFile != "" {
+		args, err := ioutil.ReadFile(cmd.cmdlineFile)
+		if err != nil {
+			log.Printf("failed to read command-line args file \"%v\": %v", cmd.cmdlineFile, err)
+			return subcommands.ExitFailure
+		}
+		cmdlineArgs = append(cmdlineArgs, strings.Split(string(args), "\n")...)
+	}
+
+	if err := cmd.execute(ctx, cmdlineArgs); err != nil {
+		log.Print(err)
+		return subcommands.ExitFailure
 	}
 
 	return subcommands.ExitSuccess
