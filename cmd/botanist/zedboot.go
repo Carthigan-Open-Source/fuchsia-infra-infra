@@ -280,6 +280,11 @@ func (cmd *ZedbootCommand) runTests(ctx context.Context) error {
 }
 
 func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+	if err := botanist.LoadDeviceProperties(cmd.propertiesFile, &cmd.properties); err != nil {
+		log.Printf("ERROR: failed to open device properties file \"%v\"", cmd.propertiesFile)
+		return subcommands.ExitFailure
+	}
+
 	if cmd.properties.PDU != nil {
 		defer func() {
 			log.Printf("rebooting the node \"%s\"\n", cmd.properties.Nodename)
@@ -288,11 +293,6 @@ func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...in
 				log.Fatalf("failed to reboot the device: %v", err)
 			}
 		}()
-	}
-
-	if err := botanist.LoadDeviceProperties(cmd.propertiesFile, &cmd.properties); err != nil {
-		log.Printf("ERROR: failed to open device properties file \"%v\"", cmd.propertiesFile)
-		return subcommands.ExitFailure
 	}
 
 	// Aggregate command-line arguments.
