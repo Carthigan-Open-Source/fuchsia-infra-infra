@@ -51,10 +51,6 @@ type ZedbootCommand struct {
 	// PropertiesFile is the path to a file where deviceProperties have been written.
 	propertiesFile string
 
-	// Properties is a collection of static properties of the device, unmarshalled from
-	// the above file.
-	properties botanist.DeviceProperties
-
 	// TestResultsDir is the directory on target to where test results will be written.
 	testResultsDir string
 
@@ -72,9 +68,6 @@ type ZedbootCommand struct {
 
 	// CmdlineFile is the path to a file of additional kernel command-line arguments
 	cmdlineFile string
-
-	// CmdlineArgs is a list of kernel command-line arguments.
-	cmdlineArgs []string
 }
 
 func (*ZedbootCommand) Name() string {
@@ -134,9 +127,7 @@ func (cmd *ZedbootCommand) validateImages() error {
 	return nil
 }
 
-func (cmd *ZedbootCommand) runTests(ctx context.Context) error {
-	nodename := cmd.properties.Nodename
-
+func (cmd *ZedbootCommand) runTests(ctx context.Context, nodename string, cmdlineArgs []string) error {
 	// Find the node address UDP address.
 	n := netboot.NewClient(time.Second)
 
@@ -184,8 +175,8 @@ func (cmd *ZedbootCommand) runTests(ctx context.Context) error {
 	if err := files.Transfer(ctx, client, tftpAddr); err != nil {
 		return fmt.Errorf("cannot transfer files: %v\n", err)
 	}
-	if err := botanist.TransferCmdlineArgs(client, tftpAddr, cmd.cmdlineArgs); err != nil {
-		return fmt.Errorf("cannot transer command-line arguments: %v\n", cmd.cmdlineArgs)
+	if err := botanist.TransferCmdlineArgs(client, tftpAddr, cmdlineArgs); err != nil {
+		return fmt.Errorf("cannot transer command-line arguments: %v\n", cmdlineArgs)
 	}
 
 	// Set up log listener and dump kernel output to stdout.
@@ -280,30 +271,31 @@ func (cmd *ZedbootCommand) runTests(ctx context.Context) error {
 }
 
 func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
-	if err := botanist.LoadDeviceProperties(cmd.propertiesFile, &cmd.properties); err != nil {
+	var properties botanist.DeviceProperties
+	if err := botanist.LoadDeviceProperties(cmd.propertiesFile, &properties); err != nil {
 		log.Printf("ERROR: failed to open device properties file \"%v\"", cmd.propertiesFile)
 		return subcommands.ExitFailure
 	}
 
-	if cmd.properties.PDU != nil {
+	if properties.PDU != nil {
 		defer func() {
-			log.Printf("rebooting the node \"%s\"\n", cmd.properties.Nodename)
+			log.Printf("rebooting the node \"%s\"\n", properties.Nodename)
 
-			if err := pdu.RebootDevice(cmd.properties.PDU); err != nil {
+			if err := pdu.RebootDevice(properties.PDU); err != nil {
 				log.Fatalf("failed to reboot the device: %v", err)
 			}
 		}()
 	}
 
 	// Aggregate command-line arguments.
-	cmd.cmdlineArgs = f.Args()
+	cmdlineArgs := f.Args()
 	if cmd.cmdlineFile != "" {
 		args, err := ioutil.ReadFile(cmd.cmdlineFile)
 		if err != nil {
 			log.Printf("ERROR: failed to read command-line args file \"%v\": %v", cmd.cmdlineFile, err)
 			return subcommands.ExitFailure
 		}
-		cmd.cmdlineArgs = append(cmd.cmdlineArgs, strings.Split(string(args), "\n")...)
+		cmdlineArgs = append(cmdlineArgs, strings.Split(string(args), "\n")...)
 	}
 
 	if err := cmd.validateImages(); err != nil {
@@ -318,7 +310,7 @@ func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...in
 
 	errs := make(chan error)
 	go func() {
-		errs <- cmd.runTests(ctx)
+		errs <- cmd.runTests(ctx, properties.Nodename, cmdlineArgs)
 	}()
 
 	select {
