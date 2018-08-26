@@ -16,6 +16,8 @@ func main() {
 	subcommands.Register(subcommands.CommandsCommand(), "")
 	subcommands.Register(subcommands.FlagsCommand(), "")
 	subcommands.Register(&ZedbootCommand{}, "")
+	subcommands.Register(&QEMUCommand{}, "")
+
 	flag.Parse()
 	os.Exit(int(subcommands.Execute(context.Background())))
 }
