@@ -45,28 +45,66 @@ func (f *TFTPFiles) ForEach(cb func(remote, local string) error) error {
 
 // Transfer sends the files over TFTP to a node at a given address.
 func (f *TFTPFiles) Transfer(ctx context.Context, client *tftp.Client, addr *net.UDPAddr) error {
-	return f.ForEach(func(remote, local string) error {
-		file, err := os.Open(local)
+	type file struct{
+		*os.File
+		os.FileInfo
+	}
+	// Open and Stat all files inside the TFTPFiles structure.
+	files := make(map[string]file)
+	err := f.ForEach(func(remote, local string) error {
+		f, err := os.Open(local)
 		if err != nil {
 			return fmt.Errorf("cannot open %s: %v\n", local, err)
 		}
-		defer file.Close()
-
-		fi, err := file.Stat()
+		fi, err := f.Stat()
 		if err != nil {
 			return fmt.Errorf("cannot stat %s: %v\n", local, err)
 		}
-		// We need to retry because in the event of paving, TFTP might tell us
-		// it's not ready yet.
-		return retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 60), func() error {
-			fmt.Printf("attempting to send %s=%s\n", remote, filepath.Base(local))
-			reader, err := client.Send(addr, remote, fi.Size())
-			if err != nil {
-				return fmt.Errorf("failed to send %s: %v\n", remote, err)
+		files[remote+local] = file{File: f, FileInfo: fi}
+		return nil
+	})
+	// Set up a defer for closing all the successfully opened files.
+	defer func() {
+		for _, f := range files {
+			f.File.Close()
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	// Attempt the whole process of sending every file over and retry on failure of any file.
+	return retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(time.Second), 10), func() error {
+		return f.ForEach(func(remote, local string) error {
+			// Attempt to send a file. If the server tells us we need to wait, then try
+			// again as long as it keeps telling us this. ErrShouldWait implies the server
+			// is still responding and will eventually be able to handle our request.
+			f := files[remote+local]
+			for {
+				fmt.Printf("attempting to send %s=%s...", remote, filepath.Base(local))
+				reader, err := client.Send(addr, remote, f.FileInfo.Size())
+				switch {
+				case err == tftp.ErrShouldWait:
+					// The target is busy, so let's sleep for a bit before
+					// trying again, otherwise we'll be wasting cycles and
+					// printing too often.
+					fmt.Println("target is busy, retrying in one second")
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(time.Second):
+						continue
+					}
+				case err != nil:
+					fmt.Println("found error, starting from the top")
+					return fmt.Errorf("failed to send %s: %v\n", remote, err)
+				}
+				if _, err := reader.ReadFrom(f.File); err != nil {
+					fmt.Println("unable to read from file, retrying")
+					return fmt.Errorf("failed to send %s data: %v\n", local, err)
+				}
+				break
 			}
-			if _, err := reader.ReadFrom(file); err != nil {
-				return fmt.Errorf("failed to send %s data: %v\n", local, err)
-			}
+			fmt.Println("done")
 			return nil
 		})
 	})
