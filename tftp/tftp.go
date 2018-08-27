@@ -47,7 +47,15 @@ const (
 	ErrorFileExists       = uint16(6)     // File already exists
 	ErrorNoSuchUser       = uint16(7)     // No such user
 	ErrorBadOptions       = uint16(8)     // Bad options
-	ErrorBusy             = uint16(0x143) // 'B' + 'U' + 'S' + 'Y'
+
+	// ErrorBusy is a Fuchsia-specific extension to the set of TFTP error
+	// codes, meant to indicate that the server cannot currently handle a
+	// request, but may be able to at some future time.
+	ErrorBusy = uint16(0x143) // 'B' + 'U' + 'S' + 'Y'
+)
+
+var (
+	ErrShouldWait = fmt.Errorf("target is busy")
 )
 
 type Client struct {
@@ -83,6 +91,11 @@ type Session interface {
 
 // Send sends the filename of length size to server addr with the content being
 // read from the reader.
+//
+// If the server being talked to is running on Fuchsia, this method may return
+// ErrShouldWait, which indicates that the server is currently not ready to
+// handle a new request, but will be in the future. This case should be
+// explicitly handled by the caller.
 func (c *Client) Send(addr *net.UDPAddr, filename string, size int64) (io.ReaderFrom, error) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv6zero})
 	if err != nil {
@@ -100,6 +113,9 @@ func (c *Client) Send(addr *net.UDPAddr, filename string, size int64) (io.Reader
 	opts, addr, err := c.sendRequest(conn, addr, b.Bytes())
 	if err != nil {
 		conn.Close()
+		if err == ErrShouldWait {
+			return nil, ErrShouldWait
+		}
 		return nil, fmt.Errorf("sending WRQ: %s", err)
 	}
 	b.Reset()
@@ -219,6 +235,11 @@ Loop:
 
 // Receive reads the data from filename at the server addr with the content
 // being written to the writer.
+//
+// If the server being talked to is running on a Fuchsia, this method may return
+// ErrShouldWait, which indicates that the server is currently not ready to
+// handle a new request, but will be in the future. This case should be
+// explicitly handled by the caller.
 func (c *Client) Receive(addr *net.UDPAddr, filename string) (io.WriterTo, error) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv6zero})
 	if err != nil {
@@ -233,6 +254,10 @@ func (c *Client) Receive(addr *net.UDPAddr, filename string) (io.WriterTo, error
 	})
 	opts, addr, err := c.sendRequest(conn, addr, b.Bytes())
 	if err != nil {
+		conn.Close()
+		if err == ErrShouldWait {
+			return nil, ErrShouldWait
+		}
 		return nil, fmt.Errorf("sending RRQ: %s", err)
 	}
 	b.Reset()
@@ -383,6 +408,10 @@ func (c *Client) sendRequest(conn *net.UDPConn, addr *net.UDPAddr, b []byte) (*o
 			}
 			switch recv[1] {
 			case opError:
+				// Handling ErrorBusy here is a Fuchsia-specific extension.
+				if code := binary.BigEndian.Uint16(recv[2:4]); code == ErrorBusy {
+					return nil, addr, ErrShouldWait
+				}
 				msg, _, _ := netasciiString(recv[4:n])
 				return nil, addr, fmt.Errorf("server aborted transfer: %s", msg)
 			case opOack:
