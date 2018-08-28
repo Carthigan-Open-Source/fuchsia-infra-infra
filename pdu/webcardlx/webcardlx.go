@@ -67,7 +67,7 @@ func (s *LoadState) UnmarshalJSON(data []byte) error {
 	}
 	v, ok := loadStateNameToValue[name]
 	if !ok {
-		return fmt.Errorf("invalid LoadState %q", s)
+		return fmt.Errorf("invalid LoadState %X", s)
 	}
 	*s = v
 	return nil
