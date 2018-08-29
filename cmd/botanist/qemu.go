@@ -123,13 +123,7 @@ func (cmd *QEMUCommand) validateFlags() error {
 		errs = append(errs, "-zircon-a must be set.")
 	}
 	existsIfSet(cmd.storageFullImage)
-	if cmd.storageFullImage == "" {
-		errs = append(errs, "-storage-full must be set.")
-	}
 	existsIfSet(cmd.minFSImage)
-	if cmd.minFSImage == "" {
-		errs = append(errs, "-minfs must be set.")
-	}
 
 	if len(errs) > 0 {
 		errs = append(errs, "run `help qemu` for flag documentation.")
@@ -160,8 +154,12 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 		q.AddArgs("-net", "none")
 	}
 
+	// The system will halt on a kernel panic instead of rebooting
 	cmdlineArgs = append(cmdlineArgs, "kernel.halt-on-panic=true")
+	// Print a message if `dm poweroff` times out.
 	cmdlineArgs = append(cmdlineArgs, "devmgr.suspend-timeout-debug=true")
+	// Do not print colors.
+	cmdlineArgs = append(cmdlineArgs, "TERM=dumb")
 	if cmd.targetArch == "x64" {
 		// Necessary to redirect to stdout.
 		cmdlineArgs = append(cmdlineArgs, "kernel.serial=legacy")
@@ -174,32 +172,38 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 	if err != nil {
 		return err
 	}
+	q.AddArgs("-kernel", absQEMUKernelImage)
+
 	absZirconAImage, err := filepath.Abs(cmd.zirconAImage)
 	if err != nil {
 		return err
 	}
-	absMinFSImage, err := filepath.Abs(cmd.minFSImage)
-	if err != nil {
-		return err
-	}
-	q.AddArgs("-kernel", absQEMUKernelImage)
 	q.AddArgs("-initrd", absZirconAImage)
-	q.AddArgs("-drive", fmt.Sprintf("file=%s,format=raw,if=none,id=testdisk", absMinFSImage))
-	q.AddArgs("-device", fmt.Sprintf("virtio-blk-pci,drive=testdisk,addr=%s", cmd.minFSBlkDevPCIAddr))
 
-	qemuImgToolPath := filepath.Join(cmd.qemuBinDir, qemuImgTool)
-	qcowDir, err := ioutil.TempDir("", "qcow-dir")
-	if err != nil {
-		return err
+	if cmd.minFSImage != "" {
+		absMinFSImage, err := filepath.Abs(cmd.minFSImage)
+		if err != nil {
+			return err
+		}
+		q.AddArgs("-drive", fmt.Sprintf("file=%s,format=raw,if=none,id=testdisk", absMinFSImage))
+		q.AddArgs("-device", fmt.Sprintf("virtio-blk-pci,drive=testdisk,addr=%s", cmd.minFSBlkDevPCIAddr))
 	}
-	defer os.RemoveAll(qcowDir)
-	qcowImage := filepath.Join(qcowDir, qcowImageName)
-	if err = qemu.CreateQCOWImage(qemuImgToolPath, cmd.storageFullImage, qcowImage); err != nil {
-		return err
+
+	if cmd.storageFullImage != "" {
+		qemuImgToolPath := filepath.Join(cmd.qemuBinDir, qemuImgTool)
+		qcowDir, err := ioutil.TempDir("", "qcow-dir")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(qcowDir)
+		qcowImage := filepath.Join(qcowDir, qcowImageName)
+		if err = qemu.CreateQCOWImage(qemuImgToolPath, cmd.storageFullImage, qcowImage); err != nil {
+			return err
+		}
+		qcowPath := filepath.Join(qcowDir, qcowImageName)
+		q.AddArgs("-drive", fmt.Sprintf("file=%s,format=qcow2,if=none,id=maindisk", qcowPath))
+		q.AddArgs("-device", "virtio-blk-pci,drive=maindisk")
 	}
-	qcowPath := filepath.Join(qcowDir, qcowImageName)
-	q.AddArgs("-drive", fmt.Sprintf("file=%s,format=qcow2,if=none,id=maindisk", qcowPath))
-	q.AddArgs("-device", "virtio-blk-pci,drive=maindisk")
 
 	// The QEMU command needs to be invoked within an empty directory, as QEMU will attempt
 	// to pick up files from its working directory, one notable culprit being multiboot.bin.
