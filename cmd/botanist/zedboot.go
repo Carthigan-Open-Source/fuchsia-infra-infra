@@ -265,8 +265,15 @@ func (cmd *ZedbootCommand) runTests(ctx context.Context, nodename string, cmdlin
 		if err = botanist.WriteFileToTar(client, tftpAddr, tw, cmd.testResultsDir, test.OutputFile); err != nil {
 			return err
 		}
+		// Copy data sinks if any are present.
+		for _, sinks := range test.DataSinks {
+			for _, sink := range sinks {
+				if err = botanist.WriteFileToTar(client, tftpAddr, tw, cmd.testResultsDir, sink.File); err != nil {
+					return err
+				}
+			}
+		}
 	}
-
 	return nil
 }
 
