@@ -48,8 +48,9 @@ const payloadTmpl = `
 `
 
 // Reboot sends a Master Bus Reset to an AMT compatible device at host:port.
-func Reboot(host, port, username, password string) error {
-	uri, err := url.Parse(fmt.Sprintf("http://%s:%s/wsman", host, port))
+func Reboot(host, username, password string) error {
+	// AMT over http always uses port 16992
+	uri, err := url.Parse(fmt.Sprintf("http://%s:16992/wsman", host))
 	if err != nil {
 		return err
 	}

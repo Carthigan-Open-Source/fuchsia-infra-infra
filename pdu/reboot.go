@@ -39,7 +39,7 @@ type Config struct {
 func RebootDevice(cfg *Config) error {
 	switch cfg.Type {
 	case "amt":
-		return amt.Reboot(cfg.Host, cfg.DevicePort, cfg.Username, cfg.Password)
+		return amt.Reboot(cfg.Host, cfg.Username, cfg.Password)
 	case "arduinorelay":
 		return arduinorelay.Reboot(cfg.DevicePath, cfg.DevicePort)
 	case "webcardlx":
