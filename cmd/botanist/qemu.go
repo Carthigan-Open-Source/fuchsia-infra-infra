@@ -156,8 +156,6 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 
 	// The system will halt on a kernel panic instead of rebooting
 	cmdlineArgs = append(cmdlineArgs, "kernel.halt-on-panic=true")
-	// Print a message if `dm poweroff` times out.
-	cmdlineArgs = append(cmdlineArgs, "devmgr.suspend-timeout-debug=true")
 	// Do not print colors.
 	cmdlineArgs = append(cmdlineArgs, "TERM=dumb")
 	if cmd.targetArch == "x64" {
