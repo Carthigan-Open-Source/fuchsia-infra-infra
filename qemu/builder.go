@@ -44,9 +44,6 @@ func (q *QEMUBuilder) Initialize(qemuBinPath, targetArch string, enableKVM bool)
 
 	case "x64":
 		q.AddArgs("-machine", "q35")
-		// Necessary for userboot.shutdown to trigger properly, since it writes to
-		// 0xf4 to debug-exit in QEMU.
-		q.AddArgs("-device", "isa-debug-exit,iobase=0xf4,iosize=0x04")
 
 		if enableKVM {
 			q.AddArgs("-cpu", "host")

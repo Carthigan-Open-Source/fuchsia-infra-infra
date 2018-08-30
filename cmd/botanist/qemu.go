@@ -216,7 +216,7 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 	qemuCmd.Dir = qemuWorkingDir
 	qemuCmd.Stdout = os.Stdout
 	qemuCmd.Stderr = os.Stderr
-	return qemuCmd.Run()
+	return qemu.CheckExitCode(qemuCmd.Run())
 }
 
 func (cmd *QEMUCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
