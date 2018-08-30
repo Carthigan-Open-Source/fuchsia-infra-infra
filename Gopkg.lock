@@ -77,11 +77,11 @@
 
 [[projects]]
   branch = "master"
-  digest = "1:08f54f35f83370bac9bf1043df718d05ca270f48f5faa5bd8e233b5e69a550f0"
+  digest = "1:83cc0c61a090395ed62a3fe8759ab3b424bee991494deaa52eaa690bee117617"
   name = "github.com/xinsnake/go-http-digest-auth-client"
   packages = ["."]
   pruneopts = ""
-  revision = "9da83de55d71220f00cbffb736dba373e6e683b1"
+  revision = "c84ca69db050c0b72017034172a9926f2949358e"
   source = "https://fuchsia.googlesource.com/third_party/github.com/xinsnake/go-http-digest-auth-client.git"
 
 [[projects]]
