@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"fuchsia.googlesource.com/infra/infra/qemu"
+	"fuchsia.googlesource.com/infra/infra/secrets"
 	"github.com/google/subcommands"
 )
 
@@ -267,6 +268,12 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 }
 
 func (cmd *QEMUCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+	// TODO(IN-607) Once the secrets pipeline is supported on hardware, move the starting
+	// of the secrets server to botanist's main().
+	//
+	// The secrets server will start up iff LUCI_CONTEXT is set and contains secret bytes.
+	secrets.StartSecretsServer(ctx, 8081)
+
 	if err := cmd.execute(ctx, f.Args()); err != nil {
 		log.Print(err)
 		return subcommands.ExitFailure
