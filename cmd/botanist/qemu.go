@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
 	"os"
@@ -34,6 +35,45 @@ const qemuBinPrefix = "qemu-system"
 var targetToQEMUArch = map[string]string{
 	"x64":   "x86_64",
 	"arm64": "aarch64",
+}
+
+// OverwriteFileWithCopy overwrites a given file with a copy of it.
+//
+// This is used to break any hard linking that might back the provided MinFS image.
+// For example, Swarming hard links cached isolate downloads - and modifying those will
+// modify the cache contents themselves.
+func overwriteFileWithCopy(filepath string) error {
+	file, err := os.Open(filepath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	copy, err := ioutil.TempFile("", "file-copy")
+	if err != nil {
+		return err
+	}
+	defer copy.Close()
+	defer os.Remove(copy.Name())
+
+	_, err = io.Copy(file, copy)
+	if err != nil {
+		return err
+	}
+
+	file.Close()
+	if err = os.Remove(filepath); err != nil {
+		return err
+	}
+
+	file, err = os.Create(filepath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	_, err = io.Copy(copy, file)
+	return err
 }
 
 // QEMUCommand is a Command implementation for running the testing workflow on an emulated
@@ -185,6 +225,12 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 		if err != nil {
 			return err
 		}
+
+		// See function documentation for the reason behind this step.
+		if err := overwriteFileWithCopy(absMinFSImage); err != nil {
+			return err
+		}
+
 		q.AddArgs("-drive", fmt.Sprintf("file=%s,format=raw,if=none,id=testdisk", absMinFSImage))
 		q.AddArgs("-device", fmt.Sprintf("virtio-blk-pci,drive=testdisk,addr=%s", cmd.minFSBlkDevPCIAddr))
 	}
