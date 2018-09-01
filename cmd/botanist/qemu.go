@@ -129,7 +129,7 @@ func (cmd *QEMUCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&cmd.minFSBlkDevPCIAddr, "pci-addr", "06.0", "minFS block device PCI address")
 	f.StringVar(&cmd.targetArch, "arch", "", "target architecture (x64 or arm64)")
 	f.BoolVar(&cmd.enableKVM, "use-kvm", false, "whether to enable KVM")
-	f.BoolVar(&cmd.enableNetworking, "networking", false, "whether to enable external networking")
+	f.BoolVar(&cmd.enableNetworking, "enable-networking", false, "whether to enable external networking")
 }
 
 // EnsureFlagsAreSet validates that required flags are set and that the provided images exist.
