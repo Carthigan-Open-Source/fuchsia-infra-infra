@@ -6,18 +6,18 @@ package secrets
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"go.chromium.org/luci/lucictx"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"go.chromium.org/luci/lucictx"
 )
 
 // A mapping of test name to associated secret.
 type testSecrets map[string]string
 
-// Serves the secret associated to a test, where the request's URL is of the
+// ServeSecret serves the secret associated to a test, where the request's URL is of the
 // form "/<test name>".
 func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
@@ -35,21 +35,22 @@ func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 
 // Parses out tests secrets serialized in the LUCI_CONTEXT JSON under the
 // "secret_bytes" key.
-func getSecrets(ctx context.Context) (*testSecrets, error) {
+func getSecrets(ctx context.Context) *testSecrets {
 	swarming := lucictx.GetSwarming(ctx)
 	if swarming == nil {
-		return nil, fmt.Errorf("GetSwarming() returned a null value.")
+		return nil
 	}
 	secrets := new(testSecrets)
-	err := json.Unmarshal(swarming.SecretBytes, secrets)
-	return secrets, err
+	if err := json.Unmarshal(swarming.SecretBytes, secrets); err != nil {
+		log.Fatalf("secret_bytes provided, but unreadable: %v", err)
+	}
+	return secrets
 }
 
-// Starts a server to serve test secrets at localhost:<|port|>.
+// StartSecretsServer starts a server to serve test secrets at localhost:<|port|>.
 func StartSecretsServer(ctx context.Context, port int) {
-	secrets, err := getSecrets(ctx)
-	if err != nil {
-		log.Printf("Unable to find secrets: %v\n", err)
+	secrets := getSecrets(ctx)
+	if secrets == nil {
 		return
 	}
 

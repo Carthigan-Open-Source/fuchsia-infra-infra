@@ -23,9 +23,9 @@ func TestGettingSecrets(t *testing.T) {
 		"testNameA": "SECRETA",
 		"testNameB": "SECRETB",
 	}
-	actualSecrets, err := getSecrets(ctx)
-	if err != nil {
-		t.Fatal(err)
+	actualSecrets := getSecrets(ctx)
+	if actualSecrets == nil {
+		t.Fatal("no secrets found")
 	}
 	if !reflect.DeepEqual(actualSecrets, &expectedSecrets) {
 		t.Errorf("Returned secrets \"%v\" do not match the expected: \"%v\"\n",
