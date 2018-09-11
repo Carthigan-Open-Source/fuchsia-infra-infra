@@ -9,6 +9,8 @@ import (
 	"io/ioutil"
 	"os"
 	"path/filepath"
+
+	"fuchsia.googlesource.com/infra/infra/fuchsia"
 )
 
 // TestSpec is the specification for a single test.
@@ -81,31 +83,92 @@ func (ds *DeviceSpec) Validate(testArch string, platforms TestDevicePlatforms) e
 	return nil
 }
 
-// LoadTestSpecsInDir searches a directory (non-recursively) for test specs then loads
-// and parses them.
-//
-// Fails if it finds a file in the directory which is not a directory but cannot be opened
-// or parsed.
-func LoadTestSpecsInDir(specDir string) ([]TestSpec, error) {
-	files, err := ioutil.ReadDir(specDir)
-	if err != nil {
-		return nil, err
+// HasTestSpecExt returns true if the given path ends with .spec.json.
+func HasTestSpecExt(path string) bool {
+	if first := filepath.Ext(path); first != ".json" {
+		return false
 	}
-	specs := make([]TestSpec, 0, len(files))
-	for _, file := range files {
-		if file.IsDir() {
+	if second := filepath.Ext(path[:len(path)-len(".json")]); second != ".spec" {
+		return false
+	}
+	return true
+}
+
+// LoadTestSpecs loads a set of test specifications from a manifest of Fuchsia packages
+// produced by a Fuchsia build.
+func LoadTestSpecs(fuchsiaBuildDir string) ([]TestSpec, error) {
+	manifestPath := filepath.Join(fuchsiaBuildDir, fuchsia.PackagesManifestFilename)
+
+	// Read the package manifest produced by the build to find where packages
+	// live in the build directory.
+	manifestFile, err := os.Open(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open packages manifest %s: %s", manifestPath, err.Error())
+	}
+	defer manifestFile.Close()
+	var manifest fuchsia.PackagesManifest
+	if err := json.NewDecoder(manifestFile).Decode(&manifest); err != nil {
+		return nil, fmt.Errorf("failed to parse package manifest %s: %s", manifestPath, err.Error())
+	}
+
+	// Use the packages manifest to discover test specifications.
+	//
+	// This algorithm iterates over each package in the packages manifest and looks at
+	// that package's build dir. Because it has no idea what the name of the test spec
+	// is (which is not based on the package name, but rather the test name), it needs
+	// to non-recursively list the files in the package's build dir. It then iterates
+	// over those files and tries to find files that look like test specs to construct
+	// the test specs master list.
+	//
+	// Note, however, that multiple Fuchsia packages may share a build directory if
+	// they're defined in the same BUILD.gn file. As a result, we need to de-duplicate
+	// access to a given build directory by maintaining a map of "seen" directories.
+	specs := make([]TestSpec, 0, len(manifest.Packages))
+	seen := make(map[string]struct{})
+	for _, pkg := range manifest.Packages {
+		// Walk the package's build directory searching for test specs.
+		pkgBldPath := filepath.Join(fuchsiaBuildDir, pkg.BuildDir)
+
+		// If we've already been at this path (because multiple packages may
+		// share the same pkg.BuildDir) skip it.
+		if _, ok := seen[pkgBldPath]; ok {
 			continue
+		} else {
+			seen[pkgBldPath] = struct{}{}
 		}
-		f, err := os.Open(filepath.Join(specDir, file.Name()))
+
+		// Non-recursively enumerate the files in this directory; it's guaranteed that
+		// the test specs will always be directly in the build directory and not a
+		// sub-directory.
+		files, err := ioutil.ReadDir(pkgBldPath)
 		if err != nil {
-			return nil, fmt.Errorf("failed to open %s: %s", file.Name(), err.Error())
+			return nil, err
 		}
-		defer f.Close()
-		var spec TestSpec
-		if err := json.NewDecoder(f).Decode(&spec); err != nil {
-			return nil, fmt.Errorf("failed to decode %s: %s", file.Name(), err.Error())
+
+		for _, info := range files {
+			path := filepath.Join(pkgBldPath, info.Name())
+
+			// Skip files that don't have a .spec.json extension.
+			if !HasTestSpecExt(path) {
+				continue
+			}
+
+			// Open, read, and parse the test spec. If at any point we fail from here,
+			// fail the whole algorithm, since either the file is malformed which
+			// suggests larger problems (e.g. a file from the build is impersonating
+			// a test spec accidentally).
+			f, err := os.Open(path)
+			if err != nil {
+				return nil, fmt.Errorf("failed to open %s: %s", path, err.Error())
+			}
+			defer f.Close()
+
+			var spec TestSpec
+			if err := json.NewDecoder(f).Decode(&spec); err != nil {
+				return nil, fmt.Errorf("failed to decode %s: %s", path, err.Error())
+			}
+			specs = append(specs, spec)
 		}
-		specs = append(specs, spec)
 	}
 	return specs, nil
 }

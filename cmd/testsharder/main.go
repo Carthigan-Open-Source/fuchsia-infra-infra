@@ -15,8 +15,8 @@ import (
 
 // Flags.
 var (
-	// A directory containing test spec files.
-	specsDir string
+	// The path to the Fuchsia build output directory.
+	fuchsiaBuildDir string
 
 	// The filepath containing a set of supported platforms.
 	platforms string
@@ -34,7 +34,7 @@ var (
 func init() {
 	// TODO(mknyszek): Extend this in the future with options that influence
 	// the sharding algorithm/policy.
-	flag.StringVar(&specsDir, "specs-dir", "", "(required) path to a directory containing test specification files")
+	flag.StringVar(&fuchsiaBuildDir, "fuchsia-build-dir", "", "(required) path to the fuchsia build output directory")
 	flag.StringVar(&platforms, "platforms-file", "", "(required) path to a file containing a JSON of valid platforms")
 	flag.StringVar(&targetArch, "target-arch", "", "(required) target architecture")
 	flag.StringVar(&shardPrefix, "shard-prefix", "", "human-friendly prefix for shard names")
@@ -45,8 +45,8 @@ func main() {
 	flag.Parse()
 
 	// Validate options.
-	if specsDir == "" {
-		log.Fatal("must specify a specs directory")
+	if fuchsiaBuildDir == "" {
+		log.Fatal("must specify a Fuchsia build output directory")
 	}
 	if platforms == "" {
 		log.Fatal("must specify a file with a set of valid platforms")
@@ -66,9 +66,9 @@ func main() {
 	}
 
 	// Load spec files.
-	specs, err := testexec.LoadTestSpecsInDir(specsDir)
+	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir)
 	if err != nil {
-		log.Fatalf("failed to load test specs in %s: %s", specsDir, err.Error())
+		log.Fatalf("failed to load test specs in %s: %s", fuchsiaBuildDir, err.Error())
 	}
 	if len(specs) == 0 {
 		log.Fatal("no specs found in directory, exiting...")
