@@ -5,15 +5,19 @@ package secrets
 
 import (
 	"context"
-	"go.chromium.org/luci/lucictx"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"go.chromium.org/luci/lucictx"
 )
 
 func TestGettingSecrets(t *testing.T) {
-	secretBytes := []byte(`{"testNameA":"SECRETA","testNameB":"SECRETB"}`)
+	secretMapBytes := []byte(`{"testNameA":"SECRETA","testNameB":"SECRETB"}`)
+	secretBytes := []byte(base64.StdEncoding.EncodeToString(secretMapBytes))
+
 	swarming := lucictx.Swarming{
 		SecretBytes: secretBytes,
 	}

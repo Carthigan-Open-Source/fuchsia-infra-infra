@@ -5,6 +5,7 @@ package secrets
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -17,31 +18,39 @@ import (
 // A mapping of test name to associated secret.
 type testSecrets map[string]string
 
-// ServeSecret serves the secret associated to a test, where the request's URL is of the
-// form "/<test name>".
+// Serves the secret associated to a test, where the request's URL is of the
+// form "/<secret name>", where <secret name> is the target_name of the
+// associated GN secret_spec.
 func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
-	testName := strings.TrimPrefix(r.URL.Path, "/")
-	secret, ok := secrets[testName]
+	secretName := strings.TrimPrefix(r.URL.Path, "/")
+	secret, ok := secrets[secretName]
 	if !ok {
-		log.Printf("There is no secret to serve for \"%s\"\n", testName)
+		log.Printf("There is no secret to serve for \"%s\"\n", secretName)
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	log.Printf("Serving secret for \"%s\"\n", testName)
+	log.Printf("Serving secret for \"%s\"\n", secretName)
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(secret))
 }
 
-// Parses out tests secrets serialized in the LUCI_CONTEXT JSON under the
+// Parses out test secrets serialized in the LUCI_CONTEXT JSON under the
 // "secret_bytes" key.
 func getSecrets(ctx context.Context) *testSecrets {
 	swarming := lucictx.GetSwarming(ctx)
 	if swarming == nil {
 		return nil
 	}
+
+	enc := base64.StdEncoding
+	decBytes := make([]byte, enc.DecodedLen(len(swarming.SecretBytes)))
+	_, err := enc.Decode(decBytes, swarming.SecretBytes)
+	if err != nil {
+		log.Fatalf("secret_bytes provided, but decode-able: %v", err)
+	}
 	secrets := new(testSecrets)
-	if err := json.Unmarshal(swarming.SecretBytes, secrets); err != nil {
+	if err := json.Unmarshal(decBytes, secrets); err != nil {
 		log.Fatalf("secret_bytes provided, but unreadable: %v", err)
 	}
 	return secrets
