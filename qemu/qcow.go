@@ -15,6 +15,13 @@ import (
 // CreateQCOWImage creates a qcow image (qcow2 format) with a given backing file.
 //
 // The backing file is copied the directory at the given output path.
+// ------------------------------------------------------------------------------
+//        \   ^__^
+//         \  (oo)\_______
+//            (__)\       )\/\
+//                ||----w |
+//                ||     ||
+//
 func CreateQCOWImage(qemuImgTool, backingFile, outputPath string) error {
 	absToolPath, err := filepath.Abs(qemuImgTool)
 	if err != nil {
