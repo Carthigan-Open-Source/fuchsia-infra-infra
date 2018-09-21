@@ -17,15 +17,30 @@ func TestMakeShards(t *testing.T) {
 	device2 := testexec.DeviceSpec{Type: "QEMU"}
 	spec1 := testexec.TestSpec{
 		Test: test1,
-		Device: device1,
+		Envs: []testexec.Environment{
+			{
+				Device: device1,
+			},
+		},
 	}
 	spec2 := testexec.TestSpec{
 		Test: test1,
-		Device: device1,
+		Envs: []testexec.Environment{
+			{
+				Device: device1,
+			},
+		},
 	}
 	spec3 := testexec.TestSpec{
 		Test: test2,
-		Device: device2,
+		Envs: []testexec.Environment{
+			{
+				Device: device1,
+			},
+			{
+				Device: device2,
+			},
+		},
 	}
 	t.Run("Ensure prefix applied", func(t *testing.T) {
 		shards := makeShards([]testexec.TestSpec{spec1}, "prefix")
@@ -33,7 +48,7 @@ func TestMakeShards(t *testing.T) {
 			{
 				Name: "prefix-0000",
 				Tests: []testexec.Test{test1},
-				Env: testexec.ShardEnvironment{
+				Env: testexec.Environment{
 					Device: device1,
 				},
 			},
@@ -53,15 +68,15 @@ func TestMakeShards(t *testing.T) {
 				Name: "0000",
 				// Ensure that we actually specify the test _twice_, that is, don't
 				// necessarily deduplicate tests for a shared environment.
-				Tests: []testexec.Test{test1, test1},
-				Env: testexec.ShardEnvironment{
+				Tests: []testexec.Test{test1, test1, test2},
+				Env: testexec.Environment{
 					Device: device1,
 				},
 			},
 			{
 				Name: "0001",
 				Tests: []testexec.Test{test2},
-				Env: testexec.ShardEnvironment{
+				Env: testexec.Environment{
 					Device: device2,
 				},
 			},

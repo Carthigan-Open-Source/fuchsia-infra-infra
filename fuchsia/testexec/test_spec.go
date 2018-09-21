@@ -13,13 +13,14 @@ import (
 	"fuchsia.googlesource.com/infra/infra/fuchsia"
 )
 
-// TestSpec is the specification for a single test.
+// TestSpec is the specification for a single test and the environments it
+// should be executed in.
 type TestSpec struct {
 	// Test is the test that this specuration is for.
 	Test `json:"test"`
 
-	// Device is the device environment that the test requires.
-	Device DeviceSpec `json:"device,omitempty"`
+	// Envs is a set of environments that the test should be executed in.
+	Envs []Environment `json:"environments"`
 }
 
 // Validate performs basic schema validation on the TestSpec and returns
@@ -33,10 +34,12 @@ type TestSpec struct {
 // TODO(mknyszek): Don't validate platform policy here once we have it implemented
 // for the input to this tool.
 func (c *TestSpec) Validate(testArch string, platforms TestDevicePlatforms) error {
-	if err := c.Test.Validate(); err != nil {
-		return err
+	for _, env := range c.Envs {
+		if err := env.Validate(testArch, platforms); err != nil {
+			return err
+		}
 	}
-	return c.Device.Validate(testArch, platforms)
+	return c.Test.Validate()
 }
 
 // Test encapsulates details about a particular test.
@@ -56,6 +59,21 @@ func (t *Test) Validate() error {
 		return fmt.Errorf("Test must have non-empty location")
 	}
 	return nil
+}
+
+// Environment describes the full environment a test requires.
+//
+// This type must contain only types that are allowed to be used as map keys (i.e.
+// all types must be comparable, https://golang.org/ref/spec#Comparison_operators).
+type Environment struct {
+	// Device represents properties of the device that are part of the test
+	// environment.
+	Device DeviceSpec `json:"device"`
+}
+
+// Validate performs basic schema validation on the Environment.
+func (e *Environment) Validate(testArch string, platforms TestDevicePlatforms) error {
+	return e.Device.Validate(testArch, platforms)
 }
 
 // DeviceSpec describes the device environment a test requires.

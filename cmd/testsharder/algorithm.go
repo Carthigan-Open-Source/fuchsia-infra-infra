@@ -18,16 +18,15 @@ import (
 func makeShards(specs []testexec.TestSpec, prefix string) []*testexec.Shard {
 	// Collect the order of the shards so our shard ordering is deterministic with
 	// respect to the input.
-	envToSuites := make(map[testexec.ShardEnvironment][]testexec.Test)
-	envs := []testexec.ShardEnvironment{}
+	envToSuites := make(map[testexec.Environment][]testexec.Test)
+	envs := []testexec.Environment{}
 	for _, spec := range specs {
-		env := testexec.ShardEnvironment{
-			Device: spec.Device,
+		for _, env := range spec.Envs {
+			if _, ok := envToSuites[env]; !ok {
+				envs = append(envs, env)
+			}
+			envToSuites[env] = append(envToSuites[env], spec.Test)
 		}
-		if _, ok := envToSuites[env]; !ok {
-			envs = append(envs, env)
-		}
-		envToSuites[env] = append(envToSuites[env], spec.Test)
 	}
 
 	shards := make([]*testexec.Shard, 0, len(envs))

@@ -39,6 +39,16 @@ func TestTestSpecValidation(t *testing.T) {
 			Arch: "*",
 		},
 	}
+	allPlatforms := TestDevicePlatforms{
+		{
+			Name: "NUC",
+			Arch: "x64",
+		},
+		{
+			Name: "QEMU",
+			Arch: "*",
+		},
+	}
 	t.Run("Ensure error on missing specifier", func(t *testing.T) {
 		spec := TestSpec{Test: Test{}}
 		if err := spec.Validate("x64", noPlatforms); err == nil {
@@ -48,8 +58,12 @@ func TestTestSpecValidation(t *testing.T) {
 	t.Run("Ensure error on unknown platform", func(t *testing.T) {
 		spec := TestSpec{
 			Test: Test{Location: "/path/to/binary"},
-			Device: DeviceSpec{
-				Type: "idk friend",
+			Envs: []Environment{
+				{
+					Device: DeviceSpec{
+						Type: "idk friend",
+					},
+				},
 			},
 		}
 		if err := spec.Validate("x64", nucPlatform); err == nil {
@@ -59,8 +73,12 @@ func TestTestSpecValidation(t *testing.T) {
 	t.Run("Ensure error on unknown arch for platform", func(t *testing.T) {
 		spec := TestSpec{
 			Test: Test{Location: "/path/to/binary"},
-			Device: DeviceSpec{
-				Type: "NUC",
+			Envs: []Environment{
+				{
+					Device: DeviceSpec{
+						Type: "NUC",
+					},
+				},
 			},
 		}
 		if err := spec.Validate("arm64", nucPlatform); err == nil {
@@ -70,8 +88,12 @@ func TestTestSpecValidation(t *testing.T) {
 	t.Run("All arch OK", func(t *testing.T) {
 		spec := TestSpec{
 			Test: Test{Location: "/path/to/binary"},
-			Device: DeviceSpec{
-				Type: "QEMU",
+			Envs: []Environment{
+				{
+					Device: DeviceSpec{
+						Type: "QEMU",
+					},
+				},
 			},
 		}
 		if err := spec.Validate("mycpuarch", allArchPlatform); err != nil {
@@ -81,11 +103,35 @@ func TestTestSpecValidation(t *testing.T) {
 	t.Run("Basic config OK", func(t *testing.T) {
 		spec := TestSpec{
 			Test: Test{Location: "/path/to/binary"},
-			Device: DeviceSpec{
-				Type: "NUC",
+			Envs: []Environment{
+				{
+					Device: DeviceSpec{
+						Type: "NUC",
+					},
+				},
 			},
 		}
 		if err := spec.Validate("x64", nucPlatform); err != nil {
+			t.Fatal("good config failed validation:", err)
+		}
+	})
+	t.Run("Multiple envs OK", func(t *testing.T) {
+		spec := TestSpec{
+			Test: Test{Location: "/path/to/binary"},
+			Envs: []Environment{
+				{
+					Device: DeviceSpec{
+						Type: "NUC",
+					},
+				},
+				{
+					Device: DeviceSpec{
+						Type: "QEMU",
+					},
+				},
+			},
+		}
+		if err := spec.Validate("x64", allPlatforms); err != nil {
 			t.Fatal("good config failed validation:", err)
 		}
 	})

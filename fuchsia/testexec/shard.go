@@ -3,13 +3,6 @@
 // found in the LICENSE file.
 package testexec
 
-// ShardEnvironment represents the complete environment for a given shard.
-type ShardEnvironment struct {
-	// Device represents the hardware environment that this test shard
-	// will execute in.
-	Device DeviceSpec `json:"device,omitempty"`
-}
-
 // Shards is a JSON representation of a set of shards, used for serialization.
 type Shards struct {
 	// Shards is a list of test shards.
@@ -25,5 +18,5 @@ type Shard struct {
 	Tests []Test `json:"tests"`
 
 	// Env is a generalized notion of the execution environment for the shard.
-	Env ShardEnvironment `json:"env"`
+	Env Environment `json:"environment"`
 }
