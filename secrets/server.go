@@ -51,9 +51,13 @@ func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 	if testName == "ledger_e2e_sync_credentials" {
 		l := new(ledgerSecretlessSecret)
 		if err := json.Unmarshal([]byte(secret), l); err != nil {
-			log.Printf("Error parsing the ledger secret: %v\n", err)
+			log.Fatalf("Error parsing the ledger secret: %v\n", err)
 		}
-		log.Printf("Je vous presente...\n%v\n", l)
+		bytes, err := json.Marshal(l)
+		if err != nil {
+			log.Fatalf("Error re-marshalling the ledger secret: %v\n", err)
+		}
+		log.Printf("Je vous presente...\n%v\n", string(bytes))
 	}
 
 	w.WriteHeader(http.StatusOK)
