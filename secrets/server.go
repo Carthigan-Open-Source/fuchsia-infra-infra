@@ -27,7 +27,6 @@ type serviceAccount struct {
 	ClientX509CertURL       string `json:"client_x509_cert_url"`
 }
 type ledgerSecretlessSecret struct {
-	APIKey      string         `json:"api-key"`
 	ServiceAcct serviceAccount `json:"service-account"`
 }
 
