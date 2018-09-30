@@ -11,7 +11,16 @@ import (
 	"fuchsia.googlesource.com/infra/infra/pdu/amt"
 	"fuchsia.googlesource.com/infra/infra/pdu/arduinorelay"
 	"fuchsia.googlesource.com/infra/infra/pdu/webcardlx"
+	"fuchsia.googlesource.com/infra/infra/pdu/wol"
 )
+
+// Controller machines use 192.168.42.1/24 for swarming bots
+// This will broadcast to that entire subnet.
+const botBroadcastAddr = "192.168.42.255:9"
+
+// Controller machines have multiple interfaces, currently
+// 'eno2' is used for swarming bots.
+const botInterface = "eno2"
 
 // Config represents a PDU configuration for a particular device.
 type Config struct {
@@ -20,6 +29,9 @@ type Config struct {
 
 	// Host is the network hostname of the PDU e.g. fuchsia-tests-pdu-001.
 	Host string `json:"host"`
+
+	// HostHwAddr is the ethernet MAC address of the PDU e.g. 10:10:10:10:10:10
+	HostMACAddr string `json:"host_mac_addr"`
 
 	// Username is the username used to log in to the PDU.
 	Username string `json:"username"`
@@ -42,6 +54,8 @@ func RebootDevice(cfg *Config) error {
 		return amt.Reboot(cfg.Host, cfg.Username, cfg.Password)
 	case "arduinorelay":
 		return arduinorelay.Reboot(cfg.DevicePath, cfg.DevicePort)
+	case "wol":
+		return wol.Reboot(botBroadcastAddr, botInterface, cfg.DevicePath)
 	case "webcardlx":
 		fallthrough
 	default:
