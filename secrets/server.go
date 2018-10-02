@@ -21,7 +21,7 @@ type testSecrets map[string]string
 // ServeSecret serves the secret associated to a test, where the request's URL is of the
 // form "/<test name>".
 func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Type", "application/json")
 	testName := strings.TrimPrefix(r.URL.Path, "/")
 	secret, ok := secrets[testName]
 	if !ok {
