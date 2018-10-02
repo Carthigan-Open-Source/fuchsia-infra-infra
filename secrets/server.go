@@ -14,22 +14,6 @@ import (
 	"go.chromium.org/luci/lucictx"
 )
 
-// TODO(joshuaseaton): Delete after use; the following is used for debugging Ledger's
-// cloud sync tests.
-type serviceAccount struct {
-	Type                    string `json:"type"`
-	ProjectId               string `json:"project_id"`
-	ClientEmail             string `json:"client_email"`
-	ClientID                string `json:"client_id"`
-	AuthURI                 string `json:"auth_uri"`
-	TokenURI                string `json:"token_uri"`
-	AuthProviderX509CertURL string `json:"auth_provider_x509_cert_url"`
-	ClientX509CertURL       string `json:"client_x509_cert_url"`
-}
-type ledgerSecretlessSecret struct {
-	ServiceAcct serviceAccount `json:"service-account"`
-}
-
 // A mapping of test name to associated secret.
 type testSecrets map[string]string
 
@@ -45,20 +29,6 @@ func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("Serving secret for \"%s\"\n", testName)
-
-	// TODO(joshuaseaton): Delete logic below once done debugging the ledger cloud sync tests.
-	if testName == "ledger_e2e_sync_credentials" {
-		l := new(ledgerSecretlessSecret)
-		if err := json.Unmarshal([]byte(secret), l); err != nil {
-			log.Fatalf("Error parsing the ledger secret: %v\n", err)
-		}
-		bytes, err := json.Marshal(l)
-		if err != nil {
-			log.Fatalf("Error re-marshalling the ledger secret: %v\n", err)
-		}
-		log.Printf("Je vous presente...\n%v\n", string(bytes))
-	}
-
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(secret))
 }
