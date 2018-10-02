@@ -5,6 +5,7 @@ package secrets
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -29,6 +30,17 @@ func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("Serving secret for \"%s\"\n", testName)
+
+	// If the secret is a JSON string, strip any garbage that may have been prepended or
+	// appended in transit.
+	start := strings.Index(secret, "{")
+	end := strings.LastIndex(secret, "}")
+	if start >= 0 && end >= 0 {
+		log.Printf("SHA256 before stripping the secret: %s", sha256.Sum256([]byte(secret)))
+		secret = secret[start:end]
+		log.Printf("SHA256 after stripping the secret: %x", sha256.Sum256([]byte(secret)))
+	}
+
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(secret))
 }
