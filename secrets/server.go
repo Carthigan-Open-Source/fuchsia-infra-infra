@@ -37,7 +37,7 @@ func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 	end := strings.LastIndex(secret, "}")
 	if start >= 0 && end >= 0 {
 		log.Printf("SHA256 before stripping the secret: %x", sha256.Sum256([]byte(secret)))
-		secret = secret[start:end]
+		secret = secret[start:end+1]
 		log.Printf("SHA256 after stripping the secret: %x", sha256.Sum256([]byte(secret)))
 	}
 
