@@ -31,6 +31,7 @@ func (secrets testSecrets) serveSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("Serving secret for \"%s\"\n", testName)
 	log.Printf("SHA256 of secret: %x", sha256.Sum256([]byte(secret)))
+	w.Header().Set("Content-Length", string(len(secret)))
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(secret))
 }
