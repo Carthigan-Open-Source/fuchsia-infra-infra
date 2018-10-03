@@ -112,6 +112,7 @@ func HasTestSpecExt(path string) bool {
 	return true
 }
 
+// TODO(IN-673): Add unit tests for the following function.
 // LoadTestSpecs loads a set of test specifications from a manifest of Fuchsia packages
 // produced by a Fuchsia build.
 func LoadTestSpecs(fuchsiaBuildDir string) ([]TestSpec, error) {
@@ -131,43 +132,34 @@ func LoadTestSpecs(fuchsiaBuildDir string) ([]TestSpec, error) {
 
 	// Use the packages manifest to discover test specifications.
 	//
-	// This algorithm iterates over each package in the packages manifest and looks at
-	// that package's build dir. Because it has no idea what the name of the test spec
-	// is (which is not based on the package name, but rather the test name), it needs
-	// to non-recursively list the files in the package's build dir. It then iterates
-	// over those files and tries to find files that look like test specs to construct
-	// the test specs master list.
-	//
-	// Note, however, that multiple Fuchsia packages may share a build directory if
-	// they're defined in the same BUILD.gn file. As a result, we need to de-duplicate
-	// access to a given build directory by maintaining a map of "seen" directories.
+	// It is guaranteed that a test spec will be written to the build directory of the
+	// corresponding package its test was defined in: specifically, it will be put in
+	// <target_out_dir of the test package>/<test package name>.
+	// This algorithm iterates over these directories for each package in the package
+	// manifest.
 	specs := make([]TestSpec, 0, len(manifest.Packages))
-	seen := make(map[string]struct{})
 	for _, pkg := range manifest.Packages {
-		// Walk the package's build directory searching for test specs.
-		pkgBldPath := filepath.Join(fuchsiaBuildDir, pkg.BuildDir)
+		testSpecDir := filepath.Join(fuchsiaBuildDir, pkg.BuildDir, pkg.Name)
 
-		// If we've already been at this path (because multiple packages may
-		// share the same pkg.BuildDir) skip it.
-		if _, ok := seen[pkgBldPath]; ok {
+		// If the associated test spec directory does not exist, the package specified no
+		// tests.
+		if _, err := os.Stat(testSpecDir); os.IsNotExist(err) {
 			continue
-		} else {
-			seen[pkgBldPath] = struct{}{}
 		}
 
 		// Non-recursively enumerate the files in this directory; it's guaranteed that
-		// the test specs will always be directly in the build directory and not a
-		// sub-directory.
-		files, err := ioutil.ReadDir(pkgBldPath)
+		// the test specs will be found here if generated.
+		entries, err := ioutil.ReadDir(testSpecDir)
 		if err != nil {
 			return nil, err
 		}
 
-		for _, info := range files {
-			path := filepath.Join(pkgBldPath, info.Name())
+		for _, entry := range entries {
+			path := filepath.Join(testSpecDir, entry.Name())
 
-			// Skip files that don't have a .spec.json extension.
-			if !HasTestSpecExt(path) {
+			// Skip any directories or files without a .spec.json extension.
+			// At this time, only test specs are generated in this subdirectory.
+			if entry.IsDir() || !HasTestSpecExt(path) {
 				continue
 			}
 
