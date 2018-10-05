@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"fuchsia.googlesource.com/infra/infra/botanist"
+	"fuchsia.googlesource.com/infra/infra/fastboot"
 	"fuchsia.googlesource.com/infra/infra/netboot"
 	"fuchsia.googlesource.com/infra/infra/pdu"
 	"fuchsia.googlesource.com/infra/infra/retry"
@@ -48,6 +49,9 @@ type ZedbootCommand struct {
 	// FVMImages is a list of paths to sparse fvm images to be paved.
 	fvmImages botanist.StringsFlag
 
+	// ZedbootImage is the path to the zedboot image.
+	zedbootImage string
+
 	// PropertiesFile is the path to a file where deviceProperties have been written.
 	propertiesFile string
 
@@ -66,8 +70,14 @@ type ZedbootCommand struct {
 	// will be output.
 	outputArchive string
 
-	// CmdlineFile is the path to a file of additional kernel command-line arguments
+	// CmdlineFile is the path to a file of additional kernel command-line arguments.
 	cmdlineFile string
+
+	// FastbootTool is the path to the fastboot tool.
+	fastbootTool string
+
+	// Fastboot is true iff we will use first use fastboot to flash Zedboot and boot into Zedboot.
+	fastboot bool
 }
 
 func (*ZedbootCommand) Name() string {
@@ -88,6 +98,7 @@ func (cmd *ZedbootCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&cmd.efiImage, "efi", "", "path to EFI image to be paved")
 	f.StringVar(&cmd.kerncImage, "kernc", "", "path to kernc image to be paved")
 	f.Var(&cmd.fvmImages, "fvm", "paths to sparse FVM images to be paved (may be specified up to 4 times)")
+	f.StringVar(&cmd.zedbootImage, "zedboot", "", "path to zedboot image to be flashed. Must be set together with -fastboot")
 	f.StringVar(&cmd.testResultsDir, "results-dir", "/test", "path on target to where test results will be written")
 	f.StringVar(&cmd.outputArchive, "out", "output.tar", "path on host to output tarball of test results")
 	f.StringVar(&cmd.summaryFilename, "summary-name", botanist.TestSummaryFilename, "name of the file in the test directory")
@@ -96,6 +107,9 @@ func (cmd *ZedbootCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&cmd.propertiesFile, "properties", "/etc/botanist/config.json", "path to file of device properties")
 
 	f.StringVar(&cmd.cmdlineFile, "cmdline-file", "", "path to a file containing additional kernel command-line arguments")
+	f.StringVar(&cmd.fastbootTool, "fastboot-tool", "/usr/bin/fastboot", "path to the fastboot tool.")
+	f.BoolVar(&cmd.fastboot, "fastboot", false, "If set, -fastboot-tool will be used to put the device into zedboot before "+
+		"doing anything else. Must be set together with -zedboot")
 }
 
 func (cmd *ZedbootCommand) validateImages() error {
@@ -119,6 +133,10 @@ func (cmd *ZedbootCommand) validateImages() error {
 	existsIfSet(cmd.kerncImage)
 	for _, image := range cmd.fvmImages {
 		existsIfSet(image)
+	}
+	if cmd.fastboot {
+		existsIfSet(cmd.zedbootImage)
+		existsIfSet(cmd.fastbootTool)
 	}
 
 	if len(errs) > 0 {
@@ -277,6 +295,23 @@ func (cmd *ZedbootCommand) runTests(ctx context.Context, nodename string, cmdlin
 	return nil
 }
 
+func (cmd *ZedbootCommand) fastbootToZedboot(ctx context.Context) error {
+	// If it can't find any fastboot device, the fastboot tool will hang waiting, so we add a timeout.
+	// All fastboot operations take less than a second on a developer workstation, so a
+	// minute per each operation is very generous.
+	ctx, _ = context.WithTimeout(ctx, 2*time.Minute)
+	f := fastboot.Fastboot{cmd.fastbootTool}
+	log.Printf("fastboot flashing zedboot image")
+	if _, err := f.Flash(ctx, "boot", cmd.zedbootImage); err != nil {
+		return fmt.Errorf("failed to flash the fastboot device: %v", err)
+	}
+	log.Printf("continuing from fastboot into zedboot")
+	if _, err := f.Continue(ctx); err != nil {
+		return fmt.Errorf("failed to boot the device with \"fastboot continue\": %v", err)
+	}
+	return nil
+}
+
 func (cmd *ZedbootCommand) execute(ctx context.Context, cmdlineArgs []string) error {
 	var properties botanist.DeviceProperties
 	if err := botanist.LoadDeviceProperties(cmd.propertiesFile, &properties); err != nil {
@@ -305,6 +340,12 @@ func (cmd *ZedbootCommand) execute(ctx context.Context, cmdlineArgs []string) er
 
 	errs := make(chan error)
 	go func() {
+		if cmd.fastboot {
+			if err := cmd.fastbootToZedboot(ctx); err != nil {
+				errs <- err
+				return
+			}
+		}
 		errs <- cmd.runTests(ctx, properties.Nodename, cmdlineArgs)
 	}()
 
@@ -319,6 +360,18 @@ func (cmd *ZedbootCommand) execute(ctx context.Context, cmdlineArgs []string) er
 }
 
 func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+	flag :=	 f.Lookup("properties")
+	log.Printf("properties flag: %v", flag)
+	if cmd.fastboot {
+		if cmd.zedbootImage == "" {
+			log.Print("-fastboot is set but -zedboot is not")
+			return subcommands.ExitFailure
+		}
+		if cmd.fastbootTool == "" {
+			log.Print("-fastboot is set but -fastboot-tool is empty")
+			return subcommands.ExitFailure
+		}
+	}
 	// Aggregate command-line arguments.
 	cmdlineArgs := f.Args()
 	if cmd.cmdlineFile != "" {
