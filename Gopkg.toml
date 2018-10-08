@@ -33,6 +33,11 @@
   source = "https://code.googlesource.com/google-api-go-client.git"
 
 [[override]]
+  name = "google.golang.org/genproto"
+  revision = "af9cb2a35e7f169ec875002c1829c9b315cddc04"
+  source = "https://fuchsia.googlesource.com/third_party/github.com/google/go-genproto.git"
+
+[[override]]
   name = "google.golang.org/appengine"
   branch = "master"
   source = "https://fuchsia.googlesource.com/third_party/github.com/golang/appengine.git"

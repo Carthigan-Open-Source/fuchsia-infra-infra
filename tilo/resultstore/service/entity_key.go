@@ -1,7 +1,7 @@
 // Copyright 2018 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-package resultstore
+package service
 
 // This file contains keys used to identify ResultStore Upload API entities as they are
 // named and identified in the result store backend.  Entity key properties are public
