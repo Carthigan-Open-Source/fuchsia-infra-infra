@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"log"
 
 	"github.com/google/uuid"
 	api "google.golang.org/genproto/googleapis/devtools/resultstore/v2"
@@ -31,25 +32,39 @@ import (
 //
 // For more information about the ResultStore APIs, see the proto library at
 // https://github.com/googleapis/googleapis/tree/master/google/devtools/resultstore/v2
+//
+// Service methods generate UUIDs for certain proto.Message fields.  If the provided
+// Context contains a non-empty string value for TestUUIDContextKey, that value will be
+// used instead.
 type Service struct {
-	authToken    string
-	client       api.ResultStoreUploadClient
-	useFakeUUIDs bool
+	authToken string
+	client    api.ResultStoreUploadClient
 }
 
 // New creates a new Service.  Set useFakeUUIDs to true to use fake UUIDs for
 // testing.  authToken is the authorization token to use for the invocation.  The same
 // token must be used in all requests to modify a single invocation.
-func New(client api.ResultStoreUploadClient, authToken string, useFakeUUIDs bool) *Service {
-	return &Service{client: client, authToken: authToken, useFakeUUIDs: useFakeUUIDs}
+func New(client api.ResultStoreUploadClient, authToken string) *Service {
+	return &Service{client: client, authToken: authToken}
 }
 
-// uuid generates an RFC-4122 compliant Version 4 UUID.
-func (s *Service) uuid() string {
-	if s.useFakeUUIDs {
-		return "test-uuid"
+// uuid generates an RFC-4122 compliant Version 4 UUID.  If the provided Context contains
+// a non-empty string value for TestUUIDContextKey, that value will be used instead. If
+// there was an error when reading the UUID from the context, a message is logged
+// describing the error and a new UUID is generated.
+func (s *Service) uuid(ctx context.Context) string {
+	value, err := GetTestUUID(ctx)
+
+	if err != nil {
+		log.Println(err)
+		return uuid.New().String()
 	}
-	return uuid.New().String()
+
+	if value == "" {
+		return uuid.New().String()
+	}
+
+	return value
 }
 
 // CreateInvocation must be called before any other "Create" methods, since all resources
@@ -57,9 +72,9 @@ func (s *Service) uuid() string {
 func (s *Service) CreateInvocation(
 	ctx context.Context, invocation *Invocation) (*InvocationKey, error) {
 	output, err := s.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
-		RequestId:          s.uuid(),
+		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
-		InvocationId:       s.uuid(),
+		InvocationId:       s.uuid(ctx),
 		Invocation:         invocation.ToResultStoreInvocation(),
 	})
 
@@ -75,7 +90,7 @@ func (s *Service) CreateInvocation(
 // environment.
 func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration, invocationKey *InvocationKey) (*ConfigurationKey, error) {
 	output, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
-		RequestId:          s.uuid(),
+		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
 		Parent:             invocationKey.Name(),
 		ConfigId:           config.ID,
@@ -92,7 +107,7 @@ func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration
 // CreateTarget creates a new build or test target.
 func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationKey *InvocationKey) (*TargetKey, error) {
 	output, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
-		RequestId:          s.uuid(),
+		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
 		Parent:             invocationKey.Name(),
 		TargetId:           target.ID,
@@ -111,7 +126,7 @@ func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationKe
 func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetKey *TargetKey) (*ConfiguredTargetKey, error) {
 	output, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
-		RequestId:          s.uuid(),
+		RequestId:          s.uuid(ctx),
 		Parent:             targetKey.Name(),
 		ConfigId:           configTarget.ConfigID,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
@@ -128,7 +143,7 @@ func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *Conf
 func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, configTargetKey *ConfiguredTargetKey) (*ActionKey, error) {
 	output, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
 		AuthorizationToken: s.authToken,
-		RequestId:          s.uuid(),
+		RequestId:          s.uuid(ctx),
 		Parent:             configTargetKey.Name(),
 		ActionId:           action.ID,
 		Action:             action.ToResultStoreAction(),

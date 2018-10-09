@@ -93,12 +93,19 @@ type TestBed struct {
 }
 
 // Setup creates the service-under-test and should be run before every test case.
-func (bed *TestBed) Setup(t *testing.T) *Service {
+func (bed *TestBed) Setup(t *testing.T) (*Service, context.Context) {
 	// Cache the mock controller so we can Finish() it during test teardown.
 	bed.ctrl = gomock.NewController(t)
 	bed.MockRPCClient = mocks.NewMockResultStoreUploadClient(bed.ctrl)
-	useFakeUUIDs := true
-	return New(bed.MockRPCClient, TestUUID, useFakeUUIDs)
+
+	// Force Service to re-use a fake UUID for testing by embedding the UUID in the
+	// context object.
+	ctx, err := SetTestUUID(context.Background(), TestUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return New(bed.MockRPCClient, TestUUID), ctx
 }
 
 // Teardown is used to clean up after every test-case.
@@ -112,11 +119,6 @@ func (bed *TestBed) ExpectRPC() *mocks.MockResultStoreUploadClientMockRecorder {
 	return bed.MockRPCClient.EXPECT()
 }
 
-// Test values. Test cases should not not modify these.
-var (
-	ctx = context.Background()
-)
-
 func expectEqual(t *testing.T, expected interface{}, actual interface{}) {
 	if !reflect.DeepEqual(expected, actual) {
 		t.Errorf("Objects do not match:\n")
@@ -128,7 +130,7 @@ func expectEqual(t *testing.T, expected interface{}, actual interface{}) {
 func TestService_CreateInvocation(t *testing.T) {
 	t.Run("should return an InvocationKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &Invocation{
@@ -167,7 +169,7 @@ func TestService_CreateInvocation(t *testing.T) {
 func TestService_UpdateInvocation(t *testing.T) {
 	t.Run("should return an InvocationKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &Invocation{
@@ -202,7 +204,7 @@ func TestService_UpdateInvocation(t *testing.T) {
 func TestService_FinishInvocation(t *testing.T) {
 	t.Run("should return an InvocationKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		expectedOutput := TestInvocationKey
@@ -229,7 +231,7 @@ func TestService_FinishInvocation(t *testing.T) {
 func TestService_CreateConfiguration(t *testing.T) {
 	t.Run("should return a ConfigurationKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &Configuration{
@@ -265,7 +267,7 @@ func TestService_CreateConfiguration(t *testing.T) {
 func TestService_CreateTarget(t *testing.T) {
 	t.Run("should return a TargetKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &Target{
@@ -302,7 +304,7 @@ func TestService_CreateTarget(t *testing.T) {
 func TestService_UpdateTarget(t *testing.T) {
 	t.Run("should return a TargetKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &Target{
@@ -339,7 +341,7 @@ func TestService_UpdateTarget(t *testing.T) {
 func TestService_FinishTarget(t *testing.T) {
 	t.Run("should return a TargetKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		expectedOutput := TestTargetKey
@@ -366,7 +368,7 @@ func TestService_FinishTarget(t *testing.T) {
 func TestService_CreateConfiguredTarget(t *testing.T) {
 	t.Run("should return a ConfiguredTargetKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &ConfiguredTarget{
@@ -402,7 +404,7 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 func TestService_UpdateConfiguredTarget(t *testing.T) {
 	t.Run("should return a ConfiguredTargetKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &ConfiguredTarget{
@@ -439,7 +441,7 @@ func TestService_UpdateConfiguredTarget(t *testing.T) {
 func TestService_FinishConfiguredTarget(t *testing.T) {
 	t.Run("should return a ConfiguredTargetKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		expectedOutput := TestConfiguredTargetKey
@@ -466,7 +468,7 @@ func TestService_FinishConfiguredTarget(t *testing.T) {
 func TestService_CreateTestAction(t *testing.T) {
 	t.Run("should return an ActionKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &TestAction{
@@ -507,7 +509,7 @@ func TestService_CreateTestAction(t *testing.T) {
 func TestService_UpdateTestAction(t *testing.T) {
 	t.Run("should return an ActionKey from an RPC response", func(t *testing.T) {
 		testBed := new(TestBed)
-		service := testBed.Setup(t)
+		service, ctx := testBed.Setup(t)
 		defer testBed.Teardown()
 
 		input := &TestAction{
