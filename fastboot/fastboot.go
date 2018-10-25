@@ -7,6 +7,7 @@ package fastboot
 import (
 	"context"
 	"fmt"
+	"log"
 	"os/exec"
 )
 
@@ -18,6 +19,7 @@ type Fastboot struct {
 
 func (f *Fastboot) exec(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, f.ToolPath, args...)
+	log.Printf("running:\n\tArgs: %s\n\tEnv: %s", cmd.Args, cmd.Env)
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("context error: %v", ctx.Err())

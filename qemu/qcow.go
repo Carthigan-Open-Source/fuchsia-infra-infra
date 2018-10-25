@@ -6,6 +6,7 @@ package qemu
 
 import (
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path"
@@ -52,5 +53,6 @@ func CreateQCOWImage(qemuImgTool, backingFile, outputPath string) error {
 	createQCOWCmd := exec.Command(absToolPath, subcmd...)
 	createQCOWCmd.Stdout = os.Stdout
 	createQCOWCmd.Stderr = os.Stderr
+	log.Printf("running:\n\tArgs: %s\n\tEnv: %s", createQCOWCmd.Args, createQCOWCmd.Env)
 	return createQCOWCmd.Run()
 }

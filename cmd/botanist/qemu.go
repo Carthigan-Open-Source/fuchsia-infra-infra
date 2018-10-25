@@ -264,6 +264,7 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 	qemuCmd.Dir = qemuWorkingDir
 	qemuCmd.Stdout = os.Stdout
 	qemuCmd.Stderr = os.Stderr
+	log.Printf("running:\n\tArgs: %s\n\tEnv: %s", qemuCmd.Args, qemuCmd.Env)
 	return qemu.CheckExitCode(qemuCmd.Run())
 }
 
