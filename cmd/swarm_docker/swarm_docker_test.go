@@ -131,9 +131,13 @@ func TestPool(t *testing.T) {
 		Name:       "test",
 		hostname:   "test--test001",
 		domainname: "local",
-		workdir:    "/b/test001",
-		cpuset:     "0-1",
 	}}
+
+	config := &Config{
+		Memory:      4,
+		Cpus:        4,
+		NetworkMode: "host",
+	}
 
 	t.Run("pool create, restart and remove", func(t *testing.T) {
 		msgs := make(chan events.Message, 1)
@@ -147,7 +151,7 @@ func TestPool(t *testing.T) {
 		}
 
 		pool := NewPool(&mockClient)
-		if err := <-pool.Create(ctx, containers); err != nil {
+		if err := <-pool.Create(ctx, config, containers); err != nil {
 			t.Error("pool creation failed", err)
 		}
 		pool.Serve(ctx)
@@ -172,7 +176,7 @@ func TestPool(t *testing.T) {
 		}
 
 		pool := NewPool(&mockClient)
-		if err := <-pool.Create(ctx, containers); err != nil {
+		if err := <-pool.Create(ctx, config, containers); err != nil {
 			t.Error("pool creation failed", err)
 		}
 		pool.Serve(ctx)
