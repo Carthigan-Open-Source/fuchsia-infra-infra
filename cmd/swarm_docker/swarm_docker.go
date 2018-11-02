@@ -187,7 +187,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 	go func() {
 		msgs, errs := p.client.Events(ctx, types.EventsOptions{
 			Filters: filters,
-			Since:   p.started.Format(time.UnixDate),
+			Since:   p.started.Format(time.RFC3339),
 		})
 		for {
 			select {
