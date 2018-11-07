@@ -38,6 +38,7 @@ import (
 	"syscall"
 	"time"
 
+	"fuchsia.googlesource.com/infra/infra/retry"
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
@@ -165,7 +166,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 		go func(id string) {
 			defer wg.Done()
 			log.Printf("starting container %s\n", id)
-			if err := p.client.ContainerStart(ctx, id, types.ContainerStartOptions{}); err != nil {
+			if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, id, types.ContainerStartOptions{}) }); err != nil {
 				log.Printf("failed to start container %s: %v\n", id, err)
 				p.lock.Lock()
 				delete(p.containers, id)
@@ -179,7 +180,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 	wg.Wait()
 
 	args := []filters.KeyValuePair{{Key: "type", Value: "container"}}
-	for id, _ := range p.containers {
+	for id := range p.containers {
 		args = append(args, filters.KeyValuePair{Key: "container", Value: id})
 	}
 	filters := filters.NewArgs(args...)
