@@ -3,15 +3,14 @@
 // found in the LICENSE file.
 package fuchsia
 
-var (
-	// PackagesManifestFilename represents the name of the packages
-	// manifest file available in the Fuchsia build output directory.
-	PackagesManifestFilename = "packages.json"
+import (
+	"encoding/json"
+	"os"
 )
 
-// PackagesManifest is a JSON structure that's produced by a Fuchsia build and
+// PackageManifest is a JSON structure that's produced by a Fuchsia build and
 // describes which packages were built and where they're located.
-type PackagesManifest struct {
+type PackageManifest struct {
 	Available  []string `json:"available"`
 	Monolith   []string `json:"monolith"`
 	Preinstall []string `json:"preinstall"`
@@ -30,4 +29,17 @@ type PackageDescriptor struct {
 
 	// Name is the basename of the package.
 	Name string `json:"name"`
+}
+
+// LoadPackageManifest loads a PackageManifest specified in JSON at a given
+// filepath.
+func LoadPackageManifest(pkgManifestPath string) (*PackageManifest, error) {
+	manifestFile, err := os.Open(pkgManifestPath)
+	if err != nil {
+		return nil, err
+	}
+	defer manifestFile.Close()
+	var manifest PackageManifest
+	err = json.NewDecoder(manifestFile).Decode(&manifest)
+	return &manifest, err
 }

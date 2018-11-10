@@ -46,7 +46,7 @@ func TestMakeShards(t *testing.T) {
 		shards := makeShards([]testexec.TestSpec{spec1}, "prefix")
 		expect := []*testexec.Shard{
 			{
-				Name: "prefix-0000",
+				Name:  "prefix-0000",
 				Tests: []testexec.Test{test1},
 				Env: testexec.Environment{
 					Device: device1,
@@ -74,7 +74,7 @@ func TestMakeShards(t *testing.T) {
 				},
 			},
 			{
-				Name: "0001",
+				Name:  "0001",
 				Tests: []testexec.Test{test2},
 				Env: testexec.Environment{
 					Device: device2,
