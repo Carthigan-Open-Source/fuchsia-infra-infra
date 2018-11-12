@@ -201,7 +201,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 					}
 					go func() {
 						log.Printf("restart %s\n", name)
-						if err := p.client.ContainerStart(ctx, msg.Actor.ID, types.ContainerStartOptions{}); err != nil {
+						if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, msg.Actor.ID, types.ContainerStartOptions{}) }); err != nil {
 							errc <- err
 						}
 					}()
