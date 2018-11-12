@@ -18,16 +18,12 @@ var (
 	// The path to the Fuchsia build output directory.
 	fuchsiaBuildDir string
 
-	// Human-friendly prefix for shard names.
-	shardPrefix string
-
 	// The filepath to write output to. If unspecified, stdout is used.
 	outputFile string
 )
 
 func init() {
 	flag.StringVar(&fuchsiaBuildDir, "fuchsia-build-dir", "", "(required) path to the fuchsia build output directory")
-	flag.StringVar(&shardPrefix, "shard-prefix", "", "human-friendly prefix for shard names")
 	flag.StringVar(&outputFile, "output-file", "", "path to a file which will contain the shards as JSON, default is stdout")
 }
 
@@ -63,7 +59,7 @@ func main() {
 
 	// Create shards and write them to an output file if specifed, else stdout.
 	shards := &testexec.Shards{
-		Shards: testexec.MakeShards(specs, shardPrefix),
+		Shards: testexec.MakeShards(specs),
 	}
 
 	f := os.Stdout

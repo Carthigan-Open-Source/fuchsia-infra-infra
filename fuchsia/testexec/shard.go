@@ -4,7 +4,6 @@
 package testexec
 
 import (
-	"fmt"
 	"sort"
 )
 
@@ -31,7 +30,7 @@ type Shard struct {
 //
 // This is the most naive algorithm at the moment. It just merges all tests together which
 // have the same environment setting into the same shard.
-func MakeShards(specs []TestSpec, prefix string) []*Shard {
+func MakeShards(specs []TestSpec) []*Shard {
 	// Collect the order of the shards so our shard ordering is deterministic with
 	// respect to the input.
 	envToSuites := make(map[Environment][]Test)
@@ -45,17 +44,13 @@ func MakeShards(specs []TestSpec, prefix string) []*Shard {
 		}
 	}
 	shards := make([]*Shard, 0, len(envs))
-	for i, env := range envs {
+	for _, env := range envs {
 		tests := envToSuites[env]
 		sort.Slice(tests, func(i, j int) bool {
 			return tests[i].Location < tests[j].Location
 		})
-		name := fmt.Sprintf("%04d", i)
-		if prefix != "" {
-			name = fmt.Sprintf("%s-%s", prefix, name)
-		}
 		shards = append(shards, &Shard{
-			Name:  name,
+			Name:  env.Name(),
 			Tests: tests,
 			Env:   env,
 		})
