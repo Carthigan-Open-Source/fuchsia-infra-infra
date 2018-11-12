@@ -63,7 +63,7 @@ func main() {
 
 	// Create shards and write them to an output file if specifed, else stdout.
 	shards := &testexec.Shards{
-		Shards: makeShards(specs, shardPrefix),
+		Shards: testexec.MakeShards(specs, shardPrefix),
 	}
 
 	f := os.Stdout

@@ -1,7 +1,7 @@
 // Copyright 2018 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-package main
+package testexec_test
 
 import (
 	"reflect"
@@ -43,7 +43,7 @@ func TestMakeShards(t *testing.T) {
 		},
 	}
 	t.Run("Ensure prefix applied", func(t *testing.T) {
-		shards := makeShards([]testexec.TestSpec{spec1}, "prefix")
+		shards := testexec.MakeShards([]testexec.TestSpec{spec1}, "prefix")
 		expect := []*testexec.Shard{
 			{
 				Name:  "prefix-0000",
@@ -59,7 +59,7 @@ func TestMakeShards(t *testing.T) {
 	})
 
 	t.Run("Ensure env shared", func(t *testing.T) {
-		shards := makeShards([]testexec.TestSpec{spec1, spec2, spec3}, "")
+		shards := testexec.MakeShards([]testexec.TestSpec{spec1, spec2, spec3}, "")
 		expect := []*testexec.Shard{
 			// Ensure that the order of the shards is the order in which their
 			// corresponding environments appear in the input. This is the simplest
