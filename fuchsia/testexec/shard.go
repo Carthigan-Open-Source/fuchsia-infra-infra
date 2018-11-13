@@ -7,12 +7,6 @@ import (
 	"sort"
 )
 
-// Shards is a JSON representation of a set of shards, used for serialization.
-type Shards struct {
-	// Shards is a list of test shards.
-	Shards []*Shard `json:"shards"`
-}
-
 // Shard represents a set of tests with a common execution environment.
 type Shard struct {
 	// Name is the identifier for the shard.
