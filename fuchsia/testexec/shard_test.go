@@ -14,10 +14,10 @@ func TestMakeShards(t *testing.T) {
 	test1 := testexec.Test{Location: "/path/to/binary"}
 	test2 := testexec.Test{Location: "/path/to/binary2"}
 	env1 := testexec.Environment{
-		Device: testexec.DeviceSpec{Type: "QEMU"},
+		Dimensions: testexec.DimensionSet{DeviceType: "QEMU"},
 	}
 	env2 := testexec.Environment{
-		Device: testexec.DeviceSpec{Type: "NUC"},
+		Dimensions: testexec.DimensionSet{DeviceType: "NUC"},
 	}
 	spec1 := testexec.TestSpec{
 		Test: test1,

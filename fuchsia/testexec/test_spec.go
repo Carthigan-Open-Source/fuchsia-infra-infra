@@ -13,28 +13,10 @@ import (
 	"fuchsia.googlesource.com/infra/infra/fuchsia"
 )
 
-// These are the default environments to be used if an author specifies none.
-//
-// TODO(IN-497) We include the NUC here as a tranistional policy. We will give
-// people a week from flag day to begin explicitly specifying their
-// environments, after which we will set the default as only QEMU.
-var defaultEnvs = []Environment{
-	Environment{
-		Device: DeviceSpec{
-			Type: "QEMU",
-		},
-	},
-	Environment{
-		Device: DeviceSpec{
-			Type: "Intel NUC Kit NUC7i5DNHE",
-		},
-	},
-}
-
 // TestSpec is the specification for a single test and the environments it
 // should be executed in.
 type TestSpec struct {
-	// Test is the test that this specuration is for.
+	// Test is the test that this specification is for.
 	Test `json:"test"`
 
 	// Envs is a set of environments that the test should be executed in.
@@ -52,7 +34,7 @@ type Test struct {
 	Location string `json:"location"`
 }
 
-func (spec TestSpec) validateAgainst(platforms []Environment) error {
+func (spec TestSpec) validateAgainst(platforms []DimensionSet) error {
 	if spec.Test.Name == "" {
 		return fmt.Errorf("A test spec's test must have a non-empty name")
 	}
@@ -60,9 +42,9 @@ func (spec TestSpec) validateAgainst(platforms []Environment) error {
 		return fmt.Errorf("A test spec's test must have a non-empty location")
 	}
 
-	resolvesToOneOf := func(env Environment, platforms []Environment) bool {
+	resolvesToOneOf := func(env Environment, platforms []DimensionSet) bool {
 		for _, platform := range platforms {
-			if env.resolvesTo(platform) {
+			if env.Dimensions.resolvesTo(platform) {
 				return true
 			}
 		}
@@ -85,8 +67,8 @@ func (spec TestSpec) validateAgainst(platforms []Environment) error {
 }
 
 // ValidateTestSpecs validates a list of test specs against a list of test
-// platform environments.
-func ValidateTestSpecs(specs []TestSpec, platforms []Environment) error {
+// platform dimension sets.
+func ValidateTestSpecs(specs []TestSpec, platforms []DimensionSet) error {
 	errMsg := ""
 	for _, spec := range specs {
 		if err := spec.validateAgainst(platforms); err != nil {
@@ -158,9 +140,6 @@ func LoadTestSpecs(fuchsiaBuildDir string, pkgManifest fuchsia.PackageManifest) 
 			var spec TestSpec
 			if err := json.NewDecoder(f).Decode(&spec); err != nil {
 				return nil, fmt.Errorf("failed to decode %s: %s", path, err.Error())
-			}
-			if len(spec.Envs) == 0 {
-				spec.Envs = defaultEnvs
 			}
 			specs = append(specs, spec)
 		}

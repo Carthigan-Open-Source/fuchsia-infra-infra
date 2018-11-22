@@ -17,16 +17,20 @@ import (
 	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
 )
 
+var qemuPlatform = testexec.DimensionSet{
+	DeviceType: "QEMU",
+}
+
+var nucPlatform = testexec.DimensionSet{
+	DeviceType: "NUC",
+}
+
 var qemuEnv = testexec.Environment{
-	Device: testexec.DeviceSpec{
-		Type: "QEMU",
-	},
+	Dimensions: qemuPlatform,
 }
 
 var nucEnv = testexec.Environment{
-	Device: testexec.DeviceSpec{
-		Type: "NUC",
-	},
+	Dimensions: nucPlatform,
 }
 
 var specFoo1 = testexec.TestSpec{
@@ -229,13 +233,13 @@ func TestValidateTestSpecs(t *testing.T) {
 		},
 		Envs: []testexec.Environment{
 			testexec.Environment{
-				Device: testexec.DeviceSpec{
-					Type: "NON-EXISTENT-DEVICE",
+				Dimensions: testexec.DimensionSet{
+					DeviceType: "NON-EXISTENT-DEVICE",
 				},
 			},
 		},
 	}
-	platforms := []testexec.Environment{qemuEnv, nucEnv}
+	platforms := []testexec.DimensionSet{qemuPlatform, nucPlatform}
 
 	t.Run("valid specs are validated", func(t *testing.T) {
 		validSpecLists := [][]testexec.TestSpec{
