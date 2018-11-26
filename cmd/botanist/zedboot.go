@@ -360,8 +360,9 @@ func (cmd *ZedbootCommand) execute(ctx context.Context, cmdlineArgs []string) er
 }
 
 func (cmd *ZedbootCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
-	flag := f.Lookup("properties")
-	log.Printf("properties flag: %v", flag)
+	propertiesFlag := f.Lookup("properties")
+	log.Printf("properties flag: %v", propertiesFlag.Value)
+
 	if cmd.fastboot {
 		if cmd.zedbootImage == "" {
 			log.Print("-fastboot is set but -zedboot is not")
