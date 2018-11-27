@@ -88,11 +88,11 @@ func (s *Service) CreateInvocation(
 
 // CreateConfiguration creates a new Configuration representing a build or test
 // environment.
-func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration, invocationKey *InvocationKey) (*ConfigurationKey, error) {
+func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*ConfigurationKey, error) {
 	output, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
-		Parent:             invocationKey.Name(),
+		Parent:             invocationName,
 		ConfigId:           config.ID,
 		Configuration:      config.ToResultStoreConfiguration(),
 	})
@@ -105,11 +105,11 @@ func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration
 }
 
 // CreateTarget creates a new build or test target.
-func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationKey *InvocationKey) (*TargetKey, error) {
+func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*TargetKey, error) {
 	output, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
-		Parent:             invocationKey.Name(),
+		Parent:             invocationName,
 		TargetId:           target.ID,
 		Target:             target.ToResultStoreTarget(),
 	})
@@ -123,11 +123,11 @@ func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationKe
 
 // CreateConfiguredTarget creates a new ConfiguredTarget representing a target being built
 // or tested with a specific configuration.
-func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetKey *TargetKey) (*ConfiguredTargetKey, error) {
+func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTargetKey, error) {
 	output, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		RequestId:          s.uuid(ctx),
-		Parent:             targetKey.Name(),
+		Parent:             targetName,
 		ConfigId:           configTarget.ConfigID,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
 	})
@@ -140,11 +140,11 @@ func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *Conf
 }
 
 // CreateTestAction creates a new Action representing a Target test.
-func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, configTargetKey *ConfiguredTargetKey) (*ActionKey, error) {
+func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*ActionKey, error) {
 	output, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
 		AuthorizationToken: s.authToken,
 		RequestId:          s.uuid(ctx),
-		Parent:             configTargetKey.Name(),
+		Parent:             configTargetName,
 		ActionId:           action.ID,
 		Action:             action.ToResultStoreAction(),
 	})

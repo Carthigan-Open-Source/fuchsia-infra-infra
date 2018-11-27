@@ -255,7 +255,7 @@ func TestService_CreateConfiguration(t *testing.T) {
 				Id:   expectedOutput.EntityID,
 			}, nil)
 
-		output, err := service.CreateConfiguration(ctx, input, TestInvocationKey)
+		output, err := service.CreateConfiguration(ctx, input, TestInvocationKey.Name())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +292,7 @@ func TestService_CreateTarget(t *testing.T) {
 				Id:   expectedOutput.EntityID,
 			}, nil)
 
-		output, err := service.CreateTarget(ctx, input, TestInvocationKey)
+		output, err := service.CreateTarget(ctx, input, TestInvocationKey.Name())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -392,7 +392,7 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 				Id:   expectedOutput.EntityID,
 			}, nil)
 
-		output, err := service.CreateConfiguredTarget(ctx, input, TestTargetKey)
+		output, err := service.CreateConfiguredTarget(ctx, input, TestTargetKey.Name())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -497,7 +497,7 @@ func TestService_CreateTestAction(t *testing.T) {
 				Id:   expectedOutput.EntityID,
 			}, nil)
 
-		output, err := service.CreateTestAction(ctx, input, TestConfiguredTargetKey)
+		output, err := service.CreateTestAction(ctx, input, TestConfiguredTargetKey.Name())
 		if err != nil {
 			t.Fatal(err)
 		}
