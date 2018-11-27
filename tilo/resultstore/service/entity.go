@@ -8,11 +8,26 @@ package service
 // API counterpart and passed to the Result Store Service.
 import (
 	"log"
+	"time"
 
 	"github.com/golang/protobuf/ptypes/duration"
 	"github.com/golang/protobuf/ptypes/timestamp"
 	api "google.golang.org/genproto/googleapis/devtools/resultstore/v2"
 )
+
+func timeToProtoTimestamp(t time.Time) *timestamp.Timestamp {
+	return &timestamp.Timestamp{
+		Seconds: t.Unix(),
+		Nanos:   int32(t.Nanosecond()),
+	}
+}
+
+func durationToProtoDuration(d time.Duration) *duration.Duration {
+	return &duration.Duration{
+		Seconds: int64(d.Seconds()),
+		Nanos:   int32(d.Nanoseconds() % int64(time.Second)),
+	}
+}
 
 // Invocation maps to a ResultStore Invocation. See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/invocation.proto
@@ -24,8 +39,8 @@ type Invocation struct {
 	Properties map[string]string
 	LogURL     string
 	Status     InvocationStatus
-	StartTime  *timestamp.Timestamp
-	Duration   *duration.Duration
+	StartTime  time.Time
+	Duration   time.Duration
 }
 
 func (i *Invocation) ToResultStoreInvocation() *api.Invocation {
@@ -34,8 +49,8 @@ func (i *Invocation) ToResultStoreInvocation() *api.Invocation {
 			Status: i.Status.ToResultStoreStatus(),
 		},
 		Timing: &api.Timing{
-			StartTime: i.StartTime,
-			Duration:  i.Duration,
+			StartTime: timeToProtoTimestamp(i.StartTime),
+			Duration:  durationToProtoDuration(i.Duration),
 		},
 		InvocationAttributes: &api.InvocationAttributes{
 			ProjectId: i.ProjectID,
@@ -74,7 +89,8 @@ type Target struct {
 	InvocationID string
 	Properties   map[string]string
 	Status       TargetStatus
-	StartTime    *timestamp.Timestamp
+	StartTime    time.Time
+	Duration     time.Duration
 }
 
 func (t *Target) ToResultStoreTarget() *api.Target {
@@ -83,7 +99,10 @@ func (t *Target) ToResultStoreTarget() *api.Target {
 			InvocationId: t.InvocationID,
 			TargetId:     t.ID,
 		},
-		Timing: &api.Timing{StartTime: t.StartTime},
+		Timing: &api.Timing{
+			StartTime: timeToProtoTimestamp(t.StartTime),
+			Duration:  durationToProtoDuration(t.Duration),
+		},
 		StatusAttributes: &api.StatusAttributes{
 			Status: t.Status.ToResultStoreStatus(),
 		},
@@ -98,8 +117,8 @@ type ConfiguredTarget struct {
 	ConfigID   string
 	Properties map[string]string
 	Status     TargetStatus
-	StartTime  *timestamp.Timestamp
-	Duration   *duration.Duration
+	StartTime  time.Time
+	Duration   time.Duration
 }
 
 func (t *ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget {
@@ -108,8 +127,8 @@ func (t *ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget
 			Status: t.Status.ToResultStoreStatus(),
 		},
 		Timing: &api.Timing{
-			StartTime: t.StartTime,
-			Duration:  t.Duration,
+			StartTime: timeToProtoTimestamp(t.StartTime),
+			Duration:  durationToProtoDuration(t.Duration),
 		},
 		Properties: propertiesFromMap(t.Properties),
 	}
@@ -124,8 +143,8 @@ type TestAction struct {
 	ConfigID     string
 	TestSuite    string
 	TestLogURI   string
-	StartTime    *timestamp.Timestamp
-	Duration     *duration.Duration
+	StartTime    time.Time
+	Duration     time.Duration
 	Status       TestStatus
 }
 
@@ -154,8 +173,8 @@ func (a *TestAction) ToResultStoreAction() *api.Action {
 			},
 		},
 		Timing: &api.Timing{
-			StartTime: a.StartTime,
-			Duration:  a.Duration,
+			StartTime: timeToProtoTimestamp(a.StartTime),
+			Duration:  durationToProtoDuration(a.Duration),
 		},
 	}
 }

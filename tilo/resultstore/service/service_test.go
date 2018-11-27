@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	mocks "fuchsia.googlesource.com/infra/infra/tilo/resultstore/service/mocks"
 	"github.com/golang/mock/gomock"
-	"github.com/golang/protobuf/ptypes/timestamp"
 	api "google.golang.org/genproto/googleapis/devtools/resultstore/v2"
 	"google.golang.org/genproto/protobuf/field_mask"
 )
@@ -29,7 +29,7 @@ var (
 	TestProperties       = map[string]string{"test-property": "test-value"}
 	TestUsers            = []string{"test-user"}
 	TestUUID             = "test-uuid"
-	TestTimestamp        = &timestamp.Timestamp{Seconds: 12345678, Nanos: 99999}
+	TestTimestamp        = time.Date(0, 0, 0, 0, 0, 12345678, 99999, time.UTC)
 	TestInvocationStatus = InvocationSucceeded
 	TestTargetStatus     = TargetSucceeded
 	TestTestStatus       = TestPassed
