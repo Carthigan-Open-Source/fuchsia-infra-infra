@@ -22,6 +22,10 @@ func timeToProtoTimestamp(t time.Time) *timestamp.Timestamp {
 	}
 }
 
+func timeFromProtoTimestamp(t *timestamp.Timestamp) time.Time {
+	return time.Unix(t.Seconds, int64(t.Nanos)).UTC()
+}
+
 func durationToProtoDuration(d time.Duration) *duration.Duration {
 	return &duration.Duration{
 		Seconds: int64(d.Seconds()),
@@ -29,22 +33,57 @@ func durationToProtoDuration(d time.Duration) *duration.Duration {
 	}
 }
 
+func durationFromProtoDuration(d *duration.Duration) time.Duration {
+	return time.Duration(d.Seconds*int64(time.Second) + int64(d.Nanos))
+}
+
+func propertiesFromMap(input map[string]string) []*api.Property {
+	var props []*api.Property
+	for k, v := range input {
+		props = append(props, &api.Property{Key: k, Value: v})
+	}
+	return props
+}
+
+func mapFromProperties(input []*api.Property) map[string]string {
+	output := make(map[string]string)
+	for _, property := range input {
+		output[property.Key] = property.Value
+	}
+	return output
+}
+
+func lookupFileURI(files []*api.File, fileID string) string {
+	for _, file := range files {
+		if file.Uid == fileID {
+			return file.Uri
+		}
+	}
+	return ""
+}
+
 // Invocation maps to a ResultStore Invocation. See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/invocation.proto
 type Invocation struct {
+	// The name of this Invocation as it appears in ResultStore.
+	Name string
+	// The ID of this invocation as it appears in ResultStore.
 	ID         string
 	ProjectID  string
 	Users      []string
 	Labels     []string
 	Properties map[string]string
 	LogURL     string
-	Status     InvocationStatus
+	Status     Status
 	StartTime  time.Time
 	Duration   time.Duration
 }
 
-func (i *Invocation) ToResultStoreInvocation() *api.Invocation {
+func (i Invocation) ToResultStoreInvocation() *api.Invocation {
 	return &api.Invocation{
+		Id: &api.Invocation_Id{
+			InvocationId: i.ID,
+		},
 		StatusAttributes: &api.StatusAttributes{
 			Status: i.Status.ToResultStoreStatus(),
 		},
@@ -64,15 +103,33 @@ func (i *Invocation) ToResultStoreInvocation() *api.Invocation {
 	}
 }
 
+func (i *Invocation) FromResultStoreInvocation(input *api.Invocation) {
+	*i = Invocation{
+		Name:       input.GetName(),
+		ID:         input.GetId().InvocationId,
+		ProjectID:  input.InvocationAttributes.ProjectId,
+		Users:      input.InvocationAttributes.Users,
+		Labels:     input.InvocationAttributes.Labels,
+		Properties: mapFromProperties(input.Properties),
+		LogURL:     lookupFileURI(input.Files, "invocation.log"),
+		Status:     statusFromResultStoreStatus(input.StatusAttributes.Status),
+		StartTime:  timeFromProtoTimestamp(input.Timing.StartTime),
+		Duration:   durationFromProtoDuration(input.Timing.Duration),
+	}
+}
+
 // Configuration maps to a ResultStore Configuration.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/configuration.proto
 type Configuration struct {
+	// The name of this Configuration as it appears in ResultStore.
+	Name string
+	// The ID of this Configuration as it appears in ResultStore.
 	ID           string
 	InvocationID string
 	Properties   map[string]string
 }
 
-func (c *Configuration) ToResultStoreConfiguration() *api.Configuration {
+func (c Configuration) ToResultStoreConfiguration() *api.Configuration {
 	return &api.Configuration{
 		Id: &api.Configuration_Id{
 			InvocationId:    c.InvocationID,
@@ -82,18 +139,28 @@ func (c *Configuration) ToResultStoreConfiguration() *api.Configuration {
 	}
 }
 
+func (c *Configuration) FromResultStoreConfiguration(input *api.Configuration) {
+	*c = Configuration{
+		Name:         input.GetName(),
+		ID:           input.GetId().ConfigurationId,
+		InvocationID: input.GetId().InvocationId,
+		Properties:   mapFromProperties(input.Properties),
+	}
+}
+
 // Target maps to a ResultStore Target.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/target.proto
 type Target struct {
+	Name         string
 	ID           string
 	InvocationID string
 	Properties   map[string]string
-	Status       TargetStatus
+	Status       Status
 	StartTime    time.Time
 	Duration     time.Duration
 }
 
-func (t *Target) ToResultStoreTarget() *api.Target {
+func (t Target) ToResultStoreTarget() *api.Target {
 	return &api.Target{
 		Id: &api.Target_Id{
 			InvocationId: t.InvocationID,
@@ -111,18 +178,38 @@ func (t *Target) ToResultStoreTarget() *api.Target {
 	}
 }
 
+func (t *Target) FromResultStoreTarget(input *api.Target) {
+	*t = Target{
+		Name:         input.GetName(),
+		ID:           input.GetId().TargetId,
+		InvocationID: input.GetId().InvocationId,
+		Properties:   mapFromProperties(input.Properties),
+		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
+		StartTime:    timeFromProtoTimestamp(input.Timing.StartTime),
+		Duration:     durationFromProtoDuration(input.Timing.Duration),
+	}
+}
+
 // ConfiguredTarget maps to a ResultStore ConfiguredTarget.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/configured_target.proto
 type ConfiguredTarget struct {
-	ConfigID   string
-	Properties map[string]string
-	Status     TargetStatus
-	StartTime  time.Time
-	Duration   time.Duration
+	Name         string
+	ConfigID     string
+	InvocationID string
+	TargetID     string
+	Properties   map[string]string
+	Status       Status
+	StartTime    time.Time
+	Duration     time.Duration
 }
 
-func (t *ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget {
+func (t ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget {
 	return &api.ConfiguredTarget{
+		Id: &api.ConfiguredTarget_Id{
+			InvocationId:    t.InvocationID,
+			TargetId:        t.TargetID,
+			ConfigurationId: t.ConfigID,
+		},
 		StatusAttributes: &api.StatusAttributes{
 			Status: t.Status.ToResultStoreStatus(),
 		},
@@ -131,6 +218,19 @@ func (t *ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget
 			Duration:  durationToProtoDuration(t.Duration),
 		},
 		Properties: propertiesFromMap(t.Properties),
+	}
+}
+
+func (t *ConfiguredTarget) FromResultStoreConfiguredTarget(input *api.ConfiguredTarget) {
+	*t = ConfiguredTarget{
+		Name:         input.GetName(),
+		ConfigID:     input.GetId().ConfigurationId,
+		InvocationID: input.GetId().InvocationId,
+		TargetID:     input.GetId().TargetId,
+		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
+		Properties:   mapFromProperties(input.Properties),
+		StartTime:    timeFromProtoTimestamp(input.Timing.StartTime),
+		Duration:     durationFromProtoDuration(input.Timing.Duration),
 	}
 }
 
@@ -145,10 +245,10 @@ type TestAction struct {
 	TestLogURI   string
 	StartTime    time.Time
 	Duration     time.Duration
-	Status       TestStatus
+	Status       Status
 }
 
-func (a *TestAction) ToResultStoreAction() *api.Action {
+func (a TestAction) ToResultStoreAction() *api.Action {
 	return &api.Action{
 		Id: &api.Action_Id{
 			InvocationId:    a.InvocationID,
@@ -179,81 +279,67 @@ func (a *TestAction) ToResultStoreAction() *api.Action {
 	}
 }
 
-// TestStatus describes the result of running a test.
-type TestStatus string
+func (a *TestAction) FromResultStoreAction(input *api.Action) {
+	testAction, ok := input.ActionType.(*api.Action_TestAction)
+	if !ok {
+		panic("action is not a test action")
+	}
 
-// TestStatus constants
+	*a = TestAction{
+		InvocationID: input.GetId().InvocationId,
+		TargetID:     input.GetId().TargetId,
+		ConfigID:     input.GetId().ConfigurationId,
+		ID:           input.GetId().ActionId,
+		TestSuite:    testAction.TestAction.TestSuite.SuiteName,
+		TestLogURI:   lookupFileURI(input.Files, "test.log"),
+		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
+		StartTime:    timeFromProtoTimestamp(input.Timing.StartTime),
+		Duration:     durationFromProtoDuration(input.Timing.Duration),
+	}
+}
+
+type Status string
+
 const (
-	TestPassed  = TestStatus("PASS")
-	TestFailed  = TestStatus("FAIL")
-	TestTimeout = TestStatus("TIMEOUT")
+	Building = Status("BUILDING")
+	Passed   = Status("PASSED")
+	Failed   = Status("FAILED")
+	TimedOut = Status("TIMED_OUT")
+	Testing  = Status("TESTING")
+	Unknown  = Status("Unknown")
 )
 
-func (r *TestStatus) ToResultStoreStatus() api.Status {
-	switch *r {
-	case TestPassed:
-		return api.Status_PASSED
-	case TestFailed:
+func (r Status) ToResultStoreStatus() api.Status {
+	switch r {
+	case Building:
+		return api.Status_BUILDING
+	case Failed:
 		return api.Status_FAILED
-	case TestTimeout:
+	case Passed:
+		return api.Status_PASSED
+	case Testing:
+		return api.Status_TESTING
+	case TimedOut:
 		return api.Status_TIMED_OUT
 	default:
-		log.Printf("unknown test status: %v", *r)
+		log.Printf("unknown test status: %v", r)
 		return api.Status_UNKNOWN
 	}
 }
 
-// InvocationStatus describes the result of an Invocation.
-type InvocationStatus string
-
-// InvocationStatus constants.
-const (
-	InvocationSucceeded = InvocationStatus("SUCCEEDED")
-	InvocationFailed    = InvocationStatus("FAILED")
-)
-
-func (r *InvocationStatus) ToResultStoreStatus() api.Status {
-	switch *r {
-	case InvocationSucceeded:
-		return api.Status_PASSED
-	case InvocationFailed:
-		return api.Status_FAILED
+func statusFromResultStoreStatus(input api.Status) Status {
+	switch input {
+	case api.Status_BUILDING:
+		return Building
+	case api.Status_PASSED:
+		return Passed
+	case api.Status_FAILED:
+		return Failed
+	case api.Status_TESTING:
+		return Testing
+	case api.Status_TIMED_OUT:
+		return TimedOut
 	default:
-		log.Printf("unknown invocation status: %v", *r)
-		return api.Status_UNKNOWN
+		return Unknown
 	}
-}
-
-// TargetStatus describes the result of running a test.
-type TargetStatus string
-
-// TestStatus constants
-const (
-	TargetBuilding  = TargetStatus("BUILDING")
-	TargetTesting   = TargetStatus("TESTING")
-	TargetSucceeded = TargetStatus("SUCCEEDED")
-	TargetFailed    = TargetStatus("FAILED")
-)
-
-func (r *TargetStatus) ToResultStoreStatus() api.Status {
-	switch *r {
-	case TargetBuilding:
-		return api.Status_BUILDING
-	case TargetTesting:
-		return api.Status_TESTING
-	case TargetSucceeded:
-		return api.Status_PASSED
-	case TargetFailed:
-		return api.Status_FAILED
-	default:
-		log.Printf("unknown target status: %v", *r)
-		return api.Status_UNKNOWN
-	}
-}
-func propertiesFromMap(input map[string]string) []*api.Property {
-	var props []*api.Property
-	for k, v := range input {
-		props = append(props, &api.Property{Key: k, Value: v})
-	}
-	return props
 }

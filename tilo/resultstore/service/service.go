@@ -70,61 +70,60 @@ func (s *Service) uuid(ctx context.Context) string {
 // CreateInvocation must be called before any other "Create" methods, since all resources
 // belong to an Invocation.
 func (s *Service) CreateInvocation(
-	ctx context.Context, invocation *Invocation) (*InvocationKey, error) {
-	output, err := s.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
+	ctx context.Context, invocation *Invocation) (*Invocation, error) {
+	res, err := s.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
 		InvocationId:       s.uuid(ctx),
 		Invocation:         invocation.ToResultStoreInvocation(),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &InvocationKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
-
+	output := new(Invocation)
+	output.FromResultStoreInvocation(res)
+	return output, nil
 }
 
 // CreateConfiguration creates a new Configuration representing a build or test
 // environment.
-func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*ConfigurationKey, error) {
-	output, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
+func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*Configuration, error) {
+	res, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
 		Parent:             invocationName,
 		ConfigId:           config.ID,
 		Configuration:      config.ToResultStoreConfiguration(),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &ConfigurationKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(Configuration)
+	output.FromResultStoreConfiguration(res)
+	return output, nil
 }
 
 // CreateTarget creates a new build or test target.
-func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*TargetKey, error) {
-	output, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
+func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*Target, error) {
+	res, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
 		Parent:             invocationName,
 		TargetId:           target.ID,
 		Target:             target.ToResultStoreTarget(),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &TargetKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(Target)
+	output.FromResultStoreTarget(res)
+	return output, nil
 }
 
 // CreateConfiguredTarget creates a new ConfiguredTarget representing a target being built
 // or tested with a specific configuration.
-func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTargetKey, error) {
-	output, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
+func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTarget, error) {
+	res, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		RequestId:          s.uuid(ctx),
 		Parent:             targetName,
@@ -135,134 +134,120 @@ func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *Conf
 	if err != nil {
 		return nil, err
 	}
-
-	return &ConfiguredTargetKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(ConfiguredTarget)
+	output.FromResultStoreConfiguredTarget(res)
+	return output, nil
 }
 
 // CreateTestAction creates a new Action representing a Target test.
-func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*ActionKey, error) {
-	output, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
+func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*TestAction, error) {
+	res, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
 		AuthorizationToken: s.authToken,
 		RequestId:          s.uuid(ctx),
 		Parent:             configTargetName,
 		ActionId:           action.ID,
 		Action:             action.ToResultStoreAction(),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &ActionKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(TestAction)
+	output.FromResultStoreAction(res)
+	return output, nil
 }
 
 // UpdateTestAction updates the duration and status of a previously started TestAction.
-func (s *Service) UpdateTestAction(ctx context.Context, action *TestAction) (*ActionKey, error) {
-	output, err := s.client.UpdateAction(ctx, &api.UpdateActionRequest{
+func (s *Service) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
+	res, err := s.client.UpdateAction(ctx, &api.UpdateActionRequest{
 		AuthorizationToken: s.authToken,
 		Action:             action.ToResultStoreAction(),
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
 		},
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &ActionKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(TestAction)
+	output.FromResultStoreAction(res)
+	return output, nil
 }
 
 // UpdateConfiguredTarget updates the duration and status of a previously started
 // UpdateConfigured.
-func (s *Service) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTargetKey, error) {
-	output, err := s.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
+func (s *Service) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
+	res, err := s.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
 		},
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &ConfiguredTargetKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(ConfiguredTarget)
+	output.FromResultStoreConfiguredTarget(res)
+	return output, nil
 }
 
 // UpdateTarget updates the duration and status of a previously started Target.
-func (s *Service) UpdateTarget(ctx context.Context, target *Target) (*TargetKey, error) {
-	output, err := s.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
+func (s *Service) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
+	res, err := s.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
 		AuthorizationToken: s.authToken,
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
 		},
 		Target: target.ToResultStoreTarget(),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &TargetKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(Target)
+	output.FromResultStoreTarget(res)
+	return output, nil
 }
 
 // UpdateInvocation updates the duration and status of a previously started Invocation.
-func (s *Service) UpdateInvocation(ctx context.Context, invocation *Invocation) (*InvocationKey, error) {
-	output, err := s.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
+func (s *Service) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+	res, err := s.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
 		AuthorizationToken: s.authToken,
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
 		},
 		Invocation: invocation.ToResultStoreInvocation(),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return &InvocationKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	output := new(Invocation)
+	output.FromResultStoreInvocation(res)
+	return output, nil
 }
 
 // FinishConfiguredTarget closes a ConfiguredTarget for editing.
-func (s *Service) FinishConfiguredTarget(ctx context.Context, name string) (*ConfiguredTargetKey, error) {
-	output, err := s.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
+func (s *Service) FinishConfiguredTarget(ctx context.Context, name string) error {
+	_, err := s.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		Name:               name,
 	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return &ConfiguredTargetKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	return err
 }
 
 // FinishTarget closes a Target for editing.
-func (s *Service) FinishTarget(ctx context.Context, name string) (*TargetKey, error) {
-	output, err := s.client.FinishTarget(ctx, &api.FinishTargetRequest{
+func (s *Service) FinishTarget(ctx context.Context, name string) error {
+	_, err := s.client.FinishTarget(ctx, &api.FinishTargetRequest{
 		AuthorizationToken: s.authToken,
 		Name:               name,
 	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return &TargetKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	return err
 }
 
 // FinishInvocation closes an Invocation for editing.
-func (s *Service) FinishInvocation(ctx context.Context, name string) (*InvocationKey, error) {
-	output, err := s.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
+func (s *Service) FinishInvocation(ctx context.Context, name string) error {
+	_, err := s.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
 		AuthorizationToken: s.authToken,
 		Name:               name,
 	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return &InvocationKey{EntityID: output.GetId(), EntityName: output.GetName()}, nil
+	return err
 }
