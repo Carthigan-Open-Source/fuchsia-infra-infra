@@ -20,11 +20,15 @@ var (
 
 	// The filepath to write output to. If unspecified, stdout is used.
 	outputFile string
+
+	// Label is a key on which to filter test specs, which are labeled.
+	label string
 )
 
 func init() {
 	flag.StringVar(&fuchsiaBuildDir, "fuchsia-build-dir", "", "(required) path to the fuchsia build output directory")
 	flag.StringVar(&outputFile, "output-file", "", "path to a file which will contain the shards as JSON, default is stdout")
+	flag.StringVar(&label, "label", "", "test spec label on which to filter")
 }
 
 func main() {
@@ -58,7 +62,7 @@ func main() {
 	}
 
 	// Create shards and write them to an output file if specifed, else stdout.
-	shards := testexec.MakeShards(specs)
+	shards := testexec.MakeShards(specs, label)
 	f := os.Stdout
 	if outputFile != "" {
 		var err error
