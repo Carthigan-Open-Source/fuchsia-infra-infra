@@ -20,7 +20,7 @@ type Shard struct {
 }
 
 // MakeShards is the core algorithm to this tool. It takes a set of test specs and produces
-// a set of shards which may then be converted into Swarming tasks. Test shards with a
+// a set of shards which may then be converted into Swarming tasks. Environments with a
 // label different from the provided will be ignored.
 //
 // This is the most naive algorithm at the moment. It just merges all tests together which
@@ -31,10 +31,10 @@ func MakeShards(specs []TestSpec, label string) []*Shard {
 	envToSuites := make(map[Environment][]Test)
 	envs := []Environment{}
 	for _, spec := range specs {
-		if spec.Label != label {
-			continue
-		}
 		for _, env := range spec.Envs {
+			if env.Label != label {
+				continue
+			}
 			if _, ok := envToSuites[env]; !ok {
 				envs = append(envs, env)
 			}

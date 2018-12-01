@@ -21,9 +21,6 @@ type TestSpec struct {
 
 	// Envs is a set of environments that the test should be executed in.
 	Envs []Environment `json:"environments"`
-
-	// Label is a label given to a test spec on which the testsharder may filter.
-	Label string `json:"label"`
 }
 
 // Test encapsulates details about a particular test.

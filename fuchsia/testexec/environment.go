@@ -19,6 +19,9 @@ import (
 type Environment struct {
 	// Dimensions gives the Swarming dimensions a test wishes to target.
 	Dimensions DimensionSet `json:"dimensions"`
+
+	// Label is a label given to an environment on which the testsharder may filter.
+	Label string `json:"label"`
 }
 
 // Name returns a name calculated from its specfied properties.

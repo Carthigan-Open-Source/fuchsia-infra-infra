@@ -19,6 +19,10 @@ func TestMakeShards(t *testing.T) {
 	env2 := testexec.Environment{
 		Dimensions: testexec.DimensionSet{DeviceType: "NUC"},
 	}
+	env3 := testexec.Environment{
+		Dimensions: testexec.DimensionSet{DeviceType: "NUC"},
+		Label:      "LABEL",
+	}
 	spec1 := testexec.TestSpec{
 		Test: test1,
 		Envs: []testexec.Environment{env1},
@@ -32,9 +36,8 @@ func TestMakeShards(t *testing.T) {
 		Envs: []testexec.Environment{env1, env2},
 	}
 	spec4 := testexec.TestSpec{
-		Test:  test2,
-		Envs:  []testexec.Environment{env2},
-		Label: "LABEL",
+		Test: test2,
+		Envs: []testexec.Environment{env1, env2, env3},
 	}
 
 	t.Run("Ensure that environments have names", func(t *testing.T) {
@@ -73,12 +76,12 @@ func TestMakeShards(t *testing.T) {
 	})
 
 	t.Run("Ensure label respected", func(t *testing.T) {
-		shards := testexec.MakeShards([]testexec.TestSpec{spec1, spec2, spec3, spec4}, spec4.Label)
+		shards := testexec.MakeShards([]testexec.TestSpec{spec1, spec2, spec3, spec4}, env3.Label)
 		expected := []*testexec.Shard{
 			{
-				Name:  env2.Name(),
+				Name:  env3.Name(),
 				Tests: []testexec.Test{test2},
-				Env:   env2,
+				Env:   env3,
 			},
 		}
 		if !reflect.DeepEqual(expected, shards) {
