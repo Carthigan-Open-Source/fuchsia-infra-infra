@@ -13,46 +13,74 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 )
 
-// Service executes ResultStore RPCs.
-//
-// ResultStore resources are hierarchical, so Service methods return keys that must be
-// used to establish this hierarchy when creating new resources.
-//
-// A typical series of RPCs might look like the following.
-//
-// 1. Create an Invocation.
-// 2. Create a Target, specifying the parent Invocation Key.
-// 3. Create a Configuration, specifying the parent Invocation Key.
-// 3. Create a ConfiguredTarget, specifying the configuration ID and parent Target Key.
-// 4. Create an Action, specifying the parent ConfiguredTarget Key.
-// 5. Update / Complete the Action.
-// 6. Update / Complete the Configured Target.
-// 7. Update / Complete the Target.
-// 8. Complete the Invocation.
-//
-// For more information about the ResultStore APIs, see the proto library at
-// https://github.com/googleapis/googleapis/tree/master/google/devtools/resultstore/v2
+// Service implements the ResultStore Upload API. See
+// https://github.com/googleapis/googleapis/tree/master/google/devtools/resultstore/v2 for
+// more details on the proto and gRPC libraries.
 //
 // Service methods generate UUIDs for certain proto.Message fields.  If the provided
 // Context contains a non-empty string value for TestUUIDContextKey, that value will be
 // used instead.
-type Service struct {
-	authToken string
-	client    api.ResultStoreUploadClient
+type Service interface {
+	// CreateInvocation creates an Invocation in ResultStore. This must be called before
+	// any other "Create" methods, since all resources belong to an Invocation.
+	CreateInvocation(context.Context, *Invocation) (*Invocation, error)
+
+	// CreateConfiguration creates a new Configuration. Configurations typically represent
+	// build or test environments.
+	CreateConfiguration(context.Context, *Configuration, string) (*Configuration, error)
+
+	// CreateTarget creates a new build or test target for the Invocation with the given
+	// name.
+	CreateTarget(context.Context, *Target, string) (*Target, error)
+
+	// CreateConfiguredTarget creates a new ConfiguredTarget for the Target with the given
+	// name. ConfiguredTargets represent targets executing with a specific Configuration.
+	CreateConfiguredTarget(context.Context, *ConfiguredTarget, string) (*ConfiguredTarget, error)
+
+	// CreateTestAction creates a new Action for the ConfiguredTarget with the given name.
+	CreateTestAction(context.Context, *TestAction, string) (*TestAction, error)
+
+	// UpdateTestAction patches the start time, duration and status of a TestAction.
+	UpdateTestAction(context.Context, *TestAction) (*TestAction, error)
+
+	// UpdateConfiguredTarget patches the start time, duration and status of a
+	// ConfiguredTarget.
+	UpdateConfiguredTarget(context.Context, *ConfiguredTarget) (*ConfiguredTarget, error)
+
+	// UpdateTarget patches the start time, duration and status of a Target.
+	UpdateTarget(context.Context, *Target) (*Target, error)
+
+	// UpdateTarget patches the start time, duration and status of a Target.
+	UpdateInvocation(context.Context, *Invocation) (*Invocation, error)
+
+	// FinishConfiguredTarget closes a ConfiguredTarget for editing.
+	FinishConfiguredTarget(context.Context, string) error
+
+	// FinishTarget closes a Target for editing.
+	FinishTarget(context.Context, string) error
+
+	// FinishInvocation closes an Invocation for editing.
+	FinishInvocation(context.Context, string) error
 }
 
 // New creates a new Service.  Set useFakeUUIDs to true to use fake UUIDs for
 // testing.  authToken is the authorization token to use for the invocation.  The same
 // token must be used in all requests to modify a single invocation.
-func New(client api.ResultStoreUploadClient, authToken string) *Service {
-	return &Service{client: client, authToken: authToken}
+func New(client api.ResultStoreUploadClient, authToken string) Service {
+	return &service{client: client, authToken: authToken}
+}
+
+// The default Service implementation.
+type service struct {
+	authToken string
+	client    api.ResultStoreUploadClient
 }
 
 // uuid generates an RFC-4122 compliant Version 4 UUID.  If the provided Context contains
 // a non-empty string value for TestUUIDContextKey, that value will be used instead. If
 // there was an error when reading the UUID from the context, a message is logged
 // describing the error and a new UUID is generated.
-func (s *Service) uuid(ctx context.Context) string {
+func (s *service) uuid(ctx context.Context) string {
 	value, err := GetTestUUID(ctx)
 
 	if err != nil {
@@ -67,10 +95,7 @@ func (s *Service) uuid(ctx context.Context) string {
 	return value
 }
 
-// CreateInvocation must be called before any other "Create" methods, since all resources
-// belong to an Invocation.
-func (s *Service) CreateInvocation(
-	ctx context.Context, invocation *Invocation) (*Invocation, error) {
+func (s *service) CreateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
 	res, err := s.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
@@ -85,9 +110,7 @@ func (s *Service) CreateInvocation(
 	return output, nil
 }
 
-// CreateConfiguration creates a new Configuration representing a build or test
-// environment.
-func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*Configuration, error) {
+func (s *service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*Configuration, error) {
 	res, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
@@ -103,8 +126,7 @@ func (s *Service) CreateConfiguration(ctx context.Context, config *Configuration
 	return output, nil
 }
 
-// CreateTarget creates a new build or test target.
-func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*Target, error) {
+func (s *service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*Target, error) {
 	res, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
 		RequestId:          s.uuid(ctx),
 		AuthorizationToken: s.authToken,
@@ -120,9 +142,7 @@ func (s *Service) CreateTarget(ctx context.Context, target *Target, invocationNa
 	return output, nil
 }
 
-// CreateConfiguredTarget creates a new ConfiguredTarget representing a target being built
-// or tested with a specific configuration.
-func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTarget, error) {
+func (s *service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTarget, error) {
 	res, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		RequestId:          s.uuid(ctx),
@@ -139,8 +159,7 @@ func (s *Service) CreateConfiguredTarget(ctx context.Context, configTarget *Conf
 	return output, nil
 }
 
-// CreateTestAction creates a new Action representing a Target test.
-func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*TestAction, error) {
+func (s *service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*TestAction, error) {
 	res, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
 		AuthorizationToken: s.authToken,
 		RequestId:          s.uuid(ctx),
@@ -157,7 +176,7 @@ func (s *Service) CreateTestAction(ctx context.Context, action *TestAction, conf
 }
 
 // UpdateTestAction updates the duration and status of a previously started TestAction.
-func (s *Service) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
+func (s *service) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
 	res, err := s.client.UpdateAction(ctx, &api.UpdateActionRequest{
 		AuthorizationToken: s.authToken,
 		Action:             action.ToResultStoreAction(),
@@ -175,7 +194,7 @@ func (s *Service) UpdateTestAction(ctx context.Context, action *TestAction) (*Te
 
 // UpdateConfiguredTarget updates the duration and status of a previously started
 // UpdateConfigured.
-func (s *Service) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
+func (s *service) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
 	res, err := s.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
@@ -192,7 +211,7 @@ func (s *Service) UpdateConfiguredTarget(ctx context.Context, configTarget *Conf
 }
 
 // UpdateTarget updates the duration and status of a previously started Target.
-func (s *Service) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
+func (s *service) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
 	res, err := s.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
 		AuthorizationToken: s.authToken,
 		UpdateMask: &field_mask.FieldMask{
@@ -209,7 +228,7 @@ func (s *Service) UpdateTarget(ctx context.Context, target *Target) (*Target, er
 }
 
 // UpdateInvocation updates the duration and status of a previously started Invocation.
-func (s *Service) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+func (s *service) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
 	res, err := s.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
 		AuthorizationToken: s.authToken,
 		UpdateMask: &field_mask.FieldMask{
@@ -226,7 +245,7 @@ func (s *Service) UpdateInvocation(ctx context.Context, invocation *Invocation) 
 }
 
 // FinishConfiguredTarget closes a ConfiguredTarget for editing.
-func (s *Service) FinishConfiguredTarget(ctx context.Context, name string) error {
+func (s *service) FinishConfiguredTarget(ctx context.Context, name string) error {
 	_, err := s.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
 		AuthorizationToken: s.authToken,
 		Name:               name,
@@ -235,7 +254,7 @@ func (s *Service) FinishConfiguredTarget(ctx context.Context, name string) error
 }
 
 // FinishTarget closes a Target for editing.
-func (s *Service) FinishTarget(ctx context.Context, name string) error {
+func (s *service) FinishTarget(ctx context.Context, name string) error {
 	_, err := s.client.FinishTarget(ctx, &api.FinishTargetRequest{
 		AuthorizationToken: s.authToken,
 		Name:               name,
@@ -244,7 +263,7 @@ func (s *Service) FinishTarget(ctx context.Context, name string) error {
 }
 
 // FinishInvocation closes an Invocation for editing.
-func (s *Service) FinishInvocation(ctx context.Context, name string) error {
+func (s *service) FinishInvocation(ctx context.Context, name string) error {
 	_, err := s.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
 		AuthorizationToken: s.authToken,
 		Name:               name,

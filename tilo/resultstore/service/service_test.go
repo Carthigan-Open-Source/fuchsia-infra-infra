@@ -35,7 +35,7 @@ type TestBed struct {
 }
 
 // Setup creates the service-under-test and should be run before every test case.
-func (bed *TestBed) Setup(t *testing.T, authToken string) (*Service, context.Context) {
+func (bed *TestBed) Setup(t *testing.T, authToken string) (Service, context.Context) {
 	// Cache the mock controller so we can Finish() it during test teardown.
 	bed.ctrl = gomock.NewController(t)
 	bed.MockRPCClient = mocks.NewMockResultStoreUploadClient(bed.ctrl)
