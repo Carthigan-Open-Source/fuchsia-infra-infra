@@ -13,21 +13,32 @@ import (
 const (
 	// TestUUIDContextKey references a UUID to use for testing.
 	TestUUIDContextKey = fxctx.ContextKey("test-uuid")
+
+	// AuthTokenKey references the auth token to use in ResultStore requests.
+	AuthTokenKey = fxctx.ContextKey("auth-token")
 )
 
-// GetTestUUID gets the test UUID, if present. Errors if the value is present or cannot be
+// TestUUID gets the test UUID, if present. Errors if the value is missing or cannot be
 // read from the Context.
-func GetTestUUID(ctx context.Context) (string, error) {
+func TestUUID(ctx context.Context) (string, error) {
 	var uuid string
-
-	if err := fxctx.Get(ctx, TestUUIDContextKey, &uuid); err != nil {
-		return "", err
-	}
-
-	return uuid, nil
+	err := fxctx.Get(ctx, TestUUIDContextKey, &uuid)
+	return uuid, err
 }
 
 // SetTestUUID sets a UUID to use for testing.
 func SetTestUUID(ctx context.Context, uuid string) (context.Context, error) {
 	return fxctx.Set(ctx, TestUUIDContextKey, uuid)
+}
+
+// AuthToken gets the auth token to use in ResultStore requests.
+func AuthToken(ctx context.Context) (string, error) {
+	var token string
+	err := fxctx.Get(ctx, AuthTokenKey, &token)
+	return token, err
+}
+
+// SetAuthToken sets the auth token to use in ResultStore requests.
+func SetAuthToken(ctx context.Context, value string) (context.Context, error) {
+	return fxctx.Set(ctx, AuthTokenKey, value)
 }

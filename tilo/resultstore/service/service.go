@@ -20,6 +20,9 @@ import (
 // Service methods generate UUIDs for certain proto.Message fields.  If the provided
 // Context contains a non-empty string value for TestUUIDContextKey, that value will be
 // used instead.
+//
+// Service methods require an Invocation's auth token to be set in the provided Context.
+// This can be done by calling: `SetAuthToken(ctx, "auth-token")`.
 type Service interface {
 	// CreateInvocation creates an Invocation in ResultStore. This must be called before
 	// any other "Create" methods, since all resources belong to an Invocation.
@@ -66,14 +69,13 @@ type Service interface {
 // New creates a new Service.  Set useFakeUUIDs to true to use fake UUIDs for
 // testing.  authToken is the authorization token to use for the invocation.  The same
 // token must be used in all requests to modify a single invocation.
-func New(client api.ResultStoreUploadClient, authToken string) Service {
-	return &service{client: client, authToken: authToken}
+func New(client api.ResultStoreUploadClient) Service {
+	return &service{client: client}
 }
 
 // The default Service implementation.
 type service struct {
-	authToken string
-	client    api.ResultStoreUploadClient
+	client api.ResultStoreUploadClient
 }
 
 // uuid generates an RFC-4122 compliant Version 4 UUID.  If the provided Context contains
@@ -81,7 +83,7 @@ type service struct {
 // there was an error when reading the UUID from the context, a message is logged
 // describing the error and a new UUID is generated.
 func (s *service) uuid(ctx context.Context) string {
-	value, err := GetTestUUID(ctx)
+	value, err := TestUUID(ctx)
 
 	if err != nil {
 		log.Println(err)
@@ -96,9 +98,14 @@ func (s *service) uuid(ctx context.Context) string {
 }
 
 func (s *service) CreateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
 		RequestId:          s.uuid(ctx),
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		InvocationId:       s.uuid(ctx),
 		Invocation:         invocation.ToResultStoreInvocation(),
 	})
@@ -111,9 +118,14 @@ func (s *service) CreateInvocation(ctx context.Context, invocation *Invocation) 
 }
 
 func (s *service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*Configuration, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
 		RequestId:          s.uuid(ctx),
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		Parent:             invocationName,
 		ConfigId:           config.ID,
 		Configuration:      config.ToResultStoreConfiguration(),
@@ -127,9 +139,14 @@ func (s *service) CreateConfiguration(ctx context.Context, config *Configuration
 }
 
 func (s *service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*Target, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
 		RequestId:          s.uuid(ctx),
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		Parent:             invocationName,
 		TargetId:           target.ID,
 		Target:             target.ToResultStoreTarget(),
@@ -143,8 +160,13 @@ func (s *service) CreateTarget(ctx context.Context, target *Target, invocationNa
 }
 
 func (s *service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTarget, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		RequestId:          s.uuid(ctx),
 		Parent:             targetName,
 		ConfigId:           configTarget.ConfigID,
@@ -160,8 +182,13 @@ func (s *service) CreateConfiguredTarget(ctx context.Context, configTarget *Conf
 }
 
 func (s *service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*TestAction, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		RequestId:          s.uuid(ctx),
 		Parent:             configTargetName,
 		ActionId:           action.ID,
@@ -177,8 +204,13 @@ func (s *service) CreateTestAction(ctx context.Context, action *TestAction, conf
 
 // UpdateTestAction updates the duration and status of a previously started TestAction.
 func (s *service) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.UpdateAction(ctx, &api.UpdateActionRequest{
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		Action:             action.ToResultStoreAction(),
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
@@ -195,8 +227,13 @@ func (s *service) UpdateTestAction(ctx context.Context, action *TestAction) (*Te
 // UpdateConfiguredTarget updates the duration and status of a previously started
 // UpdateConfigured.
 func (s *service) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
@@ -212,8 +249,13 @@ func (s *service) UpdateConfiguredTarget(ctx context.Context, configTarget *Conf
 
 // UpdateTarget updates the duration and status of a previously started Target.
 func (s *service) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
 		},
@@ -229,8 +271,13 @@ func (s *service) UpdateTarget(ctx context.Context, target *Target) (*Target, er
 
 // UpdateInvocation updates the duration and status of a previously started Invocation.
 func (s *service) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := s.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
-		AuthorizationToken: s.authToken,
+		AuthorizationToken: authToken,
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
 		},
@@ -246,8 +293,13 @@ func (s *service) UpdateInvocation(ctx context.Context, invocation *Invocation) 
 
 // FinishConfiguredTarget closes a ConfiguredTarget for editing.
 func (s *service) FinishConfiguredTarget(ctx context.Context, name string) error {
-	_, err := s.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
-		AuthorizationToken: s.authToken,
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
+		AuthorizationToken: authToken,
 		Name:               name,
 	})
 	return err
@@ -255,8 +307,13 @@ func (s *service) FinishConfiguredTarget(ctx context.Context, name string) error
 
 // FinishTarget closes a Target for editing.
 func (s *service) FinishTarget(ctx context.Context, name string) error {
-	_, err := s.client.FinishTarget(ctx, &api.FinishTargetRequest{
-		AuthorizationToken: s.authToken,
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.client.FinishTarget(ctx, &api.FinishTargetRequest{
+		AuthorizationToken: authToken,
 		Name:               name,
 	})
 	return err
@@ -264,8 +321,13 @@ func (s *service) FinishTarget(ctx context.Context, name string) error {
 
 // FinishInvocation closes an Invocation for editing.
 func (s *service) FinishInvocation(ctx context.Context, name string) error {
-	_, err := s.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
-		AuthorizationToken: s.authToken,
+	authToken, err := AuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
+		AuthorizationToken: authToken,
 		Name:               name,
 	})
 	return err

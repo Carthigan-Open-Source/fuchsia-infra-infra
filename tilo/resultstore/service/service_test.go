@@ -25,7 +25,7 @@ var (
 	// The specific values of the UUIDs are not important for these tests. We just want to
 	// verify that the service sets some value other than the empty string, so we just use
 	// the same UUID everywhere.
-	TestUUID = "uuid"
+	TestUUIDValue = "uuid"
 )
 
 // TestBed manages the setup and teardown phases of individual test cases.
@@ -42,12 +42,17 @@ func (bed *TestBed) Setup(t *testing.T, authToken string) (Service, context.Cont
 
 	// Force Service to re-use a fake UUID for testing by embedding the UUID in the
 	// context object.
-	ctx, err := SetTestUUID(context.Background(), TestUUID)
+	ctx, err := SetTestUUID(context.Background(), TestUUIDValue)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return New(bed.MockRPCClient, authToken), ctx
+	ctx, err = SetAuthToken(ctx, authToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return New(bed.MockRPCClient), ctx
 }
 
 // Teardown is used to clean up after every test-case.
@@ -88,8 +93,8 @@ func TestService_CreateInvocation(t *testing.T) {
 		testBed.ExpectRPC().
 			CreateInvocation(ctx, &api.CreateInvocationRequest{
 				AuthorizationToken: "auth_token",
-				RequestId:          TestUUID,
-				InvocationId:       TestUUID,
+				RequestId:          TestUUIDValue,
+				InvocationId:       TestUUIDValue,
 				Invocation:         input.ToResultStoreInvocation(),
 			}).
 			Return(input.ToResultStoreInvocation(), nil)
@@ -172,7 +177,7 @@ func TestService_CreateConfiguration(t *testing.T) {
 
 		testBed.ExpectRPC().
 			CreateConfiguration(ctx, &api.CreateConfigurationRequest{
-				RequestId:          TestUUID,
+				RequestId:          TestUUIDValue,
 				AuthorizationToken: "auth_token",
 				Parent:             "invocation_name",
 				ConfigId:           "configuration_id",
@@ -204,7 +209,7 @@ func TestService_CreateTarget(t *testing.T) {
 
 		testBed.ExpectRPC().
 			CreateTarget(ctx, &api.CreateTargetRequest{
-				RequestId:          TestUUID,
+				RequestId:          TestUUIDValue,
 				AuthorizationToken: "auth_token",
 				Parent:             "invocation_name",
 				TargetId:           input.ID,
@@ -291,7 +296,7 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 		testBed.ExpectRPC().
 			CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 				AuthorizationToken: "auth_token",
-				RequestId:          TestUUID,
+				RequestId:          TestUUIDValue,
 				Parent:             "target_name",
 				ConfigId:           "configuration_id",
 				ConfiguredTarget:   input.ToResultStoreConfiguredTarget(),
@@ -377,7 +382,7 @@ func TestService_CreateTestAction(t *testing.T) {
 
 		testBed.ExpectRPC().
 			CreateAction(ctx, &api.CreateActionRequest{
-				RequestId:          TestUUID,
+				RequestId:          TestUUIDValue,
 				AuthorizationToken: "auth_token",
 				Parent:             "configured_target_name",
 				ActionId:           input.ID,
