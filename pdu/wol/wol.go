@@ -86,11 +86,20 @@ func sendMagicPacket(localAddr, remoteAddr *net.UDPAddr, remoteHwAddr net.Hardwa
 	}
 	defer conn.Close()
 
-	n, err := conn.Write(packet)
+	// Attempt to send the Magic Packet TEN times in a row.  The UDP packet sometimes
+	// does not make it to the DUT and this is the simplest way to increase the chance
+	// the device reboots.
+	for i := 0; i < 10; i++ {
+		n, err := conn.Write(packet)
 
-	if n != magicPacketLength {
-		return errors.New("Failed to send correct Wake-On-LAN packet length")
+		if n != magicPacketLength {
+			return errors.New("Failed to send correct Wake-On-LAN packet length")
+		}
+
+		if err != nil {
+			return err
+		}
 	}
 
-	return err
+	return nil
 }
