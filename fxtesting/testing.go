@@ -20,3 +20,11 @@ func (t *T) AssertNil(err error) {
 		t.Fatal(err)
 	}
 }
+
+// Assert raises a fatal error with the given message if a condition is not met. A single
+// string message is required at minimum to aid in debugging test failures.
+func (t *T) Assert(condition bool, format string, args ...interface{}) {
+	if !condition {
+		t.Fatalf(format, args...)
+	}
+}
