@@ -92,17 +92,15 @@ func HasTestSpecExt(path string) bool {
 	return true
 }
 
-// LoadTestSpecs loads a set of test specifications from a manifest of Fuchsia packages.
-func LoadTestSpecs(fuchsiaBuildDir string, pkgManifest fuchsia.PackageManifest) ([]TestSpec, error) {
-	// Use the packages manifest to discover test specifications.
+// LoadTestSpecs loads a set of test specifications from a list of Fuchsia package targets.
+func LoadTestSpecs(fuchsiaBuildDir string, pkgs []fuchsia.Target) ([]TestSpec, error) {
+	// First, load the test specs associated to the given packages.
 	//
 	// It is guaranteed that a test spec will be written to the build directory of the
 	// corresponding package its test was defined in: specifically, it will be put in
 	// <target_out_dir of the test package>/<test package name>.
-	// This algorithm iterates over these directories for each package in the package
-	// manifest.
-	specs := make([]TestSpec, 0, len(pkgManifest.Packages))
-	for _, pkg := range pkgManifest.Packages {
+	specs := make([]TestSpec, 0, len(pkgs))
+	for _, pkg := range pkgs {
 		testSpecDir := filepath.Join(fuchsiaBuildDir, pkg.BuildDir, pkg.Name)
 
 		// If the associated test spec directory does not exist, the package specified no

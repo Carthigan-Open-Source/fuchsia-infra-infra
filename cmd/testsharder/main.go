@@ -40,11 +40,11 @@ func main() {
 
 	// Load spec files.
 	pkgManifestPath := filepath.Join(fuchsiaBuildDir, fuchsia.PackageManifestName)
-	pkgManifest, err := fuchsia.LoadPackageManifest(pkgManifestPath)
+	pkgs, err := fuchsia.LoadPackages(pkgManifestPath)
 	if err != nil {
 		log.Fatalf("failed to load package manifest from %s: %v", pkgManifestPath, err)
 	}
-	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir, *pkgManifest)
+	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs)
 	if err != nil {
 		log.Fatalf("failed to load test specs from %s: %v", fuchsiaBuildDir, err)
 	}
