@@ -44,7 +44,7 @@ func main() {
 	}
 	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs)
 	if err != nil {
-		log.Fatalf("failed to load test specs from %s: %v", fuchsiaBuildDir, err)
+		log.Fatal(err)
 	}
 
 	// Load test platform environments.
@@ -55,7 +55,7 @@ func main() {
 
 	// Verify that the produced specs specify valid test environments.
 	if err = testexec.ValidateTestSpecs(specs, platforms); err != nil {
-		log.Fatalf("invalid test environment(s) found: %v", err)
+		log.Fatal(err)
 	}
 
 	// Create shards and write them to an output file if specifed, else stdout.
