@@ -8,7 +8,6 @@ import (
 	"flag"
 	"log"
 	"os"
-	"path/filepath"
 
 	"fuchsia.googlesource.com/infra/infra/fuchsia"
 	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
@@ -39,10 +38,9 @@ func main() {
 	}
 
 	// Load spec files.
-	pkgManifestPath := filepath.Join(fuchsiaBuildDir, fuchsia.PackageManifestName)
-	pkgs, err := fuchsia.LoadPackages(pkgManifestPath)
+	pkgs, err := fuchsia.LoadPackages(fuchsiaBuildDir)
 	if err != nil {
-		log.Fatalf("failed to load package manifest from %s: %v", pkgManifestPath, err)
+		log.Fatal(err)
 	}
 	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs)
 	if err != nil {
@@ -50,10 +48,9 @@ func main() {
 	}
 
 	// Load test platform environments.
-	platformManifestPath := filepath.Join(fuchsiaBuildDir, fuchsia.PlatformManifestName)
-	platforms, err := testexec.LoadPlatforms(platformManifestPath)
+	platforms, err := testexec.LoadPlatforms(fuchsiaBuildDir)
 	if err != nil {
-		log.Fatalf("failed to load test platforms from %s: %v", platformManifestPath, err)
+		log.Fatal(err)
 	}
 
 	// Verify that the produced specs specify valid test environments.

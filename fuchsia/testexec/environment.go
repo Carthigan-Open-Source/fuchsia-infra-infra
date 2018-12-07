@@ -13,6 +13,9 @@ package testexec
 import (
 	"encoding/json"
 	"io/ioutil"
+	"path/filepath"
+
+	"fuchsia.googlesource.com/infra/infra/fuchsia"
 )
 
 // Environment describes the full environment a test requires.
@@ -46,9 +49,10 @@ func (dims DimensionSet) resolvesTo(other DimensionSet) bool {
 	return true
 }
 
-// LoadPlatforms loads the list of test platform dimension sets specified as a
-// JSON list at a given filepath.
-func LoadPlatforms(platformManifestPath string) ([]DimensionSet, error) {
+// LoadPlatforms loads the list of test platforms specified as a JSON list
+// produced by a build, given the root of the build directory.
+func LoadPlatforms(fuchsiaBuildDir string) ([]DimensionSet, error) {
+	platformManifestPath := filepath.Join(fuchsiaBuildDir, fuchsia.PlatformManifestName)
 	bytes, err := ioutil.ReadFile(platformManifestPath)
 	if err != nil {
 		return nil, err

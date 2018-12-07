@@ -9,6 +9,7 @@ package fuchsia
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 )
 
 const (
@@ -40,8 +41,9 @@ type pkgManifest struct {
 }
 
 // LoadPackages loads a list of packages targets from JSON package manifest
-// produced by the build.
-func LoadPackages(manifestPath string) ([]Target, error) {
+// produced by the build, given the root of the build directory.
+func LoadPackages(fuchsiaBuildDir string) ([]Target, error) {
+	manifestPath := filepath.Join(fuchsiaBuildDir, PackageManifestName)
 	manifestFile, err := os.Open(manifestPath)
 	if err != nil {
 		return nil, err
