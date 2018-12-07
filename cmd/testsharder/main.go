@@ -42,7 +42,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs)
+	hostTests, err := fuchsia.LoadHostTests(fuchsiaBuildDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	specs, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs, hostTests)
 	if err != nil {
 		log.Fatal(err)
 	}

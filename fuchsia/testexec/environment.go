@@ -24,26 +24,36 @@ type Environment struct {
 	Dimensions DimensionSet `json:"dimensions"`
 
 	// Label is a label given to an environment on which the testsharder may filter.
-	Label string `json:"label"`
+	Label string `json:"label,omitempty"`
 }
 
 // Name returns a name calculated from its specfied properties.
-// In the first iteration, this just returns the device type.
 func (env Environment) Name() string {
-	return env.Dimensions.DeviceType
+	// For now, this just returns the device type or OS; later it will be more clever.
+	if env.Dimensions.DeviceType != "" {
+		return env.Dimensions.DeviceType
+	} else {
+		return env.Dimensions.OS
+	}
 }
 
 // DimensionSet encapsulate the Swarming dimensions a test wishes to target.
 type DimensionSet struct {
 	// DeviceType represents the class of device the test should run on.
 	// This is a required field.
-	DeviceType string `json:"device_type"`
+	DeviceType string `json:"device_type,omitempty"`
+
+	// The OS to run the test on (e.g., "Linux" or "Mac"). Used for host-side testing.
+	OS string `json:"os,omitempty"`
 }
 
 // ResolvesTo gives a partial ordering on DimensionSets in which one resolves to
 // another if the former's dimensions are given the latter.
 func (dims DimensionSet) resolvesTo(other DimensionSet) bool {
 	if dims.DeviceType != "" && dims.DeviceType != other.DeviceType {
+		return false
+	}
+	if dims.OS != "" && dims.OS != other.OS {
 		return false
 	}
 	return true

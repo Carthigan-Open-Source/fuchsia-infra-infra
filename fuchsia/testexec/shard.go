@@ -17,6 +17,9 @@ type Shard struct {
 
 	// Env is a generalized notion of the execution environment for the shard.
 	Env Environment `json:"environment"`
+
+	// HostDeps is a map which associates a host-side test to its runtime dependencies.
+	HostDeps map[string][]string `json:"host_deps,omitempty"`
 }
 
 // MakeShards is the core algorithm to this tool. It takes a set of test specs and produces
@@ -28,7 +31,7 @@ type Shard struct {
 func MakeShards(specs []TestSpec, label string) []*Shard {
 	// Collect the order of the shards so our shard ordering is deterministic with
 	// respect to the input.
-	envToSuites := make(map[Environment][]Test)
+	envToSuites := make(map[Environment][]TestSpec)
 	envs := []Environment{}
 	for _, spec := range specs {
 		for _, env := range spec.Envs {
@@ -38,20 +41,32 @@ func MakeShards(specs []TestSpec, label string) []*Shard {
 			if _, ok := envToSuites[env]; !ok {
 				envs = append(envs, env)
 			}
-			envToSuites[env] = append(envToSuites[env], spec.Test)
+			envToSuites[env] = append(envToSuites[env], spec)
 		}
 	}
 	shards := make([]*Shard, 0, len(envs))
 	for _, env := range envs {
-		tests := envToSuites[env]
-		sort.Slice(tests, func(i, j int) bool {
-			return tests[i].Location < tests[j].Location
+		specs := envToSuites[env]
+		sort.Slice(specs, func(i, j int) bool {
+			return specs[i].Test.Location < specs[i].Test.Location
 		})
-		shards = append(shards, &Shard{
+
+		shard := Shard{
 			Name:  env.Name(),
-			Tests: tests,
+			Tests: []Test{},
 			Env:   env,
-		})
+		}
+		hostDeps := make(map[string][]string)
+		for _, spec := range specs {
+			shard.Tests = append(shard.Tests, spec.Test)
+			if len(spec.HostDeps) > 0 {
+				hostDeps[spec.Test.Location] = spec.HostDeps
+			}
+		}
+		if len(hostDeps) > 0 {
+			shard.HostDeps = hostDeps
+		}
+		shards = append(shards, &shard)
 	}
 	return shards
 }

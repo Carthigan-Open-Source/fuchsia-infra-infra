@@ -25,12 +25,28 @@ var nucPlatform = testexec.DimensionSet{
 	DeviceType: "NUC",
 }
 
+var linuxPlatform = testexec.DimensionSet{
+	OS: "Linux",
+}
+
+var macPlatform = testexec.DimensionSet{
+	OS: "Mac",
+}
+
 var qemuEnv = testexec.Environment{
 	Dimensions: qemuPlatform,
 }
 
 var nucEnv = testexec.Environment{
 	Dimensions: nucPlatform,
+}
+
+var linuxEnv = testexec.Environment{
+	Dimensions: linuxPlatform,
+}
+
+var macEnv = testexec.Environment{
+	Dimensions: macPlatform,
 }
 
 var specFoo1 = testexec.TestSpec{
@@ -57,6 +73,14 @@ var specBar = testexec.TestSpec{
 	Envs: []testexec.Environment{qemuEnv},
 }
 
+var specBaz = testexec.TestSpec{
+	Test: testexec.Test{
+		Name:     "//obsidian/public/lib/baz:baz_host_tests",
+		Location: "/$root_build_dir/baz_host_tests",
+	},
+	Envs: []testexec.Environment{linuxEnv, macEnv},
+}
+
 // FuchsiaBuildDir is a struct representing the root build directory of a fuchsia
 // checkout.
 type fuchsiaBuildDir struct {
@@ -75,13 +99,19 @@ func newFuchsiaBuildDir(t *testing.T) *fuchsiaBuildDir {
 	}
 }
 
-// CreatePackageLayout takes a list of package targets and creates the associated
+// CreateLayout takes a list of package and host test targets, and creates the associated
 // directory layout.
-func (bd fuchsiaBuildDir) createPackageLayout(pkgs []fuchsia.Target) {
+func (bd fuchsiaBuildDir) createLayout(pkgs []fuchsia.Target, hostTests []fuchsia.Target) {
 	for _, pkg := range pkgs {
-		specDir := filepath.Join(bd.root, pkg.BuildDir, pkg.Name)
+		specDir := testexec.PkgTestSpecDir(bd.root, pkg)
 		if err := os.MkdirAll(specDir, os.ModePerm); err != nil {
 			bd.t.Fatalf("could not create test spec directory for package \"%s\": %v", pkg.Name, err)
+		}
+	}
+	for _, hostTest := range hostTests {
+		specDir := testexec.HostTestSpecDir(bd.root, hostTest)
+		if err := os.MkdirAll(specDir, os.ModePerm); err != nil {
+			bd.t.Fatalf("could not create test spec directory for host test \"%s\": %v", hostTest.Name, err)
 		}
 	}
 }
@@ -94,6 +124,10 @@ func writeTestSpec(t *testing.T, spec testexec.TestSpec, path string) {
 	if err = ioutil.WriteFile(path, bytes, os.ModePerm); err != nil {
 		t.Fatalf("could not write test spec to %s: %v", path, err)
 	}
+}
+
+func testSpecFilename(basename string) string {
+	return basename + testexec.TestSpecSuffix
 }
 
 func TestLoadTestSpecs(t *testing.T) {
@@ -111,24 +145,23 @@ func TestLoadTestSpecs(t *testing.T) {
 		return reflect.DeepEqual(a, b)
 	}
 
-	packageFoo := "foo"
-	buildDirFoo := "obj/obsidian/bin/foo"
-	packageBar := "bar"
-	buildDirBar := "obj/obsidian/lib/bar"
-
-	pkgs := []fuchsia.Target{
-		{
-			BuildDir: buildDirFoo,
-			Name:     packageFoo,
-		},
-		{
-			BuildDir: buildDirBar,
-			Name:     packageBar,
-		},
+	pkgFoo := fuchsia.Target{
+		BuildDir: "obj/obsidian/bin/foo",
+		Name:     "foo",
 	}
+	pkgBar := fuchsia.Target{
+		BuildDir: "obj/obsidian/lib/bar",
+		Name:     "bar",
+	}
+	hostTestBaz := fuchsia.Target{
+		BuildDir: "host_x64/obj/obsidian/public/lib/baz",
+		Name:     "baz",
+	}
+	pkgs := []fuchsia.Target{pkgFoo, pkgBar}
+	hostTests := []fuchsia.Target{hostTestBaz}
 
 	correctSpecsLoad := func(t *testing.T, expected []testexec.TestSpec, fuchsiaBuildDir string) {
-		actual, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs)
+		actual, err := testexec.LoadTestSpecs(fuchsiaBuildDir, pkgs, hostTests)
 		if err != nil {
 			t.Fatalf("error while loading test specs: %v", err)
 		}
@@ -140,75 +173,108 @@ func TestLoadTestSpecs(t *testing.T) {
 	t.Run("test specs are found", func(t *testing.T) {
 		bd := newFuchsiaBuildDir(t)
 		defer os.RemoveAll(bd.root)
-		bd.createPackageLayout(pkgs)
+		bd.createLayout(pkgs, hostTests)
 
-		specDirFoo := filepath.Join(bd.root, buildDirFoo, packageFoo)
-		specDirBar := filepath.Join(bd.root, buildDirBar, packageBar)
+		specDirFoo := testexec.PkgTestSpecDir(bd.root, pkgFoo)
+		specDirBar := testexec.PkgTestSpecDir(bd.root, pkgBar)
+		specDirBaz := testexec.HostTestSpecDir(bd.root, hostTestBaz)
+		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, testSpecFilename("foo_unittest")))
+		writeTestSpec(t, specFoo2, filepath.Join(specDirFoo, testSpecFilename("foo_integration_tests")))
+		writeTestSpec(t, specBar, filepath.Join(specDirBar, testSpecFilename("bar_tests")))
+		writeTestSpec(t, specBaz, filepath.Join(specDirBaz, testSpecFilename("baz_host_tests")))
 
-		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, "foo_unittests.spec.json"))
-		writeTestSpec(t, specFoo2, filepath.Join(specDirFoo, "foo_integration_tests.spec.json"))
-		writeTestSpec(t, specBar, filepath.Join(specDirBar, "bar_tests.spec.json"))
-
-		expected := []testexec.TestSpec{specFoo1, specFoo2, specBar}
+		expected := []testexec.TestSpec{specFoo1, specFoo2, specBar, specBaz}
 		correctSpecsLoad(t, expected, bd.root)
 	})
 
 	t.Run("test specs in wrong location are ignored", func(t *testing.T) {
 		bd := newFuchsiaBuildDir(t)
 		defer os.RemoveAll(bd.root)
-		bd.createPackageLayout(pkgs)
+		bd.createLayout(pkgs, hostTests)
 
-		specDirFoo := filepath.Join(bd.root, buildDirFoo, packageFoo)
-		specDirBar := filepath.Join(bd.root, buildDirBar, packageBar)
-		nonSpecDir := filepath.Join(bd.root, buildDirBar, "other-package")
+		specDirFoo := testexec.PkgTestSpecDir(bd.root, pkgFoo)
+		specDirBar := testexec.PkgTestSpecDir(bd.root, pkgBar)
+		specDirBaz := testexec.HostTestSpecDir(bd.root, hostTestBaz)
+		nonSpecDir := filepath.Join(bd.root, "other-package")
 		if err := os.MkdirAll(nonSpecDir, os.ModePerm); err != nil {
 			t.Fatalf("failed to create a directory outside of the package manifest: %v", err)
 		}
 
-		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, "foo_unittests.spec.json"))
-		writeTestSpec(t, specFoo2, filepath.Join(nonSpecDir, "other_tests.spec.json"))
-		writeTestSpec(t, specBar, filepath.Join(specDirBar, "bar_tests.spec.json"))
+		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, testSpecFilename("foo_unittests")))
+		writeTestSpec(t, specFoo2, filepath.Join(nonSpecDir, testSpecFilename("other_tests")))
+		writeTestSpec(t, specBar, filepath.Join(specDirBar, testSpecFilename("bar_tests")))
+		writeTestSpec(t, specBaz, filepath.Join(specDirBaz, testSpecFilename("baz_host_tests")))
 
-		expected := []testexec.TestSpec{specFoo1, specBar}
+		expected := []testexec.TestSpec{specFoo1, specBar, specBaz}
 		correctSpecsLoad(t, expected, bd.root)
 	})
 
 	t.Run("test specs with wrong extension are ignored", func(t *testing.T) {
 		bd := newFuchsiaBuildDir(t)
 		defer os.RemoveAll(bd.root)
-		bd.createPackageLayout(pkgs)
+		bd.createLayout(pkgs, hostTests)
 
-		specDirFoo := filepath.Join(bd.root, buildDirFoo, packageFoo)
-		specDirBar := filepath.Join(bd.root, buildDirBar, packageBar)
-
+		specDirFoo := testexec.PkgTestSpecDir(bd.root, pkgFoo)
+		specDirBar := testexec.PkgTestSpecDir(bd.root, pkgBar)
+		specDirBaz := testexec.HostTestSpecDir(bd.root, hostTestBaz)
 		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, "bad_extension1.json"))
-		writeTestSpec(t, specFoo2, filepath.Join(specDirFoo, "good extension.spec.json"))
+		writeTestSpec(t, specFoo2, filepath.Join(specDirFoo, testSpecFilename("good extension")))
 		writeTestSpec(t, specBar, filepath.Join(specDirBar, "bad_extension2.spec"))
+		writeTestSpec(t, specBaz, filepath.Join(specDirBaz, testSpecFilename("another_good_extension")))
 
-		expected := []testexec.TestSpec{specFoo2}
+		expected := []testexec.TestSpec{specFoo2, specBaz}
 		correctSpecsLoad(t, expected, bd.root)
 	})
 
 	t.Run("malformed test specs raise error", func(t *testing.T) {
 		bd := newFuchsiaBuildDir(t)
 		defer os.RemoveAll(bd.root)
-		bd.createPackageLayout(pkgs)
+		bd.createLayout(pkgs, hostTests)
 
-		specDirFoo := filepath.Join(bd.root, buildDirFoo, packageFoo)
-		specDirBar := filepath.Join(bd.root, buildDirBar, packageBar)
+		specDirFoo := testexec.PkgTestSpecDir(bd.root, pkgFoo)
+		specDirBar := testexec.PkgTestSpecDir(bd.root, pkgBar)
 
-		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, "foo_unittests.spec.json"))
-		if err := ioutil.WriteFile(filepath.Join(specDirFoo, "foo_integration_tests.spec.json"),
+		writeTestSpec(t, specFoo1, filepath.Join(specDirFoo, testSpecFilename("foo_unittests")))
+		if err := ioutil.WriteFile(filepath.Join(specDirFoo, testSpecFilename("foo_integration_tests")),
 			[]byte("{I am not a test spec}"), os.ModePerm); err != nil {
 			t.Fatalf("could not write malformed test spec: %v", err)
 		}
-		writeTestSpec(t, specBar, filepath.Join(specDirBar, "bar_tests.spec.json"))
+		writeTestSpec(t, specBar, filepath.Join(specDirBar, testSpecFilename("bar_tests")))
 
-		_, err := testexec.LoadTestSpecs(bd.root, pkgs)
+		_, err := testexec.LoadTestSpecs(bd.root, pkgs, hostTests)
 		if err == nil {
 			t.Fatalf("malformed test spec did not raise an error")
 		}
 	})
+
+	t.Run("host-side deps are loaded", func(t *testing.T) {
+		bd := newFuchsiaBuildDir(t)
+		defer os.RemoveAll(bd.root)
+		bd.createLayout(pkgs, hostTests)
+
+		specDirBaz := testexec.HostTestSpecDir(bd.root, hostTestBaz)
+		writeTestSpec(t, specBaz, filepath.Join(specDirBaz, testSpecFilename("baz_host_tests")))
+
+		hostDeps := []string{"path/to/dep/1", "path/to/dep/2"}
+		hostDepsPath := filepath.Join(specDirBaz, "baz_host_tests" + testexec.HostDepsSuffix)
+		fd, err := os.Create(hostDepsPath)
+		defer fd.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dep := range hostDeps {
+			_, err := fd.WriteString(dep + "\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		specBazWithDeps := specBaz
+		specBazWithDeps.HostDeps = hostDeps
+
+		expected := []testexec.TestSpec{specBazWithDeps}
+		correctSpecsLoad(t, expected, bd.root)
+	})
+
 }
 
 func TestValidateTestSpecs(t *testing.T) {

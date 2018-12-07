@@ -4,13 +4,25 @@
 package testexec
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"fuchsia.googlesource.com/infra/infra/fuchsia"
+)
+
+const (
+	// TestSpecSuffix is the file suffix identifying a test spec.
+	TestSpecSuffix = ".spec.json"
+
+	// HostDepsSuffix is the file suffix identifying a file giving the host-side runtime
+	// depedencies of a test.
+	HostDepsSuffix = ".spec.data"
 )
 
 // TestSpec is the specification for a single test and the environments it
@@ -21,6 +33,9 @@ type TestSpec struct {
 
 	// Envs is a set of environments that the test should be executed in.
 	Envs []Environment `json:"environments"`
+
+	// HostDeps are the host-side runtime depedencies of the test.
+	HostDeps []string
 }
 
 // Test encapsulates details about a particular test.
@@ -81,66 +96,112 @@ func ValidateTestSpecs(specs []TestSpec, platforms []DimensionSet) error {
 	return nil
 }
 
-// HasTestSpecExt returns true if the given path ends with .spec.json.
-func HasTestSpecExt(path string) bool {
-	if first := filepath.Ext(path); first != ".json" {
-		return false
-	}
-	if second := filepath.Ext(path[:len(path)-len(".json")]); second != ".spec" {
-		return false
-	}
-	return true
+// PkgTestSpecDir returns the directory where associated test specs may be written,
+// given a package target.
+func PkgTestSpecDir(fuchsiaBuildDir string, pkg fuchsia.Target) string {
+	return filepath.Join(fuchsiaBuildDir, pkg.BuildDir, pkg.Name)
 }
 
-// LoadTestSpecs loads a set of test specifications from a list of Fuchsia package targets.
-func LoadTestSpecs(fuchsiaBuildDir string, pkgs []fuchsia.Target) ([]TestSpec, error) {
+// HostTestSpecDir returns the directory where associated test specs may be written,
+// given a host test target.
+func HostTestSpecDir(fuchsiaBuildDir string, hostTest fuchsia.Target) string {
+	return filepath.Join(fuchsiaBuildDir, hostTest.BuildDir)
+}
+
+func readLinesFromFile(path string) ([]string, error) {
+	fd, err := os.Open(path)
+	defer fd.Close()
+	if err != nil {
+		return nil, fmt.Errorf("failed to open %s: %v", path, err)
+	}
+
+	reader := bufio.NewReader(fd)
+	lines := []string{}
+	for {
+		line, err := reader.ReadString('\n')
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("failed to read line from %s: %v", path, err)
+		}
+		line = strings.TrimRight(line, "\n")
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+// LoadTestSpecs loads a set of test specifications from a list of Fuchsia
+// package targets and a list of host test targets.
+func LoadTestSpecs(fuchsiaBuildDir string, pkgs, hostTests []fuchsia.Target) ([]TestSpec, error) {
 	// First, load the test specs associated to the given packages.
 	//
 	// It is guaranteed that a test spec will be written to the build directory of the
 	// corresponding package its test was defined in: specifically, it will be put in
 	// <target_out_dir of the test package>/<test package name>.
-	specs := make([]TestSpec, 0, len(pkgs))
-	for _, pkg := range pkgs {
-		testSpecDir := filepath.Join(fuchsiaBuildDir, pkg.BuildDir, pkg.Name)
+	specs := []TestSpec{}
 
-		// If the associated test spec directory does not exist, the package specified no
-		// tests.
-		if _, err := os.Stat(testSpecDir); os.IsNotExist(err) {
-			continue
-		}
-
-		// Non-recursively enumerate the files in this directory; it's guaranteed that
-		// the test specs will be found here if generated.
-		entries, err := ioutil.ReadDir(testSpecDir)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, entry := range entries {
-			path := filepath.Join(testSpecDir, entry.Name())
-
-			// Skip any directories or files without a .spec.json extension.
-			// At this time, only test specs are generated in this subdirectory.
-			if entry.IsDir() || !HasTestSpecExt(path) {
+	decodeTestSpecs := func(targets []fuchsia.Target, testSpecDir func(string, fuchsia.Target) string) error {
+		for _, target := range targets {
+			specDir := testSpecDir(fuchsiaBuildDir, target)
+			// If the associated test spec directory does not exist, the package specified no
+			// tests.
+			if _, err := os.Stat(specDir); os.IsNotExist(err) {
 				continue
 			}
 
-			// Open, read, and parse the test spec. If at any point we fail from here,
-			// fail the whole algorithm, since either the file is malformed which
-			// suggests larger problems (e.g. a file from the build is impersonating
-			// a test spec accidentally).
-			f, err := os.Open(path)
+			// Non-recursively enumerate the files in this directory; it's guaranteed that
+			// the test specs will be found here if generated.
+			entries, err := ioutil.ReadDir(specDir)
 			if err != nil {
-				return nil, fmt.Errorf("failed to open %s: %s", path, err.Error())
+				return err
 			}
-			defer f.Close()
 
-			var spec TestSpec
-			if err := json.NewDecoder(f).Decode(&spec); err != nil {
-				return nil, fmt.Errorf("failed to decode %s: %s", path, err.Error())
+			for _, entry := range entries {
+				if entry.IsDir() {
+					continue
+				}
+
+				// Open, read, and parse any test spec found. Look for any associated host-side
+				// runtime depedencies.
+				path := filepath.Join(specDir, entry.Name())
+				if strings.HasSuffix(path, TestSpecSuffix) {
+					specFile, err := os.Open(path)
+					defer specFile.Close()
+					if err != nil {
+						return fmt.Errorf("failed to open %s: %v", path, err)
+					}
+
+					var spec TestSpec
+					if err := json.NewDecoder(specFile).Decode(&spec); err != nil {
+						return fmt.Errorf("failed to decode %s: %v", path, err)
+					}
+
+					// If there is not an associated host deps file, there are no host deps, which
+					// is okay and not a failure mode.
+					hostDepsPath := strings.Replace(path, TestSpecSuffix, HostDepsSuffix, 1)
+					_, err = os.Stat(hostDepsPath)
+					if err == nil {
+						deps, err := readLinesFromFile(hostDepsPath)
+						if err != nil {
+							return err
+						}
+						spec.HostDeps = deps
+					} else if !os.IsNotExist(err) {
+						return err
+					}
+					specs = append(specs, spec)
+				}
 			}
-			specs = append(specs, spec)
 		}
+		return nil
 	}
+
+	if err := decodeTestSpecs(pkgs, PkgTestSpecDir); err != nil {
+		return nil, err
+	}
+	if err := decodeTestSpecs(hostTests, HostTestSpecDir); err != nil {
+		return nil, err
+	}
+
 	return specs, nil
 }
