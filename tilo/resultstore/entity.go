@@ -238,6 +238,7 @@ func (t *ConfiguredTarget) FromResultStoreConfiguredTarget(input *api.Configured
 // TestAction maps to a ResultStore Action with a child TestAction.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/action.proto
 type TestAction struct {
+	Name         string
 	ID           string
 	InvocationID string
 	TargetID     string
@@ -251,6 +252,7 @@ type TestAction struct {
 
 func (a TestAction) ToResultStoreAction() *api.Action {
 	return &api.Action{
+		Name: a.Name,
 		Id: &api.Action_Id{
 			InvocationId:    a.InvocationID,
 			TargetId:        a.TargetID,
