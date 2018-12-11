@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package service
+package resultstore
 
 // This file contains versions of ResultStore Upload API proto messages which can be
 // easily filled from user input.  Each entity may be converted to its ResulStore Upload

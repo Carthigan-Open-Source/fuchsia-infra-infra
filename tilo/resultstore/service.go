@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package service
+package resultstore
 
 import (
 	"context"
@@ -66,10 +66,10 @@ type Service interface {
 	FinishInvocation(context.Context, string) error
 }
 
-// New creates a new Service.  Set useFakeUUIDs to true to use fake UUIDs for
+// NewService creates a new Service.  Set useFakeUUIDs to true to use fake UUIDs for
 // testing.  authToken is the authorization token to use for the invocation.  The same
 // token must be used in all requests to modify a single invocation.
-func New(client api.ResultStoreUploadClient) Service {
+func NewService(client api.ResultStoreUploadClient) Service {
 	return &service{client: client}
 }
 

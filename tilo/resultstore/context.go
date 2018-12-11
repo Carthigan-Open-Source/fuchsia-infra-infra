@@ -54,18 +54,18 @@ type Context interface {
 }
 
 func NewContext() Context {
-	return &context{}
+	return &rsContext{}
 }
 
 // The default Context implementation.
-type context struct {
+type rsContext struct {
 	AuthTokenValue        string            `json:"auth_token"`
 	InvocationName        string            `json:"invocation"`
 	TargetNames           map[string]string `json:"targets"`
 	ConfiguredTargetNames map[string]string `json:"configured_targets"`
 }
 
-func (c *context) SetAuthToken(value string) bool {
+func (c *rsContext) SetAuthToken(value string) bool {
 	if c.AuthTokenValue != "" && c.AuthTokenValue != value {
 		return false
 	}
@@ -73,11 +73,11 @@ func (c *context) SetAuthToken(value string) bool {
 	return true
 }
 
-func (c *context) AuthToken() (string, bool) {
+func (c *rsContext) AuthToken() (string, bool) {
 	return c.AuthTokenValue, c.AuthTokenValue != ""
 }
 
-func (c *context) SetInvocation(name string) bool {
+func (c *rsContext) SetInvocation(name string) bool {
 	if c.InvocationName != "" && c.InvocationName != name {
 		return false
 	}
@@ -85,11 +85,11 @@ func (c *context) SetInvocation(name string) bool {
 	return true
 }
 
-func (c *context) Invocation() (string, bool) {
+func (c *rsContext) Invocation() (string, bool) {
 	return c.InvocationName, c.InvocationName != ""
 }
 
-func (c *context) SetTarget(id, name string) bool {
+func (c *rsContext) SetTarget(id, name string) bool {
 	c.ensureTargets()
 	oldName, ok := c.Target(id)
 	if ok && oldName != name {
@@ -99,13 +99,13 @@ func (c *context) SetTarget(id, name string) bool {
 	return true
 }
 
-func (c *context) Target(id string) (string, bool) {
+func (c *rsContext) Target(id string) (string, bool) {
 	c.ensureTargets()
 	val, ok := c.TargetNames[id]
 	return val, ok
 }
 
-func (c *context) SetConfiguredTarget(targetID, configID string, name string) bool {
+func (c *rsContext) SetConfiguredTarget(targetID, configID string, name string) bool {
 	c.ensureConfiguredTargets()
 	ID := c.createConfiguredTargetID(targetID, configID)
 	oldName, ok := c.ConfiguredTarget(targetID, configID)
@@ -116,25 +116,24 @@ func (c *context) SetConfiguredTarget(targetID, configID string, name string) bo
 	return true
 }
 
-func (c *context) ConfiguredTarget(targetID, configID string) (string, bool) {
+func (c *rsContext) ConfiguredTarget(targetID, configID string) (string, bool) {
 	c.ensureConfiguredTargets()
 	ID := c.createConfiguredTargetID(targetID, configID)
 	val, ok := c.ConfiguredTargetNames[ID]
 	return val, ok
 }
 
-func (c *context) ensureTargets() {
+func (c *rsContext) ensureTargets() {
 	if c.TargetNames == nil {
 		c.TargetNames = make(map[string]string)
 	}
 }
-
-func (c *context) ensureConfiguredTargets() {
+func (c *rsContext) ensureConfiguredTargets() {
 	if c.ConfiguredTargetNames == nil {
 		c.ConfiguredTargetNames = make(map[string]string)
 	}
 }
 
-func (c context) createConfiguredTargetID(targetID, configID string) string {
+func (c rsContext) createConfiguredTargetID(targetID, configID string) string {
 	return fmt.Sprintf("(target=%s,config=%s)", targetID, configID)
 }

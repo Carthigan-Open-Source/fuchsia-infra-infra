@@ -6,7 +6,7 @@
 // Source: service.go
 
 // Package service is a generated GoMock package.
-package service
+package resultstore
 
 import (
 	context "context"
