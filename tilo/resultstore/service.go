@@ -69,6 +69,8 @@ type Service interface {
 // NewService creates a new Service.  Set useFakeUUIDs to true to use fake UUIDs for
 // testing.  authToken is the authorization token to use for the invocation.  The same
 // token must be used in all requests to modify a single invocation.
+//
+// Visible for testing only. Use `Connect` instead.
 func NewService(client api.ResultStoreUploadClient) Service {
 	return &service{client: client}
 }
