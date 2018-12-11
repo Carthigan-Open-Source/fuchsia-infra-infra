@@ -39,6 +39,33 @@ func TestContext(t *testing.T) {
 		})
 	})
 
+	t.Run("SetResultStoreHost", func(t *testing.T) {
+		t.Run("should store the ResultStore host", func(t *testing.T) {
+			ctx, fxt := setup(t)
+			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
+		})
+		t.Run("should error if overwriting the ResultStore host", func(t *testing.T) {
+			ctx, fxt := setup(t)
+			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
+			// Same value should not error
+			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
+			fxt.Assert(!ctx.SetResultStoreHost("new_hostname"), "should not have been able to overwrite ResultStore host")
+		})
+	})
+
+	t.Run("ResultStoreHost", func(t *testing.T) {
+		t.Run("should return the ResultStore host", func(t *testing.T) {
+			ctx, fxt := setup(t)
+
+			// Should start off empty.
+			hostname := ctx.ResultStoreHost()
+			fxt.Assert(hostname == "", "hostname should be empty. Got %s", hostname)
+			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
+			hostname = ctx.ResultStoreHost()
+			fxt.Assert(hostname == "hostname", "got unexpected value for hostname: %s", hostname)
+		})
+	})
+
 	t.Run("SetInvocationName", func(t *testing.T) {
 		t.Run("should store the Invocation name", func(t *testing.T) {
 			ctx, fxt := setup(t)
@@ -50,6 +77,19 @@ func TestContext(t *testing.T) {
 			// Same value should not error
 			fxt.Assert(ctx.SetInvocationName("Invocation"), "unable to set Invocation")
 			fxt.Assert(!ctx.SetInvocationName("new_invocation"), "should not have been able to overwrite Invocation")
+		})
+	})
+
+	t.Run("InvocationName", func(t *testing.T) {
+		t.Run("should return the Invocation name", func(t *testing.T) {
+			ctx, fxt := setup(t)
+
+			// Should start off empty.
+			invocation := ctx.InvocationName()
+			fxt.Assert(invocation == "", "Invocation should be empty. Got %s", invocation)
+			fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set Invocation")
+			invocation = ctx.InvocationName()
+			fxt.Assert(invocation == "inv_name", "got unexpected value for Invocation name: %s", invocation)
 		})
 	})
 
@@ -156,6 +196,35 @@ func TestContext(t *testing.T) {
 		})
 	})
 
+	t.Run("SetTestAction", func(t *testing.T) {
+		t.Run("should store the TestAction name", func(t *testing.T) {
+			ctx, fxt := setup(t)
+			fxt.Assert(ctx.SetTestAction("action_id", "action"), "unable to set action")
+		})
+		t.Run("should error if overwriting the TestAction name", func(t *testing.T) {
+			ctx, fxt := setup(t)
+			actionID := "action_id"
+			fxt.Assert(ctx.SetTestAction(actionID, "action"), "unable to set action")
+			// Same value should not error
+			fxt.Assert(ctx.SetTestAction(actionID, "action"), "unable to set action")
+			fxt.Assert(!ctx.SetTestAction(actionID, "new_action"), "should not have been able to overwrite the TestAction")
+		})
+	})
+
+	t.Run("TestAction", func(t *testing.T) {
+		t.Run("should return the TestAction", func(t *testing.T) {
+			ctx, fxt := setup(t)
+
+			// Should start off empty.
+			actionID := "action_id"
+			name := ctx.TestAction(actionID)
+			fxt.Assert(name == "", "TestAction should be empty. Got %s", name)
+			fxt.Assert(ctx.SetTestAction(actionID, "action_name"), "unable to set action")
+			name = ctx.TestAction("action_id")
+			fxt.Assert(name == "action_name", "got unexpected value for TestAction name: %s", name)
+		})
+	})
+
 	t.Run("should retain values after serialization", func(t *testing.T) {
 		ctx, fxt := setup(t)
 
@@ -165,6 +234,8 @@ func TestContext(t *testing.T) {
 		fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocatino ID")
 		fxt.Assert(ctx.SetTarget("target_id", "target"), "unable to set set Target")
 		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"), "unable to set set ConfiguredTarget")
+		fxt.Assert(ctx.SetResultStoreHost("rs_host"), "unable to set ResultStore host")
+		fxt.Assert(ctx.SetTestAction("action_id", "action"), "unable to set TestAction")
 
 		// Marshal and unmarshal it.
 		bytes, err := json.Marshal(ctx)
@@ -188,5 +259,11 @@ func TestContext(t *testing.T) {
 
 		ct := ctx.ConfiguredTarget("target_id", "config_id")
 		fxt.Assert(ct == "config_target", "expected 'config_target', got %s", ct)
+
+		action := ctx.TestAction("action_id")
+		fxt.Assert(action == "action", "expected 'action_id', got %s", action)
+
+		rsHost := ctx.ResultStoreHost()
+		fxt.Assert(rsHost == "rs_host", "expected 'rs_host', got %s", rsHost)
 	})
 }

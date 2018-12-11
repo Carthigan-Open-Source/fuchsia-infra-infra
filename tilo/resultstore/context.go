@@ -31,6 +31,12 @@ import (
 // Please do not add information to this interface unless it is necessary to support
 // creating Invocations in a distributed manner.
 type Context interface {
+	// SetResultStoreHost stores the hostname of the ResultStore backend.
+	SetResultStoreHost(string) bool
+
+	// ResultStoreHost is the hostname of the ResultStore backend.
+	ResultStoreHost() string
+
 	// SetAuthToken stores the Invocation's auth token.
 	SetAuthToken(string) bool
 
@@ -60,6 +66,12 @@ type Context interface {
 
 	// ConfiguredTarget returns a ConfiguredTarget's name, given its ID.
 	ConfiguredTarget(targetID, configID string) string
+
+	// SetTestAction stores a TestAction's name under its ID.
+	SetTestAction(id, name string) bool
+
+	// TestAction returns a TestAction's name, given its ID.
+	TestAction(id string) string
 }
 
 // NewContext returns a new Context.
@@ -69,11 +81,25 @@ func NewContext() Context {
 
 // The default Context implementation.
 type rsContext struct {
+	ResultStoreHostValue  string            `json:"resultstore_host"`
 	AuthTokenValue        string            `json:"auth_token"`
 	InvocationNameValue   string            `json:"invocation_name"`
 	InvocationIDValue     string            `json:"invocation_id"`
 	TargetNames           map[string]string `json:"targets"`
 	ConfiguredTargetNames map[string]string `json:"configured_targets"`
+	TestActionNames       map[string]string `json:"test_actions"`
+}
+
+func (c *rsContext) SetResultStoreHost(value string) bool {
+	if c.ResultStoreHostValue != "" && c.ResultStoreHostValue != value {
+		return false
+	}
+	c.ResultStoreHostValue = value
+	return true
+}
+
+func (c *rsContext) ResultStoreHost() string {
+	return c.ResultStoreHostValue
 }
 
 func (c *rsContext) SetAuthToken(value string) bool {
@@ -136,15 +162,32 @@ func (c *rsContext) SetConfiguredTarget(targetID, configID string, name string) 
 		return false
 	}
 
-	ID := c.createConfiguredTargetID(targetID, configID)
-	c.ConfiguredTargetNames[ID] = name
+	id := c.createConfiguredTargetID(targetID, configID)
+	c.ConfiguredTargetNames[id] = name
 	return true
 }
 
 func (c *rsContext) ConfiguredTarget(targetID, configID string) string {
 	c.ensureConfiguredTargets()
-	ID := c.createConfiguredTargetID(targetID, configID)
-	val, _ := c.ConfiguredTargetNames[ID]
+	id := c.createConfiguredTargetID(targetID, configID)
+	val, _ := c.ConfiguredTargetNames[id]
+	return val
+}
+
+func (c *rsContext) SetTestAction(id, name string) bool {
+	c.ensureTestActions()
+	oldName := c.TestAction(id)
+	if oldName != "" && oldName != name {
+		return false
+	}
+
+	c.TestActionNames[id] = name
+	return true
+}
+
+func (c *rsContext) TestAction(id string) string {
+	c.ensureTestActions()
+	val, _ := c.TestActionNames[id]
 	return val
 }
 
@@ -157,6 +200,12 @@ func (c *rsContext) ensureTargets() {
 func (c *rsContext) ensureConfiguredTargets() {
 	if c.ConfiguredTargetNames == nil {
 		c.ConfiguredTargetNames = make(map[string]string)
+	}
+}
+
+func (c *rsContext) ensureTestActions() {
+	if c.TestActionNames == nil {
+		c.TestActionNames = make(map[string]string)
 	}
 }
 
