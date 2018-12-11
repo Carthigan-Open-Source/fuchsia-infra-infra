@@ -22,9 +22,7 @@ func TestContext(t *testing.T) {
 			fxt.Assert(ctx.SetAuthToken("token"), "could not set auth token")
 			// Same value should not error
 			fxt.Assert(ctx.SetAuthToken("token"), "could not set auth token")
-			fxt.Assert(
-				!ctx.SetAuthToken("new_token"),
-				"should not have been able to overwrite the auth token")
+			fxt.Assert(!ctx.SetAuthToken("new_token"), "should not have been able to overwrite the auth token")
 		})
 	})
 
@@ -33,43 +31,65 @@ func TestContext(t *testing.T) {
 			ctx, fxt := setup(t)
 
 			// Should start off empty.
-			token, ok := ctx.AuthToken()
-			fxt.Assert(!ok && token == "", "auth token should be empty. Got %s", token)
+			token := ctx.AuthToken()
+			fxt.Assert(token == "", "auth token should be empty. Got %s", token)
 			fxt.Assert(ctx.SetAuthToken("token"), "unable to set auth token")
-			token, _ = ctx.AuthToken()
+			token = ctx.AuthToken()
 			fxt.Assert(token == "token", "got unexpected value for auth token: %s", token)
 		})
 	})
 
-	t.Run("SetInvocation", func(t *testing.T) {
+	t.Run("SetInvocationName", func(t *testing.T) {
 		t.Run("should store the Invocation name", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetInvocation("invocation"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set Invocation")
 		})
 		t.Run("should error if overwriting the Invocation name", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetInvocation("Invocation"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationName("Invocation"), "unable to set Invocation")
 			// Same value should not error
-			fxt.Assert(ctx.SetInvocation("Invocation"), "unable to set Invocation")
-			fxt.Assert(
-				!ctx.SetInvocation("new_invocation"),
-				"should not have been able to overwrite Invocation")
+			fxt.Assert(ctx.SetInvocationName("Invocation"), "unable to set Invocation")
+			fxt.Assert(!ctx.SetInvocationName("new_invocation"), "should not have been able to overwrite Invocation")
 		})
 	})
 
-	t.Run("Invocation", func(t *testing.T) {
+	t.Run("SetInvocationID", func(t *testing.T) {
+		t.Run("should store the Invocation ID", func(t *testing.T) {
+			ctx, fxt := setup(t)
+			fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocation")
+		})
+		t.Run("should error if overwriting the Invocation ID", func(t *testing.T) {
+			ctx, fxt := setup(t)
+			fxt.Assert(ctx.SetInvocationID("Invocation"), "unable to set Invocation")
+			// Same value should not error
+			fxt.Assert(ctx.SetInvocationID("Invocation"), "unable to set Invocation")
+			fxt.Assert(!ctx.SetInvocationID("new_invocation"), "should not have been able to overwrite Invocation")
+		})
+	})
+
+	t.Run("InvocationName", func(t *testing.T) {
 		t.Run("should return the Invocation name", func(t *testing.T) {
 			ctx, fxt := setup(t)
 
 			// Should start off empty.
-			invocation, ok := ctx.Invocation()
-			fxt.Assert(!ok && invocation == "",
-				"Invocation should be empty. got %s", invocation)
-			fxt.Assert(ctx.SetInvocation("invocation"), "unable to set Invocation")
-			invocation, _ = ctx.Invocation()
-			fxt.Assert(
-				invocation == "invocation",
-				"got unexpected value for Invocation name: %s", invocation)
+			invocation := ctx.InvocationName()
+			fxt.Assert(invocation == "", "Invocation should be empty. Got %s", invocation)
+			fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set Invocation")
+			invocation = ctx.InvocationName()
+			fxt.Assert(invocation == "inv_name", "got unexpected value for Invocation name: %s", invocation)
+		})
+	})
+
+	t.Run("InvocationID", func(t *testing.T) {
+		t.Run("should return the Invocation ID", func(t *testing.T) {
+			ctx, fxt := setup(t)
+
+			// Should start off empty.
+			invocation := ctx.InvocationID()
+			fxt.Assert(invocation == "", "Invocation should be empty. Got %s", invocation)
+			fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocation")
+			invocation = ctx.InvocationID()
+			fxt.Assert(invocation == "inv_id", "got unexpected value for Invocation name: %s", invocation)
 		})
 	})
 
@@ -84,9 +104,7 @@ func TestContext(t *testing.T) {
 			fxt.Assert(ctx.SetTarget(targetID, "target"), "unable to set target")
 			// Same value should not error
 			fxt.Assert(ctx.SetTarget(targetID, "target"), "unable to set target")
-			fxt.Assert(
-				!ctx.SetTarget(targetID, "new_target"),
-				"should not have been able to overwrite the Target")
+			fxt.Assert(!ctx.SetTarget(targetID, "new_target"), "should not have been able to overwrite the Target")
 		})
 	})
 
@@ -96,10 +114,10 @@ func TestContext(t *testing.T) {
 
 			// Should start off empty.
 			targetID := "target_id"
-			name, ok := ctx.Target(targetID)
-			fxt.Assert(!ok && name == "", "Target should be empty. Got %s", name)
+			name := ctx.Target(targetID)
+			fxt.Assert(name == "", "Target should be empty. Got %s", name)
 			fxt.Assert(ctx.SetTarget(targetID, "target_name"), "unable to set target")
-			name, _ = ctx.Target("target_id")
+			name = ctx.Target("target_id")
 			fxt.Assert(name == "target_name", "got unexpected value for Target name: %s", name)
 		})
 	})
@@ -118,11 +136,8 @@ func TestContext(t *testing.T) {
 			fxt.Assert(ctx.SetConfiguredTarget(targetID, configID, "ct"),
 				"unable to set ConfiguredTarget")
 			// Same value should not error
-			fxt.Assert(ctx.SetConfiguredTarget(targetID, configID, "ct"),
-				"unable to set ConfiguredTarget")
-			fxt.Assert(
-				!ctx.SetConfiguredTarget(targetID, configID, "new_ct"),
-				"should not have been able to overwrite the ConfiguredTarget")
+			fxt.Assert(ctx.SetConfiguredTarget(targetID, configID, "ct"), "unable to set ConfiguredTarget")
+			fxt.Assert(!ctx.SetConfiguredTarget(targetID, configID, "new_ct"), "should not have been able to overwrite the ConfiguredTarget")
 		})
 	})
 
@@ -133,13 +148,11 @@ func TestContext(t *testing.T) {
 			// Should start off empty.
 			targetID := "target_id"
 			configID := "config_id"
-			name, ok := ctx.ConfiguredTarget(targetID, configID)
-			fxt.Assert(!ok && name == "", "ConfiguredTarget name should be empty. Got %s", name)
-			fxt.Assert(ctx.SetConfiguredTarget(targetID, configID, "ct"),
-				"unable to set ConfiguredTarget")
-			name, _ = ctx.ConfiguredTarget(targetID, configID)
-			fxt.Assert(name == "ct",
-				"got unexpected value for configured target name: %s", name)
+			name := ctx.ConfiguredTarget(targetID, configID)
+			fxt.Assert(name == "", "ConfiguredTarget name should be empty. Got %s", name)
+			fxt.Assert(ctx.SetConfiguredTarget(targetID, configID, "ct"), "unable to set ConfiguredTarget")
+			name = ctx.ConfiguredTarget(targetID, configID)
+			fxt.Assert(name == "ct", "got unexpected value for configured target name: %s", name)
 		})
 	})
 
@@ -148,10 +161,10 @@ func TestContext(t *testing.T) {
 
 		// Fill the context.
 		fxt.Assert(ctx.SetAuthToken("token"), "unable to set set AuthToken")
-		fxt.Assert(ctx.SetInvocation("invocation"), "unable to set set Invocation")
+		fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set set Invocation Name")
+		fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocatino ID")
 		fxt.Assert(ctx.SetTarget("target_id", "target"), "unable to set set Target")
-		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"),
-			"unable to set set ConfiguredTarget")
+		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"), "unable to set set ConfiguredTarget")
 
 		// Marshal and unmarshal it.
 		bytes, err := json.Marshal(ctx)
@@ -161,16 +174,19 @@ func TestContext(t *testing.T) {
 
 		// Verify all the values are still there.
 
-		invocation, _ := ctx.Invocation()
-		fxt.Assert(invocation == "invocation", "expected 'invocation', got %s", invocation)
+		invName := ctx.InvocationName()
+		fxt.Assert(invName == "inv_name", "expected 'inv_name', got %s", invName)
 
-		token, _ := ctx.AuthToken()
+		invID := ctx.InvocationID()
+		fxt.Assert(invID == "inv_id", "expected 'inv_id', got %s", invID)
+
+		token := ctx.AuthToken()
 		fxt.Assert(token == "token", "expected 'token', got %s", token)
 
-		target, _ := ctx.Target("target_id")
+		target := ctx.Target("target_id")
 		fxt.Assert(target == "target", "expected 'target', got %s", target)
 
-		ct, _ := ctx.ConfiguredTarget("target_id", "config_id")
+		ct := ctx.ConfiguredTarget("target_id", "config_id")
 		fxt.Assert(ct == "config_target", "expected 'config_target', got %s", ct)
 	})
 }
