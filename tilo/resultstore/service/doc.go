@@ -5,10 +5,9 @@
 // Package service defines the "service layer".  It abstracts all protobuf and gRPC code
 // from higher-layers.
 //
-// Occasionally, MockService must be regenerated when the Service interface changes.  To
-// do this, run the following command:
 //
-//    mockgen -destination=mock_service.go -source=service.go -package=service Service
+// Run 'go generate ./...' to regenerate mock sources in this package.
 //
-// Do not forget to add the Fuchsia copyright header at the top of the generated file.
+//go:generate mockgen -destination=mocks/mocks.go google.golang.org/genproto/googleapis/devtools/resultstore/v2 ResultStoreUploadClient
+//go:generate mockgen -destination=mock_service.go -source=service.go -package=service Service
 package service
