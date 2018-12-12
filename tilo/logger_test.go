@@ -1,0 +1,239 @@
+package tilo_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
+	"fuchsia.googlesource.com/infra/infra/fxtesting"
+	"fuchsia.googlesource.com/infra/infra/tilo"
+	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
+	"github.com/golang/mock/gomock"
+)
+
+// TODO(IN-842) Add tests to ensure the Logger behaves as expected when information is
+// missing from the given ResulStore Context.
+
+// testBed manages the setup and teardown phases of individual test cases.
+type testBed struct {
+	ctrl   *gomock.Controller
+	tester *loggerTester
+}
+
+// Setup creates a mock environment for testing and should be run before every test case.
+func (bed *testBed) Setup(t *testing.T) {
+	bed.ctrl = gomock.NewController(t)
+	bed.tester = &loggerTester{
+		MockService: resultstore.NewMockService(bed.ctrl),
+		T:           fxtesting.T{t},
+		Context:     resultstore.NewContext(),
+	}
+}
+
+// Teardown is used to clean up after every test-case.
+func (bed *testBed) Teardown() {
+	bed.ctrl.Finish()
+}
+
+// loggerTester is a union of all of the objects needed to implement a Logger test case.
+// Tests can use the loggerTester as though it were any of the objects embedded in this
+// struct.
+type loggerTester struct {
+	fxtesting.T
+	resultstore.Context
+	*resultstore.MockService
+}
+
+func test(t *testing.T, clientTest func(*loggerTester, tilo.Logger)) {
+	testBed := new(testBed)
+	testBed.Setup(t)
+	clientTest(testBed.tester, tilo.NewLogger(testBed.tester, testBed.tester))
+	testBed.Teardown()
+}
+
+func TestLogger(t *testing.T) {
+	t.Run("LogEnvironment", func(t *testing.T) {
+		t.Run("should create a Configuration for an Environment", func(t *testing.T) {
+			test(t, func(tester *loggerTester, logger tilo.Logger) {
+				input := tilo.EnvironmentFoundEvent{
+					Dimensions: testexec.DimensionSet{DeviceType: "NUC"},
+				}
+				expectedConfig := &resultstore.Configuration{
+					ID:           "NUC",
+					InvocationID: "inv_id",
+					Properties: map[string]string{
+						"device_type": "NUC",
+					},
+				}
+
+				tester.SetInvocationName("inv_name")
+				tester.SetInvocationID("inv_id")
+
+				ctx := context.Background()
+
+				tester.EXPECT().
+					CreateConfiguration(ctx, expectedConfig, "inv_name").
+					Return(expectedConfig, nil)
+
+				tester.AssertNil(logger.LogEnvironment(ctx, input))
+			})
+		})
+	})
+
+	t.Run("LogTestFound", func(t *testing.T) {
+		t.Run("should create a Target for the test", func(t *testing.T) {
+			test(t, func(tester *loggerTester, logger tilo.Logger) {
+				input := tilo.TestFoundEvent{
+					Name: "test_a",
+				}
+				expectedTarget := &resultstore.Target{
+					ID:           "test_a",
+					InvocationID: "inv_id",
+				}
+
+				tester.SetInvocationName("inv_name")
+				tester.SetInvocationID("inv_id")
+
+				ctx := context.Background()
+				tester.EXPECT().
+					CreateTarget(ctx, expectedTarget, "inv_name").
+					Return(expectedTarget, nil)
+
+				tester.AssertNil(logger.LogTestFound(ctx, input))
+			})
+		})
+	})
+
+	t.Run("LogTestStarted", func(t *testing.T) {
+		t.Run("should create a ConfiguredTarget and Action, and update the Target for a test", func(t *testing.T) {
+			test(t, func(tester *loggerTester, logger tilo.Logger) {
+				input := tilo.TestStartedEvent{
+					TestName:  "test_a",
+					EnvName:   "env_a",
+					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+				}
+				expectedTarget := &resultstore.Target{
+					ID:           "test_a",
+					InvocationID: "inv_id",
+					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+				}
+				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
+					InvocationID: "inv_id",
+					ConfigID:     "env_a",
+					TargetID:     "test_a",
+					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+				}
+				outputConfiguredTarget := *expectedConfiguredTarget
+				outputConfiguredTarget.Name = "cfg_tgt_name"
+
+				expectedTestAction := &resultstore.TestAction{
+					ID:           "test",
+					InvocationID: "inv_id",
+					TestSuite:    "test_a",
+					TargetID:     "test_a",
+					ConfigID:     "env_a",
+					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+				}
+
+				tester.SetInvocationName("inv_name")
+				tester.SetInvocationID("inv_id")
+
+				ctx := context.Background()
+				tester.EXPECT().
+					CreateConfiguredTarget(ctx, expectedConfiguredTarget, "inv_name").
+					Return(&outputConfiguredTarget, nil)
+				tester.EXPECT().
+					CreateTestAction(ctx, expectedTestAction, "cfg_tgt_name").
+					Return(expectedTestAction, nil)
+				tester.EXPECT().
+					UpdateTarget(ctx, expectedTarget).
+					Return(expectedTarget, nil)
+
+				tester.AssertNil(logger.LogTestStarted(ctx, input))
+			})
+		})
+	})
+
+	t.Run("LogTestFinished", func(t *testing.T) {
+		t.Run("should udpate and Finish a test's the ConfiguredTarget, Action, and Target", func(t *testing.T) {
+			test(t, func(tester *loggerTester, logger tilo.Logger) {
+				startTime := time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC)
+				endTime := startTime.Add(time.Second)
+
+				input := tilo.TestFinishedEvent{
+					TestName:   "test_a",
+					EnvName:    "env_a",
+					StartTime:  startTime,
+					EndTime:    endTime,
+					LogFileURI: "test.log",
+					TestStatus: tilo.TestPassed,
+				}
+
+				expectedTarget := &resultstore.Target{
+					Name:      "resultstore_target_name",
+					StartTime: startTime,
+					Duration:  endTime.Sub(startTime),
+					Status:    resultstore.Passed,
+				}
+				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
+					Name:      "resultstore_cfg_tgt_name",
+					StartTime: startTime,
+					Duration:  endTime.Sub(startTime),
+					Status:    resultstore.Passed,
+				}
+				expectedTestAction := &resultstore.TestAction{
+					Name:       "resultstore_action_name",
+					StartTime:  startTime,
+					Duration:   endTime.Sub(startTime),
+					Status:     resultstore.Passed,
+					TestLogURI: "test.log",
+				}
+
+				tester.SetInvocationName("inv_name")
+				tester.SetInvocationID("inv_id")
+
+				// Set the names of each entity that would have been created by the
+				// ResultStore backend because the Logger reads these names when coverting
+				// test events their ResultStore counterparts.
+				tester.SetConfiguredTarget("test_a", "env_a", "resultstore_cfg_tgt_name")
+				tester.SetTarget("test_a", "resultstore_target_name")
+				tester.SetTestAction("test_a", "resultstore_action_name")
+
+				ctx := context.Background()
+				tester.EXPECT().
+					UpdateTestAction(ctx, expectedTestAction).
+					Return(expectedTestAction, nil)
+				tester.EXPECT().
+					UpdateConfiguredTarget(ctx, expectedConfiguredTarget).
+					Return(expectedConfiguredTarget, nil)
+				tester.EXPECT().
+					FinishConfiguredTarget(ctx, "resultstore_cfg_tgt_name").
+					Return(nil)
+				tester.EXPECT().
+					UpdateTarget(ctx, expectedTarget).
+					Return(expectedTarget, nil)
+				tester.EXPECT().
+					FinishTarget(ctx, "resultstore_target_name").
+					Return(nil)
+
+				tester.AssertNil(logger.LogTestFinished(ctx, input))
+			})
+		})
+	})
+
+	t.Run("End", func(t *testing.T) {
+		t.Run("should finish the Invocation", func(t *testing.T) {
+			test(t, func(tester *loggerTester, logger tilo.Logger) {
+				tester.SetInvocationName("inv_name")
+
+				ctx := context.Background()
+				tester.EXPECT().
+					FinishInvocation(ctx, "inv_name").
+					Return(nil)
+
+				tester.AssertNil(logger.End(ctx))
+			})
+		})
+	})
+}
