@@ -70,8 +70,8 @@ func NewContext() Context {
 // The default Context implementation.
 type rsContext struct {
 	AuthTokenValue        string            `json:"auth_token"`
-	InvocationNameValue   string            `json:"invocation_id"`
-	InvocationIDValue     string            `json:"invocation_id`
+	InvocationNameValue   string            `json:"invocation_name"`
+	InvocationIDValue     string            `json:"invocation_id"`
 	TargetNames           map[string]string `json:"targets"`
 	ConfiguredTargetNames map[string]string `json:"configured_targets"`
 }
