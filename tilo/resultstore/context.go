@@ -31,11 +31,11 @@ import (
 // Please do not add information to this interface unless it is necessary to support
 // creating Invocations in a distributed manner.
 type Context interface {
-	// SetResultStoreHost stores the hostname of the ResultStore backend.
-	SetResultStoreHost(string) bool
+	// SetEnvironment stores the ResultStore environment.
+	SetEnvironment(Environment) bool
 
-	// ResultStoreHost is the hostname of the ResultStore backend.
-	ResultStoreHost() string
+	// Environment is the ResultStore environment.
+	Environment() Environment
 
 	// SetAuthToken stores the Invocation's auth token.
 	SetAuthToken(string) bool
@@ -81,7 +81,7 @@ func NewContext() Context {
 
 // The default Context implementation.
 type rsContext struct {
-	ResultStoreHostValue  string            `json:"resultstore_host"`
+	EnvironmentValue      Environment       `json:"environment"`
 	AuthTokenValue        string            `json:"auth_token"`
 	InvocationNameValue   string            `json:"invocation_name"`
 	InvocationIDValue     string            `json:"invocation_id"`
@@ -90,16 +90,16 @@ type rsContext struct {
 	TestActionNames       map[string]string `json:"test_actions"`
 }
 
-func (c *rsContext) SetResultStoreHost(value string) bool {
-	if c.ResultStoreHostValue != "" && c.ResultStoreHostValue != value {
+func (c *rsContext) SetEnvironment(value Environment) bool {
+	if c.EnvironmentValue != "" && c.EnvironmentValue != value {
 		return false
 	}
-	c.ResultStoreHostValue = value
+	c.EnvironmentValue = value
 	return true
 }
 
-func (c *rsContext) ResultStoreHost() string {
-	return c.ResultStoreHostValue
+func (c *rsContext) Environment() Environment {
+	return c.EnvironmentValue
 }
 
 func (c *rsContext) SetAuthToken(value string) bool {

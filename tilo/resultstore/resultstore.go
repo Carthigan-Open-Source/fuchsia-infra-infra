@@ -16,9 +16,44 @@ import (
 	"google.golang.org/grpc/credentials/oauth"
 )
 
+// Environment describes which ResultStore environment to use.
+type Environment string
+
+// Environment constants.
+const (
+	Production Environment = "production"
+	Staging    Environment = "staging"
+)
+
+// FrontendHostname is the hostname of the ResultStore UI for this Environment.
+func (e Environment) FrontendHostname() string {
+	switch e {
+	case Production:
+		return "source.cloud.google.com"
+	case Staging:
+		return "grimoire-stagingprod.corp.google.com"
+	default:
+		// We should never get here.
+		panic("invalid environment: " + e)
+	}
+}
+
+// GRPCServiceAddress is the address of the ResultStoreUpload gRPC service.
+func (e Environment) GRPCServiceAddress() string {
+	switch e {
+	case Production:
+		return "resultstore.googleapis.com:443"
+	case Staging:
+		return "staging-resultstore.googleapis.com:443"
+	default:
+		// We should never get here.
+		panic("invalid environment: " + e)
+	}
+}
+
 // Connect returns a new Service connected to the ResultStore backend at the given host.
-func Connect(ctx context.Context, host string) (Service, error) {
-	conn, err := connectToGRPCHost(ctx, host)
+func Connect(ctx context.Context, environment Environment) (Service, error) {
+	conn, err := connectToGRPCHost(ctx, environment.GRPCServiceAddress())
 	if err != nil {
 		return nil, err
 	}

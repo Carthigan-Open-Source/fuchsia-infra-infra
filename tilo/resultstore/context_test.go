@@ -39,30 +39,30 @@ func TestContext(t *testing.T) {
 		})
 	})
 
-	t.Run("SetResultStoreHost", func(t *testing.T) {
-		t.Run("should store the ResultStore host", func(t *testing.T) {
+	t.Run("SetEnvironment", func(t *testing.T) {
+		t.Run("should store the ResultStore environment", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
+			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
 		})
-		t.Run("should error if overwriting the ResultStore host", func(t *testing.T) {
+		t.Run("should error if overwriting the ResultStore environment", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
+			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
 			// Same value should not error
-			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
-			fxt.Assert(!ctx.SetResultStoreHost("new_hostname"), "should not have been able to overwrite ResultStore host")
+			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
+			fxt.Assert(!ctx.SetEnvironment(Staging), "should not have been able to overwrite ResultStore environment")
 		})
 	})
 
-	t.Run("ResultStoreHost", func(t *testing.T) {
-		t.Run("should return the ResultStore host", func(t *testing.T) {
+	t.Run("Environment", func(t *testing.T) {
+		t.Run("should return the ResultStore environment", func(t *testing.T) {
 			ctx, fxt := setup(t)
 
 			// Should start off empty.
-			hostname := ctx.ResultStoreHost()
-			fxt.Assert(hostname == "", "hostname should be empty. Got %s", hostname)
-			fxt.Assert(ctx.SetResultStoreHost("hostname"), "unable to set ResultStore host")
-			hostname = ctx.ResultStoreHost()
-			fxt.Assert(hostname == "hostname", "got unexpected value for hostname: %s", hostname)
+			environment := ctx.Environment()
+			fxt.Assert(environment == "", "environment should be empty. Got %s", environment)
+			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
+			environment = ctx.Environment()
+			fxt.Assert(environment == Production, "got unexpected value for environment: %s", environment)
 		})
 	})
 
@@ -234,7 +234,7 @@ func TestContext(t *testing.T) {
 		fxt.Assert(ctx.SetInvocationID("invocation_id"), "unable to set Invocatino ID")
 		fxt.Assert(ctx.SetTarget("target_id", "target"), "unable to set set Target")
 		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"), "unable to set set ConfiguredTarget")
-		fxt.Assert(ctx.SetResultStoreHost("result_store_host"), "unable to set ResultStore host")
+		fxt.Assert(ctx.SetEnvironment(Production), "unable to set environment")
 		fxt.Assert(ctx.SetTestAction("action_id", "action"), "unable to set TestAction")
 
 		// Marshal and unmarshal it.
@@ -263,7 +263,7 @@ func TestContext(t *testing.T) {
 		action := ctx.TestAction("action_id")
 		fxt.Assert(action == "action", "expected 'action_id', got %s", action)
 
-		resultStoreHost := ctx.ResultStoreHost()
-		fxt.Assert(resultStoreHost == "result_store_host", "expected 'result_store_host', got %s", resultStoreHost)
+		environment := ctx.Environment()
+		fxt.Assert(environment == Production, "expected '%s', got %s", Production, environment)
 	})
 }

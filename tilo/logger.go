@@ -19,9 +19,9 @@ var (
 // Invocation. Host is the hostname of the ResultStore backend.
 //
 // TODO(IN-699): Define constants for the ResultStore backends and document them here.
-func Start(ctx context.Context, host string) (Logger, error) {
+func Start(ctx context.Context, environment resultstore.Environment) (Logger, error) {
 	// Connect to ResultStore.
-	svc, err := resultstore.Connect(ctx, host)
+	svc, err := resultstore.Connect(ctx, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +43,7 @@ func Start(ctx context.Context, host string) (Logger, error) {
 
 	// Initialize the resultstore.Context.
 	con := resultstore.NewContext()
-	con.SetResultStoreHost(host)
+	con.SetEnvironment(environment)
 	con.SetAuthToken(authToken)
 	con.SetInvocationID(invocation.ID)
 	con.SetInvocationName(invocation.Name)
@@ -53,12 +53,7 @@ func Start(ctx context.Context, host string) (Logger, error) {
 
 // Resume creates a new Logger for the Invocation identified by a resultstore.Context.
 func Resume(ctx context.Context, con resultstore.Context) (Logger, error) {
-	host := con.ResultStoreHost()
-	if host == "" {
-		return nil, fmt.Errorf("ResultStore host not found in the given Context")
-	}
-
-	svc, err := resultstore.Connect(ctx, host)
+	svc, err := resultstore.Connect(ctx, con.Environment())
 	if err != nil {
 		return nil, err
 	}
