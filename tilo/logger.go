@@ -119,9 +119,11 @@ func (l *logger) LogTestStarted(ctx context.Context, e TestStartedEvent) error {
 	if err := l.createConfiguredTarget(ctx, e); err != nil {
 		return err
 	}
+
 	if err := l.createTestAction(ctx, e); err != nil {
 		return err
 	}
+
 	return l.startTarget(ctx, e)
 }
 
@@ -129,15 +131,19 @@ func (l *logger) LogTestFinished(ctx context.Context, e TestFinishedEvent) error
 	if err := l.updateTestAction(ctx, e); err != nil {
 		return err
 	}
+
 	if err := l.updateConfiguredTarget(ctx, e); err != nil {
 		return err
 	}
+
 	if err := l.finishConfiguredTarget(ctx, e); err != nil {
 		return err
 	}
+
 	if err := l.updateTarget(ctx, e); err != nil {
 		return err
 	}
+
 	return l.finishTarget(ctx, e)
 }
 
@@ -148,21 +154,24 @@ func (l *logger) End(ctx context.Context) error {
 func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) error {
 	actionName := l.con.TestAction(e.TestName)
 	if actionName == "" {
-		return fmt.Errorf("no TestAction for to test %s", e.TestName)
+		return fmt.Errorf("no TestAction for test %s", e.TestName)
 	}
+
 	if _, err := l.svc.UpdateTestAction(ctx, e.ToTestAction(actionName)); err != nil {
 		return err
 	}
+
 	return nil
 }
 
 func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent) error {
-	ctName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
-	if ctName == "" {
-		return fmt.Errorf("no ConiguredTarget for to test %s in env %s", e.TestName, e.EnvName)
+	configuredTargetName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
+	if configuredTargetName == "" {
+		return fmt.Errorf("no ConfiguredTarget for test %s in env %s", e.TestName, e.EnvName)
 	}
-	ct := e.ToConfiguredTarget(ctName)
-	if _, err := l.svc.UpdateConfiguredTarget(ctx, ct); err != nil {
+
+	configuredTarget := e.ToConfiguredTarget(configuredTargetName)
+	if _, err := l.svc.UpdateConfiguredTarget(ctx, configuredTarget); err != nil {
 		return err
 	}
 
@@ -170,8 +179,8 @@ func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent
 }
 
 func (l *logger) finishConfiguredTarget(ctx context.Context, e TestFinishedEvent) error {
-	ctName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
-	return l.svc.FinishConfiguredTarget(ctx, ctName)
+	configuredTargetName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
+	return l.svc.FinishConfiguredTarget(ctx, configuredTargetName)
 }
 
 func (l *logger) finishTarget(ctx context.Context, e TestFinishedEvent) error {
@@ -193,39 +202,42 @@ func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
 }
 
 func (l *logger) startTarget(ctx context.Context, e TestStartedEvent) error {
-	invID := l.con.InvocationID()
-	if invID == "" {
+	invocationID := l.con.InvocationID()
+	if invocationID == "" {
 		return errMissingInvocationID
 	}
-	_, err := l.svc.UpdateTarget(ctx, e.ToTarget(invID))
+
+	_, err := l.svc.UpdateTarget(ctx, e.ToTarget(invocationID))
 	return err
 }
 
 func (l *logger) createConfiguration(ctx context.Context, e EnvironmentFoundEvent) error {
-	invID := l.con.InvocationID()
-	if invID == "" {
+	invocationID := l.con.InvocationID()
+	if invocationID == "" {
 		return errMissingInvocationID
 	}
-	invName := l.con.InvocationName()
-	if invName == "" {
+
+	invocationName := l.con.InvocationName()
+	if invocationName == "" {
 		return errMissingInvocationName
 	}
 
-	_, err := l.svc.CreateConfiguration(ctx, e.ToConfig(l.con.InvocationID()), invName)
+	_, err := l.svc.CreateConfiguration(ctx, e.ToConfig(l.con.InvocationID()), invocationName)
 	return err
 }
 
 func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
-	invID := l.con.InvocationID()
-	if invID == "" {
+	invocationID := l.con.InvocationID()
+	if invocationID == "" {
 		return errMissingInvocationID
 	}
-	invName := l.con.InvocationName()
-	if invName == "" {
+
+	invocationName := l.con.InvocationName()
+	if invocationName == "" {
 		return errMissingInvocationName
 	}
 
-	target, err := l.svc.CreateTarget(ctx, e.ToTarget(invID), invName)
+	target, err := l.svc.CreateTarget(ctx, e.ToTarget(invocationID), invocationName)
 	if err != nil {
 		return err
 	}
@@ -238,21 +250,22 @@ func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
 }
 
 func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent) error {
-	invID := l.con.InvocationID()
-	if invID == "" {
+	invocationID := l.con.InvocationID()
+	if invocationID == "" {
 		return errMissingInvocationID
 	}
-	invName := l.con.InvocationName()
-	if invName == "" {
+
+	invocationName := l.con.InvocationName()
+	if invocationName == "" {
 		return errMissingInvocationName
 	}
 
-	ct, err := l.svc.CreateConfiguredTarget(ctx, e.ToConfiguredTarget(invID), invName)
+	configuredTarget, err := l.svc.CreateConfiguredTarget(ctx, e.ToConfiguredTarget(invocationID), invocationName)
 	if err != nil {
 		return err
 	}
 
-	if !l.con.SetConfiguredTarget(ct.TargetID, ct.ConfigID, ct.Name) {
+	if !l.con.SetConfiguredTarget(configuredTarget.TargetID, configuredTarget.ConfigID, configuredTarget.Name) {
 		return fmt.Errorf("ConfiguredTarget already exists for env %s", e.EnvName)
 	}
 
@@ -260,12 +273,13 @@ func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent)
 }
 
 func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error {
-	invID := l.con.InvocationID()
-	if invID == "" {
+	invocationID := l.con.InvocationID()
+	if invocationID == "" {
 		return errMissingInvocationID
 	}
-	ctName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
-	action, err := l.svc.CreateTestAction(ctx, e.ToTestAction(invID), ctName)
+
+	configuredTargetName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
+	action, err := l.svc.CreateTestAction(ctx, e.ToTestAction(invocationID), configuredTargetName)
 	if err != nil {
 		return err
 	}
@@ -278,10 +292,10 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 }
 
 func (l *logger) finishInvocation(ctx context.Context) error {
-	invName := l.con.InvocationName()
-	if invName == "" {
+	invocationName := l.con.InvocationName()
+	if invocationName == "" {
 		return errMissingInvocationName
 	}
 
-	return l.svc.FinishInvocation(ctx, invName)
+	return l.svc.FinishInvocation(ctx, invocationName)
 }

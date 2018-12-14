@@ -4,41 +4,48 @@
 
 package resultstore
 
-// This file contains versions of ResultStore Upload API proto messages which can be
-// easily filled from user input.  Each entity may be converted to its ResulStore Upload
-// API counterpart and passed to the Result Store Service.
 import (
 	"log"
 	"time"
 
+	"github.com/golang/protobuf/ptypes"
 	"github.com/golang/protobuf/ptypes/duration"
 	"github.com/golang/protobuf/ptypes/timestamp"
 	api "google.golang.org/genproto/googleapis/devtools/resultstore/v2"
 )
 
-func timeToProtoTimestamp(t time.Time) *timestamp.Timestamp {
-	return &timestamp.Timestamp{
-		Seconds: t.Unix(),
-		Nanos:   int32(t.Nanosecond()),
+func timeToProtoTimestamp(input time.Time) *timestamp.Timestamp {
+	output, err := ptypes.TimestampProto(input)
+	if err != nil {
+		// We should never get here.
+		panic(err.Error())
 	}
+	return output
 }
 
-func timeFromProtoTimestamp(t *timestamp.Timestamp) time.Time {
-	return time.Unix(t.Seconds, int64(t.Nanos)).UTC()
-}
-
-func durationToProtoDuration(d time.Duration) *duration.Duration {
-	return &duration.Duration{
-		Seconds: int64(d.Seconds()),
-		Nanos:   int32(d.Nanoseconds() % int64(time.Second)),
+func protoTimestampToTime(input *timestamp.Timestamp) time.Time {
+	output, err := ptypes.Timestamp(input)
+	if err != nil {
+		// We should never get here.
+		panic(err.Error())
 	}
+	return output.UTC()
 }
 
-func durationFromProtoDuration(d *duration.Duration) time.Duration {
-	return time.Duration(d.Seconds*int64(time.Second) + int64(d.Nanos))
+func durationToProtoDuration(input time.Duration) *duration.Duration {
+	return ptypes.DurationProto(input)
 }
 
-func propertiesFromMap(input map[string]string) []*api.Property {
+func protoDurationToDuration(input *duration.Duration) time.Duration {
+	output, err := ptypes.Duration(input)
+	if err != nil {
+		// We should never get here.
+		panic(err.Error())
+	}
+	return output
+}
+
+func mapToProperties(input map[string]string) []*api.Property {
 	var props []*api.Property
 	for k, v := range input {
 		props = append(props, &api.Property{Key: k, Value: v})
@@ -46,7 +53,7 @@ func propertiesFromMap(input map[string]string) []*api.Property {
 	return props
 }
 
-func mapFromProperties(input []*api.Property) map[string]string {
+func propertiesToMap(input []*api.Property) map[string]string {
 	output := make(map[string]string)
 	for _, property := range input {
 		output[property.Key] = property.Value
@@ -100,7 +107,7 @@ func (i Invocation) ToResultStoreInvocation() *api.Invocation {
 		Files: []*api.File{
 			&api.File{Uid: "invocation.log", Uri: i.LogURL},
 		},
-		Properties: propertiesFromMap(i.Properties),
+		Properties: mapToProperties(i.Properties),
 	}
 }
 
@@ -111,11 +118,11 @@ func (i *Invocation) FromResultStoreInvocation(input *api.Invocation) {
 		ProjectID:  input.InvocationAttributes.ProjectId,
 		Users:      input.InvocationAttributes.Users,
 		Labels:     input.InvocationAttributes.Labels,
-		Properties: mapFromProperties(input.Properties),
+		Properties: propertiesToMap(input.Properties),
 		LogURL:     lookupFileURI(input.Files, "invocation.log"),
 		Status:     statusFromResultStoreStatus(input.StatusAttributes.Status),
-		StartTime:  timeFromProtoTimestamp(input.Timing.StartTime),
-		Duration:   durationFromProtoDuration(input.Timing.Duration),
+		StartTime:  protoTimestampToTime(input.Timing.StartTime),
+		Duration:   protoDurationToDuration(input.Timing.Duration),
 	}
 }
 
@@ -136,7 +143,7 @@ func (c Configuration) ToResultStoreConfiguration() *api.Configuration {
 			InvocationId:    c.InvocationID,
 			ConfigurationId: c.ID,
 		},
-		Properties: propertiesFromMap(c.Properties),
+		Properties: mapToProperties(c.Properties),
 	}
 }
 
@@ -145,7 +152,7 @@ func (c *Configuration) FromResultStoreConfiguration(input *api.Configuration) {
 		Name:         input.GetName(),
 		ID:           input.GetId().ConfigurationId,
 		InvocationID: input.GetId().InvocationId,
-		Properties:   mapFromProperties(input.Properties),
+		Properties:   propertiesToMap(input.Properties),
 	}
 }
 
@@ -174,7 +181,7 @@ func (t Target) ToResultStoreTarget() *api.Target {
 		StatusAttributes: &api.StatusAttributes{
 			Status: t.Status.ToResultStoreStatus(),
 		},
-		Properties: propertiesFromMap(t.Properties),
+		Properties: mapToProperties(t.Properties),
 		Visible:    true,
 	}
 }
@@ -184,10 +191,10 @@ func (t *Target) FromResultStoreTarget(input *api.Target) {
 		Name:         input.GetName(),
 		ID:           input.GetId().TargetId,
 		InvocationID: input.GetId().InvocationId,
-		Properties:   mapFromProperties(input.Properties),
+		Properties:   propertiesToMap(input.Properties),
 		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
-		StartTime:    timeFromProtoTimestamp(input.Timing.StartTime),
-		Duration:     durationFromProtoDuration(input.Timing.Duration),
+		StartTime:    protoTimestampToTime(input.Timing.StartTime),
+		Duration:     protoDurationToDuration(input.Timing.Duration),
 	}
 }
 
@@ -218,7 +225,7 @@ func (t ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget 
 			StartTime: timeToProtoTimestamp(t.StartTime),
 			Duration:  durationToProtoDuration(t.Duration),
 		},
-		Properties: propertiesFromMap(t.Properties),
+		Properties: mapToProperties(t.Properties),
 	}
 }
 
@@ -229,9 +236,9 @@ func (t *ConfiguredTarget) FromResultStoreConfiguredTarget(input *api.Configured
 		InvocationID: input.GetId().InvocationId,
 		TargetID:     input.GetId().TargetId,
 		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
-		Properties:   mapFromProperties(input.Properties),
-		StartTime:    timeFromProtoTimestamp(input.Timing.StartTime),
-		Duration:     durationFromProtoDuration(input.Timing.Duration),
+		Properties:   propertiesToMap(input.Properties),
+		StartTime:    protoTimestampToTime(input.Timing.StartTime),
+		Duration:     protoDurationToDuration(input.Timing.Duration),
 	}
 }
 
@@ -296,8 +303,8 @@ func (a *TestAction) FromResultStoreAction(input *api.Action) {
 		TestSuite:    testAction.TestAction.TestSuite.SuiteName,
 		TestLogURI:   lookupFileURI(input.Files, "test.log"),
 		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
-		StartTime:    timeFromProtoTimestamp(input.Timing.StartTime),
-		Duration:     durationFromProtoDuration(input.Timing.Duration),
+		StartTime:    protoTimestampToTime(input.Timing.StartTime),
+		Duration:     protoDurationToDuration(input.Timing.Duration),
 	}
 }
 

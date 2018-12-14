@@ -18,16 +18,15 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 )
 
-// Public testing values.
 var (
 	// The value of entity start times and durations is not important for these tests,
 	// so we use the same value everywhere.
-	TestTimestamp = time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC)
+	may18_1993 = time.Date(1993, time.May, 18, 0, 0, 0, 0, time.UTC)
 
 	// The specific values of the UUIDs are not important for these tests. We just want to
 	// verify that the service sets some value other than the empty string, so we just use
 	// the same UUID everywhere.
-	TestUUIDValue = "uuid"
+	testUUID = "uuid"
 )
 
 // serviceTestBed manages the setup and teardown phases of individual test cases.
@@ -44,7 +43,7 @@ func (bed *serviceTestBed) Setup(t *testing.T, authToken string) (resultstore.Se
 
 	// Force Service to re-use a fake UUID for testing by embedding the UUID in the
 	// context object.
-	ctx, err := resultstore.SetTestUUID(context.Background(), TestUUIDValue)
+	ctx, err := resultstore.SetTestUUID(context.Background(), testUUID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,26 +76,27 @@ func expectEqual(t *testing.T, expected interface{}, actual interface{}) {
 }
 
 func TestService_CreateInvocation(t *testing.T) {
-	t.Run("should return an InvocationKey from an RPC response", func(t *testing.T) {
+	t.Run("should return an Invocation from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.Invocation{
 			ProjectID:  "123456789",
+			ID:         "invocation_id",
 			Users:      []string{"user"},
 			Labels:     []string{"label"},
 			Properties: map[string]string{"key": "value"},
 			LogURL:     "http://test.log",
-			StartTime:  TestTimestamp,
+			StartTime:  may18_1993,
 			Status:     resultstore.Passed,
 		}
 
 		testBed.ExpectRPC().
 			CreateInvocation(ctx, &api.CreateInvocationRequest{
+				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
-				RequestId:          TestUUIDValue,
-				InvocationId:       TestUUIDValue,
+				InvocationId:       "invocation_id",
 				Invocation:         input.ToResultStoreInvocation(),
 			}).
 			Return(input.ToResultStoreInvocation(), nil)
@@ -111,7 +111,7 @@ func TestService_CreateInvocation(t *testing.T) {
 }
 
 func TestService_UpdateInvocation(t *testing.T) {
-	t.Run("should return an InvocationKey from an RPC response", func(t *testing.T) {
+	t.Run("should return an Invocation from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -120,8 +120,8 @@ func TestService_UpdateInvocation(t *testing.T) {
 			ID:         "invocation_id",
 			Properties: map[string]string{"key": "value"},
 			ProjectID:  "project_id",
-			StartTime:  TestTimestamp,
-			Duration:   time.Duration(0),
+			StartTime:  may18_1993,
+			Duration:   time.Hour,
 			Users:      []string{"users"},
 			Labels:     []string{"label"},
 			LogURL:     "url",
@@ -147,7 +147,7 @@ func TestService_UpdateInvocation(t *testing.T) {
 }
 
 func TestService_FinishInvocation(t *testing.T) {
-	t.Run("should return an InvocationKey from an RPC response", func(t *testing.T) {
+	t.Run("should return an Invocation from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -166,7 +166,7 @@ func TestService_FinishInvocation(t *testing.T) {
 }
 
 func TestService_CreateConfiguration(t *testing.T) {
-	t.Run("should return a ConfigurationKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a Configuration from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -179,7 +179,7 @@ func TestService_CreateConfiguration(t *testing.T) {
 
 		testBed.ExpectRPC().
 			CreateConfiguration(ctx, &api.CreateConfigurationRequest{
-				RequestId:          TestUUIDValue,
+				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
 				Parent:             "invocation_name",
 				ConfigId:           "configuration_id",
@@ -197,7 +197,7 @@ func TestService_CreateConfiguration(t *testing.T) {
 }
 
 func TestService_CreateTarget(t *testing.T) {
-	t.Run("should return a TargetKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a Target from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -205,13 +205,13 @@ func TestService_CreateTarget(t *testing.T) {
 		input := &resultstore.Target{
 			ID:         "target_id",
 			Properties: map[string]string{"key": "value"},
-			StartTime:  TestTimestamp,
+			StartTime:  may18_1993,
 			Status:     resultstore.Passed,
 		}
 
 		testBed.ExpectRPC().
 			CreateTarget(ctx, &api.CreateTargetRequest{
-				RequestId:          TestUUIDValue,
+				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
 				Parent:             "invocation_name",
 				TargetId:           input.ID,
@@ -229,7 +229,7 @@ func TestService_CreateTarget(t *testing.T) {
 }
 
 func TestService_UpdateTarget(t *testing.T) {
-	t.Run("should return a TargetKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a Target from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -238,7 +238,8 @@ func TestService_UpdateTarget(t *testing.T) {
 			ID:           "target_id",
 			InvocationID: "invocation_id",
 			Properties:   map[string]string{"key": "value"},
-			StartTime:    TestTimestamp,
+			StartTime:    may18_1993,
+			Duration:     time.Hour,
 			Status:       resultstore.Passed,
 		}
 
@@ -262,7 +263,7 @@ func TestService_UpdateTarget(t *testing.T) {
 }
 
 func TestService_FinishTarget(t *testing.T) {
-	t.Run("should return a TargetKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a Target from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -281,7 +282,7 @@ func TestService_FinishTarget(t *testing.T) {
 }
 
 func TestService_CreateConfiguredTarget(t *testing.T) {
-	t.Run("should return a ConfiguredTargetKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a ConfiguredTarget from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -291,14 +292,14 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 			TargetID:     "target_id",
 			ConfigID:     "configuration_id",
 			Properties:   map[string]string{"key": "value"},
-			StartTime:    TestTimestamp,
+			StartTime:    may18_1993,
 			Status:       resultstore.Passed,
 		}
 
 		testBed.ExpectRPC().
 			CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
+				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
-				RequestId:          TestUUIDValue,
 				Parent:             "target_name",
 				ConfigId:           "configuration_id",
 				ConfiguredTarget:   input.ToResultStoreConfiguredTarget(),
@@ -315,7 +316,7 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 }
 
 func TestService_UpdateConfiguredTarget(t *testing.T) {
-	t.Run("should return a ConfiguredTargetKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a ConfiguredTarget from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -324,7 +325,8 @@ func TestService_UpdateConfiguredTarget(t *testing.T) {
 			ConfigID:   "configuration_id",
 			Properties: map[string]string{"key": "value"},
 			Status:     resultstore.Passed,
-			StartTime:  TestTimestamp,
+			StartTime:  may18_1993,
+			Duration:   time.Hour,
 		}
 
 		testBed.ExpectRPC().
@@ -347,7 +349,7 @@ func TestService_UpdateConfiguredTarget(t *testing.T) {
 }
 
 func TestService_FinishConfiguredTarget(t *testing.T) {
-	t.Run("should return a ConfiguredTargetKey from an RPC response", func(t *testing.T) {
+	t.Run("should return a ConfiguredTarget from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -366,7 +368,7 @@ func TestService_FinishConfiguredTarget(t *testing.T) {
 }
 
 func TestService_CreateTestAction(t *testing.T) {
-	t.Run("should return an ActionKey from an RPC response", func(t *testing.T) {
+	t.Run("should return an Action from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -378,13 +380,13 @@ func TestService_CreateTestAction(t *testing.T) {
 			ConfigID:     "configuration_id",
 			TestSuite:    "test_suite",
 			TestLogURI:   "http://test.log",
-			StartTime:    TestTimestamp,
+			StartTime:    may18_1993,
 			Status:       resultstore.Passed,
 		}
 
 		testBed.ExpectRPC().
 			CreateAction(ctx, &api.CreateActionRequest{
-				RequestId:          TestUUIDValue,
+				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
 				Parent:             "configured_target_name",
 				ActionId:           input.ID,
@@ -402,7 +404,7 @@ func TestService_CreateTestAction(t *testing.T) {
 }
 
 func TestService_UpdateTestAction(t *testing.T) {
-	t.Run("should return an ActionKey from an RPC response", func(t *testing.T) {
+	t.Run("should return an Action from an RPC response", func(t *testing.T) {
 		testBed := new(serviceTestBed)
 		service, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
@@ -414,7 +416,8 @@ func TestService_UpdateTestAction(t *testing.T) {
 			ConfigID:     "configuration_id",
 			TestSuite:    "test_suite",
 			TestLogURI:   "http://test.log",
-			StartTime:    TestTimestamp,
+			StartTime:    may18_1993,
+			Duration:     time.Hour,
 			Status:       resultstore.Passed,
 		}
 

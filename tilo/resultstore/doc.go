@@ -2,7 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Package resultstore is wraps the ResultStore UploadApi proto libraries.
+// Package resultstore is an abstraction over the ResultStore Upload API proto definitions.
+//
+// Service is a wrapper around the ResultStoreUpload gRPC service.  Each of the entities
+// in this package wrap individual messages, and convert to and from their counterparts.
+// These wrappers are more easily filled from user input than raw proto messages.
+//
+// See https://github.com/googleapis/googleapis/tree/master/google/devtools/resultstore/v2
+// for more details on the proto definitions.
 //
 // Run 'go generate ./...' to regenerate mock sources in this package.
 //

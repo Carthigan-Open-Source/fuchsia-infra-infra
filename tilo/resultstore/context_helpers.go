@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// TestUUIDContextKey references a UUID to use for testing.
-	TestUUIDContextKey = fxctx.ContextKey("test-uuid")
+	// TestUUIDKey references a UUID to use for testing.
+	TestUUIDKey = fxctx.ContextKey("test-uuid")
 
 	// AuthTokenKey references the auth token to use in ResultStore requests.
 	AuthTokenKey = fxctx.ContextKey("auth-token")
@@ -22,13 +22,13 @@ const (
 // read from the Context.
 func TestUUID(ctx context.Context) (string, error) {
 	var uuid string
-	err := fxctx.Get(ctx, TestUUIDContextKey, &uuid)
+	err := fxctx.Get(ctx, TestUUIDKey, &uuid)
 	return uuid, err
 }
 
 // SetTestUUID sets a UUID to use for testing.
 func SetTestUUID(ctx context.Context, uuid string) (context.Context, error) {
-	return fxctx.Set(ctx, TestUUIDContextKey, uuid)
+	return fxctx.Set(ctx, TestUUIDKey, uuid)
 }
 
 // AuthToken gets the auth token to use in ResultStore requests.

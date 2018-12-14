@@ -69,7 +69,7 @@ func TestContext(t *testing.T) {
 	t.Run("SetInvocationName", func(t *testing.T) {
 		t.Run("should store the Invocation name", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationName("invocation_name"), "unable to set Invocation")
 		})
 		t.Run("should error if overwriting the Invocation name", func(t *testing.T) {
 			ctx, fxt := setup(t)
@@ -87,16 +87,16 @@ func TestContext(t *testing.T) {
 			// Should start off empty.
 			invocation := ctx.InvocationName()
 			fxt.Assert(invocation == "", "Invocation should be empty. Got %s", invocation)
-			fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationName("invocation_name"), "unable to set Invocation")
 			invocation = ctx.InvocationName()
-			fxt.Assert(invocation == "inv_name", "got unexpected value for Invocation name: %s", invocation)
+			fxt.Assert(invocation == "invocation_name", "got unexpected value for Invocation name: %s", invocation)
 		})
 	})
 
 	t.Run("SetInvocationID", func(t *testing.T) {
 		t.Run("should store the Invocation ID", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationID("invocation_id"), "unable to set Invocation")
 		})
 		t.Run("should error if overwriting the Invocation ID", func(t *testing.T) {
 			ctx, fxt := setup(t)
@@ -114,9 +114,9 @@ func TestContext(t *testing.T) {
 			// Should start off empty.
 			invocation := ctx.InvocationName()
 			fxt.Assert(invocation == "", "Invocation should be empty. Got %s", invocation)
-			fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationName("invocation_name"), "unable to set Invocation")
 			invocation = ctx.InvocationName()
-			fxt.Assert(invocation == "inv_name", "got unexpected value for Invocation name: %s", invocation)
+			fxt.Assert(invocation == "invocation_name", "got unexpected value for Invocation name: %s", invocation)
 		})
 	})
 
@@ -127,9 +127,9 @@ func TestContext(t *testing.T) {
 			// Should start off empty.
 			invocation := ctx.InvocationID()
 			fxt.Assert(invocation == "", "Invocation should be empty. Got %s", invocation)
-			fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocation")
+			fxt.Assert(ctx.SetInvocationID("invocation_id"), "unable to set Invocation")
 			invocation = ctx.InvocationID()
-			fxt.Assert(invocation == "inv_id", "got unexpected value for Invocation name: %s", invocation)
+			fxt.Assert(invocation == "invocation_id", "got unexpected value for Invocation name: %s", invocation)
 		})
 	})
 
@@ -230,11 +230,11 @@ func TestContext(t *testing.T) {
 
 		// Fill the context.
 		fxt.Assert(ctx.SetAuthToken("token"), "unable to set set AuthToken")
-		fxt.Assert(ctx.SetInvocationName("inv_name"), "unable to set set Invocation Name")
-		fxt.Assert(ctx.SetInvocationID("inv_id"), "unable to set Invocatino ID")
+		fxt.Assert(ctx.SetInvocationName("invocation_name"), "unable to set set Invocation Name")
+		fxt.Assert(ctx.SetInvocationID("invocation_id"), "unable to set Invocatino ID")
 		fxt.Assert(ctx.SetTarget("target_id", "target"), "unable to set set Target")
 		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"), "unable to set set ConfiguredTarget")
-		fxt.Assert(ctx.SetResultStoreHost("rs_host"), "unable to set ResultStore host")
+		fxt.Assert(ctx.SetResultStoreHost("result_store_host"), "unable to set ResultStore host")
 		fxt.Assert(ctx.SetTestAction("action_id", "action"), "unable to set TestAction")
 
 		// Marshal and unmarshal it.
@@ -245,11 +245,11 @@ func TestContext(t *testing.T) {
 
 		// Verify all the values are still there.
 
-		invName := ctx.InvocationName()
-		fxt.Assert(invName == "inv_name", "expected 'inv_name', got %s", invName)
+		invocationName := ctx.InvocationName()
+		fxt.Assert(invocationName == "invocation_name", "expected 'invocation_name', got %s", invocationName)
 
-		invID := ctx.InvocationID()
-		fxt.Assert(invID == "inv_id", "expected 'inv_id', got %s", invID)
+		invocationID := ctx.InvocationID()
+		fxt.Assert(invocationID == "invocation_id", "expected 'invocation_id', got %s", invocationID)
 
 		token := ctx.AuthToken()
 		fxt.Assert(token == "token", "expected 'token', got %s", token)
@@ -263,7 +263,7 @@ func TestContext(t *testing.T) {
 		action := ctx.TestAction("action_id")
 		fxt.Assert(action == "action", "expected 'action_id', got %s", action)
 
-		rsHost := ctx.ResultStoreHost()
-		fxt.Assert(rsHost == "rs_host", "expected 'rs_host', got %s", rsHost)
+		resultStoreHost := ctx.ResultStoreHost()
+		fxt.Assert(resultStoreHost == "result_store_host", "expected 'result_store_host', got %s", resultStoreHost)
 	})
 }
