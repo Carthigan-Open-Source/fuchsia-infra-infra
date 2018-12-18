@@ -1,3 +1,7 @@
+// Copyright 2018 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
 package tilo
 
 import (
@@ -6,14 +10,17 @@ import (
 	"fmt"
 	"time"
 
+	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
 	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
 	"github.com/google/uuid"
 )
 
-var (
-	errMissingInvocationID   = errors.New("Context is missing invocation ID")
-	errMissingInvocationName = errors.New("Context is missing invocation name")
-)
+// DummyStartTime is a placeholder start time to use when creating Targets.  ResultStore
+// requires that a Target has some start time at creation, but Tilo supports creating and
+// starting a test target as two separate actions, so start time is not relevant for
+// Target creation.  This is used instead and is overwritten with the actual start time
+// when a test is started.
+var dummyStartTime = time.Date(2018, time.December, 30, 0, 0, 0, 0, time.UTC)
 
 // Start creates a new Invocation in ResultStore and returns new Logger for modifying the
 // Invocation. Host is the hostname of the ResultStore backend.
@@ -147,12 +154,20 @@ func (l *logger) End(ctx context.Context) error {
 }
 
 func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) error {
-	actionName := l.con.TestAction(e.TestName, e.EnvName)
-	if actionName == "" {
-		return fmt.Errorf("no TestAction for test %s", e.TestName)
+	actionName, err := l.testAction(e.TestName, e.EnvName)
+	if err != nil {
+		return err
 	}
 
-	if _, err := l.svc.UpdateTestAction(ctx, e.ToTestAction(actionName)); err != nil {
+	action := &resultstore.TestAction{
+		Name:       actionName,
+		StartTime:  e.StartTime,
+		Duration:   e.EndTime.Sub(e.StartTime),
+		Status:     resultstore.Status(e.TestStatus),
+		TestLogURI: e.LogFileURI,
+	}
+
+	if _, err := l.svc.UpdateTestAction(ctx, action); err != nil {
 		return err
 	}
 
@@ -160,12 +175,18 @@ func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) erro
 }
 
 func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent) error {
-	configuredTargetName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
-	if configuredTargetName == "" {
-		return fmt.Errorf("no ConfiguredTarget for test %s in env %s", e.TestName, e.EnvName)
+	configuredTargetName, err := l.configuredTargetName(e.TestName, e.EnvName)
+	if err != nil {
+		return err
 	}
 
-	configuredTarget := e.ToConfiguredTarget(configuredTargetName)
+	configuredTarget := &resultstore.ConfiguredTarget{
+		Name:      configuredTargetName,
+		StartTime: e.StartTime,
+		Duration:  e.EndTime.Sub(e.StartTime),
+		Status:    resultstore.Status(e.TestStatus),
+	}
+
 	if _, err := l.svc.UpdateConfiguredTarget(ctx, configuredTarget); err != nil {
 		return err
 	}
@@ -174,22 +195,35 @@ func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent
 }
 
 func (l *logger) finishConfiguredTarget(ctx context.Context, e TestFinishedEvent) error {
-	configuredTargetName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
+	configuredTargetName, err := l.configuredTargetName(e.TestName, e.EnvName)
+	if err != nil {
+		return err
+	}
+
 	return l.svc.FinishConfiguredTarget(ctx, configuredTargetName)
 }
 
 func (l *logger) finishTarget(ctx context.Context, e TestFinishedEvent) error {
-	targetName := l.con.Target(e.TestName)
+	targetName, err := l.targetName(e.TestName)
+	if err != nil {
+		return err
+	}
 	return l.svc.FinishTarget(ctx, targetName)
 }
 
 func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
-	targetName := l.con.Target(e.TestName)
-	if targetName == "" {
-		return fmt.Errorf("no Target for test %s in env %s", e.TestName, e.EnvName)
+	targetName, err := l.targetName(e.TestName)
+	if err != nil {
+		return err
 	}
 
-	target := e.ToTarget(targetName)
+	target := &resultstore.Target{
+		Name:      targetName,
+		StartTime: e.StartTime,
+		Duration:  e.EndTime.Sub(e.StartTime),
+		Status:    resultstore.Status(e.TestStatus),
+	}
+
 	if _, err := l.svc.UpdateTarget(ctx, target); err != nil {
 		return err
 	}
@@ -197,47 +231,64 @@ func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
 }
 
 func (l *logger) startTarget(ctx context.Context, e TestStartedEvent) error {
-	invocationID := l.con.InvocationID()
-	if invocationID == "" {
-		return errMissingInvocationID
-	}
-
-	_, err := l.svc.UpdateTarget(ctx, e.ToTarget(invocationID))
-	return err
-}
-
-func (l *logger) createConfiguration(ctx context.Context, e EnvironmentFoundEvent) error {
-	invocationID := l.con.InvocationID()
-	if invocationID == "" {
-		return errMissingInvocationID
-	}
-
-	invocationName := l.con.InvocationName()
-	if invocationName == "" {
-		return errMissingInvocationName
-	}
-
-	_, err := l.svc.CreateConfiguration(ctx, e.ToConfig(l.con.InvocationID()), invocationName)
-	return err
-}
-
-func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
-	invocationID := l.con.InvocationID()
-	if invocationID == "" {
-		return errMissingInvocationID
-	}
-
-	invocationName := l.con.InvocationName()
-	if invocationName == "" {
-		return errMissingInvocationName
-	}
-
-	target, err := l.svc.CreateTarget(ctx, e.ToTarget(invocationID), invocationName)
+	targetName, err := l.targetName(e.TestName)
 	if err != nil {
 		return err
 	}
 
-	if !l.con.SetTarget(target.ID, target.Name) {
+	target := &resultstore.Target{
+		Name:      targetName,
+		StartTime: e.StartTime,
+	}
+
+	_, err = l.svc.UpdateTarget(ctx, target)
+	return err
+}
+
+func (l *logger) createConfiguration(ctx context.Context, e EnvironmentFoundEvent) error {
+	invocationID, err := l.invocationID()
+	if err != nil {
+		return err
+	}
+
+	invocationName, err := l.invocationName()
+	if err != nil {
+		return err
+	}
+
+	config := &resultstore.Configuration{
+		ID:           e.Name(),
+		InvocationID: invocationID,
+		Properties:   l.dimensionSetToMap(e.Dimensions),
+	}
+
+	_, err = l.svc.CreateConfiguration(ctx, config, invocationName)
+	return err
+}
+
+func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
+	invocationID, err := l.invocationID()
+	if err != nil {
+		return err
+	}
+
+	invocationName, err := l.invocationName()
+	if err != nil {
+		return err
+	}
+
+	target := &resultstore.Target{
+		ID:           e.Name,
+		InvocationID: invocationID,
+		StartTime:    dummyStartTime,
+	}
+
+	target, err = l.svc.CreateTarget(ctx, target, invocationName)
+	if err != nil {
+		return err
+	}
+
+	if !l.con.SetTarget(e.Name, target.Name) {
 		return fmt.Errorf("Target already exists for env %s", e.Name)
 	}
 
@@ -245,22 +296,29 @@ func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
 }
 
 func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent) error {
-	invocationID := l.con.InvocationID()
-	if invocationID == "" {
-		return errMissingInvocationID
-	}
-
-	invocationName := l.con.InvocationName()
-	if invocationName == "" {
-		return errMissingInvocationName
-	}
-
-	configuredTarget, err := l.svc.CreateConfiguredTarget(ctx, e.ToConfiguredTarget(invocationID), invocationName)
+	invocationID, err := l.invocationID()
 	if err != nil {
 		return err
 	}
 
-	if !l.con.SetConfiguredTarget(configuredTarget.TargetID, configuredTarget.ConfigID, configuredTarget.Name) {
+	invocationName, err := l.invocationName()
+	if err != nil {
+		return err
+	}
+
+	configuredTarget := &resultstore.ConfiguredTarget{
+		InvocationID: invocationID,
+		ConfigID:     e.EnvName,
+		TargetID:     e.TestName,
+		StartTime:    e.StartTime,
+	}
+
+	configuredTarget, err = l.svc.CreateConfiguredTarget(ctx, configuredTarget, invocationName)
+	if err != nil {
+		return err
+	}
+
+	if !l.con.SetConfiguredTarget(e.TestName, e.EnvName, configuredTarget.Name) {
 		return fmt.Errorf("ConfiguredTarget already exists for env %s", e.EnvName)
 	}
 
@@ -268,13 +326,26 @@ func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent)
 }
 
 func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error {
-	invocationID := l.con.InvocationID()
-	if invocationID == "" {
-		return errMissingInvocationID
+	invocationID, err := l.invocationID()
+	if err != nil {
+		return err
 	}
 
-	configuredTargetName := l.con.ConfiguredTarget(e.TestName, e.EnvName)
-	action, err := l.svc.CreateTestAction(ctx, e.ToTestAction(invocationID), configuredTargetName)
+	configuredTargetName, err := l.configuredTargetName(e.TestName, e.EnvName)
+	if err != nil {
+		return err
+	}
+
+	action := &resultstore.TestAction{
+		ID:           "test",
+		InvocationID: invocationID,
+		TestSuite:    e.TestName,
+		TargetID:     e.TestName,
+		ConfigID:     e.EnvName,
+		StartTime:    e.StartTime,
+	}
+
+	action, err = l.svc.CreateTestAction(ctx, action, configuredTargetName)
 	if err != nil {
 		return err
 	}
@@ -287,10 +358,57 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 }
 
 func (l *logger) finishInvocation(ctx context.Context) error {
-	invocationName := l.con.InvocationName()
-	if invocationName == "" {
-		return errMissingInvocationName
+	invocationName, err := l.invocationName()
+	if err != nil {
+		return err
 	}
 
 	return l.svc.FinishInvocation(ctx, invocationName)
+}
+
+func (l *logger) invocationID() (string, error) {
+	invocationID := l.con.InvocationID()
+	if invocationID == "" {
+		return "", errors.New("context is missing invocation id")
+
+	}
+	return invocationID, nil
+}
+
+func (l *logger) invocationName() (string, error) {
+	invocationName := l.con.InvocationName()
+	if invocationName == "" {
+		return "", errors.New("context is missing invocation name")
+	}
+	return invocationName, nil
+}
+
+func (l *logger) targetName(testName string) (string, error) {
+	targetName := l.con.Target(testName)
+	if targetName == "" {
+		return "", fmt.Errorf("no target for test '%s'", testName)
+	}
+	return targetName, nil
+}
+
+func (l *logger) configuredTargetName(testName, environmentName string) (string, error) {
+	configuredTargetName := l.con.ConfiguredTarget(testName, environmentName)
+	if configuredTargetName == "" {
+		return "", fmt.Errorf("no ConfiguredTarget for test '%s' in environment '%s'", testName, environmentName)
+	}
+	return configuredTargetName, nil
+}
+
+func (l *logger) testAction(testName, environmentName string) (string, error) {
+	actionName := l.con.TestAction(testName, environmentName)
+	if actionName == "" {
+		return "", fmt.Errorf("no TestAction for test '%s' in environment '%s'", testName, environmentName)
+	}
+	return actionName, nil
+}
+
+func (l *logger) dimensionSetToMap(set testexec.DimensionSet) map[string]string {
+	return map[string]string{
+		"device_type": set.DeviceType,
+	}
 }

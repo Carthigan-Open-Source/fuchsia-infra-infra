@@ -1,3 +1,7 @@
+// Copyright 2018 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
 package tilo_test
 
 import (
@@ -90,6 +94,8 @@ func TestLogger(t *testing.T) {
 				expectedTarget := &resultstore.Target{
 					ID:           "test_a",
 					InvocationID: "inv_id",
+					// dummy start time
+					StartTime: time.Date(2018, time.December, 30, 0, 0, 0, 0, time.UTC),
 				}
 
 				tester.SetInvocationName("inv_name")
@@ -114,9 +120,8 @@ func TestLogger(t *testing.T) {
 					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
 				expectedTarget := &resultstore.Target{
-					ID:           "test_a",
-					InvocationID: "inv_id",
-					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+					Name:      "resultstore_target_name",
+					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
 				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
 					InvocationID: "inv_id",
@@ -138,6 +143,7 @@ func TestLogger(t *testing.T) {
 
 				tester.SetInvocationName("inv_name")
 				tester.SetInvocationID("inv_id")
+				tester.SetTarget("test_a", "resultstore_target_name")
 
 				ctx := context.Background()
 				tester.EXPECT().
