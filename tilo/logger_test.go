@@ -198,7 +198,7 @@ func TestLogger(t *testing.T) {
 				// test events their ResultStore counterparts.
 				tester.SetConfiguredTarget("test_a", "env_a", "resultstore_cfg_tgt_name")
 				tester.SetTarget("test_a", "resultstore_target_name")
-				tester.SetTestAction("test_a", "resultstore_action_name")
+				tester.SetTestAction("test_a", "env_a", "resultstore_action_name")
 
 				ctx := context.Background()
 				tester.EXPECT().

@@ -199,15 +199,16 @@ func TestContext(t *testing.T) {
 	t.Run("SetTestAction", func(t *testing.T) {
 		t.Run("should store the TestAction name", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetTestAction("action_id", "action"), "unable to set action")
+			fxt.Assert(ctx.SetTestAction("target_id", "config_id", "action"), "unable to set action")
 		})
 		t.Run("should error if overwriting the TestAction name", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			actionID := "action_id"
-			fxt.Assert(ctx.SetTestAction(actionID, "action"), "unable to set action")
+			targetID := "target_id"
+			configID := "config_id"
+			fxt.Assert(ctx.SetTestAction(targetID, configID, "action"), "unable to set action")
 			// Same value should not error
-			fxt.Assert(ctx.SetTestAction(actionID, "action"), "unable to set action")
-			fxt.Assert(!ctx.SetTestAction(actionID, "new_action"), "should not have been able to overwrite the TestAction")
+			fxt.Assert(ctx.SetTestAction(targetID, configID, "action"), "unable to set action")
+			fxt.Assert(!ctx.SetTestAction(targetID, configID, "new_action"), "should not have been able to overwrite the TestAction")
 		})
 	})
 
@@ -216,11 +217,12 @@ func TestContext(t *testing.T) {
 			ctx, fxt := setup(t)
 
 			// Should start off empty.
-			actionID := "action_id"
-			name := ctx.TestAction(actionID)
+			targetID := "target_id"
+			configID := "config_id"
+			name := ctx.TestAction(targetID, configID)
 			fxt.Assert(name == "", "TestAction should be empty. Got %s", name)
-			fxt.Assert(ctx.SetTestAction(actionID, "action_name"), "unable to set action")
-			name = ctx.TestAction("action_id")
+			fxt.Assert(ctx.SetTestAction(targetID, configID, "action_name"), "unable to set action")
+			name = ctx.TestAction("target_id", "config_id")
 			fxt.Assert(name == "action_name", "got unexpected value for TestAction name: %s", name)
 		})
 	})
@@ -235,7 +237,7 @@ func TestContext(t *testing.T) {
 		fxt.Assert(ctx.SetTarget("target_id", "target"), "unable to set set Target")
 		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"), "unable to set set ConfiguredTarget")
 		fxt.Assert(ctx.SetEnvironment(Production), "unable to set environment")
-		fxt.Assert(ctx.SetTestAction("action_id", "action"), "unable to set TestAction")
+		fxt.Assert(ctx.SetTestAction("target_id", "config_id", "action"), "unable to set TestAction")
 
 		// Marshal and unmarshal it.
 		bytes, err := json.Marshal(ctx)
@@ -260,8 +262,8 @@ func TestContext(t *testing.T) {
 		ct := ctx.ConfiguredTarget("target_id", "config_id")
 		fxt.Assert(ct == "config_target", "expected 'config_target', got %s", ct)
 
-		action := ctx.TestAction("action_id")
-		fxt.Assert(action == "action", "expected 'action_id', got %s", action)
+		action := ctx.TestAction("target_id", "config_id")
+		fxt.Assert(action == "action", "expected 'target_id', got %s", action)
 
 		environment := ctx.Environment()
 		fxt.Assert(environment == Production, "expected '%s', got %s", Production, environment)

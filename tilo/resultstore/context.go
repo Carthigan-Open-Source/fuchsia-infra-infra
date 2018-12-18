@@ -61,17 +61,21 @@ type Context interface {
 	// Target returns a Target's name, given its ID.
 	Target(id string) string
 
-	// SetConfiguredTarget stores a ConfiguredTarget's name under its ID.
+	// SetConfiguredTarget stores a ConfiguredTarget's name under its parent Target and
+	// Configuration IDs.
 	SetConfiguredTarget(targetID, configID string, name string) bool
 
-	// ConfiguredTarget returns a ConfiguredTarget's name, given its ID.
+	// ConfiguredTarget returns a ConfiguredTarget's name, given its parent Target and
+	// Configuration IDs.
 	ConfiguredTarget(targetID, configID string) string
 
-	// SetTestAction stores a TestAction's name under its ID.
-	SetTestAction(id, name string) bool
+	// SetTestAction stores a TestAction's name under its ancestor Target and Configuration
+	// IDs.
+	SetTestAction(targetID, configID, name string) bool
 
-	// TestAction returns a TestAction's name, given its ID.
-	TestAction(id string) string
+	// TestAction returns a TestAction's name, given its ancestor Target and Configuration
+	// IDs.
+	TestAction(targetID, configID string) string
 }
 
 // NewContext returns a new Context.
@@ -144,7 +148,6 @@ func (c *rsContext) SetTarget(id, name string) bool {
 	if oldName != "" && oldName != name {
 		return false
 	}
-
 	c.TargetNames[id] = name
 	return true
 }
@@ -161,32 +164,32 @@ func (c *rsContext) SetConfiguredTarget(targetID, configID string, name string) 
 	if oldName != "" && oldName != name {
 		return false
 	}
-
-	id := c.createConfiguredTargetID(targetID, configID)
+	id := c.combineTargetAndConfigIDs(targetID, configID)
 	c.ConfiguredTargetNames[id] = name
 	return true
 }
 
 func (c *rsContext) ConfiguredTarget(targetID, configID string) string {
 	c.ensureConfiguredTargets()
-	id := c.createConfiguredTargetID(targetID, configID)
+	id := c.combineTargetAndConfigIDs(targetID, configID)
 	val, _ := c.ConfiguredTargetNames[id]
 	return val
 }
 
-func (c *rsContext) SetTestAction(id, name string) bool {
+func (c *rsContext) SetTestAction(targetID, configID, name string) bool {
 	c.ensureTestActions()
-	oldName := c.TestAction(id)
+	oldName := c.TestAction(targetID, configID)
 	if oldName != "" && oldName != name {
 		return false
 	}
-
+	id := c.combineTargetAndConfigIDs(targetID, configID)
 	c.TestActionNames[id] = name
 	return true
 }
 
-func (c *rsContext) TestAction(id string) string {
+func (c *rsContext) TestAction(targetID, configID string) string {
 	c.ensureTestActions()
+	id := c.combineTargetAndConfigIDs(targetID, configID)
 	val, _ := c.TestActionNames[id]
 	return val
 }
@@ -196,7 +199,6 @@ func (c *rsContext) ensureTargets() {
 		c.TargetNames = make(map[string]string)
 	}
 }
-
 func (c *rsContext) ensureConfiguredTargets() {
 	if c.ConfiguredTargetNames == nil {
 		c.ConfiguredTargetNames = make(map[string]string)
@@ -209,6 +211,6 @@ func (c *rsContext) ensureTestActions() {
 	}
 }
 
-func (c rsContext) createConfiguredTargetID(targetID, configID string) string {
+func (c rsContext) combineTargetAndConfigIDs(targetID, configID string) string {
 	return fmt.Sprintf("(target=%s,config=%s)", targetID, configID)
 }

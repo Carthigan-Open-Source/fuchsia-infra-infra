@@ -147,7 +147,7 @@ func (l *logger) End(ctx context.Context) error {
 }
 
 func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) error {
-	actionName := l.con.TestAction(e.TestName)
+	actionName := l.con.TestAction(e.TestName, e.EnvName)
 	if actionName == "" {
 		return fmt.Errorf("no TestAction for test %s", e.TestName)
 	}
@@ -279,7 +279,7 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 		return err
 	}
 
-	if !l.con.SetTestAction(action.ID, action.Name) {
+	if !l.con.SetTestAction(e.TestName, e.EnvName, action.Name) {
 		return fmt.Errorf("Test Action already exists for test %s", e.TestName)
 	}
 
