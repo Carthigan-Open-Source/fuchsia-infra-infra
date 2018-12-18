@@ -63,6 +63,7 @@ func TestLogger(t *testing.T) {
 				input := tilo.EnvironmentFoundEvent{
 					Dimensions: testexec.DimensionSet{DeviceType: "NUC"},
 				}
+
 				expectedConfig := &resultstore.Configuration{
 					ID:           "NUC",
 					InvocationID: "inv_id",
@@ -71,13 +72,16 @@ func TestLogger(t *testing.T) {
 					},
 				}
 
+				ctx := context.Background()
+				expectedContext, err := resultstore.SetAuthToken(ctx, "auth_token")
+				tester.AssertNil(err)
+				tester.SetAuthToken("auth_token")
+
 				tester.SetInvocationName("inv_name")
 				tester.SetInvocationID("inv_id")
 
-				ctx := context.Background()
-
 				tester.EXPECT().
-					CreateConfiguration(ctx, expectedConfig, "inv_name").
+					CreateConfiguration(expectedContext, expectedConfig, "inv_name").
 					Return(expectedConfig, nil)
 
 				tester.AssertNil(logger.LogEnvironment(ctx, input))
@@ -98,12 +102,16 @@ func TestLogger(t *testing.T) {
 					StartTime: time.Date(2018, time.December, 30, 0, 0, 0, 0, time.UTC),
 				}
 
+				ctx := context.Background()
+				expectedContext, err := resultstore.SetAuthToken(ctx, "auth_token")
+				tester.AssertNil(err)
+				tester.SetAuthToken("auth_token")
+
 				tester.SetInvocationName("inv_name")
 				tester.SetInvocationID("inv_id")
 
-				ctx := context.Background()
 				tester.EXPECT().
-					CreateTarget(ctx, expectedTarget, "inv_name").
+					CreateTarget(expectedContext, expectedTarget, "inv_name").
 					Return(expectedTarget, nil)
 
 				tester.AssertNil(logger.LogTestFound(ctx, input))
@@ -141,19 +149,23 @@ func TestLogger(t *testing.T) {
 					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
 
+				ctx := context.Background()
+				expectedContext, err := resultstore.SetAuthToken(ctx, "auth_token")
+				tester.AssertNil(err)
+				tester.SetAuthToken("auth_token")
+
 				tester.SetInvocationName("inv_name")
 				tester.SetInvocationID("inv_id")
 				tester.SetTarget("test_a", "resultstore_target_name")
 
-				ctx := context.Background()
 				tester.EXPECT().
-					CreateConfiguredTarget(ctx, expectedConfiguredTarget, "inv_name").
+					CreateConfiguredTarget(expectedContext, expectedConfiguredTarget, "inv_name").
 					Return(&outputConfiguredTarget, nil)
 				tester.EXPECT().
-					CreateTestAction(ctx, expectedTestAction, "cfg_tgt_name").
+					CreateTestAction(expectedContext, expectedTestAction, "cfg_tgt_name").
 					Return(expectedTestAction, nil)
 				tester.EXPECT().
-					UpdateTarget(ctx, expectedTarget).
+					UpdateTarget(expectedContext, expectedTarget).
 					Return(expectedTarget, nil)
 
 				tester.AssertNil(logger.LogTestStarted(ctx, input))
@@ -162,7 +174,7 @@ func TestLogger(t *testing.T) {
 	})
 
 	t.Run("LogTestFinished", func(t *testing.T) {
-		t.Run("should udpate and Finish a test's the ConfiguredTarget, Action, and Target", func(t *testing.T) {
+		t.Run("should udpate and Finish a test's ConfiguredTarget, Action, and Target", func(t *testing.T) {
 			test(t, func(tester *loggerTester, logger tilo.Logger) {
 				startTime := time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC)
 				endTime := startTime.Add(time.Second)
@@ -199,6 +211,11 @@ func TestLogger(t *testing.T) {
 				tester.SetInvocationName("inv_name")
 				tester.SetInvocationID("inv_id")
 
+				ctx := context.Background()
+				expectedContext, err := resultstore.SetAuthToken(ctx, "auth_token")
+				tester.AssertNil(err)
+				tester.SetAuthToken("auth_token")
+
 				// Set the names of each entity that would have been created by the
 				// ResultStore backend because the Logger reads these names when coverting
 				// test events their ResultStore counterparts.
@@ -206,21 +223,20 @@ func TestLogger(t *testing.T) {
 				tester.SetTarget("test_a", "resultstore_target_name")
 				tester.SetTestAction("test_a", "env_a", "resultstore_action_name")
 
-				ctx := context.Background()
 				tester.EXPECT().
-					UpdateTestAction(ctx, expectedTestAction).
+					UpdateTestAction(expectedContext, expectedTestAction).
 					Return(expectedTestAction, nil)
 				tester.EXPECT().
-					UpdateConfiguredTarget(ctx, expectedConfiguredTarget).
+					UpdateConfiguredTarget(expectedContext, expectedConfiguredTarget).
 					Return(expectedConfiguredTarget, nil)
 				tester.EXPECT().
-					FinishConfiguredTarget(ctx, "resultstore_cfg_tgt_name").
+					FinishConfiguredTarget(expectedContext, "resultstore_cfg_tgt_name").
 					Return(nil)
 				tester.EXPECT().
-					UpdateTarget(ctx, expectedTarget).
+					UpdateTarget(expectedContext, expectedTarget).
 					Return(expectedTarget, nil)
 				tester.EXPECT().
-					FinishTarget(ctx, "resultstore_target_name").
+					FinishTarget(expectedContext, "resultstore_target_name").
 					Return(nil)
 
 				tester.AssertNil(logger.LogTestFinished(ctx, input))
@@ -234,8 +250,12 @@ func TestLogger(t *testing.T) {
 				tester.SetInvocationName("inv_name")
 
 				ctx := context.Background()
+				expectedContext, err := resultstore.SetAuthToken(ctx, "auth_token")
+				tester.AssertNil(err)
+				tester.SetAuthToken("auth_token")
+
 				tester.EXPECT().
-					FinishInvocation(ctx, "inv_name").
+					FinishInvocation(expectedContext, "inv_name").
 					Return(nil)
 
 				tester.AssertNil(logger.End(ctx))

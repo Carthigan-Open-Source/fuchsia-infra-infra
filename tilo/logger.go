@@ -110,14 +110,29 @@ func (l *logger) Context() resultstore.Context {
 }
 
 func (l *logger) LogEnvironment(ctx context.Context, e EnvironmentFoundEvent) error {
+	ctx, err := l.setAuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
 	return l.createConfiguration(ctx, e)
 }
 
 func (l *logger) LogTestFound(ctx context.Context, e TestFoundEvent) error {
+	ctx, err := l.setAuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
 	return l.createTarget(ctx, e)
 }
 
 func (l *logger) LogTestStarted(ctx context.Context, e TestStartedEvent) error {
+	ctx, err := l.setAuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
 	if err := l.createConfiguredTarget(ctx, e); err != nil {
 		return err
 	}
@@ -130,6 +145,11 @@ func (l *logger) LogTestStarted(ctx context.Context, e TestStartedEvent) error {
 }
 
 func (l *logger) LogTestFinished(ctx context.Context, e TestFinishedEvent) error {
+	ctx, err := l.setAuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
 	if err := l.updateTestAction(ctx, e); err != nil {
 		return err
 	}
@@ -150,6 +170,11 @@ func (l *logger) LogTestFinished(ctx context.Context, e TestFinishedEvent) error
 }
 
 func (l *logger) End(ctx context.Context) error {
+	ctx, err := l.setAuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
 	return l.finishInvocation(ctx)
 }
 
@@ -357,6 +382,20 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 	return nil
 }
 
+func (l *logger) setAuthToken(ctx context.Context) (context.Context, error) {
+	token := l.con.AuthToken()
+	if token == "" {
+		return nil, errors.New("context is missing auth token")
+	}
+
+	ctx, err := resultstore.SetAuthToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+
+	return ctx, nil
+}
+
 func (l *logger) finishInvocation(ctx context.Context) error {
 	invocationName, err := l.invocationName()
 	if err != nil {
@@ -370,7 +409,6 @@ func (l *logger) invocationID() (string, error) {
 	invocationID := l.con.InvocationID()
 	if invocationID == "" {
 		return "", errors.New("context is missing invocation id")
-
 	}
 	return invocationID, nil
 }
