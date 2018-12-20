@@ -241,7 +241,9 @@ func TestUploadClient_CreateTarget(t *testing.T) {
 		defer testBed.Teardown()
 
 		input := &resultstore.Target{
-			ID:         "target_id",
+			ID: &resultstore.TargetID{
+				ID: "target_id",
+			},
 			Properties: map[string]string{"key": "value"},
 			StartTime:  may18_1993,
 			Status:     resultstore.Passed,
@@ -256,9 +258,11 @@ func TestUploadClient_CreateTarget(t *testing.T) {
 		}
 
 		expectedOutput := &resultstore.Target{
-			Name:         "resultstore_target_name",
-			ID:           "target_id",
-			InvocationID: "invocation_id",
+			Name: "resultstore_target_name",
+			ID: &resultstore.TargetID{
+				ID:           "target_id",
+				InvocationID: "invocation_id",
+			},
 		}
 
 		testBed.ExpectRPC().
@@ -266,7 +270,7 @@ func TestUploadClient_CreateTarget(t *testing.T) {
 				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
 				Parent:             "invocation_name",
-				TargetId:           input.ID,
+				TargetId:           input.ID.ID,
 				Target:             input.ToResultStoreTarget(),
 			}).
 			Return(apiResponse, nil)
@@ -287,12 +291,14 @@ func TestUploadClient_UpdateTarget(t *testing.T) {
 		defer testBed.Teardown()
 
 		input := &resultstore.Target{
-			ID:           "target_id",
-			InvocationID: "invocation_id",
-			Properties:   map[string]string{"key": "value"},
-			StartTime:    may18_1993,
-			Duration:     time.Hour,
-			Status:       resultstore.Passed,
+			ID: &resultstore.TargetID{
+				ID:           "target_id",
+				InvocationID: "invocation_id",
+			},
+			Properties: map[string]string{"key": "value"},
+			StartTime:  may18_1993,
+			Duration:   time.Hour,
+			Status:     resultstore.Passed,
 		}
 
 		apiResponse := &api.Target{
@@ -304,9 +310,11 @@ func TestUploadClient_UpdateTarget(t *testing.T) {
 		}
 
 		expectedOutput := &resultstore.Target{
-			Name:         "resultstore_target_name",
-			ID:           "target_id",
-			InvocationID: "invocation_id",
+			Name: "resultstore_target_name",
+			ID: &resultstore.TargetID{
+				ID:           "target_id",
+				InvocationID: "invocation_id",
+			},
 		}
 
 		testBed.ExpectRPC().
@@ -354,12 +362,14 @@ func TestUploadClient_CreateConfiguredTarget(t *testing.T) {
 		defer testBed.Teardown()
 
 		input := &resultstore.ConfiguredTarget{
-			InvocationID: "invocation_id",
-			TargetID:     "target_id",
-			ConfigID:     "configuration_id",
-			Properties:   map[string]string{"key": "value"},
-			StartTime:    may18_1993,
-			Status:       resultstore.Passed,
+			ID: &resultstore.ConfiguredTargetID{
+				InvocationID: "invocation_id",
+				TargetID:     "target_id",
+				ConfigID:     "configuration_id",
+			},
+			Properties: map[string]string{"key": "value"},
+			StartTime:  may18_1993,
+			Status:     resultstore.Passed,
 		}
 
 		apiResponse := &api.ConfiguredTarget{
@@ -372,10 +382,12 @@ func TestUploadClient_CreateConfiguredTarget(t *testing.T) {
 		}
 
 		expectedOutput := &resultstore.ConfiguredTarget{
-			Name:         "resultstore_configured_target_name",
-			InvocationID: "invocation_id",
-			ConfigID:     "configuration_id",
-			TargetID:     "target_id",
+			Name: "resultstore_configured_target_name",
+			ID: &resultstore.ConfiguredTargetID{
+				InvocationID: "invocation_id",
+				ConfigID:     "configuration_id",
+				TargetID:     "target_id",
+			},
 		}
 
 		testBed.ExpectRPC().
@@ -383,7 +395,7 @@ func TestUploadClient_CreateConfiguredTarget(t *testing.T) {
 				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
 				Parent:             "target_name",
-				ConfigId:           "configuration_id",
+				ConfigId:           input.ID.ConfigID,
 				ConfiguredTarget:   input.ToResultStoreConfiguredTarget(),
 			}).
 			Return(apiResponse, nil)
@@ -404,7 +416,11 @@ func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 		defer testBed.Teardown()
 
 		input := &resultstore.ConfiguredTarget{
-			ConfigID:   "configuration_id",
+			ID: &resultstore.ConfiguredTargetID{
+				InvocationID: "invocation_id",
+				TargetID:     "target_id",
+				ConfigID:     "configuration_id",
+			},
 			Properties: map[string]string{"key": "value"},
 			Status:     resultstore.Passed,
 			StartTime:  may18_1993,
@@ -421,10 +437,12 @@ func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 		}
 
 		expectedOutput := &resultstore.ConfiguredTarget{
-			Name:         "resultstore_configured_target_name",
-			InvocationID: "invocation_id",
-			ConfigID:     "configuration_id",
-			TargetID:     "target_id",
+			Name: "resultstore_configured_target_name",
+			ID: &resultstore.ConfiguredTargetID{
+				InvocationID: "invocation_id",
+				ConfigID:     "configuration_id",
+				TargetID:     "target_id",
+			},
 		}
 
 		testBed.ExpectRPC().
@@ -472,20 +490,21 @@ func TestUploadClient_CreateTestAction(t *testing.T) {
 		defer testBed.Teardown()
 
 		input := &resultstore.TestAction{
-			ID:           "test",
-			InvocationID: "invocation_id",
-			TargetID:     "target_id",
-			ConfigID:     "configuration_id",
-			TestSuite:    "test_suite",
-			TestLogURI:   "http://test.log",
-			StartTime:    may18_1993,
-			Status:       resultstore.Passed,
+			ID: &resultstore.TestActionID{
+				ID:           "test",
+				InvocationID: "invocation_id",
+				TargetID:     "target_id",
+				ConfigID:     "configuration_id",
+			},
+			TestSuite:  "test_suite",
+			TestLogURI: "http://test.log",
+			StartTime:  may18_1993,
+			Status:     resultstore.Passed,
 		}
 
 		apiResponse := &api.Action{
 			Name: "resultstore_action_name",
 			Id: &api.Action_Id{
-				ActionId:        "test",
 				InvocationId:    "invocation_id",
 				ConfigurationId: "configuration_id",
 				TargetId:        "target_id",
@@ -493,11 +512,12 @@ func TestUploadClient_CreateTestAction(t *testing.T) {
 		}
 
 		expectedOutput := &resultstore.TestAction{
-			Name:         "resultstore_action_name",
-			ID:           "test",
-			InvocationID: "invocation_id",
-			ConfigID:     "configuration_id",
-			TargetID:     "target_id",
+			Name: "resultstore_action_name",
+			ID: &resultstore.TestActionID{
+				InvocationID: "invocation_id",
+				ConfigID:     "configuration_id",
+				TargetID:     "target_id",
+			},
 		}
 
 		testBed.ExpectRPC().
@@ -526,20 +546,23 @@ func TestUploadClient_UpdateTestAction(t *testing.T) {
 		defer testBed.Teardown()
 
 		input := &resultstore.TestAction{
-			ID:           "test",
-			InvocationID: "invocation_id",
-			TargetID:     "target_id",
-			ConfigID:     "configuration_id",
-			TestSuite:    "test_suite",
-			TestLogURI:   "http://test.log",
-			StartTime:    may18_1993,
-			Duration:     time.Hour,
-			Status:       resultstore.Passed,
+			ID: &resultstore.TestActionID{
+				ID:           "test",
+				InvocationID: "invocation_id",
+				TargetID:     "target_id",
+				ConfigID:     "configuration_id",
+			},
+			TestSuite:  "test_suite",
+			TestLogURI: "http://test.log",
+			StartTime:  may18_1993,
+			Duration:   time.Hour,
+			Status:     resultstore.Passed,
 		}
 
 		apiResponse := &api.Action{
 			Name: "resultstore_action_name",
 			Id: &api.Action_Id{
+				ActionId:        "action_id",
 				InvocationId:    "invocation_id",
 				ConfigurationId: "configuration_id",
 				TargetId:        "target_id",
@@ -547,10 +570,13 @@ func TestUploadClient_UpdateTestAction(t *testing.T) {
 		}
 
 		expectedOutput := &resultstore.TestAction{
-			Name:         "resultstore_action_name",
-			InvocationID: "invocation_id",
-			ConfigID:     "configuration_id",
-			TargetID:     "target_id",
+			Name: "resultstore_action_name",
+			ID: &resultstore.TestActionID{
+				ID:           "action_id",
+				InvocationID: "invocation_id",
+				ConfigID:     "configuration_id",
+				TargetID:     "target_id",
+			},
 		}
 
 		testBed.ExpectRPC().

@@ -126,21 +126,31 @@ func (c *Configuration) FromResultStoreConfiguration(input *api.Configuration) {
 // Target maps to a ResultStore Target.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/target.proto
 type Target struct {
-	Name         string
+	Name       string
+	ID         *TargetID
+	Properties map[string]string
+	Status     Status
+	StartTime  time.Time
+	Duration   time.Duration
+	TestLogURI string
+}
+type TargetID struct {
 	ID           string
 	InvocationID string
-	Properties   map[string]string
-	Status       Status
-	StartTime    time.Time
-	Duration     time.Duration
 }
 
 func (t Target) ToResultStoreTarget() *api.Target {
+	var id *api.Target_Id
+	if t.ID != nil {
+		id = &api.Target_Id{
+			InvocationId: t.ID.InvocationID,
+			TargetId:     t.ID.ID,
+		}
+	}
+
 	return &api.Target{
-		Id: &api.Target_Id{
-			InvocationId: t.InvocationID,
-			TargetId:     t.ID,
-		},
+		Name: t.Name,
+		Id:   id,
 		Timing: &api.Timing{
 			StartTime: timeToProtoTimestamp(t.StartTime),
 			Duration:  durationToProtoDuration(t.Duration),
@@ -150,37 +160,54 @@ func (t Target) ToResultStoreTarget() *api.Target {
 		},
 		Properties: mapToProperties(t.Properties),
 		Visible:    true,
+		Files: []*api.File{
+			&api.File{
+				Uid: "test.log",
+				Uri: t.TestLogURI,
+			},
+		},
 	}
 }
 
 func (t *Target) FromResultStoreTarget(input *api.Target) {
 	*t = Target{
-		Name:         input.GetName(),
-		ID:           input.GetId().TargetId,
-		InvocationID: input.GetId().InvocationId,
+		Name: input.GetName(),
+		ID: &TargetID{
+			ID:           input.GetId().TargetId,
+			InvocationID: input.GetId().InvocationId,
+		},
 	}
 }
 
 // ConfiguredTarget maps to a ResultStore ConfiguredTarget.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/configured_target.proto
 type ConfiguredTarget struct {
-	Name         string
-	ConfigID     string
+	Name       string
+	ID         *ConfiguredTargetID
+	Properties map[string]string
+	Status     Status
+	StartTime  time.Time
+	Duration   time.Duration
+}
+type ConfiguredTargetID struct {
 	InvocationID string
 	TargetID     string
-	Properties   map[string]string
-	Status       Status
-	StartTime    time.Time
-	Duration     time.Duration
+	ConfigID     string
 }
 
 func (t ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget {
+	var id *api.ConfiguredTarget_Id
+	if t.ID != nil {
+		id = &api.ConfiguredTarget_Id{
+			InvocationId:    t.ID.InvocationID,
+			TargetId:        t.ID.TargetID,
+			ConfigurationId: t.ID.ConfigID,
+		}
+	}
+
 	return &api.ConfiguredTarget{
-		Id: &api.ConfiguredTarget_Id{
-			InvocationId:    t.InvocationID,
-			TargetId:        t.TargetID,
-			ConfigurationId: t.ConfigID,
-		},
+		Name: t.Name,
+		Id:   id,
 		StatusAttributes: &api.StatusAttributes{
 			Status: t.Status.ToResultStoreStatus(),
 		},
@@ -194,37 +221,46 @@ func (t ConfiguredTarget) ToResultStoreConfiguredTarget() *api.ConfiguredTarget 
 
 func (t *ConfiguredTarget) FromResultStoreConfiguredTarget(input *api.ConfiguredTarget) {
 	*t = ConfiguredTarget{
-		Name:         input.GetName(),
-		ConfigID:     input.GetId().ConfigurationId,
-		InvocationID: input.GetId().InvocationId,
-		TargetID:     input.GetId().TargetId,
+		Name: input.GetName(),
+		ID: &ConfiguredTargetID{
+			InvocationID: input.GetId().InvocationId,
+			TargetID:     input.GetId().TargetId,
+			ConfigID:     input.GetId().ConfigurationId,
+		},
 	}
 }
 
 // TestAction maps to a ResultStore Action with a child TestAction.  See full docs at:
 // https://github.com/googleapis/googleapis/blob/master/google/devtools/resultstore/v2/action.proto
 type TestAction struct {
-	Name         string
+	Name       string
+	ID         *TestActionID
+	TestSuite  string
+	TestLogURI string
+	StartTime  time.Time
+	Duration   time.Duration
+	Status     Status
+}
+type TestActionID struct {
 	ID           string
 	InvocationID string
 	TargetID     string
 	ConfigID     string
-	TestSuite    string
-	TestLogURI   string
-	StartTime    time.Time
-	Duration     time.Duration
-	Status       Status
 }
 
 func (a TestAction) ToResultStoreAction() *api.Action {
+	var id *api.Action_Id
+	if a.ID != nil {
+		id = &api.Action_Id{
+			InvocationId:    a.ID.InvocationID,
+			TargetId:        a.ID.TargetID,
+			ConfigurationId: a.ID.ConfigID,
+			ActionId:        a.ID.ID,
+		}
+	}
 	return &api.Action{
 		Name: a.Name,
-		Id: &api.Action_Id{
-			InvocationId:    a.InvocationID,
-			TargetId:        a.TargetID,
-			ConfigurationId: a.ConfigID,
-			ActionId:        "test",
-		},
+		Id:   id,
 		StatusAttributes: &api.StatusAttributes{
 			Status: a.Status.ToResultStoreStatus(),
 		},
@@ -250,11 +286,13 @@ func (a TestAction) ToResultStoreAction() *api.Action {
 
 func (a *TestAction) FromResultStoreAction(input *api.Action) {
 	*a = TestAction{
-		Name:         input.GetName(),
-		InvocationID: input.GetId().InvocationId,
-		TargetID:     input.GetId().TargetId,
-		ConfigID:     input.GetId().ConfigurationId,
-		ID:           input.GetId().ActionId,
+		Name: input.GetName(),
+		ID: &TestActionID{
+			InvocationID: input.GetId().InvocationId,
+			TargetID:     input.GetId().TargetId,
+			ConfigID:     input.GetId().ConfigurationId,
+			ID:           input.GetId().ActionId,
+		},
 	}
 }
 

@@ -30,8 +30,8 @@ func (bed *testBed) Setup(t *testing.T) {
 	bed.ctrl = gomock.NewController(t)
 	bed.tester = &loggerTester{
 		MockUploadClient: resultstore.NewMockUploadClient(bed.ctrl),
-		T:           fxtesting.T{t},
-		Context:     resultstore.NewContext(),
+		T:                fxtesting.T{t},
+		Context:          resultstore.NewContext(),
 	}
 }
 
@@ -96,8 +96,10 @@ func TestLogger(t *testing.T) {
 					Name: "test_a",
 				}
 				expectedTarget := &resultstore.Target{
-					ID:           "test_a",
-					InvocationID: "inv_id",
+					ID: &resultstore.TargetID{
+						ID:           "test_a",
+						InvocationID: "inv_id",
+					},
 					// dummy start time
 					StartTime: time.Date(2018, time.December, 30, 0, 0, 0, 0, time.UTC),
 				}
@@ -132,21 +134,25 @@ func TestLogger(t *testing.T) {
 					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
 				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
-					InvocationID: "inv_id",
-					ConfigID:     "env_a",
-					TargetID:     "test_a",
-					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+					ID: &resultstore.ConfiguredTargetID{
+						InvocationID: "inv_id",
+						ConfigID:     "env_a",
+						TargetID:     "test_a",
+					},
+					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
 				outputConfiguredTarget := *expectedConfiguredTarget
 				outputConfiguredTarget.Name = "cfg_tgt_name"
 
 				expectedTestAction := &resultstore.TestAction{
-					ID:           "test",
-					InvocationID: "inv_id",
-					TestSuite:    "test_a",
-					TargetID:     "test_a",
-					ConfigID:     "env_a",
-					StartTime:    time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
+					ID: &resultstore.TestActionID{
+						ID:           "test",
+						InvocationID: "inv_id",
+						TargetID:     "test_a",
+						ConfigID:     "env_a",
+					},
+					TestSuite: "test_a",
+					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
 
 				ctx := context.Background()

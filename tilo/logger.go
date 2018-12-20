@@ -304,9 +304,11 @@ func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
 	}
 
 	target := &resultstore.Target{
-		ID:           e.Name,
-		InvocationID: invocationID,
-		StartTime:    dummyStartTime,
+		ID: &resultstore.TargetID{
+			ID:           e.Name,
+			InvocationID: invocationID,
+		},
+		StartTime: dummyStartTime,
 	}
 
 	target, err = l.svc.CreateTarget(ctx, target, invocationName)
@@ -333,10 +335,12 @@ func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent)
 	}
 
 	configuredTarget := &resultstore.ConfiguredTarget{
-		InvocationID: invocationID,
-		ConfigID:     e.EnvName,
-		TargetID:     e.TestName,
-		StartTime:    e.StartTime,
+		ID: &resultstore.ConfiguredTargetID{
+			InvocationID: invocationID,
+			ConfigID:     e.EnvName,
+			TargetID:     e.TestName,
+		},
+		StartTime: e.StartTime,
 	}
 
 	configuredTarget, err = l.svc.CreateConfiguredTarget(ctx, configuredTarget, targetName)
@@ -363,12 +367,14 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 	}
 
 	action := &resultstore.TestAction{
-		ID:           "test",
-		InvocationID: invocationID,
-		TestSuite:    e.TestName,
-		TargetID:     e.TestName,
-		ConfigID:     e.EnvName,
-		StartTime:    e.StartTime,
+		TestSuite: e.TestName,
+		ID: &resultstore.TestActionID{
+			ID:           "test",
+			InvocationID: invocationID,
+			TargetID:     e.TestName,
+			ConfigID:     e.EnvName,
+		},
+		StartTime: e.StartTime,
 	}
 
 	action, err = l.svc.CreateTestAction(ctx, action, configuredTargetName)

@@ -146,7 +146,7 @@ func (c *uploadClient) CreateTarget(ctx context.Context, target *Target, invocat
 		RequestId:          c.uuid(ctx),
 		AuthorizationToken: authToken,
 		Parent:             invocationName,
-		TargetId:           target.ID,
+		TargetId:           target.ID.ID,
 		Target:             target.ToResultStoreTarget(),
 	})
 	if err != nil {
@@ -168,7 +168,7 @@ func (c *uploadClient) CreateConfiguredTarget(ctx context.Context, configTarget 
 		AuthorizationToken: authToken,
 		RequestId:          c.uuid(ctx),
 		Parent:             targetName,
-		ConfigId:           configTarget.ConfigID,
+		ConfigId:           configTarget.ID.ConfigID,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
 	})
 	if err != nil {
@@ -190,7 +190,7 @@ func (c *uploadClient) CreateTestAction(ctx context.Context, action *TestAction,
 		AuthorizationToken: authToken,
 		RequestId:          c.uuid(ctx),
 		Parent:             configTargetName,
-		ActionId:           action.ID,
+		ActionId:           action.ID.ID,
 		Action:             action.ToResultStoreAction(),
 	})
 	if err != nil {
