@@ -24,24 +24,24 @@ var (
 	may18_1993 = time.Date(1993, time.May, 18, 0, 0, 0, 0, time.UTC)
 
 	// The specific values of the UUIDs are not important for these tests. We just want to
-	// verify that the service sets some value other than the empty string, so we just use
+	// verify that the client sets some value other than the empty string, so we just use
 	// the same UUID everywhere.
 	testUUID = "uuid"
 )
 
-// serviceTestBed manages the setup and teardown phases of individual test cases.
-type serviceTestBed struct {
+// uploadClientTestBed manages the setup and teardown phases of individual test cases.
+type uploadClientTestBed struct {
 	MockRPCClient *mocks.MockResultStoreUploadClient
 	ctrl          *gomock.Controller
 }
 
-// Setup creates the service-under-test and should be run before every test case.
-func (bed *serviceTestBed) Setup(t *testing.T, authToken string) (resultstore.Service, context.Context) {
+// Setup creates the client-under-test and should be run before every test case.
+func (bed *uploadClientTestBed) Setup(t *testing.T, authToken string) (resultstore.UploadClient, context.Context) {
 	// Cache the mock controller so we can Finish() it during test teardown.
 	bed.ctrl = gomock.NewController(t)
 	bed.MockRPCClient = mocks.NewMockResultStoreUploadClient(bed.ctrl)
 
-	// Force Service to re-use a fake UUID for testing by embedding the UUID in the
+	// Force UploadClient to re-use a fake UUID for testing by embedding the UUID in the
 	// context object.
 	ctx, err := resultstore.SetTestUUID(context.Background(), testUUID)
 	if err != nil {
@@ -53,17 +53,17 @@ func (bed *serviceTestBed) Setup(t *testing.T, authToken string) (resultstore.Se
 		t.Fatal(err)
 	}
 
-	return resultstore.NewService(bed.MockRPCClient), ctx
+	return resultstore.NewUploadClient(bed.MockRPCClient), ctx
 }
 
 // Teardown is used to clean up after every test-case.
-func (bed *serviceTestBed) Teardown() {
+func (bed *uploadClientTestBed) Teardown() {
 	bed.ctrl.Finish()
 }
 
 // ExpectRPC is used to expect that a specific RPC message is recieved by the test bed.
 // If an invalid message or no message is received, the test will fail.
-func (bed *serviceTestBed) ExpectRPC() *mocks.MockResultStoreUploadClientMockRecorder {
+func (bed *uploadClientTestBed) ExpectRPC() *mocks.MockResultStoreUploadClientMockRecorder {
 	return bed.MockRPCClient.EXPECT()
 }
 
@@ -75,10 +75,10 @@ func expectEqual(t *testing.T, expected interface{}, actual interface{}) {
 	}
 }
 
-func TestService_CreateInvocation(t *testing.T) {
+func TestUploadClient_CreateInvocation(t *testing.T) {
 	t.Run("should return an Invocation from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.Invocation{
@@ -101,7 +101,7 @@ func TestService_CreateInvocation(t *testing.T) {
 			}).
 			Return(input.ToResultStoreInvocation(), nil)
 
-		output, err := service.CreateInvocation(ctx, input)
+		output, err := client.CreateInvocation(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,10 +110,10 @@ func TestService_CreateInvocation(t *testing.T) {
 	})
 }
 
-func TestService_UpdateInvocation(t *testing.T) {
+func TestUploadClient_UpdateInvocation(t *testing.T) {
 	t.Run("should return an Invocation from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.Invocation{
@@ -138,7 +138,7 @@ func TestService_UpdateInvocation(t *testing.T) {
 			}).
 			Return(input.ToResultStoreInvocation(), nil)
 
-		output, err := service.UpdateInvocation(ctx, input)
+		output, err := client.UpdateInvocation(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,10 +146,10 @@ func TestService_UpdateInvocation(t *testing.T) {
 	})
 }
 
-func TestService_FinishInvocation(t *testing.T) {
+func TestUploadClient_FinishInvocation(t *testing.T) {
 	t.Run("should return an Invocation from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		testBed.ExpectRPC().
@@ -159,16 +159,16 @@ func TestService_FinishInvocation(t *testing.T) {
 			}).
 			Return(&api.FinishInvocationResponse{}, nil)
 
-		if err := service.FinishInvocation(ctx, "invocation_name"); err != nil {
+		if err := client.FinishInvocation(ctx, "invocation_name"); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func TestService_CreateConfiguration(t *testing.T) {
+func TestUploadClient_CreateConfiguration(t *testing.T) {
 	t.Run("should return a Configuration from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.Configuration{
@@ -187,7 +187,7 @@ func TestService_CreateConfiguration(t *testing.T) {
 			}).
 			Return(input.ToResultStoreConfiguration(), nil)
 
-		output, err := service.CreateConfiguration(ctx, input, "invocation_name")
+		output, err := client.CreateConfiguration(ctx, input, "invocation_name")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,10 +196,10 @@ func TestService_CreateConfiguration(t *testing.T) {
 	})
 }
 
-func TestService_CreateTarget(t *testing.T) {
+func TestUploadClient_CreateTarget(t *testing.T) {
 	t.Run("should return a Target from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.Target{
@@ -219,7 +219,7 @@ func TestService_CreateTarget(t *testing.T) {
 			}).
 			Return(input.ToResultStoreTarget(), nil)
 
-		output, err := service.CreateTarget(ctx, input, "invocation_name")
+		output, err := client.CreateTarget(ctx, input, "invocation_name")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,10 +228,10 @@ func TestService_CreateTarget(t *testing.T) {
 	})
 }
 
-func TestService_UpdateTarget(t *testing.T) {
+func TestUploadClient_UpdateTarget(t *testing.T) {
 	t.Run("should return a Target from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.Target{
@@ -253,7 +253,7 @@ func TestService_UpdateTarget(t *testing.T) {
 			}).
 			Return(input.ToResultStoreTarget(), nil)
 
-		output, err := service.UpdateTarget(ctx, input)
+		output, err := client.UpdateTarget(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,10 +262,10 @@ func TestService_UpdateTarget(t *testing.T) {
 	})
 }
 
-func TestService_FinishTarget(t *testing.T) {
+func TestUploadClient_FinishTarget(t *testing.T) {
 	t.Run("should return a Target from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		testBed.ExpectRPC().
@@ -275,16 +275,16 @@ func TestService_FinishTarget(t *testing.T) {
 			}).
 			Return(&api.FinishTargetResponse{}, nil)
 
-		if err := service.FinishTarget(ctx, "target_name"); err != nil {
+		if err := client.FinishTarget(ctx, "target_name"); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func TestService_CreateConfiguredTarget(t *testing.T) {
+func TestUploadClient_CreateConfiguredTarget(t *testing.T) {
 	t.Run("should return a ConfiguredTarget from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.ConfiguredTarget{
@@ -306,7 +306,7 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 			}).
 			Return(input.ToResultStoreConfiguredTarget(), nil)
 
-		output, err := service.CreateConfiguredTarget(ctx, input, "target_name")
+		output, err := client.CreateConfiguredTarget(ctx, input, "target_name")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,10 +315,10 @@ func TestService_CreateConfiguredTarget(t *testing.T) {
 	})
 }
 
-func TestService_UpdateConfiguredTarget(t *testing.T) {
+func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 	t.Run("should return a ConfiguredTarget from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.ConfiguredTarget{
@@ -339,7 +339,7 @@ func TestService_UpdateConfiguredTarget(t *testing.T) {
 			}).
 			Return(input.ToResultStoreConfiguredTarget(), nil)
 
-		output, err := service.UpdateConfiguredTarget(ctx, input)
+		output, err := client.UpdateConfiguredTarget(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,10 +348,10 @@ func TestService_UpdateConfiguredTarget(t *testing.T) {
 	})
 }
 
-func TestService_FinishConfiguredTarget(t *testing.T) {
+func TestUploadClient_FinishConfiguredTarget(t *testing.T) {
 	t.Run("should return a ConfiguredTarget from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		testBed.ExpectRPC().
@@ -361,16 +361,16 @@ func TestService_FinishConfiguredTarget(t *testing.T) {
 			}).
 			Return(&api.FinishConfiguredTargetResponse{}, nil)
 
-		if err := service.FinishConfiguredTarget(ctx, "configured_target_name"); err != nil {
+		if err := client.FinishConfiguredTarget(ctx, "configured_target_name"); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func TestService_CreateTestAction(t *testing.T) {
+func TestUploadClient_CreateTestAction(t *testing.T) {
 	t.Run("should return an Action from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.TestAction{
@@ -394,7 +394,7 @@ func TestService_CreateTestAction(t *testing.T) {
 			}).
 			Return(input.ToResultStoreAction(), nil)
 
-		output, err := service.CreateTestAction(ctx, input, "configured_target_name")
+		output, err := client.CreateTestAction(ctx, input, "configured_target_name")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,10 +403,10 @@ func TestService_CreateTestAction(t *testing.T) {
 	})
 }
 
-func TestService_UpdateTestAction(t *testing.T) {
+func TestUploadClient_UpdateTestAction(t *testing.T) {
 	t.Run("should return an Action from an RPC response", func(t *testing.T) {
-		testBed := new(serviceTestBed)
-		service, ctx := testBed.Setup(t, "auth_token")
+		testBed := new(uploadClientTestBed)
+		client, ctx := testBed.Setup(t, "auth_token")
 		defer testBed.Teardown()
 
 		input := &resultstore.TestAction{
@@ -431,7 +431,7 @@ func TestService_UpdateTestAction(t *testing.T) {
 			}).
 			Return(input.ToResultStoreAction(), nil)
 
-		output, err := service.UpdateTestAction(ctx, input)
+		output, err := client.UpdateTestAction(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}

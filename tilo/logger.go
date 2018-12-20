@@ -98,11 +98,11 @@ type Logger interface {
 // The default Logger implementation
 type logger struct {
 	con resultstore.Context
-	svc resultstore.Service
+	svc resultstore.UploadClient
 }
 
 // NewLogger is Visible for testing. Use `Start` and `Resume` instead.
-func NewLogger(svc resultstore.Service, con resultstore.Context) Logger {
+func NewLogger(svc resultstore.UploadClient, con resultstore.Context) Logger {
 	return &logger{con: con, svc: svc}
 }
 

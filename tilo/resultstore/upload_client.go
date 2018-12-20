@@ -13,15 +13,15 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 )
 
-// Service implements the ResultStoreUpload gRPC service.
+// UploadClient wraps the ResultStoreUpload client libraries.
 //
-// Service generates UUIDs for each request sent to Resultstore. If the provided
+// UploadClient generates UUIDs for each request sent to Resultstore. If the provided
 // Context object contains a non-empty string value for TestUUIDKey, that value is
 // used instead. This is done by calling `SetTestUUID(ctx, "uuid")`.
 //
-// Service requires an Invocation's authorization token to be set in the provided Context.
+// UploadClient requires an Invocation's authorization token to be set in the provided Context.
 // This can be done by calling: `SetAuthToken(ctx, "auth-token")`.
-type Service interface {
+type UploadClient interface {
 	// CreateInvocation creates an Invocation in ResultStore. This must be called before
 	// any other "Create" methods, since all resources belong to an Invocation.
 	CreateInvocation(context.Context, *Invocation) (*Invocation, error)
@@ -64,21 +64,21 @@ type Service interface {
 	FinishInvocation(context.Context, string) error
 }
 
-// NewService creates a new Service. This is visible for testing; Use `Connect` instead.
-func NewService(client api.ResultStoreUploadClient) Service {
-	return &service{client: client}
+// NewUploadClient creates a new UploadClient. This is visible for testing; Use `Connect` instead.
+func NewUploadClient(client api.ResultStoreUploadClient) UploadClient {
+	return &uploadClient{client: client}
 }
 
-// The default Service implementation.
-type service struct {
+// The default UploadClient implementation.
+type uploadClient struct {
 	client api.ResultStoreUploadClient
 }
 
 // uuid generates an RFC-4122 compliant Version 4 UUID.  If the provided Context contains
 // a non-empty string value for TestUUIDKey, that value will be used instead. If there was
 // an error when reading the UUID from the context, a message describing the error is
-// logged and a new UUID is generated.
-func (s *service) uuid(ctx context.Context) string {
+// logged.
+func (c *uploadClient) uuid(ctx context.Context) string {
 	value, err := TestUUID(ctx)
 
 	if err != nil {
@@ -93,14 +93,14 @@ func (s *service) uuid(ctx context.Context) string {
 	return value
 }
 
-func (s *service) CreateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+func (c *uploadClient) CreateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
-		RequestId:          s.uuid(ctx),
+	res, err := c.client.CreateInvocation(ctx, &api.CreateInvocationRequest{
+		RequestId:          c.uuid(ctx),
 		AuthorizationToken: authToken,
 		InvocationId:       invocation.ID,
 		Invocation:         invocation.ToResultStoreInvocation(),
@@ -114,14 +114,14 @@ func (s *service) CreateInvocation(ctx context.Context, invocation *Invocation) 
 	return output, nil
 }
 
-func (s *service) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*Configuration, error) {
+func (c *uploadClient) CreateConfiguration(ctx context.Context, config *Configuration, invocationName string) (*Configuration, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
-		RequestId:          s.uuid(ctx),
+	res, err := c.client.CreateConfiguration(ctx, &api.CreateConfigurationRequest{
+		RequestId:          c.uuid(ctx),
 		AuthorizationToken: authToken,
 		Parent:             invocationName,
 		ConfigId:           config.ID,
@@ -136,14 +136,14 @@ func (s *service) CreateConfiguration(ctx context.Context, config *Configuration
 	return output, nil
 }
 
-func (s *service) CreateTarget(ctx context.Context, target *Target, invocationName string) (*Target, error) {
+func (c *uploadClient) CreateTarget(ctx context.Context, target *Target, invocationName string) (*Target, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.CreateTarget(ctx, &api.CreateTargetRequest{
-		RequestId:          s.uuid(ctx),
+	res, err := c.client.CreateTarget(ctx, &api.CreateTargetRequest{
+		RequestId:          c.uuid(ctx),
 		AuthorizationToken: authToken,
 		Parent:             invocationName,
 		TargetId:           target.ID,
@@ -158,15 +158,15 @@ func (s *service) CreateTarget(ctx context.Context, target *Target, invocationNa
 	return output, nil
 }
 
-func (s *service) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTarget, error) {
+func (c *uploadClient) CreateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, targetName string) (*ConfiguredTarget, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
+	res, err := c.client.CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 		AuthorizationToken: authToken,
-		RequestId:          s.uuid(ctx),
+		RequestId:          c.uuid(ctx),
 		Parent:             targetName,
 		ConfigId:           configTarget.ConfigID,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
@@ -180,15 +180,15 @@ func (s *service) CreateConfiguredTarget(ctx context.Context, configTarget *Conf
 	return output, nil
 }
 
-func (s *service) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*TestAction, error) {
+func (c *uploadClient) CreateTestAction(ctx context.Context, action *TestAction, configTargetName string) (*TestAction, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.CreateAction(ctx, &api.CreateActionRequest{
+	res, err := c.client.CreateAction(ctx, &api.CreateActionRequest{
 		AuthorizationToken: authToken,
-		RequestId:          s.uuid(ctx),
+		RequestId:          c.uuid(ctx),
 		Parent:             configTargetName,
 		ActionId:           action.ID,
 		Action:             action.ToResultStoreAction(),
@@ -202,13 +202,13 @@ func (s *service) CreateTestAction(ctx context.Context, action *TestAction, conf
 	return output, nil
 }
 
-func (s *service) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
+func (c *uploadClient) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.UpdateAction(ctx, &api.UpdateActionRequest{
+	res, err := c.client.UpdateAction(ctx, &api.UpdateActionRequest{
 		AuthorizationToken: authToken,
 		Action:             action.ToResultStoreAction(),
 		UpdateMask: &field_mask.FieldMask{
@@ -224,13 +224,13 @@ func (s *service) UpdateTestAction(ctx context.Context, action *TestAction) (*Te
 	return output, nil
 }
 
-func (s *service) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
+func (c *uploadClient) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
+	res, err := c.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
 		AuthorizationToken: authToken,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
 		UpdateMask: &field_mask.FieldMask{
@@ -246,13 +246,13 @@ func (s *service) UpdateConfiguredTarget(ctx context.Context, configTarget *Conf
 	return output, nil
 }
 
-func (s *service) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
+func (c *uploadClient) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
+	res, err := c.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
 		AuthorizationToken: authToken,
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
@@ -268,13 +268,13 @@ func (s *service) UpdateTarget(ctx context.Context, target *Target) (*Target, er
 	return output, nil
 }
 
-func (s *service) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+func (c *uploadClient) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := s.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
+	res, err := c.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
 		AuthorizationToken: authToken,
 		UpdateMask: &field_mask.FieldMask{
 			Paths: []string{"timing.duration", "status_attributes"},
@@ -290,39 +290,39 @@ func (s *service) UpdateInvocation(ctx context.Context, invocation *Invocation) 
 	return output, nil
 }
 
-func (s *service) FinishConfiguredTarget(ctx context.Context, name string) error {
+func (c *uploadClient) FinishConfiguredTarget(ctx context.Context, name string) error {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return err
 	}
 
-	_, err = s.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
+	_, err = c.client.FinishConfiguredTarget(ctx, &api.FinishConfiguredTargetRequest{
 		AuthorizationToken: authToken,
 		Name:               name,
 	})
 	return err
 }
 
-func (s *service) FinishTarget(ctx context.Context, name string) error {
+func (c *uploadClient) FinishTarget(ctx context.Context, name string) error {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return err
 	}
 
-	_, err = s.client.FinishTarget(ctx, &api.FinishTargetRequest{
+	_, err = c.client.FinishTarget(ctx, &api.FinishTargetRequest{
 		AuthorizationToken: authToken,
 		Name:               name,
 	})
 	return err
 }
 
-func (s *service) FinishInvocation(ctx context.Context, name string) error {
+func (c *uploadClient) FinishInvocation(ctx context.Context, name string) error {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return err
 	}
 
-	_, err = s.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
+	_, err = c.client.FinishInvocation(ctx, &api.FinishInvocationRequest{
 		AuthorizationToken: authToken,
 		Name:               name,
 	})

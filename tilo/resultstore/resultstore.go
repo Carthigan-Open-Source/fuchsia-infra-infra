@@ -51,13 +51,13 @@ func (e Environment) GRPCServiceAddress() string {
 	}
 }
 
-// Connect returns a new Service connected to the ResultStore backend at the given host.
-func Connect(ctx context.Context, environment Environment) (Service, error) {
+// Connect returns a new UploadClient connected to the ResultStore backend at the given host.
+func Connect(ctx context.Context, environment Environment) (UploadClient, error) {
 	conn, err := connectToGRPCHost(ctx, environment.GRPCServiceAddress())
 	if err != nil {
 		return nil, err
 	}
-	return NewService(api.NewResultStoreUploadClient(conn)), nil
+	return NewUploadClient(api.NewResultStoreUploadClient(conn)), nil
 }
 
 // AuthMode specifies how to authenticate with ResultStore.
