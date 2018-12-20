@@ -366,6 +366,8 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 		return err
 	}
 
+	// Use "test" as the action name because we have only one test action per target by
+	// default, and "test" is meant to encompass everyting.
 	action := &resultstore.TestAction{
 		TestSuite: e.TestName,
 		ID: &resultstore.TestActionID{

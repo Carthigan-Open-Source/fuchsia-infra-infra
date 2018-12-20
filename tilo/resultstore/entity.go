@@ -17,7 +17,8 @@ import (
 func timeToProtoTimestamp(input time.Time) *timestamp.Timestamp {
 	output, err := ptypes.TimestampProto(input)
 	if err != nil {
-		// We should never get here.
+		// We should never get here unless the caller manually created some strange,
+		// invalid time.Time value or the ResultStore API returned a nil value.
 		panic(err.Error())
 	}
 	return output
