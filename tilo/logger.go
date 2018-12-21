@@ -26,7 +26,7 @@ var dummyStartTime = time.Date(2018, time.December, 30, 0, 0, 0, 0, time.UTC)
 // Invocation. Host is the hostname of the ResultStore backend.
 //
 // TODO(IN-699): Define constants for the ResultStore backends and document them here.
-func Start(ctx context.Context, environment resultstore.Environment) (Logger, error) {
+func Start(ctx context.Context, environment resultstore.Environment, projectID string) (Logger, error) {
 	// Connect to ResultStore.
 	svc, err := resultstore.Connect(ctx, environment)
 	if err != nil {
@@ -41,6 +41,7 @@ func Start(ctx context.Context, environment resultstore.Environment) (Logger, er
 	}
 
 	invocation, err := svc.CreateInvocation(ctx, &resultstore.Invocation{
+		ProjectID: projectID,
 		ID:        uuid.New().String(),
 		StartTime: time.Now(),
 	})
@@ -326,7 +327,7 @@ func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent)
 		return err
 	}
 
-	invocationName, err := l.invocationName()
+	targetName, err := l.targetName(e.TestName)
 	if err != nil {
 		return err
 	}
@@ -338,7 +339,7 @@ func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent)
 		StartTime:    e.StartTime,
 	}
 
-	configuredTarget, err = l.svc.CreateConfiguredTarget(ctx, configuredTarget, invocationName)
+	configuredTarget, err = l.svc.CreateConfiguredTarget(ctx, configuredTarget, targetName)
 	if err != nil {
 		return err
 	}

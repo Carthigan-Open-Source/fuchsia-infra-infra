@@ -89,6 +89,7 @@ type Invocation struct {
 
 func (i Invocation) ToResultStoreInvocation() *api.Invocation {
 	return &api.Invocation{
+		Name: i.Name,
 		Id: &api.Invocation_Id{
 			InvocationId: i.ID,
 		},
@@ -139,6 +140,7 @@ type Configuration struct {
 
 func (c Configuration) ToResultStoreConfiguration() *api.Configuration {
 	return &api.Configuration{
+		Name: c.Name,
 		Id: &api.Configuration_Id{
 			InvocationId:    c.InvocationID,
 			ConfigurationId: c.ID,

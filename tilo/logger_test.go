@@ -159,7 +159,7 @@ func TestLogger(t *testing.T) {
 				tester.SetTarget("test_a", "resultstore_target_name")
 
 				tester.EXPECT().
-					CreateConfiguredTarget(expectedContext, expectedConfiguredTarget, "inv_name").
+					CreateConfiguredTarget(expectedContext, expectedConfiguredTarget, "resultstore_target_name").
 					Return(&outputConfiguredTarget, nil)
 				tester.EXPECT().
 					CreateTestAction(expectedContext, expectedTestAction, "cfg_tgt_name").
