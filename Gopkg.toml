@@ -1,17 +1,7 @@
 [[constraint]]
-  name = "golang.org/x/sys"
-  branch = "master"
-  source = "https://go.googlesource.com/sys.git"
-
-[[constraint]]
   name = "github.com/google/uuid"
   branch = "master"
   source = "https://fuchsia.googlesource.com/third_party/github.com/google/uuid.git"
-
-[[constraint]]
-  name = "github.com/xinsnake/go-http-digest-auth-client"
-  branch = "master"
-  source = "https://fuchsia.googlesource.com/third_party/github.com/xinsnake/go-http-digest-auth-client.git"
 
 [[override]]
   name = "golang.org/x/net"

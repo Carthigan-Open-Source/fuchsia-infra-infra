@@ -188,15 +188,6 @@
 
 [[projects]]
   branch = "master"
-  digest = "1:83cc0c61a090395ed62a3fe8759ab3b424bee991494deaa52eaa690bee117617"
-  name = "github.com/xinsnake/go-http-digest-auth-client"
-  packages = ["."]
-  pruneopts = ""
-  revision = "c84ca69db050c0b72017034172a9926f2949358e"
-  source = "https://fuchsia.googlesource.com/third_party/github.com/xinsnake/go-http-digest-auth-client.git"
-
-[[projects]]
-  branch = "master"
   digest = "1:d87976c253d84202036829615ef78bd081ceccc8c94766064f2c618c690ced91"
   name = "go.chromium.org/luci"
   packages = [
@@ -289,7 +280,6 @@
   ]
   pruneopts = ""
   revision = "8469e314837c2e2471561de5c47bbf8bfd0d9099"
-  source = "https://go.googlesource.com/sys.git"
 
 [[projects]]
   digest = "1:5acd3512b047305d49e8763eef7ba423901e85d5dd2fd1e71778a0ea8de10bd4"
@@ -370,6 +360,7 @@
     "codes",
     "connectivity",
     "credentials",
+    "credentials/oauth",
     "encoding",
     "encoding/proto",
     "grpclog",
@@ -410,7 +401,6 @@
     "github.com/golang/protobuf/ptypes/timestamp",
     "github.com/google/subcommands",
     "github.com/google/uuid",
-    "github.com/xinsnake/go-http-digest-auth-client",
     "go.chromium.org/luci/auth",
     "go.chromium.org/luci/auth/client/authcli",
     "go.chromium.org/luci/buildbucket/proto",
@@ -419,11 +409,11 @@
     "go.chromium.org/luci/logdog/client/coordinator",
     "go.chromium.org/luci/logdog/common/renderer",
     "go.chromium.org/luci/logdog/common/types",
-    "go.chromium.org/luci/lucictx",
-    "golang.org/x/sys/unix",
     "google.golang.org/genproto/googleapis/devtools/resultstore/v2",
     "google.golang.org/genproto/protobuf/field_mask",
     "google.golang.org/grpc",
+    "google.golang.org/grpc/credentials",
+    "google.golang.org/grpc/credentials/oauth",
   ]
   solver-name = "gps-cdcl"
   solver-version = 1
