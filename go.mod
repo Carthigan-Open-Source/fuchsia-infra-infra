@@ -8,7 +8,7 @@ require (
 	github.com/docker/go-connections v0.3.0
 	github.com/docker/go-units v0.3.3
 	github.com/gogo/protobuf v1.1.1
-	github.com/golang/mock v1.1.1
+	github.com/golang/mock v1.2.0
 	github.com/golang/protobuf v1.2.0
 	github.com/google/subcommands v0.0.0-20180618214453-5bae204cdfb2
 	github.com/google/uuid v1.0.0

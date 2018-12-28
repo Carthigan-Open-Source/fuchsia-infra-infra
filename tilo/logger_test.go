@@ -13,6 +13,7 @@ import (
 	"fuchsia.googlesource.com/infra/infra/fxtesting"
 	"fuchsia.googlesource.com/infra/infra/tilo"
 	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
+	mock_resultstore "fuchsia.googlesource.com/infra/infra/tilo/resultstore/mocks"
 	"github.com/golang/mock/gomock"
 )
 
@@ -29,7 +30,7 @@ type testBed struct {
 func (bed *testBed) Setup(t *testing.T) {
 	bed.ctrl = gomock.NewController(t)
 	bed.tester = &loggerTester{
-		MockUploadClient: resultstore.NewMockUploadClient(bed.ctrl),
+		MockUploadClient: mock_resultstore.NewMockUploadClient(bed.ctrl),
 		T:                fxtesting.T{t},
 		Context:          resultstore.NewContext(),
 	}
@@ -46,7 +47,7 @@ func (bed *testBed) Teardown() {
 type loggerTester struct {
 	fxtesting.T
 	resultstore.Context
-	*resultstore.MockUploadClient
+	*mock_resultstore.MockUploadClient
 }
 
 func test(t *testing.T, clientTest func(*loggerTester, tilo.Logger)) {

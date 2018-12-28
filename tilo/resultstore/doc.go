@@ -13,8 +13,8 @@
 //
 // Run 'go generate ./...' to regenerate mock sources in this package.
 //
-//go:generate mockgen -destination=mocks/mocks.go google.golang.org/genproto/googleapis/devtools/resultstore/v2 ResultStoreUploadClient
-//go:generate mockgen -destination=mock_upload_client.go -source=upload_client.go -package=resultstore UploadClient
+//go:generate mockgen -destination=mocks/mocks.go -package=mock_resultstore google.golang.org/genproto/googleapis/devtools/resultstore/v2 ResultStoreUploadClient
+//go:generate mockgen -destination=mocks/mock_upload_client.go -package=mock_resultstore fuchsia.googlesource.com/infra/infra/tilo/resultstore UploadClient
 //
 // Do not forget to add the Fuchsia copyright header at the top of the generated file.
 package resultstore
