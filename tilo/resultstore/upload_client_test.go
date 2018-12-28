@@ -92,6 +92,18 @@ func TestUploadClient_CreateInvocation(t *testing.T) {
 			Status:     resultstore.Passed,
 		}
 
+		apiResponse := &api.Invocation{
+			Name: "resultstore_invocation_name",
+			Id: &api.Invocation_Id{
+				InvocationId: "invocation_id",
+			},
+		}
+
+		expectedOutput := &resultstore.Invocation{
+			Name: "resultstore_invocation_name",
+			ID:   "invocation_id",
+		}
+
 		testBed.ExpectRPC().
 			CreateInvocation(ctx, &api.CreateInvocationRequest{
 				RequestId:          testUUID,
@@ -99,14 +111,14 @@ func TestUploadClient_CreateInvocation(t *testing.T) {
 				InvocationId:       "invocation_id",
 				Invocation:         input.ToResultStoreInvocation(),
 			}).
-			Return(input.ToResultStoreInvocation(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.CreateInvocation(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -128,6 +140,18 @@ func TestUploadClient_UpdateInvocation(t *testing.T) {
 			Status:     resultstore.Passed,
 		}
 
+		apiResponse := &api.Invocation{
+			Name: "resultstore_invocation_name",
+			Id: &api.Invocation_Id{
+				InvocationId: "invocation_id",
+			},
+		}
+
+		expectedOutput := &resultstore.Invocation{
+			Name: "resultstore_invocation_name",
+			ID:   "invocation_id",
+		}
+
 		testBed.ExpectRPC().
 			UpdateInvocation(ctx, &api.UpdateInvocationRequest{
 				AuthorizationToken: "auth_token",
@@ -136,13 +160,13 @@ func TestUploadClient_UpdateInvocation(t *testing.T) {
 					Paths: []string{"timing.duration", "status_attributes"},
 				},
 			}).
-			Return(input.ToResultStoreInvocation(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.UpdateInvocation(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -177,6 +201,20 @@ func TestUploadClient_CreateConfiguration(t *testing.T) {
 			Properties:   map[string]string{"key": "value"},
 		}
 
+		apiResponse := &api.Configuration{
+			Name: "resultstore_configuration_name",
+			Id: &api.Configuration_Id{
+				ConfigurationId: "configuration_id",
+				InvocationId:    "invocation_id",
+			},
+		}
+
+		expectedOutput := &resultstore.Configuration{
+			Name:         "resultstore_configuration_name",
+			ID:           "configuration_id",
+			InvocationID: "invocation_id",
+		}
+
 		testBed.ExpectRPC().
 			CreateConfiguration(ctx, &api.CreateConfigurationRequest{
 				RequestId:          testUUID,
@@ -185,14 +223,14 @@ func TestUploadClient_CreateConfiguration(t *testing.T) {
 				ConfigId:           "configuration_id",
 				Configuration:      input.ToResultStoreConfiguration(),
 			}).
-			Return(input.ToResultStoreConfiguration(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.CreateConfiguration(ctx, input, "invocation_name")
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -209,6 +247,20 @@ func TestUploadClient_CreateTarget(t *testing.T) {
 			Status:     resultstore.Passed,
 		}
 
+		apiResponse := &api.Target{
+			Name: "resultstore_target_name",
+			Id: &api.Target_Id{
+				TargetId:     "target_id",
+				InvocationId: "invocation_id",
+			},
+		}
+
+		expectedOutput := &resultstore.Target{
+			Name:         "resultstore_target_name",
+			ID:           "target_id",
+			InvocationID: "invocation_id",
+		}
+
 		testBed.ExpectRPC().
 			CreateTarget(ctx, &api.CreateTargetRequest{
 				RequestId:          testUUID,
@@ -217,14 +269,14 @@ func TestUploadClient_CreateTarget(t *testing.T) {
 				TargetId:           input.ID,
 				Target:             input.ToResultStoreTarget(),
 			}).
-			Return(input.ToResultStoreTarget(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.CreateTarget(ctx, input, "invocation_name")
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -243,6 +295,20 @@ func TestUploadClient_UpdateTarget(t *testing.T) {
 			Status:       resultstore.Passed,
 		}
 
+		apiResponse := &api.Target{
+			Name: "resultstore_target_name",
+			Id: &api.Target_Id{
+				TargetId:     "target_id",
+				InvocationId: "invocation_id",
+			},
+		}
+
+		expectedOutput := &resultstore.Target{
+			Name:         "resultstore_target_name",
+			ID:           "target_id",
+			InvocationID: "invocation_id",
+		}
+
 		testBed.ExpectRPC().
 			UpdateTarget(ctx, &api.UpdateTargetRequest{
 				AuthorizationToken: "auth_token",
@@ -251,14 +317,14 @@ func TestUploadClient_UpdateTarget(t *testing.T) {
 					Paths: []string{"timing.duration", "status_attributes"},
 				},
 			}).
-			Return(input.ToResultStoreTarget(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.UpdateTarget(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -296,6 +362,22 @@ func TestUploadClient_CreateConfiguredTarget(t *testing.T) {
 			Status:       resultstore.Passed,
 		}
 
+		apiResponse := &api.ConfiguredTarget{
+			Name: "resultstore_configured_target_name",
+			Id: &api.ConfiguredTarget_Id{
+				InvocationId:    "invocation_id",
+				ConfigurationId: "configuration_id",
+				TargetId:        "target_id",
+			},
+		}
+
+		expectedOutput := &resultstore.ConfiguredTarget{
+			Name:         "resultstore_configured_target_name",
+			InvocationID: "invocation_id",
+			ConfigID:     "configuration_id",
+			TargetID:     "target_id",
+		}
+
 		testBed.ExpectRPC().
 			CreateConfiguredTarget(ctx, &api.CreateConfiguredTargetRequest{
 				RequestId:          testUUID,
@@ -304,14 +386,14 @@ func TestUploadClient_CreateConfiguredTarget(t *testing.T) {
 				ConfigId:           "configuration_id",
 				ConfiguredTarget:   input.ToResultStoreConfiguredTarget(),
 			}).
-			Return(input.ToResultStoreConfiguredTarget(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.CreateConfiguredTarget(ctx, input, "target_name")
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -329,6 +411,22 @@ func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 			Duration:   time.Hour,
 		}
 
+		apiResponse := &api.ConfiguredTarget{
+			Name: "resultstore_configured_target_name",
+			Id: &api.ConfiguredTarget_Id{
+				InvocationId:    "invocation_id",
+				ConfigurationId: "configuration_id",
+				TargetId:        "target_id",
+			},
+		}
+
+		expectedOutput := &resultstore.ConfiguredTarget{
+			Name:         "resultstore_configured_target_name",
+			InvocationID: "invocation_id",
+			ConfigID:     "configuration_id",
+			TargetID:     "target_id",
+		}
+
 		testBed.ExpectRPC().
 			UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
 				AuthorizationToken: "auth_token",
@@ -337,14 +435,14 @@ func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 					Paths: []string{"timing.duration", "status_attributes"},
 				},
 			}).
-			Return(input.ToResultStoreConfiguredTarget(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.UpdateConfiguredTarget(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -384,22 +482,40 @@ func TestUploadClient_CreateTestAction(t *testing.T) {
 			Status:       resultstore.Passed,
 		}
 
+		apiResponse := &api.Action{
+			Name: "resultstore_action_name",
+			Id: &api.Action_Id{
+				ActionId:        "test",
+				InvocationId:    "invocation_id",
+				ConfigurationId: "configuration_id",
+				TargetId:        "target_id",
+			},
+		}
+
+		expectedOutput := &resultstore.TestAction{
+			Name:         "resultstore_action_name",
+			ID:           "test",
+			InvocationID: "invocation_id",
+			ConfigID:     "configuration_id",
+			TargetID:     "target_id",
+		}
+
 		testBed.ExpectRPC().
 			CreateAction(ctx, &api.CreateActionRequest{
 				RequestId:          testUUID,
 				AuthorizationToken: "auth_token",
 				Parent:             "configured_target_name",
-				ActionId:           input.ID,
+				ActionId:           "test",
 				Action:             input.ToResultStoreAction(),
 			}).
-			Return(input.ToResultStoreAction(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.CreateTestAction(ctx, input, "configured_target_name")
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }
 
@@ -421,6 +537,22 @@ func TestUploadClient_UpdateTestAction(t *testing.T) {
 			Status:       resultstore.Passed,
 		}
 
+		apiResponse := &api.Action{
+			Name: "resultstore_action_name",
+			Id: &api.Action_Id{
+				InvocationId:    "invocation_id",
+				ConfigurationId: "configuration_id",
+				TargetId:        "target_id",
+			},
+		}
+
+		expectedOutput := &resultstore.TestAction{
+			Name:         "resultstore_action_name",
+			InvocationID: "invocation_id",
+			ConfigID:     "configuration_id",
+			TargetID:     "target_id",
+		}
+
 		testBed.ExpectRPC().
 			UpdateAction(ctx, &api.UpdateActionRequest{
 				AuthorizationToken: "auth_token",
@@ -429,13 +561,13 @@ func TestUploadClient_UpdateTestAction(t *testing.T) {
 					Paths: []string{"timing.duration", "status_attributes"},
 				},
 			}).
-			Return(input.ToResultStoreAction(), nil)
+			Return(apiResponse, nil)
 
 		output, err := client.UpdateTestAction(ctx, input)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		expectEqual(t, input, output)
+		expectEqual(t, expectedOutput, output)
 	})
 }

@@ -23,26 +23,8 @@ func timeToProtoTimestamp(input time.Time) *timestamp.Timestamp {
 	return output
 }
 
-func protoTimestampToTime(input *timestamp.Timestamp) time.Time {
-	output, err := ptypes.Timestamp(input)
-	if err != nil {
-		// We should never get here.
-		panic(err.Error())
-	}
-	return output.UTC()
-}
-
 func durationToProtoDuration(input time.Duration) *duration.Duration {
 	return ptypes.DurationProto(input)
-}
-
-func protoDurationToDuration(input *duration.Duration) time.Duration {
-	output, err := ptypes.Duration(input)
-	if err != nil {
-		// We should never get here.
-		panic(err.Error())
-	}
-	return output
 }
 
 func mapToProperties(input map[string]string) []*api.Property {
@@ -51,14 +33,6 @@ func mapToProperties(input map[string]string) []*api.Property {
 		props = append(props, &api.Property{Key: k, Value: v})
 	}
 	return props
-}
-
-func propertiesToMap(input []*api.Property) map[string]string {
-	output := make(map[string]string)
-	for _, property := range input {
-		output[property.Key] = property.Value
-	}
-	return output
 }
 
 func lookupFileURI(files []*api.File, fileID string) string {
@@ -114,16 +88,8 @@ func (i Invocation) ToResultStoreInvocation() *api.Invocation {
 
 func (i *Invocation) FromResultStoreInvocation(input *api.Invocation) {
 	*i = Invocation{
-		Name:       input.GetName(),
-		ID:         input.GetId().InvocationId,
-		ProjectID:  input.InvocationAttributes.ProjectId,
-		Users:      input.InvocationAttributes.Users,
-		Labels:     input.InvocationAttributes.Labels,
-		Properties: propertiesToMap(input.Properties),
-		LogURL:     lookupFileURI(input.Files, "invocation.log"),
-		Status:     statusFromResultStoreStatus(input.StatusAttributes.Status),
-		StartTime:  protoTimestampToTime(input.Timing.StartTime),
-		Duration:   protoDurationToDuration(input.Timing.Duration),
+		Name: input.GetName(),
+		ID:   input.GetId().InvocationId,
 	}
 }
 
@@ -154,7 +120,6 @@ func (c *Configuration) FromResultStoreConfiguration(input *api.Configuration) {
 		Name:         input.GetName(),
 		ID:           input.GetId().ConfigurationId,
 		InvocationID: input.GetId().InvocationId,
-		Properties:   propertiesToMap(input.Properties),
 	}
 }
 
@@ -193,10 +158,6 @@ func (t *Target) FromResultStoreTarget(input *api.Target) {
 		Name:         input.GetName(),
 		ID:           input.GetId().TargetId,
 		InvocationID: input.GetId().InvocationId,
-		Properties:   propertiesToMap(input.Properties),
-		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
-		StartTime:    protoTimestampToTime(input.Timing.StartTime),
-		Duration:     protoDurationToDuration(input.Timing.Duration),
 	}
 }
 
@@ -237,10 +198,6 @@ func (t *ConfiguredTarget) FromResultStoreConfiguredTarget(input *api.Configured
 		ConfigID:     input.GetId().ConfigurationId,
 		InvocationID: input.GetId().InvocationId,
 		TargetID:     input.GetId().TargetId,
-		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
-		Properties:   propertiesToMap(input.Properties),
-		StartTime:    protoTimestampToTime(input.Timing.StartTime),
-		Duration:     protoDurationToDuration(input.Timing.Duration),
 	}
 }
 
@@ -292,21 +249,12 @@ func (a TestAction) ToResultStoreAction() *api.Action {
 }
 
 func (a *TestAction) FromResultStoreAction(input *api.Action) {
-	testAction, ok := input.ActionType.(*api.Action_TestAction)
-	if !ok {
-		panic("action is not a test action")
-	}
-
 	*a = TestAction{
+		Name:         input.GetName(),
 		InvocationID: input.GetId().InvocationId,
 		TargetID:     input.GetId().TargetId,
 		ConfigID:     input.GetId().ConfigurationId,
 		ID:           input.GetId().ActionId,
-		TestSuite:    testAction.TestAction.TestSuite.SuiteName,
-		TestLogURI:   lookupFileURI(input.Files, "test.log"),
-		Status:       statusFromResultStoreStatus(input.StatusAttributes.Status),
-		StartTime:    protoTimestampToTime(input.Timing.StartTime),
-		Duration:     protoDurationToDuration(input.Timing.Duration),
 	}
 }
 
@@ -336,22 +284,5 @@ func (r Status) ToResultStoreStatus() api.Status {
 	default:
 		log.Printf("unknown test status: %v", r)
 		return api.Status_UNKNOWN
-	}
-}
-
-func statusFromResultStoreStatus(input api.Status) Status {
-	switch input {
-	case api.Status_BUILDING:
-		return Building
-	case api.Status_PASSED:
-		return Passed
-	case api.Status_FAILED:
-		return Failed
-	case api.Status_TESTING:
-		return Testing
-	case api.Status_TIMED_OUT:
-		return TimedOut
-	default:
-		return Unknown
 	}
 }
