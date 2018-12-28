@@ -244,10 +244,11 @@ func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
 	}
 
 	target := &resultstore.Target{
-		Name:      targetName,
-		StartTime: e.StartTime,
-		Duration:  e.EndTime.Sub(e.StartTime),
-		Status:    resultstore.Status(e.TestStatus),
+		Name:       targetName,
+		StartTime:  e.StartTime,
+		Duration:   e.EndTime.Sub(e.StartTime),
+		Status:     resultstore.Status(e.TestStatus),
+		TestLogURI: e.LogFileURI,
 	}
 
 	if _, err := l.svc.UpdateTarget(ctx, target); err != nil {

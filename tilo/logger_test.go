@@ -200,6 +200,7 @@ func TestLogger(t *testing.T) {
 					StartTime: startTime,
 					Duration:  endTime.Sub(startTime),
 					Status:    resultstore.Passed,
+					TestLogURI: "test.log",
 				}
 				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
 					Name:      "resultstore_cfg_tgt_name",
