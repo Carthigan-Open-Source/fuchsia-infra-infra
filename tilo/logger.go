@@ -22,6 +22,14 @@ import (
 // when a test is started.
 var dummyStartTime = time.Date(2018, time.December, 30, 0, 0, 0, 0, time.UTC)
 
+// Resultstore Upload API message fields that are updated by the Logger.
+const (
+	startTimeField        = "timing.start_time"
+	durationField         = "timing.duration"
+	statusAttributesField = "status_attributes"
+	filesField            = "files"
+)
+
 // Start creates a new Invocation in ResultStore and returns new Logger for modifying the
 // Invocation. Host is the hostname of the ResultStore backend.
 //
@@ -167,6 +175,13 @@ func (l *logger) LogTestFinished(ctx context.Context, e TestFinishedEvent) error
 		return err
 	}
 
+	// Fail the entire invocation if a single test failed.
+	if e.TestStatus != TestPassed {
+		if err := l.updateInvocationStatus(ctx, resultstore.Failed); err != nil {
+			return err
+		}
+	}
+
 	return l.finishTarget(ctx, e)
 }
 
@@ -177,6 +192,21 @@ func (l *logger) End(ctx context.Context) error {
 	}
 
 	return l.finishInvocation(ctx)
+}
+
+func (l *logger) updateInvocationStatus(ctx context.Context, status resultstore.Status) error {
+	invocationName, err := l.invocationName()
+	if err != nil {
+		return err
+	}
+
+	invocation := &resultstore.Invocation{
+		Name:   invocationName,
+		Status: status,
+	}
+
+	_, err = l.svc.UpdateInvocation(ctx, invocation, []string{statusAttributesField})
+	return err
 }
 
 func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) error {
@@ -194,10 +224,10 @@ func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) erro
 	}
 
 	fieldsToUpdate := []string{
-		"timing.start_time",
-		"timing.duration",
-		"status_attributes",
-		"files",
+		startTimeField,
+		durationField,
+		statusAttributesField,
+		filesField,
 	}
 
 	_, err = l.svc.UpdateTestAction(ctx, action, fieldsToUpdate)
@@ -218,9 +248,9 @@ func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent
 	}
 
 	fieldsToUpdate := []string{
-		"timing.start_time",
-		"timing.duration",
-		"status_attributes",
+		startTimeField,
+		durationField,
+		statusAttributesField,
 	}
 
 	_, err = l.svc.UpdateConfiguredTarget(ctx, configuredTarget, fieldsToUpdate)
@@ -259,8 +289,8 @@ func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
 	}
 
 	fieldsToUpdate := []string{
-		"timing.start_time",
-		"status_attributes",
+		startTimeField,
+		statusAttributesField,
 	}
 
 	_, err = l.svc.UpdateTarget(ctx, target, fieldsToUpdate)
@@ -278,9 +308,7 @@ func (l *logger) startTarget(ctx context.Context, e TestStartedEvent) error {
 		StartTime: e.StartTime,
 	}
 
-	fieldsToUpdate := []string{"timing.start_time"}
-
-	_, err = l.svc.UpdateTarget(ctx, target, fieldsToUpdate)
+	_, err = l.svc.UpdateTarget(ctx, target, []string{startTimeField})
 	return err
 }
 
