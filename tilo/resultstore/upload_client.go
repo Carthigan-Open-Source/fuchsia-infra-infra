@@ -41,18 +41,25 @@ type UploadClient interface {
 	// CreateTestAction creates a new Action for the ConfiguredTarget with the given name.
 	CreateTestAction(context.Context, *TestAction, string) (*TestAction, error)
 
-	// UpdateTestAction patches the start time, duration and status of a TestAction.
-	UpdateTestAction(context.Context, *TestAction) (*TestAction, error)
+	// UpdateTestAction updates a list of TestAction properties (proto field paths) to the
+	// values specified in the given TestAction.  Fields that match the mask but aren't
+	// populated in the given TestAction are cleared.
+	UpdateTestAction(context.Context, *TestAction, []string) (*TestAction, error)
 
-	// UpdateConfiguredTarget patches the start time, duration and status of a
-	// ConfiguredTarget.
-	UpdateConfiguredTarget(context.Context, *ConfiguredTarget) (*ConfiguredTarget, error)
+	// UpdateConfiguredTarget updates a list of ConfiguredTarget properties (proto field
+	// paths) to the values specified in the given ConfiguredTarget.  Fields that match
+	// the mask but aren't populated in the given ConfiguredTarget are cleared.
+	UpdateConfiguredTarget(context.Context, *ConfiguredTarget, []string) (*ConfiguredTarget, error)
 
-	// UpdateTarget patches the start time, duration and status of a Target.
-	UpdateTarget(context.Context, *Target) (*Target, error)
+	// UpdateTarget updates a list of Target properties (proto field paths) to the values
+	// specified in the given Target.  Fields that match the mask but aren't populated in
+	// the given Target are cleared.
+	UpdateTarget(context.Context, *Target, []string) (*Target, error)
 
-	// UpdateTarget patches the start time, duration and status of a Target.
-	UpdateInvocation(context.Context, *Invocation) (*Invocation, error)
+	// UpdateInvocation updates a list of Invocation properties (proto field paths) to the
+	// values specified in the given Invocation.  Fields that match the mask but aren't
+	// populated in the given Invocation are cleared.
+	UpdateInvocation(context.Context, *Invocation, []string) (*Invocation, error)
 
 	// FinishConfiguredTarget closes a ConfiguredTarget for editing.
 	FinishConfiguredTarget(context.Context, string) error
@@ -202,7 +209,7 @@ func (c *uploadClient) CreateTestAction(ctx context.Context, action *TestAction,
 	return output, nil
 }
 
-func (c *uploadClient) UpdateTestAction(ctx context.Context, action *TestAction) (*TestAction, error) {
+func (c *uploadClient) UpdateTestAction(ctx context.Context, action *TestAction, fields []string) (*TestAction, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
@@ -211,9 +218,7 @@ func (c *uploadClient) UpdateTestAction(ctx context.Context, action *TestAction)
 	res, err := c.client.UpdateAction(ctx, &api.UpdateActionRequest{
 		AuthorizationToken: authToken,
 		Action:             action.ToResultStoreAction(),
-		UpdateMask: &field_mask.FieldMask{
-			Paths: []string{"timing.duration", "status_attributes"},
-		},
+		UpdateMask:         &field_mask.FieldMask{Paths: fields},
 	})
 	if err != nil {
 		return nil, err
@@ -224,7 +229,7 @@ func (c *uploadClient) UpdateTestAction(ctx context.Context, action *TestAction)
 	return output, nil
 }
 
-func (c *uploadClient) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget) (*ConfiguredTarget, error) {
+func (c *uploadClient) UpdateConfiguredTarget(ctx context.Context, configTarget *ConfiguredTarget, fields []string) (*ConfiguredTarget, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
@@ -233,9 +238,7 @@ func (c *uploadClient) UpdateConfiguredTarget(ctx context.Context, configTarget 
 	res, err := c.client.UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
 		AuthorizationToken: authToken,
 		ConfiguredTarget:   configTarget.ToResultStoreConfiguredTarget(),
-		UpdateMask: &field_mask.FieldMask{
-			Paths: []string{"timing.duration", "status_attributes"},
-		},
+		UpdateMask:         &field_mask.FieldMask{Paths: fields},
 	})
 	if err != nil {
 		return nil, err
@@ -246,7 +249,7 @@ func (c *uploadClient) UpdateConfiguredTarget(ctx context.Context, configTarget 
 	return output, nil
 }
 
-func (c *uploadClient) UpdateTarget(ctx context.Context, target *Target) (*Target, error) {
+func (c *uploadClient) UpdateTarget(ctx context.Context, target *Target, fields []string) (*Target, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
@@ -254,10 +257,8 @@ func (c *uploadClient) UpdateTarget(ctx context.Context, target *Target) (*Targe
 
 	res, err := c.client.UpdateTarget(ctx, &api.UpdateTargetRequest{
 		AuthorizationToken: authToken,
-		UpdateMask: &field_mask.FieldMask{
-			Paths: []string{"timing.duration", "status_attributes"},
-		},
-		Target: target.ToResultStoreTarget(),
+		UpdateMask:         &field_mask.FieldMask{Paths: fields},
+		Target:             target.ToResultStoreTarget(),
 	})
 	if err != nil {
 		return nil, err
@@ -268,7 +269,7 @@ func (c *uploadClient) UpdateTarget(ctx context.Context, target *Target) (*Targe
 	return output, nil
 }
 
-func (c *uploadClient) UpdateInvocation(ctx context.Context, invocation *Invocation) (*Invocation, error) {
+func (c *uploadClient) UpdateInvocation(ctx context.Context, invocation *Invocation, fields []string) (*Invocation, error) {
 	authToken, err := AuthToken(ctx)
 	if err != nil {
 		return nil, err
@@ -276,10 +277,8 @@ func (c *uploadClient) UpdateInvocation(ctx context.Context, invocation *Invocat
 
 	res, err := c.client.UpdateInvocation(ctx, &api.UpdateInvocationRequest{
 		AuthorizationToken: authToken,
-		UpdateMask: &field_mask.FieldMask{
-			Paths: []string{"timing.duration", "status_attributes"},
-		},
-		Invocation: invocation.ToResultStoreInvocation(),
+		UpdateMask:         &field_mask.FieldMask{Paths: fields},
+		Invocation:         invocation.ToResultStoreInvocation(),
 	})
 	if err != nil {
 		return nil, err

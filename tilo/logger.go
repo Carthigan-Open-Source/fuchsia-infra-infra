@@ -193,7 +193,14 @@ func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) erro
 		TestLogURI: e.LogFileURI,
 	}
 
-	if _, err := l.svc.UpdateTestAction(ctx, action); err != nil {
+	fieldsToUpdate := []string{
+		"timing.start_time",
+		"timing.duration",
+		"status_attributes",
+		"files",
+	}
+
+	if _, err := l.svc.UpdateTestAction(ctx, action, fieldsToUpdate); err != nil {
 		return err
 	}
 
@@ -213,7 +220,13 @@ func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent
 		Status:    resultstore.Status(e.TestStatus),
 	}
 
-	if _, err := l.svc.UpdateConfiguredTarget(ctx, configuredTarget); err != nil {
+	fieldsToUpdate := []string{
+		"timing.start_time",
+		"timing.duration",
+		"status_attributes",
+	}
+
+	if _, err := l.svc.UpdateConfiguredTarget(ctx, configuredTarget, fieldsToUpdate); err != nil {
 		return err
 	}
 
@@ -251,7 +264,12 @@ func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
 		TestLogURI: e.LogFileURI,
 	}
 
-	if _, err := l.svc.UpdateTarget(ctx, target); err != nil {
+	fieldsToUpdate := []string{
+		"timing.start_time",
+		"status_attributes",
+	}
+
+	if _, err := l.svc.UpdateTarget(ctx, target, fieldsToUpdate); err != nil {
 		return err
 	}
 	return nil
@@ -268,7 +286,9 @@ func (l *logger) startTarget(ctx context.Context, e TestStartedEvent) error {
 		StartTime: e.StartTime,
 	}
 
-	_, err = l.svc.UpdateTarget(ctx, target)
+	fieldsToUpdate := []string{"timing.start_time"}
+
+	_, err = l.svc.UpdateTarget(ctx, target, fieldsToUpdate)
 	return err
 }
 

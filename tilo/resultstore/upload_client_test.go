@@ -140,6 +140,8 @@ func TestUploadClient_UpdateInvocation(t *testing.T) {
 			Status:     resultstore.Passed,
 		}
 
+		fieldsToUpdate := []string{"timing.duration", "status_attributes"}
+
 		apiResponse := &api.Invocation{
 			Name: "resultstore_invocation_name",
 			Id: &api.Invocation_Id{
@@ -156,13 +158,11 @@ func TestUploadClient_UpdateInvocation(t *testing.T) {
 			UpdateInvocation(ctx, &api.UpdateInvocationRequest{
 				AuthorizationToken: "auth_token",
 				Invocation:         input.ToResultStoreInvocation(),
-				UpdateMask: &field_mask.FieldMask{
-					Paths: []string{"timing.duration", "status_attributes"},
-				},
+				UpdateMask:         &field_mask.FieldMask{Paths: fieldsToUpdate},
 			}).
 			Return(apiResponse, nil)
 
-		output, err := client.UpdateInvocation(ctx, input)
+		output, err := client.UpdateInvocation(ctx, input, fieldsToUpdate)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,6 +301,8 @@ func TestUploadClient_UpdateTarget(t *testing.T) {
 			Status:     resultstore.Passed,
 		}
 
+		fieldsToUpdate := []string{"timing.duration", "status_attributes"}
+
 		apiResponse := &api.Target{
 			Name: "resultstore_target_name",
 			Id: &api.Target_Id{
@@ -321,13 +323,11 @@ func TestUploadClient_UpdateTarget(t *testing.T) {
 			UpdateTarget(ctx, &api.UpdateTargetRequest{
 				AuthorizationToken: "auth_token",
 				Target:             input.ToResultStoreTarget(),
-				UpdateMask: &field_mask.FieldMask{
-					Paths: []string{"timing.duration", "status_attributes"},
-				},
+				UpdateMask:         &field_mask.FieldMask{Paths: fieldsToUpdate},
 			}).
 			Return(apiResponse, nil)
 
-		output, err := client.UpdateTarget(ctx, input)
+		output, err := client.UpdateTarget(ctx, input, fieldsToUpdate)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -427,6 +427,8 @@ func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 			Duration:   time.Hour,
 		}
 
+		fieldsToUpdate := []string{"timing.duration", "status_attributes"}
+
 		apiResponse := &api.ConfiguredTarget{
 			Name: "resultstore_configured_target_name",
 			Id: &api.ConfiguredTarget_Id{
@@ -449,13 +451,11 @@ func TestUploadClient_UpdateConfiguredTarget(t *testing.T) {
 			UpdateConfiguredTarget(ctx, &api.UpdateConfiguredTargetRequest{
 				AuthorizationToken: "auth_token",
 				ConfiguredTarget:   input.ToResultStoreConfiguredTarget(),
-				UpdateMask: &field_mask.FieldMask{
-					Paths: []string{"timing.duration", "status_attributes"},
-				},
+				UpdateMask:         &field_mask.FieldMask{Paths: fieldsToUpdate},
 			}).
 			Return(apiResponse, nil)
 
-		output, err := client.UpdateConfiguredTarget(ctx, input)
+		output, err := client.UpdateConfiguredTarget(ctx, input, fieldsToUpdate)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -559,6 +559,8 @@ func TestUploadClient_UpdateTestAction(t *testing.T) {
 			Status:     resultstore.Passed,
 		}
 
+		fieldsToUpdate := []string{"timing.duration", "status_attributes"}
+
 		apiResponse := &api.Action{
 			Name: "resultstore_action_name",
 			Id: &api.Action_Id{
@@ -583,13 +585,11 @@ func TestUploadClient_UpdateTestAction(t *testing.T) {
 			UpdateAction(ctx, &api.UpdateActionRequest{
 				AuthorizationToken: "auth_token",
 				Action:             input.ToResultStoreAction(),
-				UpdateMask: &field_mask.FieldMask{
-					Paths: []string{"timing.duration", "status_attributes"},
-				},
+				UpdateMask:         &field_mask.FieldMask{Paths: fieldsToUpdate},
 			}).
 			Return(apiResponse, nil)
 
-		output, err := client.UpdateTestAction(ctx, input)
+		output, err := client.UpdateTestAction(ctx, input, fieldsToUpdate)
 		if err != nil {
 			t.Fatal(err)
 		}

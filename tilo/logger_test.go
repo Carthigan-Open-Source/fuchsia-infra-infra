@@ -130,10 +130,14 @@ func TestLogger(t *testing.T) {
 					EnvName:   "env_a",
 					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
+
 				expectedTarget := &resultstore.Target{
 					Name:      "resultstore_target_name",
 					StartTime: time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC),
 				}
+
+				expectedTargetFields := []string{"timing.start_time"}
+
 				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
 					ID: &resultstore.ConfiguredTargetID{
 						InvocationID: "inv_id",
@@ -172,7 +176,7 @@ func TestLogger(t *testing.T) {
 					CreateTestAction(expectedContext, expectedTestAction, "cfg_tgt_name").
 					Return(expectedTestAction, nil)
 				tester.EXPECT().
-					UpdateTarget(expectedContext, expectedTarget).
+					UpdateTarget(expectedContext, expectedTarget, expectedTargetFields).
 					Return(expectedTarget, nil)
 
 				tester.AssertNil(logger.LogTestStarted(ctx, input))
@@ -196,24 +200,44 @@ func TestLogger(t *testing.T) {
 				}
 
 				expectedTarget := &resultstore.Target{
-					Name:      "resultstore_target_name",
-					StartTime: startTime,
-					Duration:  endTime.Sub(startTime),
-					Status:    resultstore.Passed,
+					Name:       "resultstore_target_name",
+					StartTime:  startTime,
+					Duration:   endTime.Sub(startTime),
+					Status:     resultstore.Passed,
 					TestLogURI: "test.log",
 				}
+
+				expectedTargetFields := []string{
+					"timing.start_time",
+					"status_attributes",
+				}
+
 				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
 					Name:      "resultstore_cfg_tgt_name",
 					StartTime: startTime,
 					Duration:  endTime.Sub(startTime),
 					Status:    resultstore.Passed,
 				}
+
+				expectedConfiguredTargetFields := []string{
+					"timing.start_time",
+					"timing.duration",
+					"status_attributes",
+				}
+
 				expectedTestAction := &resultstore.TestAction{
 					Name:       "resultstore_action_name",
 					StartTime:  startTime,
 					Duration:   endTime.Sub(startTime),
 					Status:     resultstore.Passed,
 					TestLogURI: "test.log",
+				}
+
+				expectedTestActionFields := []string{
+					"timing.start_time",
+					"timing.duration",
+					"status_attributes",
+					"files",
 				}
 
 				tester.SetInvocationName("inv_name")
@@ -232,16 +256,16 @@ func TestLogger(t *testing.T) {
 				tester.SetTestAction("test_a", "env_a", "resultstore_action_name")
 
 				tester.EXPECT().
-					UpdateTestAction(expectedContext, expectedTestAction).
+					UpdateTestAction(expectedContext, expectedTestAction, expectedTestActionFields).
 					Return(expectedTestAction, nil)
 				tester.EXPECT().
-					UpdateConfiguredTarget(expectedContext, expectedConfiguredTarget).
+					UpdateConfiguredTarget(expectedContext, expectedConfiguredTarget, expectedConfiguredTargetFields).
 					Return(expectedConfiguredTarget, nil)
 				tester.EXPECT().
 					FinishConfiguredTarget(expectedContext, "resultstore_cfg_tgt_name").
 					Return(nil)
 				tester.EXPECT().
-					UpdateTarget(expectedContext, expectedTarget).
+					UpdateTarget(expectedContext, expectedTarget, expectedTargetFields).
 					Return(expectedTarget, nil)
 				tester.EXPECT().
 					FinishTarget(expectedContext, "resultstore_target_name").
