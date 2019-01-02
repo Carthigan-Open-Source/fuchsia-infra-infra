@@ -200,11 +200,8 @@ func (l *logger) updateTestAction(ctx context.Context, e TestFinishedEvent) erro
 		"files",
 	}
 
-	if _, err := l.svc.UpdateTestAction(ctx, action, fieldsToUpdate); err != nil {
-		return err
-	}
-
-	return nil
+	_, err = l.svc.UpdateTestAction(ctx, action, fieldsToUpdate)
+	return err
 }
 
 func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent) error {
@@ -226,11 +223,8 @@ func (l *logger) updateConfiguredTarget(ctx context.Context, e TestFinishedEvent
 		"status_attributes",
 	}
 
-	if _, err := l.svc.UpdateConfiguredTarget(ctx, configuredTarget, fieldsToUpdate); err != nil {
-		return err
-	}
-
-	return nil
+	_, err = l.svc.UpdateConfiguredTarget(ctx, configuredTarget, fieldsToUpdate)
+	return err
 }
 
 func (l *logger) finishConfiguredTarget(ctx context.Context, e TestFinishedEvent) error {
@@ -269,10 +263,8 @@ func (l *logger) updateTarget(ctx context.Context, e TestFinishedEvent) error {
 		"status_attributes",
 	}
 
-	if _, err := l.svc.UpdateTarget(ctx, target, fieldsToUpdate); err != nil {
-		return err
-	}
-	return nil
+	_, err = l.svc.UpdateTarget(ctx, target, fieldsToUpdate)
+	return err
 }
 
 func (l *logger) startTarget(ctx context.Context, e TestStartedEvent) error {
