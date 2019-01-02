@@ -18,7 +18,7 @@ import (
 )
 
 // TODO(IN-842) Add tests to ensure the Logger behaves as expected when information is
-// missing from the given ResulStore Context.
+// missing from the given LoggerState.
 
 // testBed manages the setup and teardown phases of individual test cases.
 type testBed struct {
@@ -32,7 +32,7 @@ func (bed *testBed) Setup(t *testing.T) {
 	bed.tester = &loggerTester{
 		MockUploadClient: mock_resultstore.NewMockUploadClient(bed.ctrl),
 		T:                fxtesting.T{t},
-		Context:          resultstore.NewContext(),
+		LoggerState:      tilo.NewLoggerState(),
 	}
 }
 
@@ -46,7 +46,7 @@ func (bed *testBed) Teardown() {
 // struct.
 type loggerTester struct {
 	fxtesting.T
-	resultstore.Context
+	tilo.LoggerState
 	*mock_resultstore.MockUploadClient
 }
 
@@ -185,7 +185,7 @@ func TestLogger(t *testing.T) {
 	})
 
 	t.Run("LogTestFinished", func(t *testing.T) {
-		t.Run("should fail a failed test's TestAction, ConfiguredTarget, Target and the Invocation", func(t *testing.T) {
+		t.Run("should mark a failed test's TestAction, ConfiguredTarget, Target and the Invocation as failed", func(t *testing.T) {
 			test(t, func(tester *loggerTester, logger tilo.Logger) {
 				input := tilo.TestFinishedEvent{
 					TestName:   "test_a",

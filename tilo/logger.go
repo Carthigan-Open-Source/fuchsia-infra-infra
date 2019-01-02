@@ -60,31 +60,31 @@ func Start(ctx context.Context, environment resultstore.Environment, projectID s
 
 	log.Printf("created invocation at: %s", environment.InvocationURL(invocation.ID))
 
-	// Initialize the resultstore.Context.
-	con := resultstore.NewContext()
-	con.SetEnvironment(environment)
-	con.SetAuthToken(authToken)
-	con.SetInvocationID(invocation.ID)
-	con.SetInvocationName(invocation.Name)
+	// Initialize the LoggerState.
+	state := NewLoggerState()
+	state.SetEnvironment(environment)
+	state.SetAuthToken(authToken)
+	state.SetInvocationID(invocation.ID)
+	state.SetInvocationName(invocation.Name)
 
-	return &logger{con: con, client: client}, nil
+	return &logger{state: state, client: client}, nil
 }
 
-// Resume creates a new Logger for the Invocation identified by a resultstore.Context.
-func Resume(ctx context.Context, con resultstore.Context) (Logger, error) {
-	client, err := resultstore.Connect(ctx, con.Environment())
+// Resume creates a new Logger for the Invocation identified by a LoggerState.
+func Resume(ctx context.Context, state LoggerState) (Logger, error) {
+	client, err := resultstore.Connect(ctx, state.Environment())
 	if err != nil {
 		return nil, err
 	}
 
-	return &logger{con: con, client: client}, nil
+	return &logger{state: state, client: client}, nil
 }
 
 // Logger is an interface for recording Fuchsia test events in ResultStore.
 type Logger interface {
-	// Context returns the context associated with the current invocation.  One Logger can
-	// continue editing this Logger's Invocation by inheriting its Context.
-	Context() resultstore.Context
+	// State returns the context associated with the current invocation.  One Logger can
+	// continue editing this Logger's Invocation by inheriting its State.
+	State() LoggerState
 
 	// LogEnvironment reports that a test Environment has been discovered.  The
 	// environment is logged in ResultStore as a Configuration.
@@ -108,17 +108,17 @@ type Logger interface {
 
 // The default Logger implementation
 type logger struct {
-	con    resultstore.Context
+	state  LoggerState
 	client resultstore.UploadClient
 }
 
 // NewLogger is Visible for testing. Use `Start` and `Resume` instead.
-func NewLogger(client resultstore.UploadClient, con resultstore.Context) Logger {
-	return &logger{con: con, client: client}
+func NewLogger(client resultstore.UploadClient, state LoggerState) Logger {
+	return &logger{state: state, client: client}
 }
 
-func (l *logger) Context() resultstore.Context {
-	return l.con
+func (l *logger) State() LoggerState {
+	return l.state
 }
 
 func (l *logger) LogEnvironment(ctx context.Context, e EnvironmentFoundEvent) error {
@@ -360,7 +360,7 @@ func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
 		return err
 	}
 
-	if !l.con.SetTarget(e.Name, target.Name) {
+	if !l.state.SetTarget(e.Name, target.Name) {
 		return fmt.Errorf("Target already exists for env %s", e.Name)
 	}
 
@@ -392,7 +392,7 @@ func (l *logger) createConfiguredTarget(ctx context.Context, e TestStartedEvent)
 		return err
 	}
 
-	if !l.con.SetConfiguredTarget(e.TestName, e.EnvName, configuredTarget.Name) {
+	if !l.state.SetConfiguredTarget(e.TestName, e.EnvName, configuredTarget.Name) {
 		return fmt.Errorf("ConfiguredTarget already exists for env %s", e.EnvName)
 	}
 
@@ -428,7 +428,7 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 		return err
 	}
 
-	if !l.con.SetTestAction(e.TestName, e.EnvName, action.Name) {
+	if !l.state.SetTestAction(e.TestName, e.EnvName, action.Name) {
 		return fmt.Errorf("Test Action already exists for test %s", e.TestName)
 	}
 
@@ -436,7 +436,7 @@ func (l *logger) createTestAction(ctx context.Context, e TestStartedEvent) error
 }
 
 func (l *logger) setAuthToken(ctx context.Context) (context.Context, error) {
-	token := l.con.AuthToken()
+	token := l.state.AuthToken()
 	if token == "" {
 		return nil, errors.New("context is missing auth token")
 	}
@@ -459,7 +459,7 @@ func (l *logger) finishInvocation(ctx context.Context) error {
 }
 
 func (l *logger) invocationID() (string, error) {
-	invocationID := l.con.InvocationID()
+	invocationID := l.state.InvocationID()
 	if invocationID == "" {
 		return "", errors.New("context is missing invocation id")
 	}
@@ -467,7 +467,7 @@ func (l *logger) invocationID() (string, error) {
 }
 
 func (l *logger) invocationName() (string, error) {
-	invocationName := l.con.InvocationName()
+	invocationName := l.state.InvocationName()
 	if invocationName == "" {
 		return "", errors.New("context is missing invocation name")
 	}
@@ -475,7 +475,7 @@ func (l *logger) invocationName() (string, error) {
 }
 
 func (l *logger) targetName(testName string) (string, error) {
-	targetName := l.con.Target(testName)
+	targetName := l.state.Target(testName)
 	if targetName == "" {
 		return "", fmt.Errorf("no target for test '%s'", testName)
 	}
@@ -483,7 +483,7 @@ func (l *logger) targetName(testName string) (string, error) {
 }
 
 func (l *logger) configuredTargetName(testName, environmentName string) (string, error) {
-	configuredTargetName := l.con.ConfiguredTarget(testName, environmentName)
+	configuredTargetName := l.state.ConfiguredTarget(testName, environmentName)
 	if configuredTargetName == "" {
 		return "", fmt.Errorf("no ConfiguredTarget for test '%s' in environment '%s'", testName, environmentName)
 	}
@@ -491,7 +491,7 @@ func (l *logger) configuredTargetName(testName, environmentName string) (string,
 }
 
 func (l *logger) testAction(testName, environmentName string) (string, error) {
-	actionName := l.con.TestAction(testName, environmentName)
+	actionName := l.state.TestAction(testName, environmentName)
 	if actionName == "" {
 		return "", fmt.Errorf("no TestAction for test '%s' in environment '%s'", testName, environmentName)
 	}

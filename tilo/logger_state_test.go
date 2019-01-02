@@ -1,15 +1,20 @@
-package resultstore
+// Copyright 2018 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package tilo
 
 import (
 	"encoding/json"
 	"testing"
 
 	"fuchsia.googlesource.com/infra/infra/fxtesting"
+	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
 )
 
-func TestContext(t *testing.T) {
-	setup := func(t *testing.T) (Context, fxtesting.T) {
-		return NewContext(), fxtesting.T{t}
+func TestLoggerState(t *testing.T) {
+	setup := func(t *testing.T) (LoggerState, fxtesting.T) {
+		return NewLoggerState(), fxtesting.T{t}
 	}
 
 	t.Run("SetAuthToken", func(t *testing.T) {
@@ -42,14 +47,14 @@ func TestContext(t *testing.T) {
 	t.Run("SetEnvironment", func(t *testing.T) {
 		t.Run("should store the ResultStore environment", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
+			fxt.Assert(ctx.SetEnvironment(resultstore.Production), "unable to set ResultStore environment")
 		})
 		t.Run("should error if overwriting the ResultStore environment", func(t *testing.T) {
 			ctx, fxt := setup(t)
-			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
+			fxt.Assert(ctx.SetEnvironment(resultstore.Production), "unable to set ResultStore environment")
 			// Same value should not error
-			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
-			fxt.Assert(!ctx.SetEnvironment(Staging), "should not have been able to overwrite ResultStore environment")
+			fxt.Assert(ctx.SetEnvironment(resultstore.Production), "unable to set ResultStore environment")
+			fxt.Assert(!ctx.SetEnvironment(resultstore.Staging), "should not have been able to overwrite ResultStore environment")
 		})
 	})
 
@@ -60,9 +65,9 @@ func TestContext(t *testing.T) {
 			// Should start off empty.
 			environment := ctx.Environment()
 			fxt.Assert(environment == "", "environment should be empty. Got %s", environment)
-			fxt.Assert(ctx.SetEnvironment(Production), "unable to set ResultStore environment")
+			fxt.Assert(ctx.SetEnvironment(resultstore.Production), "unable to set ResultStore environment")
 			environment = ctx.Environment()
-			fxt.Assert(environment == Production, "got unexpected value for environment: %s", environment)
+			fxt.Assert(environment == resultstore.Production, "got unexpected value for environment: %s", environment)
 		})
 	})
 
@@ -236,13 +241,13 @@ func TestContext(t *testing.T) {
 		fxt.Assert(ctx.SetInvocationID("invocation_id"), "unable to set Invocatino ID")
 		fxt.Assert(ctx.SetTarget("target_id", "target"), "unable to set set Target")
 		fxt.Assert(ctx.SetConfiguredTarget("target_id", "config_id", "config_target"), "unable to set set ConfiguredTarget")
-		fxt.Assert(ctx.SetEnvironment(Production), "unable to set environment")
+		fxt.Assert(ctx.SetEnvironment(resultstore.Production), "unable to set environment")
 		fxt.Assert(ctx.SetTestAction("target_id", "config_id", "action"), "unable to set TestAction")
 
 		// Marshal and unmarshal it.
 		bytes, err := json.Marshal(ctx)
 		fxt.AssertNil(err)
-		ctx = NewContext()
+		ctx = NewLoggerState()
 		fxt.AssertNil(json.Unmarshal(bytes, ctx))
 
 		// Verify all the values are still there.
@@ -266,6 +271,6 @@ func TestContext(t *testing.T) {
 		fxt.Assert(action == "action", "expected 'target_id', got %s", action)
 
 		environment := ctx.Environment()
-		fxt.Assert(environment == Production, "expected '%s', got %s", Production, environment)
+		fxt.Assert(environment == resultstore.Production, "expected '%s', got %s", resultstore.Production, environment)
 	})
 }
