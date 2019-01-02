@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
@@ -56,6 +57,8 @@ func Start(ctx context.Context, environment resultstore.Environment, projectID s
 	if err != nil {
 		return nil, err
 	}
+
+	log.Printf("created invocation at: %s", environment.InvocationURL(invocation.ID))
 
 	// Initialize the resultstore.Context.
 	con := resultstore.NewContext()

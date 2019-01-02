@@ -25,8 +25,13 @@ const (
 	Staging    Environment = "staging"
 )
 
+// Returns the URL of the Invocation with the given ID in this Environment.
+func (e Environment) InvocationURL(invocationID string) string {
+	return fmt.Sprintf("https://%s/results/invocations/%s/targets", e.frontendHostname(), invocationID)
+}
+
 // FrontendHostname is the hostname of the ResultStore UI for this Environment.
-func (e Environment) FrontendHostname() string {
+func (e Environment) frontendHostname() string {
 	switch e {
 	case Production:
 		return "source.cloud.google.com"
