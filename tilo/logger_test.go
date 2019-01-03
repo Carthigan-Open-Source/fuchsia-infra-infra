@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
 	"fuchsia.googlesource.com/infra/infra/fxtesting"
 	"fuchsia.googlesource.com/infra/infra/tilo"
 	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
@@ -62,14 +61,17 @@ func TestLogger(t *testing.T) {
 		t.Run("should create a Configuration for an Environment", func(t *testing.T) {
 			test(t, func(tester *loggerTester, logger tilo.Logger) {
 				input := tilo.EnvironmentFoundEvent{
-					Dimensions: testexec.DimensionSet{DeviceType: "NUC"},
+					EnvName: "NUC",
+					Properties: map[string]string{
+						"property": "value",
+					},
 				}
 
 				expectedConfig := &resultstore.Configuration{
 					ID:           "NUC",
 					InvocationID: "inv_id",
 					Properties: map[string]string{
-						"device_type": "NUC",
+						"property": "value",
 					},
 				}
 
@@ -94,7 +96,7 @@ func TestLogger(t *testing.T) {
 		t.Run("should create a Target for the test", func(t *testing.T) {
 			test(t, func(tester *loggerTester, logger tilo.Logger) {
 				input := tilo.TestFoundEvent{
-					Name: "test_a",
+					TestName: "test_a",
 				}
 				expectedTarget := &resultstore.Target{
 					ID: &resultstore.TargetID{

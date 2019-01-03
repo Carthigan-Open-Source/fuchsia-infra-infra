@@ -7,7 +7,6 @@ package tilo
 import (
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
 	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
 )
 
@@ -38,7 +37,12 @@ type TestStartedEvent struct {
 }
 
 // TestFoundEvent represents the discovery of a test.
-type TestFoundEvent = testexec.Test
+type TestFoundEvent struct {
+	TestName string
+}
 
 // EnvironmentFoundEvent represents the discovery of a test environment.
-type EnvironmentFoundEvent = testexec.Environment
+type EnvironmentFoundEvent struct {
+	EnvName    string
+	Properties map[string]string
+}

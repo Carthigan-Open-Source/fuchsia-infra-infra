@@ -11,7 +11,6 @@ import (
 	"log"
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/fuchsia/testexec"
 	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
 	"github.com/google/uuid"
 )
@@ -327,9 +326,9 @@ func (l *logger) createConfiguration(ctx context.Context, e EnvironmentFoundEven
 	}
 
 	config := &resultstore.Configuration{
-		ID:           e.Name(),
+		ID:           e.EnvName,
 		InvocationID: invocationID,
-		Properties:   l.dimensionSetToMap(e.Dimensions),
+		Properties:   e.Properties,
 	}
 
 	_, err = l.client.CreateConfiguration(ctx, config, invocationName)
@@ -349,7 +348,7 @@ func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
 
 	target := &resultstore.Target{
 		ID: &resultstore.TargetID{
-			ID:           e.Name,
+			ID:           e.TestName,
 			InvocationID: invocationID,
 		},
 		StartTime: dummyStartTime,
@@ -360,8 +359,8 @@ func (l *logger) createTarget(ctx context.Context, e TestFoundEvent) error {
 		return err
 	}
 
-	if !l.state.SetTarget(e.Name, target.Name) {
-		return fmt.Errorf("Target already exists for env %s", e.Name)
+	if !l.state.SetTarget(e.TestName, target.Name) {
+		return fmt.Errorf("Target already exists for env %s", e.TestName)
 	}
 
 	return nil
@@ -496,10 +495,4 @@ func (l *logger) testAction(testName, environmentName string) (string, error) {
 		return "", fmt.Errorf("no TestAction for test '%s' in environment '%s'", testName, environmentName)
 	}
 	return actionName, nil
-}
-
-func (l *logger) dimensionSetToMap(set testexec.DimensionSet) map[string]string {
-	return map[string]string{
-		"device_type": set.DeviceType,
-	}
 }

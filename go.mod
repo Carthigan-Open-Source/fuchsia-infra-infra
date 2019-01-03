@@ -12,7 +12,7 @@ require (
 	github.com/golang/protobuf v1.2.0
 	github.com/google/pprof v0.0.0-20181206194817-3ea8567a2e57 // indirect
 	github.com/google/subcommands v0.0.0-20180618214453-5bae204cdfb2
-	github.com/google/uuid v1.0.0
+	github.com/google/uuid v1.1.0
 	github.com/ianlancetaylor/demangle v0.0.0-20181102032728-5e5cf60278f6 // indirect
 	github.com/julienschmidt/httprouter v1.1.0
 	github.com/maruel/subcommands v0.0.0-20161130014849-8c2c452e1460
