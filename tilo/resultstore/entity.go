@@ -63,17 +63,10 @@ type Invocation struct {
 }
 
 func (i Invocation) ToResultStoreInvocation() *api.Invocation {
-	return &api.Invocation{
+	output := &api.Invocation{
 		Name: i.Name,
-		Id: &api.Invocation_Id{
-			InvocationId: i.ID,
-		},
 		StatusAttributes: &api.StatusAttributes{
 			Status: i.Status.ToResultStoreStatus(),
-		},
-		Timing: &api.Timing{
-			StartTime: timeToProtoTimestamp(i.StartTime),
-			Duration:  durationToProtoDuration(i.Duration),
 		},
 		InvocationAttributes: &api.InvocationAttributes{
 			ProjectId: i.ProjectID,
@@ -85,6 +78,25 @@ func (i Invocation) ToResultStoreInvocation() *api.Invocation {
 		},
 		Properties: mapToProperties(i.Properties),
 	}
+
+	// Leave ID nil if unspecified since resultstore throws an error when this field is
+	// set and does not match the original ID supplied when creating the Invocation.
+	if i.ID != "" {
+		output.Id = &api.Invocation_Id{
+			InvocationId: i.ID,
+		}
+	}
+
+	// Leave timing attributes nil if unspecified since resultstore throws an error when
+	// timing data contains invalid values such as Go's zero-value for time.Time.
+	if (i.StartTime != time.Time{}) || i.Duration != 0 {
+		output.Timing = &api.Timing{
+			StartTime: timeToProtoTimestamp(i.StartTime),
+			Duration:  durationToProtoDuration(i.Duration),
+		}
+	}
+
+	return output
 }
 
 func (i *Invocation) FromResultStoreInvocation(input *api.Invocation) {
