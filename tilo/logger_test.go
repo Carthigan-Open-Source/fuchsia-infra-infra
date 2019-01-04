@@ -186,15 +186,9 @@ func TestLogger(t *testing.T) {
 		})
 	})
 
-	t.Run("LogTestFinished", func(t *testing.T) {
-		t.Run("should mark a failed test's TestAction, ConfiguredTarget, Target and the Invocation as failed", func(t *testing.T) {
+	t.Run("SetInvocationStatus", func(t *testing.T) {
+		t.Run("should update the Invocation's status", func(t *testing.T) {
 			test(t, func(tester *loggerTester, logger tilo.Logger) {
-				input := tilo.TestFinishedEvent{
-					TestName:   "test_a",
-					EnvName:    "env_a",
-					TestStatus: tilo.TestFailed,
-				}
-
 				expectedInvocation := &resultstore.Invocation{
 					Name:   "resultstore_invocation_name",
 					Status: resultstore.Failed,
@@ -202,39 +196,6 @@ func TestLogger(t *testing.T) {
 
 				expectedInvocationFields := []string{
 					"status_attributes",
-				}
-
-				expectedTarget := &resultstore.Target{
-					Name:   "resultstore_target_name",
-					Status: resultstore.Failed,
-				}
-
-				expectedTargetFields := []string{
-					"timing.start_time",
-					"status_attributes",
-				}
-
-				expectedConfiguredTarget := &resultstore.ConfiguredTarget{
-					Name:   "resultstore_cfg_tgt_name",
-					Status: resultstore.Failed,
-				}
-
-				expectedConfiguredTargetFields := []string{
-					"timing.start_time",
-					"timing.duration",
-					"status_attributes",
-				}
-
-				expectedTestAction := &resultstore.TestAction{
-					Name:   "resultstore_action_name",
-					Status: resultstore.Failed,
-				}
-
-				expectedTestActionFields := []string{
-					"timing.start_time",
-					"timing.duration",
-					"status_attributes",
-					"files",
 				}
 
 				tester.SetInvocationName("resultstore_invocation_name")
@@ -245,35 +206,15 @@ func TestLogger(t *testing.T) {
 				tester.AssertNil(err)
 				tester.SetAuthToken("auth_token")
 
-				// Set the names of each entity that would have been created by the
-				// ResultStore backend because the Logger reads these names when coverting
-				// test events their ResultStore counterparts.
-				tester.SetConfiguredTarget("test_a", "env_a", "resultstore_cfg_tgt_name")
-				tester.SetTarget("test_a", "resultstore_target_name")
-				tester.SetTestAction("test_a", "env_a", "resultstore_action_name")
-
-				tester.EXPECT().
-					UpdateTestAction(expectedContext, expectedTestAction, expectedTestActionFields).
-					Return(expectedTestAction, nil)
-				tester.EXPECT().
-					UpdateConfiguredTarget(expectedContext, expectedConfiguredTarget, expectedConfiguredTargetFields).
-					Return(expectedConfiguredTarget, nil)
-				tester.EXPECT().
-					FinishConfiguredTarget(expectedContext, "resultstore_cfg_tgt_name").
-					Return(nil)
-				tester.EXPECT().
-					UpdateTarget(expectedContext, expectedTarget, expectedTargetFields).
-					Return(expectedTarget, nil)
-				tester.EXPECT().
-					FinishTarget(expectedContext, "resultstore_target_name").
-					Return(nil)
 				tester.EXPECT().
 					UpdateInvocation(expectedContext, expectedInvocation, expectedInvocationFields).
 					Return(nil, nil)
-				tester.AssertNil(logger.LogTestFinished(ctx, input))
+				tester.AssertNil(logger.SetInvocationStatus(ctx, resultstore.Failed))
 			})
 		})
+	})
 
+	t.Run("LogTestFinished", func(t *testing.T) {
 		t.Run("should udpate and Finish a test's ConfiguredTarget, Action, and Target", func(t *testing.T) {
 			test(t, func(tester *loggerTester, logger tilo.Logger) {
 				startTime := time.Date(1, 2, 3, 4, 5, 6, 7, time.UTC)

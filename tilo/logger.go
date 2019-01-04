@@ -101,6 +101,9 @@ type Logger interface {
 	// Action, ConfiguredTarget, and Target are updated and finished.
 	LogTestFinished(context.Context, TestFinishedEvent) error
 
+	// SetInvocationStatus updates the status of the Invocation.
+	SetInvocationStatus(context.Context, resultstore.Status) error
+
 	// End finishes the Invocation.
 	End(context.Context) error
 }
@@ -177,13 +180,6 @@ func (l *logger) LogTestFinished(ctx context.Context, e TestFinishedEvent) error
 		return err
 	}
 
-	// Fail the entire invocation if a single test failed.
-	if e.TestStatus != TestPassed {
-		if err := l.updateInvocationStatus(ctx, resultstore.Failed); err != nil {
-			return err
-		}
-	}
-
 	return l.finishTarget(ctx, e)
 }
 
@@ -196,7 +192,12 @@ func (l *logger) End(ctx context.Context) error {
 	return l.finishInvocation(ctx)
 }
 
-func (l *logger) updateInvocationStatus(ctx context.Context, status resultstore.Status) error {
+func (l *logger) SetInvocationStatus(ctx context.Context, status resultstore.Status) error {
+	ctx, err := l.setAuthToken(ctx)
+	if err != nil {
+		return err
+	}
+
 	invocationName, err := l.invocationName()
 	if err != nil {
 		return err
