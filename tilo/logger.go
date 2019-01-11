@@ -11,7 +11,7 @@ import (
 	"log"
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
+	"fuchsia.googlesource.com/infra/infra/resultstore"
 	"github.com/google/uuid"
 )
 

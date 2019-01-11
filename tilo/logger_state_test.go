@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"fuchsia.googlesource.com/infra/infra/fxtesting"
-	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
+	"fuchsia.googlesource.com/infra/infra/resultstore"
 )
 
 func TestLoggerState(t *testing.T) {

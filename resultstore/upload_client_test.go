@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
-	mocks "fuchsia.googlesource.com/infra/infra/tilo/resultstore/mocks"
+	"fuchsia.googlesource.com/infra/infra/resultstore"
+	mocks "fuchsia.googlesource.com/infra/infra/resultstore/mocks"
 	"github.com/golang/mock/gomock"
 
 	api "google.golang.org/genproto/googleapis/devtools/resultstore/v2"

@@ -7,7 +7,7 @@ package tilo
 import (
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
+	"fuchsia.googlesource.com/infra/infra/resultstore"
 )
 
 // TestStatus describes the outcome of a test.

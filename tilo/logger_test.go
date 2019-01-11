@@ -11,8 +11,8 @@ import (
 
 	"fuchsia.googlesource.com/infra/infra/fxtesting"
 	"fuchsia.googlesource.com/infra/infra/tilo"
-	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
-	mock_resultstore "fuchsia.googlesource.com/infra/infra/tilo/resultstore/mocks"
+	"fuchsia.googlesource.com/infra/infra/resultstore"
+	mock_resultstore "fuchsia.googlesource.com/infra/infra/resultstore/mocks"
 	"github.com/golang/mock/gomock"
 )
 

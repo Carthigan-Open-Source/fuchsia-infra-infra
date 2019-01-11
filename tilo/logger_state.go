@@ -7,7 +7,7 @@ package tilo
 import (
 	"fmt"
 
-	"fuchsia.googlesource.com/infra/infra/tilo/resultstore"
+	"fuchsia.googlesource.com/infra/infra/resultstore"
 )
 
 // LoggerState stores information necessary to create an Invocation. It is used to support
