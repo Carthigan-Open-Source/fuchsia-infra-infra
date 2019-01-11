@@ -16,6 +16,15 @@ import (
 	"google.golang.org/grpc/credentials/oauth"
 )
 
+// Connect returns a new UploadClient connected to the ResultStore backend at the given host.
+func Connect(ctx context.Context, environment Environment) (UploadClient, error) {
+	conn, err := connectToGRPCHost(ctx, environment.GRPCServiceAddress())
+	if err != nil {
+		return nil, err
+	}
+	return NewUploadClient(api.NewResultStoreUploadClient(conn)), nil
+}
+
 // Environment describes which ResultStore environment to use.
 type Environment string
 
@@ -56,16 +65,7 @@ func (e Environment) GRPCServiceAddress() string {
 	}
 }
 
-// Connect returns a new UploadClient connected to the ResultStore backend at the given host.
-func Connect(ctx context.Context, environment Environment) (UploadClient, error) {
-	conn, err := connectToGRPCHost(ctx, environment.GRPCServiceAddress())
-	if err != nil {
-		return nil, err
-	}
-	return NewUploadClient(api.NewResultStoreUploadClient(conn)), nil
-}
-
-// AuthMode specifies how to authenticate with ResultStore.
+// AuthMode specifies how to authenticate with
 type AuthMode string
 
 // AuthMode constants.
