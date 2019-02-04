@@ -2,6 +2,5 @@
   "fuchsia.googlesource.com/infra/infra/cmd/buildsetlookup",
   "fuchsia.googlesource.com/infra/infra/cmd/catapult",
   "fuchsia.googlesource.com/infra/infra/cmd/lkgs",
-  "fuchsia.googlesource.com/infra/infra/cmd/swarm_docker",
-  "fuchsia.googlesource.com/infra/infra/cmd/testsharder"
+  "fuchsia.googlesource.com/infra/infra/cmd/swarm_docker"
 ]
