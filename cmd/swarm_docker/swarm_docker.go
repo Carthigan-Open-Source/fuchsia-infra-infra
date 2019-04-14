@@ -88,6 +88,7 @@ type Container struct {
 		Target   string `json:"target"`
 		ReadOnly bool   `json:"readonly,omitempty"`
 	} `json:"mounts,omitempty"`
+	CapAdd     []string `json:"capadd,omitempty"`
 	hostname   string
 	domainname string
 	cpuset     string
@@ -340,6 +341,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 			ReadOnly: m.ReadOnly,
 		})
 	}
+	hostConfig.CapAdd = append(hostConfig.CapAdd, c.CapAdd...)
 	networkingConfig := network.NetworkingConfig{}
 	res, err := p.client.ContainerCreate(ctx, &config, &hostConfig, &networkingConfig, c.Name)
 	if err != nil {
@@ -544,6 +546,7 @@ func main() {
 			Name:       c.Name,
 			Devices:    c.Devices,
 			Mounts:     c.Mounts,
+			CapAdd:     c.CapAdd,
 			hostname:   fmt.Sprintf("%s--%s", hostname, c.Name),
 			domainname: domainname,
 			cpuset:     cpuset,
