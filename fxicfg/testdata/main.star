@@ -4,4 +4,4 @@
 
 load("//configs/example.star", example="example")
 
-print(proto.to_textpb(example))
+output = example
