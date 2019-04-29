@@ -13,6 +13,7 @@ import (
 
 	"fuchsia.googlesource.com/infra/infra/fxicfg"
 	"github.com/google/subcommands"
+	luci "go.chromium.org/luci/starlark/interpreter"
 )
 
 type GenerateCommand struct{}
@@ -45,7 +46,7 @@ func (cmd *GenerateCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...i
 
 func (cmd *GenerateCommand) execute(ctx context.Context, path string) error {
 	root, main := filepath.Dir(path), filepath.Base(path)
-	_, err := fxicfg.Generate(root, main)
+	_, _, err := fxicfg.Generate(luci.FileSystemLoader(root), main)
 	return err
 }
 
