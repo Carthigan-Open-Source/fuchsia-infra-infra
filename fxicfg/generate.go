@@ -6,6 +6,9 @@ package fxicfg
 
 import (
 	"context"
+	"io/ioutil"
+	"os"
+	"path/filepath"
 
 	"fuchsia.googlesource.com/infra/infra/fxicfg/builtins"
 	"fuchsia.googlesource.com/infra/infra/fxicfg/loaders"
@@ -14,6 +17,11 @@ import (
 
 	luci "go.chromium.org/luci/starlark/interpreter"
 	"go.starlark.net/starlark"
+)
+
+const (
+	// The default output directory, if one is not supplied.
+	defaultOutputDir = "generated"
 )
 
 // Generate executes LUCI's starlark interpreter with Fuchsia packages and globals.
@@ -65,4 +73,21 @@ func Generate(loader luci.Loader, main string) (state.State, starlark.StringDict
 	}
 
 	return tm.State(), globals, nil
+}
+
+func CommitState(s state.State) error {
+	dir := s.OutputDir
+	if dir == "" {
+		dir = defaultOutputDir
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	for k, v := range s.OutputFiles {
+		path := filepath.Join(dir, k)
+		if err := ioutil.WriteFile(path, v, 0644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
