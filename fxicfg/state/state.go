@@ -20,3 +20,9 @@ type State struct {
 	// starlark file.
 	OutputDir string
 }
+
+func NewState() *State {
+	return &State{
+		OutputFiles: make(map[string][]byte),
+	}
+}

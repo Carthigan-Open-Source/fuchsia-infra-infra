@@ -27,20 +27,6 @@ func GetThreadState(th *starlark.Thread) (State, error) {
 	return state, nil
 }
 
-// UpdateThreadState performs an atomic modification to the State inside a starlark.Thread
-// If update returns an error, the Thread's state is unmodified.
-func UpdateThreadState(th *starlark.Thread, update func(state *State) error) error {
-	s, err := GetThreadState(th)
-	if err != nil {
-		return fmt.Errorf("failed to get state from thread %q: %v", th.Name, err)
-	}
-	if err := update(&s); err != nil {
-		return err
-	}
-	SetThreadState(th, s)
-	return nil
-}
-
 // ThreadModifier passes state information between starlark.Thread objects. This is
 // primarily used by the generator as a LUCI interpreter hook.
 type ThreadModifier State

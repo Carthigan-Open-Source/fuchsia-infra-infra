@@ -15,9 +15,10 @@ import (
 // predeclared starlark modules.
 func All() starlark.StringDict {
 	return starlark.StringDict{
+		"struct": starlark.NewBuiltin(starlarkstruct.Default.String(), starlarkstruct.Make),
 		"fxicfg": starlarkstruct.FromStringDict(starlark.String("fxicfg"), starlark.StringDict{
-			"set_output_dir": starlark.NewBuiltin("set_output_dir", setOutputDir),
-			// TODO(IN-1102): Builtin to register a new file to generate.
+			"set_output_dir":  starlark.NewBuiltin("set_output_dir", setOutputDir),
+			"add_output_file": starlark.NewBuiltin("add_output_file", addOutputFile),
 		}),
 	}
 }

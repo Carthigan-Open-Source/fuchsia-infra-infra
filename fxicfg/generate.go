@@ -43,7 +43,7 @@ func Generate(loader luci.Loader, main string) (state.State, starlark.StringDict
 		predecl[k] = v
 	}
 
-	var tm state.ThreadModifier
+	tm := state.ThreadModifier(*state.NewState())
 	interp := luci.Interpreter{
 		Predeclared: predecl,
 		Packages:    pkgs,

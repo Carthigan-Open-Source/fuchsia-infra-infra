@@ -26,6 +26,7 @@ require (
 	go.chromium.org/luci v0.0.0-20190424002059-5e171fd1d81f
 	go.starlark.net v0.0.0-20190419184726-d9868e9b3cc7
 	golang.org/x/oauth2 v0.0.0-20181003184128-c57b0facaced // indirect
+	golang.org/x/tools v0.0.0-20190430004104-b9fed7929fc1 // indirect
 	google.golang.org/api v0.0.0-20181003000758-f5c49d98d21c // indirect
 	google.golang.org/genproto v0.0.0-20181004005441-af9cb2a35e7f
 	google.golang.org/grpc v1.15.0 // indirect
