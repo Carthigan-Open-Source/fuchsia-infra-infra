@@ -3,9 +3,11 @@
 
 package recipes
 
-import proto "github.com/golang/protobuf/proto"
-import fmt "fmt"
-import math "math"
+import (
+	fmt "fmt"
+	proto "github.com/golang/protobuf/proto"
+	math "math"
+)
 
 // Reference imports to suppress errors if they are not otherwise used.
 var _ = proto.Marshal
@@ -16,7 +18,7 @@ var _ = math.Inf
 // is compatible with the proto package it is being compiled against.
 // A compilation error at this line likely means your copy of the
 // proto package needs to be updated.
-const _ = proto.ProtoPackageIsVersion2 // please upgrade the proto package
+const _ = proto.ProtoPackageIsVersion3 // please upgrade the proto package
 
 type Example struct {
 	FieldA               *Example_FieldA `protobuf:"bytes,1,opt,name=field_a,json=fieldA,proto3" json:"field_a,omitempty"`
@@ -31,14 +33,15 @@ func (*Example) ProtoMessage()    {}
 func (*Example) Descriptor() ([]byte, []int) {
 	return fileDescriptor_a131720fbcb681f7, []int{0}
 }
+
 func (m *Example) XXX_Unmarshal(b []byte) error {
 	return xxx_messageInfo_Example.Unmarshal(m, b)
 }
 func (m *Example) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
 	return xxx_messageInfo_Example.Marshal(b, m, deterministic)
 }
-func (dst *Example) XXX_Merge(src proto.Message) {
-	xxx_messageInfo_Example.Merge(dst, src)
+func (m *Example) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_Example.Merge(m, src)
 }
 func (m *Example) XXX_Size() int {
 	return xxx_messageInfo_Example.Size(m)
@@ -69,14 +72,15 @@ func (*Example_FieldA) ProtoMessage()    {}
 func (*Example_FieldA) Descriptor() ([]byte, []int) {
 	return fileDescriptor_a131720fbcb681f7, []int{0, 0}
 }
+
 func (m *Example_FieldA) XXX_Unmarshal(b []byte) error {
 	return xxx_messageInfo_Example_FieldA.Unmarshal(m, b)
 }
 func (m *Example_FieldA) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
 	return xxx_messageInfo_Example_FieldA.Marshal(b, m, deterministic)
 }
-func (dst *Example_FieldA) XXX_Merge(src proto.Message) {
-	xxx_messageInfo_Example_FieldA.Merge(dst, src)
+func (m *Example_FieldA) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_Example_FieldA.Merge(m, src)
 }
 func (m *Example_FieldA) XXX_Size() int {
 	return xxx_messageInfo_Example_FieldA.Size(m)
