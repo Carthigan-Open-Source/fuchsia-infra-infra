@@ -34,3 +34,4 @@ package recipe_modules.infra.fuchsia;
 
 option go_package = "recipes";
 ```
+
