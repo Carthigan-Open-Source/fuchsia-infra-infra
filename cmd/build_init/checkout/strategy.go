@@ -1,0 +1,133 @@
+// Copyright 2019 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package checkout
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"fuchsia.googlesource.com/infra/infra/cmd/build_init/executable"
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+)
+
+// Strategy checks out a git repository to bootstrap a CI/CQ build.
+//
+// This is primarily used to checkout the integration repository.
+type Strategy interface {
+	Name() string
+	Checkout(git executable.Executable) error
+}
+
+// NewStrategy selects a Strategy for the given git repo URL and build input. input is the
+// current Buildbucket build input. repoURL is the repository containing test inputs. This
+// ensures that the patched versions of test inputs are used if they're modified, or
+// fetched from an expected revision if not.
+//
+//   If the build input indicates that the repo at repoURL was modified:
+//     * checkout from patchset if the build input has a Gerrit change.
+//     * checkout from a commit if the build input has Gitiles commit.
+//
+//   If the build input indicates otherwise:
+//     * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
+//       that there is no build input (nothing to test).
+//     * otherwise checkout from head.
+func NewStrategy(input buildbucketpb.Build_Input, repoURL url.URL) (Strategy, error) {
+	if len(input.GerritChanges) == 0 && input.GitilesCommit == nil {
+		return nil, errors.New("build input has no changes")
+	}
+
+	if len(input.GerritChanges) > 0 {
+		change := input.GerritChanges[0]
+		changeURL := url.URL{
+			Scheme: repoURL.Scheme, // gerrit changes have no scheme.
+			Host:   removeCodeReviewSuffix(change.Host),
+			Path:   change.Project,
+		}
+		if changeURL.String() == repoURL.String() {
+			return checkoutChange{change: change, parent: input.GitilesCommit}, nil
+		}
+	} else if input.GitilesCommit != nil {
+		commit := input.GitilesCommit
+		commitURL := url.URL{
+			Scheme: repoURL.Scheme, // gitiles commits have no scheme.
+			Host:   commit.Host,
+			Path:   commit.Project,
+		}
+		if commitURL.String() == repoURL.String() {
+			return checkoutCommit{commit: input.GitilesCommit}, nil
+		}
+	}
+
+	return checkoutHead{repoURL}, nil
+}
+
+// checks out from a Gerrit change by rebasing that change on top of a Gitiles commit.
+type checkoutChange struct {
+	change *buildbucketpb.GerritChange
+	parent *buildbucketpb.GitilesCommit
+}
+
+func (c checkoutChange) Name() string {
+	return "CheckoutChange"
+}
+func (c checkoutChange) Checkout(git executable.Executable) error {
+	host := removeCodeReviewSuffix(c.change.Host)
+	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
+	ref := gitilesChangeRef(*c.change)
+	return git.RunAll(
+		// Checkout the patch.
+		[]string{"init"},
+		[]string{"remote", "add", "origin", url},
+		[]string{"fetch", "--tags", "origin", ref},
+		[]string{"checkout", "--force", "FETCH_HEAD"},
+		// Rebase on top of parent.
+		[]string{"fetch", "origin", c.parent.Id},
+		[]string{"rebase", "FETCH_HEAD"},
+	)
+}
+
+// checks out from a Gitiles commit.
+type checkoutCommit struct {
+	commit *buildbucketpb.GitilesCommit
+}
+
+func (c checkoutCommit) Name() string {
+	return "CheckoutCommit"
+}
+func (c checkoutCommit) Checkout(git executable.Executable) error {
+	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
+	return git.RunAll(
+		[]string{"init"},
+		[]string{"remote", "add", "origin", url},
+		[]string{"fetch", "--depth=1", "origin", c.commit.Id},
+		[]string{"checkout", "FETCH_HEAD"},
+	)
+}
+
+// checks out a repository at HEAD.
+type checkoutHead struct {
+	url url.URL
+}
+
+func (c checkoutHead) Name() string {
+	return "CheckoutHead"
+}
+func (c checkoutHead) Checkout(git executable.Executable) error {
+	return git.Run("clone", "--depth=1", c.url.String())
+}
+
+// Converts foo-review.googlesource.com to foo.googlesource.com
+func removeCodeReviewSuffix(host string) string {
+	return strings.ReplaceAll(host, "-review.googlesource.com", ".googlesource.com")
+}
+
+// Returns the Gitiles ref for a gerrit changeNumber. The ref has the form xx/yyyy/zz
+// where xx is `yyyy modulo 100` (always 2 digits), and zz is the patchset number.
+func gitilesChangeRef(change buildbucketpb.GerritChange) string {
+	changeno := change.Change
+	return fmt.Sprintf("refs/changes/%02d/%d/%d", changeno%100, changeno, change.Patchset)
+}
