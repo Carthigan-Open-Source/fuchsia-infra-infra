@@ -32,7 +32,6 @@ import (
 	"github.com/golang/protobuf/proto"
 
 	"fuchsia.googlesource.com/infra/infra/cmd/build_init/checkout"
-	"fuchsia.googlesource.com/infra/infra/cmd/build_init/executable"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
@@ -49,9 +48,6 @@ var (
 
 	// The name of the integration repository.
 	integrationProject string
-
-	// The path to the git executable.
-	gitPath string
 
 	// The directory containing specs in the integration repository.
 	specDir string
@@ -72,7 +68,6 @@ func init() {
 	flag.StringVar(&integrationProject, "integration_project", "", "The name of the integration repository")
 
 	// Optional
-	flag.StringVar(&gitPath, "git", defaultGitPath, "The path to git")
 	flag.StringVar(&specDir, "spec_dir", defaultSpecDir, "The directory containing specs in the integration repository")
 }
 
@@ -87,9 +82,6 @@ func main() {
 }
 
 func validateInputs() error {
-	if gitPath == "" {
-		return errors.New("missing -git")
-	}
 	if integrationHost == "" {
 		return errors.New("missing -integration_host")
 	}
@@ -112,15 +104,9 @@ func validateInputs() error {
 }
 
 func execute(ctx context.Context) error {
-	checkoutStrategy, err := checkout.NewStrategy(*build.Input, integrationURL)
-	if err != nil {
+	if err := checkout.Checkout(*build.Input, integrationURL); err != nil {
 		return err
 	}
-	git := executable.Executable(gitPath)
-	if err := checkoutStrategy.Checkout(git); err != nil {
-		return err
-	}
-
 	specPath := fmt.Sprintf("%s/%s/%s", specDir, build.Builder.Bucket, build.Builder.Builder)
 	fd, err := os.Open(specPath)
 	if err != nil {

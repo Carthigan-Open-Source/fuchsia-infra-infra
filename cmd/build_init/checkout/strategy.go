@@ -10,19 +10,19 @@ import (
 	"net/url"
 	"strings"
 
-	"fuchsia.googlesource.com/infra/infra/cmd/build_init/executable"
+	"fuchsia.googlesource.com/infra/infra/cmd/build_init/execution"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
-// Strategy checks out a git repository to bootstrap a CI/CQ build.
+// strategy checks out a git repository to bootstrap a CI/CQ build.
 //
 // This is primarily used to checkout the integration repository.
-type Strategy interface {
+type strategy interface {
 	Name() string
-	Checkout(git executable.Executable) error
+	Checkout(*execution.Executor) error
 }
 
-// NewStrategy selects a Strategy for the given git repo URL and build input. input is the
+// newStrategy selects a strategy for the given git repo URL and build input. input is the
 // current Buildbucket build input. repoURL is the repository containing test inputs. This
 // ensures that the patched versions of test inputs are used if they're modified, or
 // fetched from an expected revision if not.
@@ -35,7 +35,7 @@ type Strategy interface {
 //     * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
 //       that there is no build input (nothing to test).
 //     * otherwise checkout from head.
-func NewStrategy(input buildbucketpb.Build_Input, repoURL url.URL) (Strategy, error) {
+func newStrategy(input buildbucketpb.Build_Input, repoURL url.URL) (strategy, error) {
 	if len(input.GerritChanges) == 0 && input.GitilesCommit == nil {
 		return nil, errors.New("build input has no changes")
 	}
@@ -74,20 +74,21 @@ type checkoutChange struct {
 func (c checkoutChange) Name() string {
 	return "CheckoutChange"
 }
-func (c checkoutChange) Checkout(git executable.Executable) error {
+
+func (c checkoutChange) Checkout(executor *execution.Executor) error {
 	host := removeCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
 	ref := gitilesChangeRef(*c.change)
-	return git.RunAll(
+	return executor.ExecAll([][]string{
 		// Checkout the patch.
-		[]string{"init"},
-		[]string{"remote", "add", "origin", url},
-		[]string{"fetch", "--tags", "origin", ref},
-		[]string{"checkout", "--force", "FETCH_HEAD"},
+		{git, "init"},
+		{git, "remote", "add", "origin", url},
+		{git, "fetch", "--tags", "origin", ref},
+		{git, "checkout", "--force", "FETCH_HEAD"},
 		// Rebase on top of parent.
-		[]string{"fetch", "origin", c.parent.Id},
-		[]string{"rebase", "FETCH_HEAD"},
-	)
+		{git, "fetch", "origin", c.parent.Id},
+		{git, "rebase", "FETCH_HEAD"},
+	})
 }
 
 // checks out from a Gitiles commit.
@@ -98,14 +99,14 @@ type checkoutCommit struct {
 func (c checkoutCommit) Name() string {
 	return "CheckoutCommit"
 }
-func (c checkoutCommit) Checkout(git executable.Executable) error {
+func (c checkoutCommit) Checkout(executor *execution.Executor) error {
 	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
-	return git.RunAll(
-		[]string{"init"},
-		[]string{"remote", "add", "origin", url},
-		[]string{"fetch", "--depth=1", "origin", c.commit.Id},
-		[]string{"checkout", "FETCH_HEAD"},
-	)
+	return executor.ExecAll([][]string{
+		{git, "init"},
+		{git, "remote", "add", "origin", url},
+		{git, "fetch", "--depth=1", "origin", c.commit.Id},
+		{git, "checkout", "FETCH_HEAD"},
+	})
 }
 
 // checks out a repository at HEAD.
@@ -116,8 +117,8 @@ type checkoutHead struct {
 func (c checkoutHead) Name() string {
 	return "CheckoutHead"
 }
-func (c checkoutHead) Checkout(git executable.Executable) error {
-	return git.Run("clone", "--depth=1", c.url.String())
+func (c checkoutHead) Checkout(executor *execution.Executor) error {
+	return executor.Exec(git, "clone", "--depth=1", c.url.String())
 }
 
 // Converts foo-review.googlesource.com to foo.googlesource.com

@@ -115,7 +115,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			strategy, err := NewStrategy(tt.input, tt.integrationURL)
+			strategy, err := newStrategy(tt.input, tt.integrationURL)
 			switch {
 			case err != nil && !tt.expectErr:
 				t.Errorf("unexpected error: %v", err)
