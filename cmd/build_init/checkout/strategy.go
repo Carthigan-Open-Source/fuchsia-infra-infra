@@ -14,9 +14,7 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
-// strategy checks out a git repository to bootstrap a CI/CQ build.
-//
-// This is primarily used to checkout the integration repository.
+// strategy checks out a git repository according to a Buildbucket build input.
 type strategy interface {
 	Name() string
 	Checkout(*execution.Executor) error

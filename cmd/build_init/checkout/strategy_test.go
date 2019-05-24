@@ -17,7 +17,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 		name string
 
 		// The integratoin repo URL.
-		integrationURL url.URL
+		specRepoURL url.URL
 
 		// The Buildbucket build input.
 		input buildbucketpb.Build_Input
@@ -29,11 +29,11 @@ func TestNewCheckoutStrategy(t *testing.T) {
 		expectErr bool
 	}{
 		{
-			name: "gerrit change is not for the integration project",
-			integrationURL: url.URL{
+			name: "gerrit change is not for the specs project",
+			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia-review.googlesource.com",
-				Path:   "/integration",
+				Path:   "/specs",
 			},
 			input: buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{{
@@ -44,26 +44,26 @@ func TestNewCheckoutStrategy(t *testing.T) {
 			expectedStrategyName: "CheckoutHead",
 		},
 		{
-			name: "gerrit change is for the integration project",
-			integrationURL: url.URL{
+			name: "gerrit change is for the specs project",
+			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/integration",
+				Path:   "/specs",
 			},
 			input: buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{{
 					Host:    "fuchsia.googlesource.com",
-					Project: "integration",
+					Project: "specs",
 				}},
 			},
 			expectedStrategyName: "CheckoutChange",
 		},
 		{
-			name: "gitiles commit is not for the integration project",
-			integrationURL: url.URL{
+			name: "gitiles commit is not for the specs project",
+			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/integration",
+				Path:   "/specs",
 			},
 			input: buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
@@ -74,16 +74,16 @@ func TestNewCheckoutStrategy(t *testing.T) {
 			expectedStrategyName: "CheckoutHead",
 		},
 		{
-			name: "gitiles commit is for the integration project",
-			integrationURL: url.URL{
+			name: "gitiles commit is for the specs project",
+			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/integration",
+				Path:   "/specs",
 			},
 			input: buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
-					Project: "integration",
+					Project: "specs",
 				},
 			},
 			expectedStrategyName: "CheckoutCommit",
@@ -93,20 +93,19 @@ func TestNewCheckoutStrategy(t *testing.T) {
 
 		{
 			name: "Buildbucket build input has no gitiles commit or gerrit change",
-			integrationURL: url.URL{
+			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/integration",
+				Path:   "/specs",
 			},
 			input:     buildbucketpb.Build_Input{},
 			expectErr: true,
 		},
 		{
-			name: "integrationURL has no scheme",
-			integrationURL: url.URL{
-				Scheme: "https",
+			name: "specRepoURL has no scheme",
+			specRepoURL: url.URL{
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/integration",
+				Path:   "/specs",
 			},
 			input:     buildbucketpb.Build_Input{},
 			expectErr: true,
@@ -115,7 +114,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			strategy, err := newStrategy(tt.input, tt.integrationURL)
+			strategy, err := newStrategy(tt.input, tt.specRepoURL)
 			switch {
 			case err != nil && !tt.expectErr:
 				t.Errorf("unexpected error: %v", err)

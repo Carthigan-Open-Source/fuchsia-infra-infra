@@ -2,19 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Package main initializes a Fuchsia Buildbucket build by creating a checkout of the
-// specified integration repository according to the current build input. Clients should
-// run this in the directory where they want the repository to be checked out.
+// Package main reads a recipe spec by creating a checkout of the specified repository,
+// according to the current build input. Clients should run this in the directory where
+// they want the repository to be checked out. The spec is printed to stdout on success.
+// On failure, a non-zero exit code is returned.
 //
-// Fuchsia build specs are stored in the integration repository. When //integration is
-// modified, the build should use the patched //integration instead of HEAD, so this tool
-// should be run as one of the first recipe steps.
-//
-// Eventually, it will be run as the first subcommand under kitchen, and execute recipes
-// itself. For now, it prints the appropriate spec to stdout. This MUST be called after
-// the input Buildbucket build has been resolved to contain a Gitiles commit. The
-// build.proto object written to stdin must be base64 encoded to avoid logging invalid
-// UTF-8 characters which breaks logdog.
+// This MUST be called after the input Buildbucket build has been resolved to contain a
+// Gitiles commit. The build.proto object written to stdin must be base64 encoded to avoid
+// logging invalid UTF-8 characters which breaks logdog.
 package main
 
 import (
@@ -36,27 +31,27 @@ import (
 )
 
 const (
-	// The directory containing specs in the integration repository.
+	// The directory containing specs in the spec repository.
 	defaultSpecDir = "infra/config/generated"
 	defaultGitPath = "/usr/bin/git"
 )
 
 // Command line flags.
 var (
-	// The host where the integration repository lives.
-	integrationHost string
+	// The host where the spec repository lives.
+	specRepoHost string
 
-	// The name of the integration repository.
-	integrationProject string
+	// The name of the spec repository.
+	specRepo string
 
-	// The directory containing specs in the integration repository.
+	// The directory containing specs in the spec repository.
 	specDir string
 )
 
 // Variables derived from user input.
 var (
-	// The URL to the integration repository.
-	integrationURL url.URL
+	// The URL to the spec repository.
+	specRepoURL url.URL
 
 	// The build.proto object read from stdin.
 	build buildbucketpb.Build
@@ -64,11 +59,11 @@ var (
 
 func init() {
 	// Required
-	flag.StringVar(&integrationHost, "integration_host", "", "The URL of the integration repository")
-	flag.StringVar(&integrationProject, "integration_project", "", "The name of the integration repository")
+	flag.StringVar(&specRepoHost, "spec_repo_host", "", "The URL of the spec repository")
+	flag.StringVar(&specRepo, "spec_project", "", "The name of the spec repository")
 
 	// Optional
-	flag.StringVar(&specDir, "spec_dir", defaultSpecDir, "The directory containing specs in the integration repository")
+	flag.StringVar(&specDir, "spec_dir", defaultSpecDir, "The directory containing specs")
 }
 
 func main() {
@@ -82,16 +77,16 @@ func main() {
 }
 
 func validateInputs() error {
-	if integrationHost == "" {
-		return errors.New("missing -integration_host")
+	if specRepoHost == "" {
+		return errors.New("missing -spec_repo_host")
 	}
-	if integrationProject == "" {
-		return errors.New("missing -integration_project")
+	if specRepo == "" {
+		return errors.New("missing -spec_project")
 	}
-	integrationURL = url.URL{
+	specRepoURL = url.URL{
 		Scheme: "https",
-		Host:   integrationHost,
-		Path:   "/" + integrationProject,
+		Host:   specRepoHost,
+		Path:   "/" + specRepo,
 	}
 
 	buildProto, err := loadBuildProto(os.Stdin)
@@ -99,12 +94,11 @@ func validateInputs() error {
 		return fmt.Errorf("failed to read build.proto: %v", err)
 	}
 	build = *buildProto
-
 	return nil
 }
 
 func execute(ctx context.Context) error {
-	if err := checkout.Checkout(*build.Input, integrationURL); err != nil {
+	if err := checkout.Checkout(*build.Input, specRepoURL); err != nil {
 		return err
 	}
 	specPath := fmt.Sprintf("%s/%s/%s", specDir, build.Builder.Bucket, build.Builder.Builder)
