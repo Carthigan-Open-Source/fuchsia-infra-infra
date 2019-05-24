@@ -10,6 +10,11 @@
 // This MUST be called after the input Buildbucket build has been resolved to contain a
 // Gitiles commit. The build.proto object written to stdin must be base64 encoded to avoid
 // logging invalid UTF-8 characters which breaks logdog.
+//
+// The exit codes of this program are as follows:
+// 0: Ok
+// 1: Unexpected fatal error
+// 2: The spec file was not found
 package main
 
 import (
@@ -34,6 +39,13 @@ const (
 	// The directory containing specs in the spec repository.
 	defaultSpecDir = "infra/config/generated"
 	defaultGitPath = "/usr/bin/git"
+)
+
+// Exit codes
+const (
+	ExitOk           = 0
+	ExitFatal        = 1
+	ExitFileNotFound = 2
 )
 
 // Command line flags.
@@ -67,9 +79,7 @@ func main() {
 	if err := validateInputs(); err != nil {
 		log.Fatal(err)
 	}
-	if err := execute(context.Background()); err != nil {
-		log.Fatal(err)
-	}
+	os.Exit(execute(context.Background()))
 }
 
 func validateInputs() (err error) {
@@ -89,20 +99,29 @@ func validateInputs() (err error) {
 	return err
 }
 
-func execute(ctx context.Context) error {
+func execute(ctx context.Context) (code int) {
 	if err := checkout.Checkout(*build.Input, *specRepoURL); err != nil {
-		return err
+		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
+		return ExitFatal
 	}
+
 	specPath := fmt.Sprintf("%s/%s/%s", specDir, build.Builder.Bucket, build.Builder.Builder)
+	if _, err := os.Stat(specPath); os.IsNotExist(err) {
+		log.Printf("file not found %v", specPath)
+		return ExitFileNotFound
+	}
 	fd, err := os.Open(specPath)
 	if err != nil {
-		return err
+		log.Printf("failed to open file %v: %v", specPath, err)
+		return ExitFatal
 	}
 	defer fd.Close()
 	if _, err := io.Copy(os.Stdout, fd); err != nil {
-		return err
+		log.Printf("failed to write file to output: %v", err)
+		return ExitFatal
 	}
-	return nil
+
+	return ExitOk
 }
 
 // Loads a buildbucketpb.Build message from the given reader. The input must be base64.
