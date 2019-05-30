@@ -25,10 +25,11 @@ import (
 )
 
 var (
-	host      string
-	builderID string
-	buildSet  string
-	output    string
+	host        string
+	builderID   string
+	buildSet    string
+	buildStatus int
+	output      string
 	// LUCI flags used to parse command-line authentication options.
 	authFlags authcli.Flags
 )
@@ -37,6 +38,7 @@ func init() {
 	flag.StringVar(&host, "host", "cr-buildbucket.appspot.com", "the buildbucket host to use (default is cr-buildbucket.appspot.com)")
 	flag.StringVar(&builderID, "builder-id", "", "name of the builders to use as a reference (e.g. fuchsia/ci/garnet-x64)")
 	flag.StringVar(&buildSet, "build-set", "", "a unique buildset id in buildbucket (e.g. commit/gitiles/fuchsia.googlesource.com/topaz/+/e3127e0bd6d57da7a5959ee70eb0a396590e6d53)")
+	flag.IntVar(&buildStatus, "build-status", int(buildbucketpb.Status_SUCCESS), "expected build status (default is 12, SUCCESS). see https://godoc.org/go.chromium.org/luci/buildbucket/proto#Status")
 	flag.StringVar(&output, "output-file", "", "name of the file to write snapshot to (default is stdout)")
 
 	authFlags = authcli.Flags{}
@@ -56,11 +58,11 @@ func parseBuilderID(builderID string) (*buildbucketpb.BuilderID, error) {
 	}, nil
 }
 
-func getBuildIDForBuilderAndBuildSet(ctx context.Context, host, buildSetID string, builderID *buildbucketpb.BuilderID, buildsClient buildbucketpb.BuildsClient) (int64, error) {
+func getBuildIDForBuilderAndBuildSet(ctx context.Context, host, buildSetID string, builderID *buildbucketpb.BuilderID, buildStatus int32, buildsClient buildbucketpb.BuildsClient) (int64, error) {
 	res, err := buildsClient.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
 		Predicate: &buildbucketpb.BuildPredicate{
 			Builder: builderID,
-			Status:  buildbucketpb.Status_SUCCESS,
+			Status:  buildbucketpb.Status(buildStatus),
 			Tags: []*buildbucketpb.StringPair{
 				&buildbucketpb.StringPair{
 					Key:   "buildset",
@@ -108,7 +110,7 @@ func main() {
 		Host: host,
 	})
 
-	buildID, err := getBuildIDForBuilderAndBuildSet(ctx, host, buildSet, id, buildsClient)
+	buildID, err := getBuildIDForBuilderAndBuildSet(ctx, host, buildSet, id, int32(buildStatus), buildsClient)
 	if err != nil {
 		log.Fatalf(err.Error())
 	}
