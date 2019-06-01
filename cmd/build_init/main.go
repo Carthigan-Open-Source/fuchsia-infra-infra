@@ -28,6 +28,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
 
 	"github.com/golang/protobuf/proto"
 
@@ -79,7 +80,7 @@ func main() {
 	if err := validateInputs(); err != nil {
 		log.Fatal(err)
 	}
-	os.Exit(execute(context.Background()))
+	os.Exit(Execute(context.Background(), build, specRepoURL))
 }
 
 func validateInputs() (err error) {
@@ -122,13 +123,13 @@ func validateBuild(build buildbucketpb.Build) error {
 }
 
 // Execute runs the program. Public for testing.
-func execute(ctx context.Context) (code int) {
+func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.URL) (code int) {
 	if err := checkout.Checkout(*build.Input, *specRepoURL); err != nil {
 		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
 		return ExitFatal
 	}
-
-	specPath := fmt.Sprintf("%s/%s/%s", specDir, build.Builder.Bucket, build.Builder.Builder)
+	dir := filepath.Base(specRepoURL.Path)
+	specPath := filepath.Join(dir, specDir, build.Builder.Bucket, build.Builder.Builder)
 	if _, err := os.Stat(specPath); os.IsNotExist(err) {
 		log.Printf("file not found %v", specPath)
 		return ExitFileNotFound
