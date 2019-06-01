@@ -10,62 +10,23 @@ package checkout
 
 import (
 	"bytes"
-	"io/ioutil"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
 	"fuchsia.googlesource.com/infra/infra/cmd/build_init/execution"
+	"fuchsia.googlesource.com/infra/infra/cmd/build_init/testbed"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
-
-// An integration test helper that encapsulates setup and teardown. It ensures that tests
-// are run in isolated directories. Always `defer teardown` to ensure teardown even if the
-// current go-routine panics.
-//
-// Example:
-//
-//  func TestFoo(t *testing.T) {
-//    tb := testbed{t: t}
-//    tb.setup()
-//    defer tb.teardown()
-//    ... test code ...
-//  }
-//
-type testbed struct {
-	t   *testing.T
-	dir string
-}
-
-func (tb *testbed) setup() {
-	if testing.Short() {
-		tb.t.Skip("skipping integration tests when -test.short is set")
-	}
-	tmpdir, err := ioutil.TempDir("", "")
-	if err != nil {
-		tb.t.Fatal(err)
-	}
-	if err := os.Chdir(tmpdir); err != nil {
-		tb.t.Fatal(err)
-	}
-	tb.dir = tmpdir
-}
-
-func (tb *testbed) teardown() {
-	if err := os.RemoveAll(tb.dir); err != nil {
-		tb.t.Fatal(err)
-	}
-}
 
 // Verifies that a repository is checked out via rebasing a patchset onto a commit when
 // the build input contains a Gerrit change and Gitiles commit for the input repository.
 // We always fail if there's a merge conflict when attempting to rebase, so this test only
 // verifies the case where there is no conflict.
 func TestCheckoutChange(t *testing.T) {
-	tb := testbed{t: t}
-	tb.setup()
-	defer tb.teardown()
+	tb := testbed.New(t)
+	tb.Setup()
+	defer tb.Teardown()
 
 	repo := url.URL{
 		Scheme: "https",
@@ -108,9 +69,9 @@ func TestCheckoutChange(t *testing.T) {
 // Verifies that a repository is checked out from a commit when the build input contains a
 // Gitiles commit for the input repository.
 func TestCheckoutCommit(t *testing.T) {
-	tb := testbed{t: t}
-	tb.setup()
-	defer tb.teardown()
+	tb := testbed.New(t)
+	tb.Setup()
+	defer tb.Teardown()
 
 	repo := url.URL{
 		Scheme: "https",
