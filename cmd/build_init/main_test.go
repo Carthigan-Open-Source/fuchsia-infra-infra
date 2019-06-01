@@ -71,3 +71,125 @@ func TestLoadBuildProtoWithInvalidMessage(t *testing.T) {
 		t.Errorf("expected an error but got %v", output)
 	}
 }
+
+func TestValidateBuild(t *testing.T) {
+	tests := []struct {
+		name        string
+		build       *buildbucketpb.Build
+		expectError bool
+	}{
+		{
+			name: "should err if builder property is nil",
+			build: &buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "host",
+						Project: "project",
+						Id:      "id",
+					},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "should err if builder bucket is empty",
+			build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Builder: "builder",
+				},
+				Input: &buildbucketpb.Build_Input{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "host",
+						Project: "project",
+						Id:      "id",
+					},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "should err if builder name is empty",
+			build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket",
+				},
+				Input: &buildbucketpb.Build_Input{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "host",
+						Project: "project",
+						Id:      "id",
+					},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "should err if the build input is nil",
+			build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Builder: "builder",
+					Bucket:  "bucket",
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "should err if the build input has no GitilesCommit",
+			build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Builder: "builder",
+					Bucket:  "bucket",
+				},
+				Input: &buildbucketpb.Build_Input{},
+			},
+			expectError: true,
+		},
+		{
+			name: "should err if the build input has a GerritChange but no GitilesCommit",
+			build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Builder: "builder",
+					Bucket:  "bucket",
+				},
+				Input: &buildbucketpb.Build_Input{
+					GerritChanges: []*buildbucketpb.GerritChange{{}},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "should return nil if all fields are non-nil and non-empty",
+			build: &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "project",
+					Bucket:  "bucket",
+					Builder: "builder",
+				},
+				Input: &buildbucketpb.Build_Input{
+					GitilesCommit: &buildbucketpb.GitilesCommit{
+						Host:    "host",
+						Project: "project",
+						Id:      "id",
+					},
+				},
+			},
+			expectError: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateBuild(*tt.build)
+			switch {
+			case err != nil && !tt.expectError:
+				t.Errorf("unexpected error: %v", err)
+			case err == nil && tt.expectError:
+				t.Errorf("wanted error but got nil")
+			}
+		})
+	}
+}

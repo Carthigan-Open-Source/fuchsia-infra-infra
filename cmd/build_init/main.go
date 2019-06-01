@@ -96,9 +96,32 @@ func validateInputs() (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to read build.proto: %v", err)
 	}
+	if err := validateBuild(*build); err != nil {
+		return fmt.Errorf("invalid build message: %v", err)
+	}
 	return err
 }
 
+func validateBuild(build buildbucketpb.Build) error {
+	if build.Input == nil {
+		return errors.New("build has no input")
+	}
+	if build.Input.GitilesCommit == nil {
+		return errors.New("build input has no Gitiles commit")
+	}
+	if build.Builder == nil {
+		return errors.New("input build has no builder information")
+	}
+	if build.Builder.Bucket == "" {
+		return errors.New("input build's builder has no bucket")
+	}
+	if build.Builder.Builder == "" {
+		return errors.New("input build's builder name is empty")
+	}
+	return nil
+}
+
+// Execute runs the program. Public for testing.
 func execute(ctx context.Context) (code int) {
 	if err := checkout.Checkout(*build.Input, *specRepoURL); err != nil {
 		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
