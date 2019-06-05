@@ -130,8 +130,14 @@ func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.U
 	}
 	specPath := filepath.Join(specDir, build.Builder.Bucket, build.Builder.Builder)
 	if _, err := os.Stat(specPath); os.IsNotExist(err) {
-		log.Printf("file not found %v", specPath)
-		return ExitFileNotFound
+		// TODO(IN-1227): Make this the only supported suffix.
+		// TODO(IN-1227): Add a .textproto file to the test project and roll the commits in integration tests.
+		withSuffix := specPath + ".textproto"
+		log.Printf("file not found %v. Trying %v", specPath, withSuffix)
+		if _, err := os.Stat(withSuffix); os.IsNotExist(err) {
+			log.Printf("file not found %v", withSuffix)
+			return ExitFileNotFound
+		}
 	}
 	fd, err := os.Open(specPath)
 	if err != nil {
