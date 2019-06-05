@@ -23,89 +23,123 @@ func TestNewCheckoutStrategy(t *testing.T) {
 		input buildbucketpb.Build_Input
 
 		// The name of the expected strategy.
-		expectedStrategyName string
+		expectedStrategy strategy
 
 		// Whether to expect an error
 		expectErr bool
 	}{
 		{
-			name: "gerrit change is not for the specs project",
-			specRepoURL: url.URL{
-				Scheme: "https",
-				Host:   "fuchsia-review.googlesource.com",
-				Path:   "/specs",
-			},
-			input: buildbucketpb.Build_Input{
-				GerritChanges: []*buildbucketpb.GerritChange{{
-					Host:    "fuchsia.googlesource.com",
-					Project: "fuchsia",
-				}},
-			},
-			expectedStrategyName: "CheckoutHead",
-		},
-		{
-			name: "gerrit change is for the specs project",
+			name: "should checkout from HEAD if the gerrit change is for a different project",
 			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/specs",
+				Path:   "/repo",
 			},
 			input: buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{{
-					Host:    "fuchsia.googlesource.com",
-					Project: "specs",
+					Host:    "fuchsia-review.googlesource.com",
+					Project: "different",
 				}},
 			},
-			expectedStrategyName: "CheckoutChange",
+			expectedStrategy: &checkoutCommit{
+				commit: &buildbucketpb.GitilesCommit{
+					Host:    "fuchsia.googlesource.com",
+					Project: "repo",
+					Id:      "HEAD",
+				},
+			},
 		},
 		{
-			name: "gitiles commit is not for the specs project",
+			name: "should rebase on a parent change if the gerrit change is for the same project",
 			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/specs",
+				Path:   "/repo",
 			},
 			input: buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
-					Project: "tools",
+					Project: "repo",
+					Id:      "deadbeef",
+				},
+				GerritChanges: []*buildbucketpb.GerritChange{{
+					Host:    "fuchsia-review.googlesource.com",
+					Project: "repo",
+				}},
+			},
+			expectedStrategy: &checkoutChange{
+				parent: &buildbucketpb.GitilesCommit{
+					Host:    "fuchsia.googlesource.com",
+					Project: "repo",
+					Id:      "deadbeef",
+				},
+				change: &buildbucketpb.GerritChange{
+					Host:    "fuchsia-review.googlesource.com",
+					Project: "repo",
 				},
 			},
-			expectedStrategyName: "CheckoutHead",
 		},
 		{
-			name: "gitiles commit is for the specs project",
+			name: "should checkout from HEAD if the gitiles commit is for a different project",
 			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/specs",
+				Path:   "/repo",
 			},
 			input: buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
-					Project: "specs",
+					Project: "different",
 				},
 			},
-			expectedStrategyName: "CheckoutCommit",
+			expectedStrategy: &checkoutCommit{
+				commit: &buildbucketpb.GitilesCommit{
+					Host:    "fuchsia.googlesource.com",
+					Project: "repo",
+					Id:      "HEAD",
+				},
+			},
+		},
+		{
+			name: "should checkout from the gitiles commit if it is for the same project",
+			specRepoURL: url.URL{
+				Scheme: "https",
+				Host:   "fuchsia.googlesource.com",
+				Path:   "/repo",
+			},
+			input: buildbucketpb.Build_Input{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fuchsia.googlesource.com",
+					Project: "repo",
+					Id:      "deadbeef",
+				},
+			},
+			expectedStrategy: &checkoutCommit{
+				commit: &buildbucketpb.GitilesCommit{
+					Host:    "fuchsia.googlesource.com",
+					Project: "repo",
+					Id:      "deadbeef",
+				},
+			},
 		},
 
 		// Cases where errors are expected.
 
 		{
-			name: "Buildbucket build input has no gitiles commit or gerrit change",
+			name: "should fail if the build input has no gitiles commit or gerrit change",
 			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
-				Path:   "/specs",
+				Path:   "/repo",
 			},
 			input:     buildbucketpb.Build_Input{},
 			expectErr: true,
 		},
 		{
-			name: "specRepoURL has no scheme",
+			name: "should fail if the repo URL has no scheme",
 			specRepoURL: url.URL{
-				Host:   "fuchsia.googlesource.com",
-				Path:   "/specs",
+				Host: "fuchsia.googlesource.com",
+				Path: "/repo",
 			},
 			input:     buildbucketpb.Build_Input{},
 			expectErr: true,
@@ -120,16 +154,16 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				t.Errorf("unexpected error: %v", err)
 				return
 			case err == nil && tt.expectErr:
-				t.Errorf("wanted an error but got %v", strategy.Name())
+				t.Errorf("wanted an error but got %v", strategy)
 				return
 			case err != nil && tt.expectErr:
 				return
 			}
 
-			expected := tt.expectedStrategyName
-			actual := strategy.Name()
-			if expected != actual {
-				t.Errorf("wanted %v got %v", expected, actual)
+			expected := tt.expectedStrategy
+			actual := strategy
+			if !expected.Equal(actual) {
+				t.Errorf("wanted\n%+v\ngot\n%+v\n", expected, actual)
 			}
 		})
 	}

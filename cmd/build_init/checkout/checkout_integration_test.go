@@ -10,7 +10,12 @@ package checkout
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"log"
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -46,8 +51,8 @@ func TestCheckoutChange(t *testing.T) {
 			Patchset: 3,
 		}},
 	}
-	if err := Checkout(input, repo); err != nil {
-		t.Fatal("checkout failed", err)
+	if err := doCheckout(input, repo); err != nil {
+		t.Fatal(err)
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -85,12 +90,13 @@ func TestCheckoutCommit(t *testing.T) {
 			Id:      "813624618670bf1ae072a5e24d05b0bbda7240a0",
 		},
 	}
-	if err := Checkout(input, repo); err != nil {
-		t.Fatal("checkout failed", err)
+	if err := doCheckout(input, repo); err != nil {
+		t.Fatal(err)
 	}
 
 	var stdout, stderr bytes.Buffer
 	executor := execution.NewExecutor(&stdout, &stderr)
+
 	// Use the path to git loaded in the checkout package's init() function.
 	if err := executor.Exec(git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
 		t.Fatal(err, stderr.String())
@@ -105,6 +111,51 @@ func TestCheckoutCommit(t *testing.T) {
 	}
 }
 
-// No test cases to verify that HEAD is correctly checked out when the build input is
-// unrelated to the input repository, because that's too easy to break by mistake by e.g.
-// pushing a new commit to the test project.
+func TestCheckoutHead(t *testing.T) {
+	tb := testbed.New(t)
+	tb.Setup()
+	defer tb.Teardown()
+
+	repo := url.URL{
+		Scheme: "https",
+		Host:   "fuchsia.googlesource.com",
+		Path:   "infra/testproject",
+	}
+	input := buildbucketpb.Build_Input{
+		// Empty commit to force a checkout at HEAD.
+		GitilesCommit: &buildbucketpb.GitilesCommit{},
+	}
+	if err := doCheckout(input, repo); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func doCheckout(input buildbucketpb.Build_Input, repoURL url.URL) error {
+	// Verify the cwd is not a git checkout, but ends up being one after Checkout()
+	// completes.
+	if isInGitCheckout() {
+		return errors.New("failed test precondition: already in a git checkout")
+	}
+	if err := Checkout(input, repoURL); err != nil {
+		return fmt.Errorf("checkout failed: %v", err)
+	}
+	if !isInGitCheckout() {
+		return errors.New("expected to be in a git checkout after Checkout()")
+	}
+	return nil
+}
+
+func isInGitCheckout() bool {
+	executor := execution.NewExecutor(os.Stderr, os.Stderr)
+	err := executor.Exec(git, "status")
+	if err == nil {
+		log.Println(err)
+		return true
+	}
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() == 0 {
+		log.Println(err)
+		return true
+	}
+	return false
+}

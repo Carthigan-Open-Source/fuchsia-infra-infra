@@ -10,14 +10,16 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/golang/protobuf/proto"
+
 	"fuchsia.googlesource.com/infra/infra/cmd/build_init/execution"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
 // strategy checks out a git repository according to a Buildbucket build input.
 type strategy interface {
-	Name() string
 	Checkout(*execution.Executor) error
+	Equal(other strategy) bool
 }
 
 // newStrategy selects a strategy for the given git repo URL and build input. input is the
@@ -60,7 +62,12 @@ func newStrategy(input buildbucketpb.Build_Input, repoURL url.URL) (strategy, er
 		}
 	}
 
-	return checkoutHead{repoURL}, nil
+	commit := &buildbucketpb.GitilesCommit{
+		Host:    repoURL.Host,
+		Project: strings.TrimLeft(repoURL.Path, "/"),
+		Id:      "HEAD",
+	}
+	return checkoutCommit{commit}, nil
 }
 
 // checks out from a Gerrit change by rebasing that change on top of a Gitiles commit.
@@ -69,8 +76,17 @@ type checkoutChange struct {
 	parent *buildbucketpb.GitilesCommit
 }
 
-func (c checkoutChange) Name() string {
-	return "CheckoutChange"
+func (c checkoutChange) Equal(o strategy) bool {
+	switch other := o.(type) {
+	case checkoutChange:
+		return proto.Equal(other.parent, c.parent) && proto.Equal(other.change, c.change)
+	default:
+		return false
+	}
+}
+
+func (c checkoutChange) String() string {
+	return fmt.Sprintf("change: %v parent: %v", c.change.String(), c.parent.String())
 }
 
 func (c checkoutChange) Checkout(executor *execution.Executor) error {
@@ -94,9 +110,19 @@ type checkoutCommit struct {
 	commit *buildbucketpb.GitilesCommit
 }
 
-func (c checkoutCommit) Name() string {
-	return "CheckoutCommit"
+func (c checkoutCommit) String() string {
+	return fmt.Sprintf("commit: %v", c.commit.String())
 }
+
+func (c checkoutCommit) Equal(o strategy) bool {
+	switch other := o.(type) {
+	case checkoutCommit:
+		return proto.Equal(other.commit, c.commit)
+	default:
+		return false
+	}
+}
+
 func (c checkoutCommit) Checkout(executor *execution.Executor) error {
 	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
 	return executor.ExecAll([][]string{
@@ -105,18 +131,6 @@ func (c checkoutCommit) Checkout(executor *execution.Executor) error {
 		{git, "fetch", "--depth=1", "origin", c.commit.Id},
 		{git, "checkout", "FETCH_HEAD"},
 	})
-}
-
-// checks out a repository at HEAD.
-type checkoutHead struct {
-	url url.URL
-}
-
-func (c checkoutHead) Name() string {
-	return "CheckoutHead"
-}
-func (c checkoutHead) Checkout(executor *execution.Executor) error {
-	return executor.Exec(git, "clone", "--depth=1", c.url.String())
 }
 
 // Converts foo-review.googlesource.com to foo.googlesource.com

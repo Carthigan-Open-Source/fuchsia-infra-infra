@@ -19,7 +19,7 @@ func TestExecute(t *testing.T) {
 	// The file "infra/config/generated/bucket/example" exists.
 	// The file "infra/config/generated/bucket/noexist" does not.
 	commit := &buildbucketpb.GitilesCommit{
-		Host:    "https://fuchsia.googlesource.com",
+		Host:    "fuchsia.googlesource.com",
 		Project: "infra/testproject",
 		Id:      "866bc31d1227669adac893800df17a6a733a5e23",
 	}

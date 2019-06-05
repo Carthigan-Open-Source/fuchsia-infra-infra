@@ -128,8 +128,7 @@ func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.U
 		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
 		return ExitFatal
 	}
-	dir := filepath.Base(specRepoURL.Path)
-	specPath := filepath.Join(dir, specDir, build.Builder.Bucket, build.Builder.Builder)
+	specPath := filepath.Join(specDir, build.Builder.Bucket, build.Builder.Builder)
 	if _, err := os.Stat(specPath); os.IsNotExist(err) {
 		log.Printf("file not found %v", specPath)
 		return ExitFileNotFound
