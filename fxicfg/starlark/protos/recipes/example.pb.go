@@ -3,11 +3,9 @@
 
 package recipes
 
-import (
-	fmt "fmt"
-	proto "github.com/golang/protobuf/proto"
-	math "math"
-)
+import proto "github.com/golang/protobuf/proto"
+import fmt "fmt"
+import math "math"
 
 // Reference imports to suppress errors if they are not otherwise used.
 var _ = proto.Marshal
@@ -18,7 +16,7 @@ var _ = math.Inf
 // is compatible with the proto package it is being compiled against.
 // A compilation error at this line likely means your copy of the
 // proto package needs to be updated.
-const _ = proto.ProtoPackageIsVersion3 // please upgrade the proto package
+const _ = proto.ProtoPackageIsVersion2 // please upgrade the proto package
 
 type Example struct {
 	FieldA               *Example_FieldA `protobuf:"bytes,1,opt,name=field_a,json=fieldA,proto3" json:"field_a,omitempty"`
@@ -31,17 +29,16 @@ func (m *Example) Reset()         { *m = Example{} }
 func (m *Example) String() string { return proto.CompactTextString(m) }
 func (*Example) ProtoMessage()    {}
 func (*Example) Descriptor() ([]byte, []int) {
-	return fileDescriptor_a131720fbcb681f7, []int{0}
+	return fileDescriptor_example_28cf27038e0ffe72, []int{0}
 }
-
 func (m *Example) XXX_Unmarshal(b []byte) error {
 	return xxx_messageInfo_Example.Unmarshal(m, b)
 }
 func (m *Example) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
 	return xxx_messageInfo_Example.Marshal(b, m, deterministic)
 }
-func (m *Example) XXX_Merge(src proto.Message) {
-	xxx_messageInfo_Example.Merge(m, src)
+func (dst *Example) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_Example.Merge(dst, src)
 }
 func (m *Example) XXX_Size() int {
 	return xxx_messageInfo_Example.Size(m)
@@ -70,17 +67,16 @@ func (m *Example_FieldA) Reset()         { *m = Example_FieldA{} }
 func (m *Example_FieldA) String() string { return proto.CompactTextString(m) }
 func (*Example_FieldA) ProtoMessage()    {}
 func (*Example_FieldA) Descriptor() ([]byte, []int) {
-	return fileDescriptor_a131720fbcb681f7, []int{0, 0}
+	return fileDescriptor_example_28cf27038e0ffe72, []int{0, 0}
 }
-
 func (m *Example_FieldA) XXX_Unmarshal(b []byte) error {
 	return xxx_messageInfo_Example_FieldA.Unmarshal(m, b)
 }
 func (m *Example_FieldA) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
 	return xxx_messageInfo_Example_FieldA.Marshal(b, m, deterministic)
 }
-func (m *Example_FieldA) XXX_Merge(src proto.Message) {
-	xxx_messageInfo_Example_FieldA.Merge(m, src)
+func (dst *Example_FieldA) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_Example_FieldA.Merge(dst, src)
 }
 func (m *Example_FieldA) XXX_Size() int {
 	return xxx_messageInfo_Example_FieldA.Size(m)
@@ -103,9 +99,9 @@ func init() {
 	proto.RegisterType((*Example_FieldA)(nil), "recipes.example.Example.FieldA")
 }
 
-func init() { proto.RegisterFile("recipes/example.proto", fileDescriptor_a131720fbcb681f7) }
+func init() { proto.RegisterFile("recipes/example.proto", fileDescriptor_example_28cf27038e0ffe72) }
 
-var fileDescriptor_a131720fbcb681f7 = []byte{
+var fileDescriptor_example_28cf27038e0ffe72 = []byte{
 	// 128 bytes of a gzipped FileDescriptorProto
 	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xe2, 0x12, 0x2d, 0x4a, 0x4d, 0xce,
 	0x2c, 0x48, 0x2d, 0xd6, 0x4f, 0xad, 0x48, 0xcc, 0x2d, 0xc8, 0x49, 0xd5, 0x2b, 0x28, 0xca, 0x2f,
