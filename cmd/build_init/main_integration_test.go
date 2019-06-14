@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"path/filepath"
 	"testing"
 
 	"fuchsia.googlesource.com/infra/infra/cmd/build_init/testbed"
@@ -28,6 +29,7 @@ func TestExecute(t *testing.T) {
 		name         string
 		build        *buildbucketpb.Build
 		repoURL      *url.URL
+		specPath     string
 		expectedCode int
 	}{
 		{
@@ -47,6 +49,7 @@ func TestExecute(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/infra/testproject",
 			},
+			specPath:     filepath.Join("infra", "config", "generated", "bucket", "example"),
 			expectedCode: ExitOk,
 		},
 		{
@@ -65,6 +68,7 @@ func TestExecute(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/infra/testproject",
 			},
+			specPath:     filepath.Join("infra", "config", "generated", "bucket", "noexist"),
 			expectedCode: ExitFileNotFound,
 		},
 	}
@@ -75,7 +79,7 @@ func TestExecute(t *testing.T) {
 			tb.Setup()
 			defer tb.Teardown()
 
-			code := Execute(context.Background(), tt.build, tt.repoURL)
+			code := Execute(context.Background(), tt.build, tt.repoURL, tt.specPath)
 			if code != tt.expectedCode {
 				t.Errorf("wanted exit code %d but got %d", tt.expectedCode, code)
 			}

@@ -51,11 +51,14 @@ const (
 
 // Command line flags.
 var (
+	// The directory containing specs in the spec repository.
+	deprecatedSpecDir string
+
+	// The path to the spec file within the repository.
+	specPath string
+
 	// The URL of the spec repository.
 	specRemote string
-
-	// The directory containing specs in the spec repository.
-	specDir string
 )
 
 // Variables derived from user input.
@@ -72,7 +75,8 @@ func init() {
 	flag.StringVar(&specRemote, "spec_remote", "", "The URL of the spec repository")
 
 	// Optional
-	flag.StringVar(&specDir, "spec_dir", defaultSpecDir, "The directory containing specs")
+	flag.StringVar(&deprecatedSpecDir, "spec_dir", defaultSpecDir, "Deprecated. Use spec_path instead")
+	flag.StringVar(&specPath, "spec_path", "", "The path to the spec file relative to the repo root. Errors if spec_dir is set")
 }
 
 func main() {
@@ -80,7 +84,7 @@ func main() {
 	if err := validateInputs(); err != nil {
 		log.Fatal(err)
 	}
-	os.Exit(Execute(context.Background(), build, specRepoURL))
+	os.Exit(Execute(context.Background(), build, specRepoURL, specPath))
 }
 
 func validateInputs() (err error) {
@@ -100,7 +104,16 @@ func validateInputs() (err error) {
 	if err := validateBuild(*build); err != nil {
 		return fmt.Errorf("invalid build message: %v", err)
 	}
-	return err
+
+	if (specPath != "" && deprecatedSpecDir != "") || (specPath == "" && deprecatedSpecDir == "") {
+		return errors.New("must specify exactly one of -spec_dir or -spec_path")
+	}
+
+	if specPath == "" {
+		specPath = filepath.Join(deprecatedSpecDir, build.Builder.Bucket, build.Builder.Builder)
+	}
+
+	return nil
 }
 
 func validateBuild(build buildbucketpb.Build) error {
@@ -123,21 +136,15 @@ func validateBuild(build buildbucketpb.Build) error {
 }
 
 // Execute runs the program. Public for testing.
-func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.URL) (code int) {
+func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.URL, specPath string) (code int) {
 	if err := checkout.Checkout(*build.Input, *specRepoURL); err != nil {
 		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
 		return ExitFatal
 	}
-	specPath := filepath.Join(specDir, build.Builder.Bucket, build.Builder.Builder)
+
 	if _, err := os.Stat(specPath); os.IsNotExist(err) {
-		// TODO(IN-1227): Make this the only supported suffix.
-		// TODO(IN-1227): Add a .textproto file to the test project and roll the commits in integration tests.
-		withSuffix := specPath + ".textproto"
-		log.Printf("file not found %v. Trying %v", specPath, withSuffix)
-		if _, err := os.Stat(withSuffix); os.IsNotExist(err) {
-			log.Printf("file not found %v", withSuffix)
-			return ExitFileNotFound
-		}
+		log.Printf("file not found %v", specPath)
+		return ExitFileNotFound
 	}
 	fd, err := os.Open(specPath)
 	if err != nil {

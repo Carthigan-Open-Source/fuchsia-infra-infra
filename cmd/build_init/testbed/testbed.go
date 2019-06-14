@@ -49,6 +49,6 @@ func (tb *TestBed) Setup() {
 
 func (tb *TestBed) Teardown() {
 	if err := os.RemoveAll(tb.dir); err != nil {
-		tb.t.Fatal(err)
+		tb.t.Fatalf("failed to teardown: %v", err)
 	}
 }
