@@ -4,7 +4,7 @@
 
 syntax = "proto3";
 
-package recipes.example; // <- starlark import path
+package infra.example; // <- starlark import path
 
 option go_package = "recipes";
 

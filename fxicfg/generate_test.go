@@ -28,7 +28,7 @@ load("//configs/example.star", example="example")
 output = example`
 
 	srcs["configs/example.star"] = `
-load("@proto//recipes/example.proto", example_pb="recipes.example")
+load("@proto//recipes/example.proto", example_pb="infra.example")
 
 # See fxicfg/starlark/protos/recipes/example.proto
 example = example_pb.Example(
@@ -116,7 +116,7 @@ func TestBuiltinAddOutputFile(t *testing.T) {
 
 	// A dummy starlark module that constructs an Example proto message for testing.
 	textprotoMod := `
-load("@proto//recipes/example.proto", example_pb="recipes.example")
+load("@proto//recipes/example.proto", example_pb="infra.example")
 
 # See fxicfg/starlark/protos/recipes/example.proto
 

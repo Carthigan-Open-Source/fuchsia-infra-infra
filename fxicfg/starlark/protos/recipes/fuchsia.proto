@@ -4,8 +4,8 @@
 
 syntax = "proto3";
 
-// "from PB.recipe_modules.infra.fuchsia import Fuchsia"
-package recipe_modules.infra.fuchsia;
+// "from PB.infra.fuchsia import Fuchsia"
+package infra.fuchsia;
 
 option go_package = "recipes";
 

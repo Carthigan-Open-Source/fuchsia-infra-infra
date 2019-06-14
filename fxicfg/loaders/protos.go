@@ -17,10 +17,10 @@ import (
 // send commits that project every time our recipe APIs change.
 func ProtoLoader() luci.Loader {
 	return luci.ProtoLoader(map[string]string{
-		// load("@proto//recipes/example.proto", example_pb="example"
+		// load("@proto//recipes/example.proto", example_pb="infra.example"
 		"recipes/example.proto": "recipes/example.proto",
 
-		// load("@proto//recipes/fuchsia.proto", fuchsia_pb="recipe_modules.infra.fuchsia")
+		// load("@proto//recipes/fuchsia.proto", fuchsia_pb="infra.fuchsia")
 		"recipes/fuchsia.proto": "recipes/fuchsia.proto",
 	})
 }
