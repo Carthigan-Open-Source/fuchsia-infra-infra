@@ -28,9 +28,16 @@ import (
 	"os"
 
 	"github.com/google/subcommands"
+	"go.starlark.net/resolve"
 )
 
 func main() {
+	// Enable not-yet-standard Starlark features.
+	resolve.AllowLambda = true
+	resolve.AllowNestedDef = true
+	resolve.AllowFloat = true
+	resolve.AllowSet = true
+
 	subcommands.Register(subcommands.HelpCommand(), "")
 	subcommands.Register(subcommands.CommandsCommand(), "")
 	subcommands.Register(subcommands.FlagsCommand(), "")

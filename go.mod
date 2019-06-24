@@ -12,8 +12,10 @@ require (
 	github.com/golang/lint v0.0.0-20180702182130-06c8688daad7 // indirect
 	github.com/golang/mock v1.2.0 // indirect
 	github.com/golang/protobuf v1.3.1
+	github.com/google/pprof v0.0.0-20190515194954-54271f7e092f // indirect
 	github.com/google/subcommands v0.0.0-20180618214453-5bae204cdfb2
 	github.com/googleapis/gax-go v2.0.2+incompatible // indirect
+	github.com/ianlancetaylor/demangle v0.0.0-20181102032728-5e5cf60278f6 // indirect
 	github.com/julienschmidt/httprouter v1.1.0 // indirect
 	github.com/kisielk/gotool v1.0.0 // indirect
 	github.com/kr/pretty v0.1.0 // indirect
@@ -28,9 +30,10 @@ require (
 	github.com/stretchr/testify v1.3.0 // indirect
 	github.com/texttheater/golang-levenshtein v0.0.0-20180516184445-d188e65d659e // indirect
 	go.chromium.org/gae v0.0.0-20190225082608-abcc82041b0d // indirect
-	go.chromium.org/luci v0.0.0-20190424002059-5e171fd1d81f
+	go.chromium.org/luci v0.0.0-20190622001554-9aebd979f94a
 	go.opencensus.io v0.21.0 // indirect
-	go.starlark.net v0.0.0-20190419184726-d9868e9b3cc7
+	go.starlark.net v0.0.0-20190604130855-6ddc71c0ba77
+	golang.org/x/arch v0.0.0-20190312162104-788fe5ffcd8c // indirect
 	golang.org/x/oauth2 v0.0.0-20181003184128-c57b0facaced // indirect
 	golang.org/x/tools v0.0.0-20190430004104-b9fed7929fc1 // indirect
 	google.golang.org/api v0.0.0-20181003000758-f5c49d98d21c // indirect
