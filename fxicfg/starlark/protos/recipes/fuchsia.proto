@@ -4,8 +4,7 @@
 
 syntax = "proto3";
 
-// "from PB.infra.fuchsia import Fuchsia"
-package infra.fuchsia;
+package infra.fuchsia; // `from PB.infra.fuchsia import Fuchsia`
 
 option go_package = "recipes";
 
@@ -150,5 +149,8 @@ message Fuchsia {
 
     // How long to wait until timing out on tests.
     int32 timeout_secs = 9;
+
+    // Whether to upload perf results to Catapult
+    bool upload_to_catapult = 10;
   }
 }
