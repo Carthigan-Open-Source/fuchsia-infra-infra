@@ -44,6 +44,7 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/strslice"
 	docker "github.com/docker/docker/client"
 )
 
@@ -291,6 +292,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 		Cmd:        cfg.Cmd,
 	}
 	hostConfig := container.HostConfig{
+		CapAdd: strslice.StrSlice{"SYS_PTRACE"},
 		Resources: container.Resources{
 			Memory:     int64(c.memory) * 1024 * 1024 * 1024,
 			CpusetCpus: c.cpuset,
