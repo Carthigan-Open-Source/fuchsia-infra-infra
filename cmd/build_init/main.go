@@ -28,7 +28,6 @@ import (
 	"log"
 	"net/url"
 	"os"
-	"path/filepath"
 
 	"github.com/golang/protobuf/proto"
 
@@ -51,9 +50,6 @@ const (
 
 // Command line flags.
 var (
-	// The directory containing specs in the spec repository.
-	deprecatedSpecDir string
-
 	// The path to the spec file within the repository.
 	specPath string
 
@@ -73,10 +69,7 @@ var (
 func init() {
 	// Required
 	flag.StringVar(&specRemote, "spec_remote", "", "The URL of the spec repository")
-
-	// Optional
-	flag.StringVar(&deprecatedSpecDir, "spec_dir", defaultSpecDir, "Deprecated. Use spec_path instead")
-	flag.StringVar(&specPath, "spec_path", "", "The path to the spec file relative to the repo root. Errors if spec_dir is set")
+	flag.StringVar(&specPath, "spec_path", "", "The path to the spec file relative to the repo root")
 }
 
 func main() {
@@ -105,12 +98,8 @@ func validateInputs() (err error) {
 		return fmt.Errorf("invalid build message: %v", err)
 	}
 
-	if (specPath != "" && deprecatedSpecDir != "") || (specPath == "" && deprecatedSpecDir == "") {
-		return errors.New("must specify exactly one of -spec_dir or -spec_path")
-	}
-
 	if specPath == "" {
-		specPath = filepath.Join(deprecatedSpecDir, build.Builder.Bucket, build.Builder.Builder)
+		return errors.New("must specify -spec_path")
 	}
 
 	return nil
