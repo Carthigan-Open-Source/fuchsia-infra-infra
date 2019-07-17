@@ -112,7 +112,9 @@ func stalePaths(oldPaths, newPaths []string) []string {
 
 	stale := []string{}
 	for _, path := range oldPaths {
-		if !isCurrent[path] {
+		// We don't want to delete markdown files because they
+		// may be added manually rather than generated.
+		if !isCurrent[path] && filepath.Ext(path) != ".md" {
 			stale = append(stale, path)
 		}
 	}

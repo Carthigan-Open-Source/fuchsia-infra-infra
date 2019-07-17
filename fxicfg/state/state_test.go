@@ -24,7 +24,7 @@ func TestStalePaths(t *testing.T) {
 		},
 		{
 			name:       "when existing paths are removed",
-			oldPaths:   []string{"a", "b", "c"},
+			oldPaths:   []string{"a", "b", "c", "d.md"},
 			newPaths:   []string{"a"},
 			stalePaths: []string{"b", "c"},
 		},
