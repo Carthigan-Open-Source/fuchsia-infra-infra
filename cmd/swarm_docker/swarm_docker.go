@@ -38,7 +38,6 @@ import (
 	"syscall"
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/retry"
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
@@ -46,6 +45,8 @@ import (
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/strslice"
 	docker "github.com/docker/docker/client"
+
+	"go.fuchsia.dev/tools/retry"
 )
 
 const (
@@ -166,7 +167,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 		go func(id string) {
 			defer wg.Done()
 			log.Printf("starting container %s\n", id)
-			if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, id, types.ContainerStartOptions{}) }); err != nil {
+			if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, id, types.ContainerStartOptions{}) }, nil); err != nil {
 				log.Printf("failed to start container %s: %v\n", id, err)
 				p.lock.Lock()
 				delete(p.containers, id)
@@ -201,7 +202,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 					}
 					go func() {
 						log.Printf("restart %s\n", name)
-						if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, msg.Actor.ID, types.ContainerStartOptions{}) }); err != nil {
+						if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, msg.Actor.ID, types.ContainerStartOptions{}) }, nil); err != nil {
 							errc <- err
 						}
 					}()
