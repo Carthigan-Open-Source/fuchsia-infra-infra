@@ -9,8 +9,8 @@ import (
 	"flag"
 	"fmt"
 
-	"fuchsia.googlesource.com/infra/infra/secrets"
 	"github.com/google/subcommands"
+	"go.fuchsia.dev/infra/secrets"
 	"go.fuchsia.dev/tools/botanist/target"
 	"go.fuchsia.dev/tools/build"
 	"go.fuchsia.dev/tools/logger"

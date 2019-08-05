@@ -8,7 +8,7 @@ import (
 	"go/format"
 	"testing"
 
-	"fuchsia.googlesource.com/infra/infra/gotidy"
+	"go.fuchsia.dev/infra/gotidy"
 )
 
 func gofmt(t *testing.T, input string) string {

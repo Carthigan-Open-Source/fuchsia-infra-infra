@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"os"
 
-	"fuchsia.googlesource.com/infra/infra/cmd/build_init/execution"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"go.fuchsia.dev/infra/cmd/build_init/execution"
 )
 
 // Checkout checks out the git repo at repoURL according to the given build input.

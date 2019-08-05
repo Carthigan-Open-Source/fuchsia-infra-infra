@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"fuchsia.googlesource.com/infra/infra/gotidy"
+	"go.fuchsia.dev/infra/gotidy"
 )
 
 // TidyStep transforms source code into other source code.

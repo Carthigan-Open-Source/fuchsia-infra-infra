@@ -1,7 +1,7 @@
 <manifest>
   <projects>
-    <project name="infra/infra"
-             path="go/src/fuchsia.googlesource.com/infra/infra"
+    <project name="infra"
+             path="go/src/go.fuchsia.dev/infra"
              remote="https://fuchsia.googlesource.com/infra/infra"
              gerrithost="https://fuchsia-review.googlesource.com"/>
   </projects>

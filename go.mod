@@ -1,4 +1,4 @@
-module fuchsia.googlesource.com/infra/infra
+module go.fuchsia.dev/infra
 
 require (
 	cloud.google.com/go v0.40.0

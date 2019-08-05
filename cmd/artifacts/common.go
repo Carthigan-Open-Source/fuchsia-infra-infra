@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"fuchsia.googlesource.com/infra/infra/buildbucket"
+	"go.fuchsia.dev/infra/buildbucket"
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/grpc"
 

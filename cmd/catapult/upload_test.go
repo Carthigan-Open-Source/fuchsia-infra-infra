@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	catapult "fuchsia.googlesource.com/infra/infra/cmd/catapult"
+	catapult "go.fuchsia.dev/infra/cmd/catapult"
 )
 
 func TestCreateUploadRequest(t *testing.T) {

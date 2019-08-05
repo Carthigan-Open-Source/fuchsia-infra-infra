@@ -8,8 +8,8 @@ import (
 	"context"
 	"io"
 
-	"fuchsia.googlesource.com/infra/infra/botanist/power/amt"
-	"fuchsia.googlesource.com/infra/infra/botanist/power/wol"
+	"go.fuchsia.dev/infra/botanist/power/amt"
+	"go.fuchsia.dev/infra/botanist/power/wol"
 	"go.fuchsia.dev/tools/logger"
 	"go.fuchsia.dev/tools/sshutil"
 

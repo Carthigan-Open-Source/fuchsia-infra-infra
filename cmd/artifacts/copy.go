@@ -12,11 +12,11 @@ import (
 	"log"
 	"os"
 
-	"fuchsia.googlesource.com/infra/infra/artifacts"
-	"fuchsia.googlesource.com/infra/infra/buildbucket"
 	"github.com/google/subcommands"
 	"go.chromium.org/luci/auth/client/authcli"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
+	"go.fuchsia.dev/infra/artifacts"
+	"go.fuchsia.dev/infra/buildbucket"
 )
 
 type CopyCommand struct {
