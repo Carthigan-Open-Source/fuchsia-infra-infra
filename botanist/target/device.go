@@ -14,8 +14,8 @@ import (
 	"net"
 	"time"
 
+	"fuchsia.googlesource.com/infra/infra/botanist/power"
 	"go.fuchsia.dev/tools/botanist"
-	"go.fuchsia.dev/tools/botanist/power"
 	"go.fuchsia.dev/tools/build"
 	"go.fuchsia.dev/tools/logger"
 	"go.fuchsia.dev/tools/netboot"

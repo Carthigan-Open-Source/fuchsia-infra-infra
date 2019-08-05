@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"cloud.google.com/go/storage"
+	"fuchsia.googlesource.com/infra/infra/gcs"
 	"go.chromium.org/luci/auth"
-	"go.fuchsia.dev/tools/gcs"
 )
 
 // GCSBucket provides access to a cloud storage bucket.

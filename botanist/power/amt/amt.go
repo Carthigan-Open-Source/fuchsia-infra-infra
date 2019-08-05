@@ -11,8 +11,8 @@ import (
 	"net/url"
 	"strings"
 
+	"fuchsia.googlesource.com/infra/infra/digest"
 	"github.com/google/uuid"
-	"go.fuchsia.dev/tools/digest"
 )
 
 const (
