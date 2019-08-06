@@ -6,7 +6,7 @@
 //
 // Example Usage:
 //
-// $ upload_debug_symbols -j 20 -bucket bucket-name /path/to/.build-id
+// $ upload_debug_symbols -j 20 -bucket bucket-name -upload-record gs://path/to/record /path/to/.build-id
 
 package main
 
@@ -17,9 +17,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 
 	"cloud.google.com/go/storage"
+	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 	"go.fuchsia.dev/tools/elflib"
@@ -43,6 +45,9 @@ var (
 	// The GCS bucket to upload files to.
 	gcsBucket string
 
+	// GCS path to record of uploaded files.
+	gcsUploadRecord string
+
 	// The maximum number of files to upload at once.
 	concurrentUploadCount int
 
@@ -58,7 +63,8 @@ func init() {
 	authDefaults := chromeinfra.DefaultAuthOptions()
 	authDefaults.Scopes = append(authDefaults.Scopes, storage.ScopeReadWrite)
 	authFlags.Register(flag.CommandLine, authDefaults)
-	flag.StringVar(&gcsBucket, "bucket", "", "GCS Bucket to upload to")
+	flag.StringVar(&gcsBucket, "bucket", "", "GCS bucket to upload symbols to")
+	flag.StringVar(&gcsUploadRecord, "upload-record", "", "Optional GCS path to record of uploaded symbols")
 	flag.IntVar(&concurrentUploadCount, "j", defaultConccurrentUploadCount, "Number of concurrent threads to use to upload files")
 }
 
@@ -93,8 +99,14 @@ func execute(ctx context.Context, paths []string) error {
 	if err != nil {
 		return err
 	}
-	if !upload(ctx, bkt, jobs) {
+	succeeded, uploadPaths := upload(ctx, bkt, jobs)
+	if !succeeded {
 		return errors.New("completed with errors")
+	}
+	if gcsUploadRecord != "" {
+		if err = publishUploadRecord(ctx, gcsUploadRecord, opts, uploadPaths); err != nil {
+			return fmt.Errorf("failed to publish record of uploaded symbols: %v", err)
+		}
 	}
 	return nil
 }
@@ -132,31 +144,31 @@ func collectDebugSymbolFiles(dirs []string) ([]elflib.BinaryFileRef, error) {
 func queueJobs(bfrs []elflib.BinaryFileRef) (<-chan job, error) {
 	jobs := make(chan job, len(bfrs))
 	for _, bfr := range bfrs {
-		jobs <- job{
-			dstBucket: gcsBucket,
-			bfr:       bfr,
-		}
+		jobs <- newJob(bfr, gcsBucket)
 	}
 	close(jobs)
 	return jobs, nil
 }
 
 // Upload executes all of the jobs to upload files from the input channel. Returns true
-// iff all uploads succeeded without error.
-func upload(ctx context.Context, bkt *GCSBucket, jobs <-chan job) (succeeded bool) {
+// iff all uploads succeeded without error. Additionally returns a channel of all successful
+// uploads.
+func upload(ctx context.Context, bkt *GCSBucket, jobs <-chan job) (bool, <-chan string) {
 	errs := make(chan error, defaultConccurrentUploadCount)
 	defer close(errs)
+	uploadPaths := make(chan string, defaultConccurrentUploadCount)
+	defer close(uploadPaths)
 
 	// Spawn workers to execute the uploads.
 	workerCount := concurrentUploadCount
 	var wg sync.WaitGroup
 	wg.Add(workerCount)
 	for i := 0; i < workerCount; i++ {
-		go worker(ctx, bkt, &wg, jobs, errs)
+		go worker(ctx, bkt, &wg, jobs, errs, uploadPaths)
 	}
 
 	// Let the caller know whether any errors were emitted.
-	succeeded = true
+	succeeded := true
 	go func() {
 		for e := range errs {
 			succeeded = false
@@ -164,16 +176,37 @@ func upload(ctx context.Context, bkt *GCSBucket, jobs <-chan job) (succeeded boo
 		}
 	}()
 	wg.Wait()
-	return succeeded
+	return succeeded, uploadPaths
 }
 
 // worker processes all jobs on the input channel, emitting any errors on errs.
-func worker(ctx context.Context, bkt *GCSBucket, wg *sync.WaitGroup, jobs <-chan job, errs chan<- error) {
+func worker(ctx context.Context, bkt *GCSBucket, wg *sync.WaitGroup, jobs <-chan job, errs chan<- error, uploadPaths chan<- string) {
 	defer wg.Done()
 	for job := range jobs {
-		log.Printf("executing %s", job.name())
-		if err := job.execute(context.Background(), bkt); err != nil {
-			errs <- fmt.Errorf("job %s failed: %v", job.name(), err)
+		log.Printf("executing %s", job.name)
+		err := job.execute(context.Background(), bkt)
+		if err != nil {
+			errs <- fmt.Errorf("job %s failed: %v", job.name, err)
+		} else {
+			uploadPaths <- job.gcsPath
 		}
 	}
+}
+
+// Read from uploadPaths channel and upload paths to recordPath.
+func publishUploadRecord(ctx context.Context, recordPath string, opts auth.Options, uploadPaths <-chan string) error {
+	recordPath = strings.TrimPrefix(recordPath, "gs://")
+	split := strings.SplitN(recordPath, "/", 2)
+	bktName, obj := split[0], split[1]
+	bkt, err := newGCSBucket(ctx, bktName, opts)
+	if err != nil {
+		return err
+	}
+	var builder strings.Builder
+	for uploadPath := range uploadPaths {
+		fmt.Fprintf(&builder, "%s\n", uploadPath)
+	}
+	reader := strings.NewReader(builder.String())
+	log.Printf("publishing record of uploaded symbols to gs://%s", recordPath)
+	return bkt.upload(ctx, obj, reader)
 }

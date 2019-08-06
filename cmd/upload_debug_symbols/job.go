@@ -20,11 +20,33 @@ type job struct {
 
 	// dstBucket is the destination GCS bucket.
 	dstBucket string
+
+	// gcsPath is the derived destination GCS path.
+	gcsPath string
+
+	// name is a human-readable display name for this job.
+	name string
 }
 
-// Returns a human-readable display name for this job.
-func (j *job) name() string {
-	return fmt.Sprintf("upload %q to gs://%s/%s", j.bfr.BuildID, j.dstBucket, j.bfr.BuildID)
+func newJob(bfr elflib.BinaryFileRef, dstBucket string) job {
+	gcsPath := gcsPath(bfr, dstBucket)
+	name := name(bfr, gcsPath)
+	return job{
+		bfr:       bfr,
+		dstBucket: dstBucket,
+		gcsPath:   gcsPath,
+		name:      name,
+	}
+}
+
+// Returns the GCS path for a bfr upload.
+func gcsPath(bfr elflib.BinaryFileRef, dstBucket string) string {
+	return fmt.Sprintf("gs://%s/%s%s", dstBucket, bfr.BuildID, elflib.DebugFileSuffix)
+}
+
+// Returns a human-readable display name for a bfr upload.
+func name(bfr elflib.BinaryFileRef, gcsPath string) string {
+	return fmt.Sprintf("upload %q to %s", bfr.BuildID, gcsPath)
 }
 
 func (j *job) execute(ctx context.Context, bkt *GCSBucket) error {
