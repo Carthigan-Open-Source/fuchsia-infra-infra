@@ -9,3 +9,4 @@ named directory. This should do the trick:
 REPO=fuchsia.googlesource.com/infra/infra
 git clone https://${REPO} $(go env GOPATH)/src/${REPO}
 ```
+
