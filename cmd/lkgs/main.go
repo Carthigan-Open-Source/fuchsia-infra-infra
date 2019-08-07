@@ -57,8 +57,9 @@ const (
 )
 
 type buildPollError struct {
-	builder string
-	kind    pollErrorType
+	builder    string
+	gitilesRef string
+	kind       pollErrorType
 }
 
 func (bpe buildPollError) Error() string {
@@ -66,7 +67,11 @@ func (bpe buildPollError) Error() string {
 	case noBuilds:
 		return fmt.Sprintf("no builds found for builder %s", bpe.builder)
 	case noGreenBuilds:
-		return fmt.Sprintf("no green build found for builder %s", bpe.builder)
+		refFilterSuffix := ""
+		if bpe.gitilesRef != "" {
+			refFilterSuffix = fmt.Sprintf(" on ref %s", bpe.gitilesRef)
+		}
+		return fmt.Sprintf("no green build found for builder %s%s", bpe.builder, refFilterSuffix)
 	case buildBucketFailure:
 		return fmt.Sprintf("buildbucker error %s", bpe.builder)
 	}
@@ -76,6 +81,7 @@ func (bpe buildPollError) Error() string {
 var (
 	host       string
 	builderIDs builderFlag
+	gitilesRef string
 	output     string
 
 	// LUCI flags used to parse command-line authentication options.
@@ -86,6 +92,7 @@ var (
 func init() {
 	flag.StringVar(&host, "host", "cr-buildbucket.appspot.com", "the buildbucket host to use (default is cr-buildbucket.appspot.com)")
 	flag.Var(&builderIDs, "builder-id", "[repeatable] name of the builders to use as a reference (e.g. fuchsia/ci/garnet-x64)")
+	flag.StringVar(&gitilesRef, "gitiles-ref", "", "optionally filter builds for matching gitiles ref (e.g. refs/heads/master). by default, no filter applied")
 	flag.StringVar(&output, "output-file", "", "name of the file to write snapshot to (default is stdout)")
 
 	authFlags = authcli.Flags{}
@@ -118,15 +125,16 @@ func getLastKnownGoodBuild(ctx context.Context, buildsClient buildbucketpb.Build
 			// Retrieve only the Infra & Input fields
 			// Infra.Logdog is how we retrieve the Jiri snapshot
 			// Input.GitilesCommit.Id is what we match builds on
+			// Input.GitilesCommit.Ref is what we optionally filter builds on
 			Fields: &field_mask.FieldMask{
 				Paths: []string{"builds.*.infra", "builds.*.input"},
 			},
 		})
 		if err != nil {
-			return nil, buildPollError{builderID.String(), buildBucketFailure}
+			return nil, buildPollError{builder: builderID.String(), kind: buildBucketFailure}
 		}
 		if len(res.Builds) == 0 {
-			return nil, buildPollError{builderID.String(), noBuilds}
+			return nil, buildPollError{builder: builderID.String(), kind: noBuilds}
 		}
 		buildMap[builderID.String()] = res.Builds
 	}
@@ -134,6 +142,10 @@ func getLastKnownGoodBuild(ctx context.Context, buildsClient buildbucketpb.Build
 	for _, currentBuild := range buildMap[builderID.String()] {
 		// If the currentBuild has no GitilesCommit, someone manually triggered it and we need to skip it
 		if currentBuild.Input.GitilesCommit == nil {
+			continue
+		}
+		// If gitilesRef is specified, filter out builds which do not match refs
+		if gitilesRef != "" && currentBuild.Input.GitilesCommit.Ref != gitilesRef {
 			continue
 		}
 		// If previousBuild is nil, we are at the top-level and can recurse, otherwise only recurse
@@ -167,7 +179,7 @@ func getLastKnownGoodBuild(ctx context.Context, buildsClient buildbucketpb.Build
 			return currentBuild, nil
 		}
 	}
-	return nil, buildPollError{builderID.String(), noGreenBuilds}
+	return nil, buildPollError{builder: builderID.String(), gitilesRef: gitilesRef, kind: noGreenBuilds}
 }
 
 // getSnapshot retrieves the jiri snapshot from LogDog related to the build using that build's LogDog details.
