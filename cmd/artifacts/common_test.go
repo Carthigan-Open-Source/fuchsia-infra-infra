@@ -50,7 +50,7 @@ func TestGetStorageBucket(t *testing.T) {
 			mock: mockBuildsClient{
 				response: &buildbucketpb.Build{
 					Id: 123,
-					Input: &buildbucketpb.Build_Input{
+					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{
 								"gcs_bucket": &_struct.Value{
@@ -90,7 +90,7 @@ func TestGetStorageBucket(t *testing.T) {
 				shouldErr: true,
 				response: &buildbucketpb.Build{
 					Id: 123,
-					Input: &buildbucketpb.Build_Input{
+					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{},
 						},
@@ -110,7 +110,7 @@ func TestGetStorageBucket(t *testing.T) {
 			mock: mockBuildsClient{
 				response: &buildbucketpb.Build{
 					Id: 123,
-					Input: &buildbucketpb.Build_Input{
+					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{},
 						},
