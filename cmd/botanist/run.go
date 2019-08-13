@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"go.fuchsia.dev/infra/botanist/target"
@@ -120,35 +121,7 @@ func (r *RunCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&r.serialLogFile, "serial-log", "", "file to write the serial logs to.")
 }
 
-func (r *RunCommand) runCmd(ctx context.Context, args []string, targets []Target, syslogs []io.Writer) error {
-	for i, t := range targets {
-		nodename := t.Nodename()
-		// If having paved, SSH in and stream syslogs back to a file sink.
-		if !r.netboot && syslogs[i] != nil {
-			p, err := ioutil.ReadFile(t.SSHKey())
-			if err != nil {
-				return err
-			}
-			config, err := sshutil.DefaultSSHConfig(p)
-			if err != nil {
-				return err
-			}
-			client, err := sshutil.ConnectToNode(ctx, nodename, config)
-			if err != nil {
-				return err
-			}
-			syslogger, err := botanist.NewSyslogger(client)
-			if err != nil {
-				return err
-			}
-			go func() {
-				syslogger.Stream(ctx, syslogs[i])
-				syslogger.Close()
-			}()
-		}
-	}
-	// Target doesn't matter for multi-device host tests. Just use first one.
-	t := targets[0]
+func (r *RunCommand) runCmd(ctx context.Context, args []string, t Target) error {
 	nodename := t.Nodename()
 	ip, err := t.IPv4Addr()
 	if err == nil {
@@ -236,57 +209,9 @@ func (r *RunCommand) execute(ctx context.Context, args []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errs := make(chan error)
-	var syslogs []io.Writer
+	var wg sync.WaitGroup
 
 	for i, t := range targets {
-		if r.syslogFile != "" {
-			syslogFile := r.syslogFile
-			if len(targets) > 1 {
-				syslogFile = getIndexedFilename(r.syslogFile, i)
-			}
-			syslog, err := os.Create(syslogFile)
-			if err != nil {
-				return err
-			}
-			defer syslog.Close()
-			syslogs = append(syslogs, syslog)
-		}
-
-		if t.Serial() != nil {
-			if r.serialLogFile != "" {
-				serialLogFile := r.serialLogFile
-				if len(targets) > 1 {
-					serialLogFile = getIndexedFilename(r.serialLogFile, i)
-				}
-				serialLog, err := os.Create(serialLogFile)
-				if err != nil {
-					return err
-				}
-				defer serialLog.Close()
-
-				// Here we invoke the `dlog` command over serial to tail the existing log buffer into the
-				// output file.  This should give us everything since Zedboot boot, and new messages should
-				// be written to directly to the serial port without needing to tail with `dlog -f`.
-				if _, err = io.WriteString(t.Serial(), "\ndlog\n"); err != nil {
-					logger.Errorf(ctx, "failed to tail zedboot dlog: %v", err)
-				}
-
-				go func(t Target) {
-					for {
-						_, err := io.Copy(serialLog, t.Serial())
-						if err != nil && err != io.EOF {
-							logger.Errorf(ctx, "failed to write serial log: %v", err)
-							return
-						}
-					}
-				}(t)
-				r.zirconArgs = append(r.zirconArgs, "kernel.bypass-debuglog=true")
-			}
-			// Modify the zirconArgs passed to the kernel on boot to enable serial on x64.
-			// arm64 devices should already be enabling kernel.serial at compile time.
-			r.zirconArgs = append(r.zirconArgs, "kernel.serial=legacy")
-		}
-
 		defer func() {
 			logger.Debugf(ctx, "stopping or rebooting the node %q\n", t.Nodename())
 			if err := t.Stop(ctx); err == target.ErrUnimplemented {
@@ -294,13 +219,115 @@ func (r *RunCommand) execute(ctx context.Context, args []string) error {
 			}
 		}()
 
-		if err := t.Start(ctx, imgs, r.zirconArgs); err != nil {
-			return err
+		var syslogFile, serialLogFile string
+		if r.syslogFile != "" {
+			syslogFile = r.syslogFile
+			if len(targets) > 1 {
+				syslogFile = getIndexedFilename(r.syslogFile, i)
+			}
 		}
+		if r.serialLogFile != "" {
+			serialLogFile = r.serialLogFile
+			if len(targets) > 1 {
+				serialLogFile = getIndexedFilename(r.serialLogFile, i)
+			}
+		}
+
+		wg.Add(1)
+		go func(t Target, syslogFile string, serialLogFile string) {
+			defer wg.Done()
+			var syslog io.Writer
+			if syslogFile != "" {
+				syslog, err := os.Create(syslogFile)
+				if err != nil {
+					errs <- err
+					return
+				}
+				defer syslog.Close()
+			}
+
+			zirconArgs := r.zirconArgs
+			if t.Serial() != nil {
+				if serialLogFile != "" {
+					serialLog, err := os.Create(serialLogFile)
+					if err != nil {
+						errs <- err
+						return
+					}
+					defer serialLog.Close()
+
+					// Here we invoke the `dlog` command over serial to tail the existing log buffer into the
+					// output file.  This should give us everything since Zedboot boot, and new messages should
+					// be written to directly to the serial port without needing to tail with `dlog -f`.
+					if _, err = io.WriteString(t.Serial(), "\ndlog\n"); err != nil {
+						logger.Errorf(ctx, "failed to tail zedboot dlog: %v", err)
+					}
+
+					go func(t Target) {
+						for {
+							_, err := io.Copy(serialLog, t.Serial())
+							if err != nil && err != io.EOF {
+								logger.Errorf(ctx, "failed to write serial log: %v", err)
+								return
+							}
+						}
+					}(t)
+					zirconArgs = append(zirconArgs, "kernel.bypass-debuglog=true")
+				}
+				// Modify the zirconArgs passed to the kernel on boot to enable serial on x64.
+				// arm64 devices should already be enabling kernel.serial at compile time.
+				zirconArgs = append(zirconArgs, "kernel.serial=legacy")
+			}
+
+			if err := t.Start(ctx, imgs, zirconArgs); err != nil {
+				errs <- err
+				return
+			}
+			nodename := t.Nodename()
+			// If having paved, SSH in and stream syslogs back to a file sink.
+			if !r.netboot && syslog != nil {
+				p, err := ioutil.ReadFile(t.SSHKey())
+				if err != nil {
+					errs <- err
+					return
+				}
+				config, err := sshutil.DefaultSSHConfig(p)
+				if err != nil {
+					errs <- err
+					return
+				}
+				client, err := sshutil.ConnectToNode(ctx, nodename, config)
+				if err != nil {
+					errs <- err
+					return
+				}
+				syslogger, err := botanist.NewSyslogger(client)
+				if err != nil {
+					errs <- err
+					return
+				}
+				go func() {
+					syslogger.Stream(ctx, syslog)
+					syslogger.Close()
+				}()
+			}
+		}(t, syslogFile, serialLogFile)
+	}
+	// Wait for all targets to finish starting.
+	wg.Wait()
+	// We can close the channel on the receiver end since we wait for all target goroutines to finish.
+	close(errs)
+	err, ok := <-errs
+	if ok {
+		return err
 	}
 
+	// Since errs was closed, reset it to reuse it again.
+	errs = make(chan error)
+
 	go func() {
-		errs <- r.runCmd(ctx, args, targets, syslogs)
+		// Target doesn't matter for multi-device host tests. Just use first one.
+		errs <- r.runCmd(ctx, args, targets[0])
 	}()
 
 	for _, t := range targets {
