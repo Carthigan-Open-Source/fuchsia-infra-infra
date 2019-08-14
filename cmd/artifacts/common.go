@@ -47,9 +47,9 @@ func getStorageBucket(ctx context.Context, client buildsClient, build string) (s
 	}
 
 	wrapper := buildbucket.Build(*response)
-	property, ok := wrapper.OutputProperty(bucketPropertyName)
+	property, ok := wrapper.Property(bucketPropertyName)
 	if !ok {
-		return "", fmt.Errorf("no output property %q found for build %q", bucketPropertyName, build)
+		return "", fmt.Errorf("no property %q found for build %q", bucketPropertyName, build)
 	}
 
 	return property.StringValue(), nil

@@ -17,10 +17,10 @@ func (b Build) GitilesCommit() *buildbucketpb.GitilesCommit {
 	return b.Input.GitilesCommit
 }
 
-// OutputProperty returns the output property with the given name. Returns (nil, false)
-// if not found.
-func (b Build) OutputProperty(name string) (*Property, bool) {
-	prop, ok := b.Output.Properties.Fields[name]
+// Property reads a specific input Property from this builder. Returns false with a nil
+// Property if not found.
+func (b Build) Property(name string) (*Property, bool) {
+	prop, ok := b.Input.Properties.Fields[name]
 	if !ok {
 		return nil, false
 	}
