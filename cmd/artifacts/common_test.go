@@ -44,13 +44,13 @@ func TestGetStorageBucket(t *testing.T) {
 			expectedRequest: &buildbucketpb.GetBuildRequest{
 				Id: 123,
 				Fields: &field_mask.FieldMask{
-					Paths: []string{"input"},
+					Paths: []string{"output"},
 				},
 			},
 			mock: mockBuildsClient{
 				response: &buildbucketpb.Build{
 					Id: 123,
-					Input: &buildbucketpb.Build_Input{
+					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{
 								"gcs_bucket": &_struct.Value{
@@ -70,7 +70,7 @@ func TestGetStorageBucket(t *testing.T) {
 			expectedRequest: &buildbucketpb.GetBuildRequest{
 				Id: 123,
 				Fields: &field_mask.FieldMask{
-					Paths: []string{"input"},
+					Paths: []string{"output"},
 				},
 			},
 			mock: mockBuildsClient{
@@ -83,14 +83,14 @@ func TestGetStorageBucket(t *testing.T) {
 			expectedRequest: &buildbucketpb.GetBuildRequest{
 				Id: 123,
 				Fields: &field_mask.FieldMask{
-					Paths: []string{"input"},
+					Paths: []string{"output"},
 				},
 			},
 			mock: mockBuildsClient{
 				shouldErr: true,
 				response: &buildbucketpb.Build{
 					Id: 123,
-					Input: &buildbucketpb.Build_Input{
+					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{},
 						},
@@ -104,13 +104,13 @@ func TestGetStorageBucket(t *testing.T) {
 			expectedRequest: &buildbucketpb.GetBuildRequest{
 				Id: 123,
 				Fields: &field_mask.FieldMask{
-					Paths: []string{"input"},
+					Paths: []string{"output"},
 				},
 			},
 			mock: mockBuildsClient{
 				response: &buildbucketpb.Build{
 					Id: 123,
-					Input: &buildbucketpb.Build_Input{
+					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{},
 						},

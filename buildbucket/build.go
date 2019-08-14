@@ -11,16 +11,10 @@ import (
 // Build is a helper for reading Buildbucket Build information.
 type Build buildbucketpb.Build
 
-// GitilesCommit returns the Gitiles commit that triggered this build, or nil if this
-// build was not triggered by a Gitiltes commit.
-func (b Build) GitilesCommit() *buildbucketpb.GitilesCommit {
-	return b.Input.GitilesCommit
-}
-
-// Property reads a specific input Property from this builder. Returns false with a nil
-// Property if not found.
-func (b Build) Property(name string) (*Property, bool) {
-	prop, ok := b.Input.Properties.Fields[name]
+// OutputProperty returns the output property with the given name. Returns (nil, false)
+// if not found.
+func (b Build) OutputProperty(name string) (*Property, bool) {
+	prop, ok := b.Output.Properties.Fields[name]
 	if !ok {
 		return nil, false
 	}
