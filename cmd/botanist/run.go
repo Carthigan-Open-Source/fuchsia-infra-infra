@@ -272,9 +272,12 @@ func (r *RunCommand) execute(ctx context.Context, args []string) error {
 				}
 
 				go func(t Target) {
-					_, err := io.Copy(serialLog, t.Serial())
-					if err != nil {
-						logger.Errorf(ctx, "failed to write serial log: %v", err)
+					for {
+						_, err := io.Copy(serialLog, t.Serial())
+						if err != nil && err != io.EOF {
+							logger.Errorf(ctx, "failed to write serial log: %v", err)
+							return
+						}
 					}
 				}(t)
 				r.zirconArgs = append(r.zirconArgs, "kernel.bypass-debuglog=true")
