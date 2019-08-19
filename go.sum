@@ -94,6 +94,8 @@ go.fuchsia.dev/tools v0.0.0-20190803011140-4a21e8de9dee h1:EzM2J0dmP7aJyqYcMeJjn
 go.fuchsia.dev/tools v0.0.0-20190803011140-4a21e8de9dee/go.mod h1:VfCc9jqo7UlVxWLf2xXKJcYEhkExMGS91N0BlCDzgzA=
 go.fuchsia.dev/tools v0.0.0-20190819171717-a303f701ad9d h1:dg1LJYhBJzpXtWxEl4+XrUrIyGQW0Hvgv3jJJCgFqsY=
 go.fuchsia.dev/tools v0.0.0-20190819171717-a303f701ad9d/go.mod h1:wISgHDOodNkvYC4DfVPvbwV5DX3omDZnm31Ex5k87UM=
+go.fuchsia.dev/tools v0.0.0-20190819192511-118c8f55cc08 h1:6k+qKN9xLAt3cGyfGkX82tL/nqpi4GjBIGQoaZUQ2gM=
+go.fuchsia.dev/tools v0.0.0-20190819192511-118c8f55cc08/go.mod h1:wISgHDOodNkvYC4DfVPvbwV5DX3omDZnm31Ex5k87UM=
 go.opencensus.io v0.21.0 h1:mU6zScU4U1YAFPHEHYk+3JC4SY7JxgkqS10ZOSyksNg=
 go.opencensus.io v0.21.0/go.mod h1:mSImk1erAIZhrmZN+AvHh14ztQfjbGwt4TtuofqLduU=
 golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2 h1:VklqNMn3ovrHsnt90PveolxSbWFaJdECFbxSq0Mqo2M=
