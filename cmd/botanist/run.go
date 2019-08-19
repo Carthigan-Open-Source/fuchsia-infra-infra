@@ -15,8 +15,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"go.fuchsia.dev/infra/botanist/target"
 	"go.fuchsia.dev/tools/botanist"
-	"go.fuchsia.dev/tools/botanist/target"
 	"go.fuchsia.dev/tools/build"
 	"go.fuchsia.dev/tools/command"
 	"go.fuchsia.dev/tools/logger"

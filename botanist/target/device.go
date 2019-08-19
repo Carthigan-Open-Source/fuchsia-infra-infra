@@ -158,6 +158,12 @@ func (t *DeviceTarget) Start(ctx context.Context, images build.Images, args []st
 		return err
 	}
 
+	// Mexec Zedboot
+	err = botanist.BootZedbootShim(ctx, addr, images)
+	if err != nil {
+		return err
+	}
+
 	// Boot Fuchsia.
 	var bootMode int
 	if t.opts.Netboot {

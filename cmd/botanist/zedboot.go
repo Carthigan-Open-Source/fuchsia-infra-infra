@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"go.fuchsia.dev/tools/botanist/target"
+	"go.fuchsia.dev/infra/botanist/target"
 	"go.fuchsia.dev/tools/build"
 	"go.fuchsia.dev/tools/command"
 	"go.fuchsia.dev/tools/logger"
