@@ -78,6 +78,8 @@ func execute(ctx context.Context, paths ...string) error {
 		return err
 	}
 
+	// Skip files without .debug_info header.
+	bfrs = filterEmptyDebugSymbolFiles(bfrs)
 	// Generate all symbol files.
 	path, err := generator.Generate(bfrs, dumpSymsPath)
 	if err != nil {
@@ -143,4 +145,20 @@ func bfrsFromBuildIDs(dirs ...string) ([]elflib.BinaryFileRef, error) {
 		bfrs = append(bfrs, newbfrs...)
 	}
 	return bfrs, nil
+}
+
+// Returns filtered input of BinaryFileRefs, skipping files without .debug_info header.
+func filterEmptyDebugSymbolFiles(bfrs []elflib.BinaryFileRef) []elflib.BinaryFileRef {
+	var filteredBfrs []elflib.BinaryFileRef
+	for _, bfr := range bfrs {
+		hasDebugInfo, err := bfr.HasDebugInfo()
+		if err != nil {
+			log.Printf("WARNING: cannot read file %s: %v, skipping\n", bfr.Filepath, err)
+		} else if !hasDebugInfo {
+			log.Printf("WARNING: file %s missing .debug_info section, skipping\n", bfr.Filepath)
+		} else {
+			filteredBfrs = append(filteredBfrs, bfr)
+		}
+	}
+	return filteredBfrs
 }
