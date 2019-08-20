@@ -151,12 +151,11 @@ func queueJobs(bfrs []elflib.BinaryFileRef) (<-chan job, error) {
 }
 
 // Upload executes all of the jobs to upload files from the input channel. Returns true
-// iff all uploads succeeded without error. Additionally returns a channel of all successful
-// uploads.
-func upload(ctx context.Context, bkt *GCSBucket, jobs <-chan job) (bool, <-chan string) {
-	errs := make(chan error, defaultConccurrentUploadCount)
+// iff all uploads succeeded without error, and a record of all uploads as a string.
+func upload(ctx context.Context, bkt *GCSBucket, jobs <-chan job) (bool, string) {
+	errs := make(chan error, concurrentUploadCount)
 	defer close(errs)
-	uploadPaths := make(chan string, defaultConccurrentUploadCount)
+	uploadPaths := make(chan string, concurrentUploadCount)
 	defer close(uploadPaths)
 
 	// Spawn workers to execute the uploads.
@@ -175,8 +174,15 @@ func upload(ctx context.Context, bkt *GCSBucket, jobs <-chan job) (bool, <-chan 
 			log.Printf("error: %v", e)
 		}
 	}()
+	// Receive from uploadPaths channel to build upload record.
+	var builder strings.Builder
+	go func() {
+		for uploadPath := range uploadPaths {
+			fmt.Fprintf(&builder, "%s\n", uploadPath)
+		}
+	}()
 	wg.Wait()
-	return succeeded, uploadPaths
+	return succeeded, builder.String()
 }
 
 // worker processes all jobs on the input channel, emitting any errors on errs.
@@ -194,7 +200,7 @@ func worker(ctx context.Context, bkt *GCSBucket, wg *sync.WaitGroup, jobs <-chan
 }
 
 // Read from uploadPaths channel and upload paths to recordPath.
-func publishUploadRecord(ctx context.Context, recordPath string, opts auth.Options, uploadPaths <-chan string) error {
+func publishUploadRecord(ctx context.Context, recordPath string, opts auth.Options, uploadRecord string) error {
 	recordPath = strings.TrimPrefix(recordPath, "gs://")
 	split := strings.SplitN(recordPath, "/", 2)
 	bktName, obj := split[0], split[1]
@@ -202,11 +208,7 @@ func publishUploadRecord(ctx context.Context, recordPath string, opts auth.Optio
 	if err != nil {
 		return err
 	}
-	var builder strings.Builder
-	for uploadPath := range uploadPaths {
-		fmt.Fprintf(&builder, "%s\n", uploadPath)
-	}
-	reader := strings.NewReader(builder.String())
+	reader := strings.NewReader(uploadRecord)
 	log.Printf("publishing record of uploaded symbols to gs://%s", recordPath)
 	return bkt.upload(ctx, obj, reader)
 }
