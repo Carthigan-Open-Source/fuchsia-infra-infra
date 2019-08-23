@@ -6,11 +6,14 @@ package artifacts
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"cloud.google.com/go/storage"
+
 	"go.chromium.org/luci/auth"
-	"go.fuchsia.dev/infra/gcs"
+
+	"google.golang.org/api/option"
 )
 
 // Client provides access to the artifacts produced by Fuchsia CI tasks.
@@ -21,9 +24,14 @@ type Client struct {
 // NewClient creates a new Client.
 func NewClient(ctx context.Context, opts auth.Options) (*Client, error) {
 	opts.Scopes = append(opts.Scopes, storage.ScopeReadWrite)
-	client, err := gcs.NewClient(ctx, opts)
+	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, opts)
+	source, err := authenticator.TokenSource()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to create token source: %v", err)
+	}
+	client, err := storage.NewClient(ctx, option.WithTokenSource(source))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Cloud Storage client: %v", err)
 	}
 	return &Client{client: client}, nil
 }
