@@ -4,16 +4,11 @@
 package main
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"io/ioutil"
 	"net"
-	"os"
 	"strings"
 	"time"
 
@@ -22,9 +17,7 @@ import (
 	"go.fuchsia.dev/tools/command"
 	"go.fuchsia.dev/tools/logger"
 	"go.fuchsia.dev/tools/netutil"
-	"go.fuchsia.dev/tools/runner"
 	"go.fuchsia.dev/tools/runtests"
-	"go.fuchsia.dev/tools/tarutil"
 
 	"github.com/google/subcommands"
 )
@@ -58,10 +51,6 @@ type ZedbootCommand struct {
 
 	// CmdlineFile is the path to a file of additional kernel command-line arguments.
 	cmdlineFile string
-
-	// Host command to run after paving device
-	// TODO(IN-831): Remove when host-target-interaction infra is ready
-	hostCmd string
 }
 
 func (*ZedbootCommand) Name() string {
@@ -85,105 +74,9 @@ func (cmd *ZedbootCommand) SetFlags(f *flag.FlagSet) {
 	f.DurationVar(&cmd.filePollInterval, "poll-interval", 1*time.Minute, "time between checking for summary.json on the target")
 	f.StringVar(&cmd.configFile, "config", "/etc/botanist/config.json", "path to file of device config")
 	f.StringVar(&cmd.cmdlineFile, "cmdline-file", "", "path to a file containing additional kernel command-line arguments")
-	f.StringVar(&cmd.hostCmd, "hacky-host-cmd", "", "host command to run after paving. To be removed on completion of IN-831")
-}
-
-// Creates and returns Summary file object for Host Cmds.
-func (cmd *ZedbootCommand) hostSummaryJSON(ctx context.Context, err error) (*bytes.Buffer, error) {
-	var cmdResult runtests.TestResult
-
-	if err != nil {
-		cmdResult = runtests.TestFailure
-		logger.Infof(ctx, "Command failed! %v\n", err)
-	} else {
-		cmdResult = runtests.TestSuccess
-		logger.Infof(ctx, "Command succeeded!\n")
-	}
-
-	// Create coarse-grained summary based on host command exit code
-	testDetail := runtests.TestDetails{
-		Name:       cmd.hostCmd,
-		OutputFile: runtests.TestOutputFilename,
-		Result:     cmdResult,
-	}
-
-	result := runtests.TestSummary{
-		Tests: []runtests.TestDetails{testDetail},
-	}
-
-	b, err := json.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
-	buffer := bytes.NewBuffer(b)
-
-	return buffer, nil
-}
-
-// Creates tar archive from host command artifacts.
-func (cmd *ZedbootCommand) tarHostCmdArtifacts(summary []byte, cmdOutput []byte, outputDir string) error {
-	outFile, err := os.OpenFile(cmd.outputArchive, os.O_WRONLY|os.O_CREATE, 0666)
-	if err != nil {
-		return fmt.Errorf("failed to create file %s: %v", cmd.outputArchive, err)
-	}
-
-	tw := tar.NewWriter(outFile)
-	defer tw.Close()
-
-	// Write summary to archive
-	if err = tarutil.TarBuffer(tw, summary, cmd.summaryFilename); err != nil {
-		return err
-	}
-
-	// Write combined stdout & stderr output to archive
-	if err = tarutil.TarBuffer(tw, cmdOutput, runtests.TestOutputFilename); err != nil {
-		return err
-	}
-
-	// Write all output files from the host cmd to the archive.
-	return tarutil.TarDirectory(tw, outputDir)
-}
-
-// Executes host command and creates result tar from command output
-func (cmd *ZedbootCommand) runHostCmd(ctx context.Context) error {
-	// Create tmp directory to run host command out of
-	tmpDir, err := ioutil.TempDir("", "output")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmpDir)
-
-	// Define multiwriters so cmd outputs to both stdout/stderr and respective buffers
-	// This allows users to see output on the fly while also storing results
-	var stdoutBuf, stderrBuf bytes.Buffer
-	stdout := io.MultiWriter(os.Stdout, &stdoutBuf)
-	stderr := io.MultiWriter(os.Stdout, &stderrBuf)
-
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Minute)
-	defer cancel()
-	logger.Debugf(ctx, "executing command: %q\n", cmd.hostCmd)
-	runner := runner.SubprocessRunner{
-		Dir: tmpDir,
-	}
-	hostCmdErr := runner.Run(ctx, []string{cmd.hostCmd}, stdout, stderr)
-
-	// Create summary JSON based on host command exit code.
-	summaryBuffer, err := cmd.hostSummaryJSON(ctx, hostCmdErr)
-	if err != nil {
-		return err
-	}
-
-	stdoutBuf.Write(stderrBuf.Bytes())
-	return cmd.tarHostCmdArtifacts(summaryBuffer.Bytes(), stdoutBuf.Bytes(), tmpDir)
 }
 
 func (cmd *ZedbootCommand) runTests(ctx context.Context, imgs build.Images, addr *net.UDPAddr, cmdlineArgs []string) error {
-	// Handle host commands
-	// TODO(IN-831): Remove when host-target-interaction infra is ready
-	if cmd.hostCmd != "" {
-		return cmd.runHostCmd(ctx)
-	}
-
 	logger.Debugf(ctx, "waiting for %q\n", cmd.summaryFilename)
 	return runtests.PollForSummary(ctx, addr, cmd.summaryFilename, cmd.testResultsDir, cmd.outputArchive, cmd.filePollInterval)
 }
