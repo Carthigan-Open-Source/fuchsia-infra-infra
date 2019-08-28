@@ -101,6 +101,7 @@ go.chromium.org/luci v0.0.0-20190622001554-9aebd979f94a h1:pgFYi0ZKaOOo8m2UrEaz2
 go.chromium.org/luci v0.0.0-20190622001554-9aebd979f94a/go.mod h1:MIQewVTLvOvc0UioV0JNqTNO/RspKFS0XEeoKrOxsdM=
 go.fuchsia.dev/tools v0.0.0-20190827234039-542b986e1154 h1:Gvix5zyjdSwG1aHi7kQqVqIj4fdkaGf7+W/0kvxQb+Y=
 go.fuchsia.dev/tools v0.0.0-20190827234039-542b986e1154/go.mod h1:f0A/2ZjsZ6bxuSPCI4K2i2N2nLt8ipgKLH+BDNTXqXc=
+go.fuchsia.dev/tools v0.0.0-20190828155859-b4d9a58feee5/go.mod h1:f0A/2ZjsZ6bxuSPCI4K2i2N2nLt8ipgKLH+BDNTXqXc=
 go.opencensus.io v0.21.0 h1:mU6zScU4U1YAFPHEHYk+3JC4SY7JxgkqS10ZOSyksNg=
 go.opencensus.io v0.21.0/go.mod h1:mSImk1erAIZhrmZN+AvHh14ztQfjbGwt4TtuofqLduU=
 go.opencensus.io v0.22.0 h1:C9hSCOW830chIVkdja34wa6Ky+IzWllkUinR+BtRZd4=
