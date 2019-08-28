@@ -103,6 +103,7 @@ go.fuchsia.dev/tools v0.0.0-20190827234039-542b986e1154 h1:Gvix5zyjdSwG1aHi7kQqV
 go.fuchsia.dev/tools v0.0.0-20190827234039-542b986e1154/go.mod h1:f0A/2ZjsZ6bxuSPCI4K2i2N2nLt8ipgKLH+BDNTXqXc=
 go.fuchsia.dev/tools v0.0.0-20190828155859-b4d9a58feee5/go.mod h1:f0A/2ZjsZ6bxuSPCI4K2i2N2nLt8ipgKLH+BDNTXqXc=
 go.fuchsia.dev/tools v0.0.0-20190828170219-ee35c6328be9/go.mod h1:f0A/2ZjsZ6bxuSPCI4K2i2N2nLt8ipgKLH+BDNTXqXc=
+go.fuchsia.dev/tools v0.0.0-20190828174846-2d52c0cee903/go.mod h1:f0A/2ZjsZ6bxuSPCI4K2i2N2nLt8ipgKLH+BDNTXqXc=
 go.opencensus.io v0.21.0 h1:mU6zScU4U1YAFPHEHYk+3JC4SY7JxgkqS10ZOSyksNg=
 go.opencensus.io v0.21.0/go.mod h1:mSImk1erAIZhrmZN+AvHh14ztQfjbGwt4TtuofqLduU=
 go.opencensus.io v0.22.0 h1:C9hSCOW830chIVkdja34wa6Ky+IzWllkUinR+BtRZd4=
