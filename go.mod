@@ -10,7 +10,6 @@ require (
 	github.com/gogo/protobuf v1.1.1 // indirect
 	github.com/golang/protobuf v1.3.2
 	github.com/google/subcommands v1.0.1
-	github.com/google/uuid v1.1.0
 	github.com/gopherjs/gopherjs v0.0.0-20181103185306-d547d1d9531e // indirect
 	github.com/julienschmidt/httprouter v1.2.0 // indirect
 	github.com/kr/pretty v0.1.0 // indirect
@@ -25,8 +24,7 @@ require (
 	github.com/stretchr/testify v1.3.0 // indirect
 	github.com/texttheater/golang-levenshtein v0.0.0-20180516184445-d188e65d659e // indirect
 	go.chromium.org/luci v0.0.0-20190622001554-9aebd979f94a
-	go.fuchsia.dev/tools v0.0.0-20190828174846-2d52c0cee903
-	golang.org/x/crypto v0.0.0-20190820162420-60c769a6c586
+	go.fuchsia.dev/tools v0.0.0-20190830185646-0d28ffc4f387
 	google.golang.org/api v0.8.0
 	google.golang.org/genproto v0.0.0-20190801165951-fa694d86fc64
 	google.golang.org/grpc v1.21.1

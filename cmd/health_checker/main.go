@@ -14,7 +14,7 @@ import (
 	"os/exec"
 	"time"
 
-	"go.fuchsia.dev/infra/botanist/target"
+	"go.fuchsia.dev/tools/botanist/target"
 	"go.fuchsia.dev/tools/netboot"
 )
 
