@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/subcommands"
 	"go.fuchsia.dev/infra/botanist/target"
-	"go.fuchsia.dev/infra/secrets"
 	"go.fuchsia.dev/tools/build"
 	"go.fuchsia.dev/tools/logger"
 )
@@ -108,12 +107,6 @@ func (cmd *QEMUCommand) execute(ctx context.Context, cmdlineArgs []string) error
 }
 
 func (cmd *QEMUCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
-	// TODO(IN-607) Once the secrets pipeline is supported on hardware, move the starting
-	// of the secrets server to botanist's main().
-	//
-	// The secrets server will start up iff LUCI_CONTEXT is set and contains secret bytes.
-	secrets.StartSecretsServer(ctx, 8081)
-
 	if err := cmd.execute(ctx, f.Args()); err != nil {
 		logger.Errorf(ctx, "%v\n", err)
 		return subcommands.ExitFailure
