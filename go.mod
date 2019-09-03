@@ -24,7 +24,7 @@ require (
 	github.com/stretchr/testify v1.3.0 // indirect
 	github.com/texttheater/golang-levenshtein v0.0.0-20180516184445-d188e65d659e // indirect
 	go.chromium.org/luci v0.0.0-20190622001554-9aebd979f94a
-	go.fuchsia.dev/tools v0.0.0-20190830185646-0d28ffc4f387
+	go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff
 	google.golang.org/api v0.8.0
 	google.golang.org/genproto v0.0.0-20190801165951-fa694d86fc64
 	google.golang.org/grpc v1.21.1
