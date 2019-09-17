@@ -36,6 +36,12 @@ var (
 	// A flag for reading a BuildBucket Builder ID from command line args.
 	builderIDFlag = buildbucket.BuilderID()
 
+	// A gitiles ref to filter builds by.
+	gitilesRef string
+
+	// SearchBuilds page limit to use when filtering for matching gitiles ref.
+	searchLimit int
+
 	// Whether to show help and exit.
 	help bool
 )
@@ -43,13 +49,16 @@ var (
 func usage() {
 	fmt.Printf(`lkgb [flags] builder-id
 lkgb returns the "Last Known Good Build" id for a given builder.  builder-id must have the
-form "project/bucket/builder". For example: "fuchsia/ci/fuchsia-x64-release".
+form "project/bucket/builder". For example: "fuchsia/ci/fuchsia-x64-release". Optionally
+filter for matching gitiles ref using -gitiles-ref option.
 `)
 	flag.PrintDefaults()
 }
 
 func init() {
 	authFlags.Register(flag.CommandLine, chromeinfra.DefaultAuthOptions())
+	flag.StringVar(&gitilesRef, "gitiles-ref", "", "Optionally filter builds for matching gitiles ref (e.g. refs/heads/master). By default, no filter applied")
+	flag.IntVar(&searchLimit, "search-limit", 50, "If searching with -gitiles-ref, search this many builds. Defaults to 50")
 	flag.BoolVar(&help, "h", false, "Whether to show usage and exit")
 	flag.Usage = usage
 }
@@ -84,7 +93,7 @@ func execute(ctx context.Context, input string) error {
 	}
 
 	builderID := builderIDFlag.Get().(buildbucketpb.BuilderID)
-	buildID, err := getBuildID(ctx, client, builderID)
+	buildID, err := getBuildID(ctx, client, builderID, gitilesRef, int32(searchLimit))
 	if err != nil {
 		return fmt.Errorf("failed to get build: %v", err)
 	}
@@ -93,16 +102,23 @@ func execute(ctx context.Context, input string) error {
 	return nil
 }
 
-func getBuildID(ctx context.Context, client buildbucketpb.BuildsClient, builderID buildbucketpb.BuilderID) (int64, error) {
+func getBuildID(ctx context.Context, client buildbucketpb.BuildsClient, builderID buildbucketpb.BuilderID, gitilesRef string, searchLimit int32) (int64, error) {
+	pageSize := int32(1)
+	paths := []string{"builds.*.id"}
+	// If filtering by gitiles ref, we need to search for more than one build.
+	if gitilesRef != "" {
+		pageSize = searchLimit
+		paths = append(paths, "builds.*.input")
+	}
 	response, err := client.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
 		Predicate: &buildbucketpb.BuildPredicate{
 			Builder: &builderID,
 			Status:  buildbucketpb.Status_SUCCESS,
 		},
 		Fields: &field_mask.FieldMask{
-			Paths: []string{"builds.*.id"},
+			Paths: paths,
 		},
-		PageSize: 1,
+		PageSize: pageSize,
 	})
 
 	if err != nil {
@@ -111,6 +127,16 @@ func getBuildID(ctx context.Context, client buildbucketpb.BuildsClient, builderI
 	if response.Builds == nil || len(response.Builds) == 0 {
 		return 0, errors.New("no build found")
 	}
-
+	// If filtering by gitiles ref, pick the first build which matches.
+	// The response is already descendingly sorted by build start time,
+	// so we'll pick the last known green build.
+	if gitilesRef != "" {
+		for _, build := range response.Builds {
+			if build.Input.GitilesCommit.Ref == gitilesRef {
+				return build.Id, nil
+			}
+		}
+		return 0, fmt.Errorf("no build found matching gitiles ref %q within last %d builds", gitilesRef, searchLimit)
+	}
 	return response.Builds[0].Id, nil
 }
