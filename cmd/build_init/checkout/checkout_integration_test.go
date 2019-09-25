@@ -136,7 +136,7 @@ func doCheckout(input buildbucketpb.Build_Input, repoURL url.URL) error {
 	if isInGitCheckout() {
 		return errors.New("failed test precondition: already in a git checkout")
 	}
-	if err := Checkout(input, repoURL); err != nil {
+	if err := Checkout(input, repoURL, "HEAD"); err != nil {
 		return fmt.Errorf("checkout failed: %v", err)
 	}
 	if !isInGitCheckout() {

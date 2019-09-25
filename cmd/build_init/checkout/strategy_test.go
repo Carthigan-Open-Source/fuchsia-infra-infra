@@ -22,6 +22,9 @@ func TestNewCheckoutStrategy(t *testing.T) {
 		// The Buildbucket build input.
 		input buildbucketpb.Build_Input
 
+		// The spec ref.
+		specRef string
+
 		// The name of the expected strategy.
 		expectedStrategy strategy
 
@@ -29,7 +32,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 		expectErr bool
 	}{
 		{
-			name: "should checkout from HEAD if the gerrit change is for a different project",
+			name: "should checkout from specRef if the gerrit change is for a different project",
 			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
@@ -41,11 +44,12 @@ func TestNewCheckoutStrategy(t *testing.T) {
 					Project: "different",
 				}},
 			},
+			specRef: "deadbeef",
 			expectedStrategy: &checkoutCommit{
 				commit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "repo",
-					Id:      "HEAD",
+					Id:      "deadbeef",
 				},
 			},
 		},
@@ -80,7 +84,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 			},
 		},
 		{
-			name: "should checkout from HEAD if the gitiles commit is for a different project",
+			name: "should checkout from specRef if the gitiles commit is for a different project",
 			specRepoURL: url.URL{
 				Scheme: "https",
 				Host:   "fuchsia.googlesource.com",
@@ -92,11 +96,12 @@ func TestNewCheckoutStrategy(t *testing.T) {
 					Project: "different",
 				},
 			},
+			specRef: "deadbeef",
 			expectedStrategy: &checkoutCommit{
 				commit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "repo",
-					Id:      "HEAD",
+					Id:      "deadbeef",
 				},
 			},
 		},
@@ -148,7 +153,10 @@ func TestNewCheckoutStrategy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			strategy, err := newStrategy(tt.input, tt.specRepoURL)
+			if tt.specRef == "" {
+				tt.specRef = "HEAD"
+			}
+			strategy, err := newStrategy(tt.input, tt.specRepoURL, tt.specRef)
 			switch {
 			case err != nil && !tt.expectErr:
 				t.Errorf("unexpected error: %v", err)

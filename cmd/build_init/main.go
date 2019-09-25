@@ -55,6 +55,9 @@ var (
 
 	// The URL of the spec repository.
 	specRemote string
+
+	// The git ref of the specRemote to fetch the spec from.
+	specRef string
 )
 
 // Variables derived from user input.
@@ -70,6 +73,7 @@ func init() {
 	// Required
 	flag.StringVar(&specRemote, "spec_remote", "", "The URL of the spec repository")
 	flag.StringVar(&specPath, "spec_path", "", "The path to the spec file relative to the repo root")
+	flag.StringVar(&specRef, "spec_ref", "HEAD", "The ref to fetch the spec from")
 }
 
 func main() {
@@ -77,7 +81,7 @@ func main() {
 	if err := validateInputs(); err != nil {
 		log.Fatal(err)
 	}
-	os.Exit(Execute(context.Background(), build, specRepoURL, specPath))
+	os.Exit(Execute(context.Background(), build, specRepoURL, specPath, specRef))
 }
 
 func validateInputs() (err error) {
@@ -125,8 +129,8 @@ func validateBuild(build buildbucketpb.Build) error {
 }
 
 // Execute runs the program. Public for testing.
-func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.URL, specPath string) (code int) {
-	if err := checkout.Checkout(*build.Input, *specRepoURL); err != nil {
+func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.URL, specPath string, specRef string) (code int) {
+	if err := checkout.Checkout(*build.Input, *specRepoURL, specRef); err != nil {
 		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
 		return ExitFatal
 	}

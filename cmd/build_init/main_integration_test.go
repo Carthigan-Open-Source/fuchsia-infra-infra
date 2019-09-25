@@ -79,7 +79,7 @@ func TestExecute(t *testing.T) {
 			tb.Setup()
 			defer tb.Teardown()
 
-			code := Execute(context.Background(), tt.build, tt.repoURL, tt.specPath)
+			code := Execute(context.Background(), tt.build, tt.repoURL, tt.specPath, "HEAD")
 			if code != tt.expectedCode {
 				t.Errorf("wanted exit code %d but got %d", tt.expectedCode, code)
 			}

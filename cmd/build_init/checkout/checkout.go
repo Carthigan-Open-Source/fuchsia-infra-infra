@@ -13,8 +13,8 @@ import (
 )
 
 // Checkout checks out the git repo at repoURL according to the given build input.
-func Checkout(input buildbucketpb.Build_Input, repoURL url.URL) error {
-	strat, err := newStrategy(input, repoURL)
+func Checkout(input buildbucketpb.Build_Input, repoURL url.URL, specRef string) error {
+	strat, err := newStrategy(input, repoURL, specRef)
 	if err != nil {
 		return err
 	}
