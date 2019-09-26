@@ -34,7 +34,7 @@ type strategy interface {
 //   If the build input indicates otherwise:
 //     * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
 //       that there is no build input (nothing to test).
-//     * otherwise checkout from specRef (default is HEAD).
+//     * otherwise checkout from specRef.
 func newStrategy(input buildbucketpb.Build_Input, repoURL url.URL, specRef string) (strategy, error) {
 	if len(input.GerritChanges) == 0 && input.GitilesCommit == nil {
 		return nil, errors.New("build input has no changes")

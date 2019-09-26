@@ -73,7 +73,7 @@ func init() {
 	// Required
 	flag.StringVar(&specRemote, "spec_remote", "", "The URL of the spec repository")
 	flag.StringVar(&specPath, "spec_path", "", "The path to the spec file relative to the repo root")
-	flag.StringVar(&specRef, "spec_ref", "HEAD", "The ref to fetch the spec from")
+	flag.StringVar(&specRef, "spec_ref", "HEAD", "The ref to fetch the spec from. The default is HEAD")
 }
 
 func main() {
