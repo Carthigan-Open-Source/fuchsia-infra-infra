@@ -3,6 +3,7 @@ module go.fuchsia.dev/infra
 require (
 	cloud.google.com/go v0.44.3
 	github.com/Microsoft/go-winio v0.4.11 // indirect
+	github.com/danjacques/gofslock v0.0.0-20191023191349-0a45f885bc37 // indirect
 	github.com/docker/distribution v0.0.0-20171207180435-f4118485915a // indirect
 	github.com/docker/docker v0.0.0-20171228233519-daded8da9178
 	github.com/docker/go-connections v0.3.0 // indirect
