@@ -29,7 +29,6 @@ import (
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 	"go.chromium.org/luci/logdog/client/coordinator"
 	"go.chromium.org/luci/logdog/common/renderer"
-	"go.chromium.org/luci/logdog/common/types"
 )
 
 // Implementing flag.Value
@@ -189,14 +188,13 @@ func getSnapshot(ctx context.Context, client *http.Client, logdog *buildbucketpb
 		Host:    logdog.Hostname,
 		Options: prpc.DefaultOptions(),
 	})
-	logProject := types.ProjectName(logdog.Project)
 	// TODO(mknyszek): Consider making these snapshots easier to find. This should be resilient against
 	// step name changes, so long as the log itself has the same name, but it is kind of a hack.
 	logPath := path.Join(logdog.Prefix, "+", "**", "snapshot_contents", "*")
 
 	// Perform the query, capturing exactly one log stream and erroring otherwise.
 	var log *coordinator.LogStream
-	err := coordClient.Query(ctx, logProject, logPath, coordinator.QueryOptions{}, func(s *coordinator.LogStream) bool {
+	err := coordClient.Query(ctx, logdog.Project, logPath, coordinator.QueryOptions{}, func(s *coordinator.LogStream) bool {
 		log = s
 		return false
 	})
@@ -212,7 +210,7 @@ func getSnapshot(ctx context.Context, client *http.Client, logdog *buildbucketpb
 	// Read the source manifest from the log stream.
 	var buf bytes.Buffer
 	_, err = buf.ReadFrom(&renderer.Renderer{
-		Source: coordClient.Stream(logProject, log.Path).Fetcher(ctx, nil),
+		Source: coordClient.Stream(logdog.Project, log.Path).Fetcher(ctx, nil),
 		Raw:    true,
 	})
 	return buf.Bytes(), err
