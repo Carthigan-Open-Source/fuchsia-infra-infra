@@ -7,30 +7,33 @@ package main
 import (
 	"context"
 	"fmt"
-	"path"
-
-	"go.chromium.org/luci/cipd/client/cipd"
-	"go.chromium.org/luci/cipd/common"
+	"os/exec"
+	"strings"
 )
 
-type minimalClient interface {
-	ResolveVersion(ctx context.Context, packageName, version string) (common.Pin, error)
-	EnsurePackages(ctx context.Context, pkgs common.PinSliceBySubdir, paranoia cipd.ParanoidMode, maxThreads int, dryRun bool) (cipd.ActionMap, error)
+type ensureFile struct {
+	pkg *packageDef
 }
 
-type newClientFunc func(opts cipd.ClientOptions) (minimalClient, error)
+func (ef *ensureFile) String() string {
+	return fmt.Sprintf("%s %s", ef.pkg.Name, ef.pkg.Version)
+}
 
-// Ensure recipes bundle at a specified version from CIPD.
-func ensureRecipesBundle(ctx context.Context, client minimalClient, version string) (string, error) {
-	installDir := recipePackageName
-	pin, err := client.ResolveVersion(ctx, recipePackageName, version)
-	if err != nil {
-		return "", fmt.Errorf("could not resolve recipes bundle version: %v", err)
-	}
-	pkgs := common.PinSliceBySubdir{installDir: []common.Pin{pin}}
-	_, err = client.EnsurePackages(ctx, pkgs, cipd.CheckPresence, cipdMaxThreads, false)
-	if err != nil {
-		return "", fmt.Errorf("could not ensure recipe bundle: %v", err)
-	}
-	return path.Join(cipdInstallRoot, cipdInstallDir), nil
+// EnsureArgs is a representation of arguments to a cipd ensure call.
+type ensureArgs struct {
+	installDir string
+}
+
+// Return a string slice representation of ensure args.
+func (ea *ensureArgs) ToArgs() []string {
+	return []string{"-root", ea.installDir, "-ensure-file", "-"}
+}
+
+// Ensure recipes bundle from CIPD at a specified dir for a specified version.
+func ensure(ctx context.Context, pkg *packageDef, installDir string) error {
+	ef := ensureFile{pkg: pkg}
+	ea := ensureArgs{installDir: installDir}
+	cmd := exec.CommandContext(ctx, "cipd", ea.ToArgs()...)
+	cmd.Stdin = strings.NewReader(ef.String())
+	return cmd.Run()
 }

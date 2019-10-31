@@ -7,8 +7,8 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 
-	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/luciexe/exe"
 	"go.chromium.org/luci/luciexe/invoke"
 	"go.fuchsia.dev/infra/cmd/build_init/checkout"
@@ -39,24 +39,13 @@ func bootstrapRecipe(ctx context.Context, build *buildbucketpb.Build, send exe.B
 	if err != nil {
 		return err
 	}
-
-	opts := cipd.ClientOptions{
-		ServiceURL: cipdHost,
-		Root:       cipdInstallRoot,
-	}
-	client, err := cipd.NewClient(opts)
-	if err != nil {
+	// Ensure recipes bundle at the resolved version.
+	if err := ensure(ctx, pkg, cipdRoot); err != nil {
 		return err
 	}
-	// Ensure recipes bundle at the resolved version and invoke the recipe.
-	recipesBundleExePath, err := ensureRecipesBundle(ctx, client, pkg.Version)
-	if err != nil {
-		return err
-	}
-	invokeOpts := invoke.Options{
-		Namespace: namespace,
-	}
-	subprocess, err := invoke.Start(ctx, recipesBundleExePath, build, &invokeOpts)
+	// Invoke the recipe.
+	invokeOpts := invoke.Options{Namespace: namespace}
+	subprocess, err := invoke.Start(ctx, filepath.Join(cipdRoot, "luciexe"), build, &invokeOpts)
 	if err != nil {
 		return err
 	}

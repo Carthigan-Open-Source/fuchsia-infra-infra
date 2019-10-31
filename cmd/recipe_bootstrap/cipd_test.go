@@ -5,94 +5,60 @@
 package main
 
 import (
-	"context"
-	"errors"
+	"reflect"
 	"testing"
-
-	"go.chromium.org/luci/cipd/client/cipd"
-	"go.chromium.org/luci/cipd/common"
 )
 
-// mockClient implements a mock of the minimalClient interface.
-type mockClient struct {
-	resolveErr error
-	ensureErr  error
-}
-
-func (c mockClient) ResolveVersion(ctx context.Context, packageName, version string) (common.Pin, error) {
-	if c.resolveErr != nil {
-		return common.Pin{}, c.resolveErr
-	}
-	return common.Pin{
-		PackageName: recipePackageName,
-		InstanceID:  "instance_id",
-	}, nil
-}
-
-func (c mockClient) EnsurePackages(ctx context.Context, pkgs common.PinSliceBySubdir, paranoia cipd.ParanoidMode, maxThreads int, dryRun bool) (cipd.ActionMap, error) {
-	return cipd.ActionMap{}, c.ensureErr
-}
-
-func mockNewClient(opts cipd.ClientOptions) (minimalClient, error) {
-	return mockClient{
-		resolveErr: nil,
-		ensureErr:  nil,
-	}, nil
-}
-
-func mockResolveErrClient(opts cipd.ClientOptions) (minimalClient, error) {
-	return mockClient{
-		resolveErr: errors.New("cannot resolve version"),
-		ensureErr:  nil,
-	}, nil
-}
-
-func mockEnsureErrClient(opts cipd.ClientOptions) (minimalClient, error) {
-	return mockClient{
-		resolveErr: nil,
-		ensureErr:  errors.New("cannot ensure package"),
-	}, nil
-}
-
-func TestEnsureRecipesBundle(t *testing.T) {
+func TestEnsureFile(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		version    string
-		clientFunc newClientFunc
-		resolveErr bool
-		ensureErr  bool
+		pkg      *packageDef
+		expected string
 	}{
 		{
-			"valid",
-			mockNewClient,
-			false,
-			false,
-		},
-		{
-			"unresolvable",
-			mockResolveErrClient,
-			true,
-			false,
-		},
-		{
-			"unensurable",
-			mockEnsureErrClient,
-			false,
-			true,
+			&packageDef{
+				Name:    "foo",
+				Version: "git_revision:bar",
+			},
+			"foo git_revision:bar",
 		},
 	}
 
 	for _, test := range tests {
-		ctx := context.Background()
-		client, err := test.clientFunc(cipd.ClientOptions{})
-		_, err = ensureRecipesBundle(ctx, client, test.version)
-		if err == nil {
-			if test.resolveErr || test.ensureErr {
-				t.Fatalf("expected error, got nil")
-			}
-		} else if !test.resolveErr && !test.ensureErr {
-			t.Fatalf("got unexpected error %v", err)
+		ef := ensureFile{
+			pkg: test.pkg,
+		}
+		if ef.String() != test.expected {
+			t.Fatalf("expected ensure file string %s, got %s", test.expected, ef.String())
+		}
+	}
+}
+
+func TestEnsureArgs(t *testing.T) {
+	t.Parallel()
+
+	var tests = []struct {
+		installDir string
+		expected   []string
+	}{
+		{
+			"install_here",
+			[]string{
+				"-root",
+				"install_here",
+				"-ensure-file",
+				"-",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		ea := ensureArgs{
+			installDir: test.installDir,
+		}
+		if !reflect.DeepEqual(ea.ToArgs(), test.expected) {
+			t.Fatalf("expected ensure args %s, got %s", test.expected, ea.ToArgs())
 		}
 	}
 }

@@ -9,18 +9,8 @@ import (
 )
 
 const (
-	// CIPD host to download recipes bundle from.
-	cipdHost = "https://chrome-infra-packages.appspot.com"
-
-	// CIPD installation root.
-	cipdInstallRoot = "/tmp"
-
-	// CIPD installation subdirectory for recipes bundle.
-	cipdInstallDir = "recipes"
-
-	// Max threads to use to download recipes bundle.
-	// TODO: Use a smarter number.
-	cipdMaxThreads = 3
+	// Root dir to ensure recipes bundle CIPD package.
+	cipdRoot = "rb"
 
 	// Default integration ref to fetch, if not passed through build properties.
 	defaultIntegrationRef = "HEAD"
