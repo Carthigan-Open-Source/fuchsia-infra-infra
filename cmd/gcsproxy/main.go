@@ -203,15 +203,15 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "received a nil response", http.StatusInternalServerError)
 	}
 
-	if _, err := io.Copy(w, resp.Body); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
 	for k, v := range resp.Header {
 		for _, s := range v {
 			w.Header().Add(k, s)
 		}
+	}
+
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 }
 
