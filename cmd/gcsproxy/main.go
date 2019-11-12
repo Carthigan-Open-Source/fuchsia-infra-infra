@@ -13,6 +13,7 @@ import (
 	"io/ioutil"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -116,10 +117,9 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 		return err
 	}
 
-	limit := rate.Every(tokenRefreshRate)
 	limiters := make(map[string]*rate.Limiter)
 	for _, addr := range allowedAddrs {
-		limiters[addr] = rate.NewLimiter(limit, tokenBurstSize)
+		limiters[addr] = newLimiter()
 	}
 
 	redirect := redirectHandler{
@@ -155,6 +155,11 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 	}
 }
 
+func newLimiter() *rate.Limiter {
+	limit := rate.Every(tokenRefreshRate)
+	return rate.NewLimiter(limit, tokenBurstSize)
+}
+
 // RedirectHandler is a simple handler that redirects requests to GCS.
 type redirectHandler struct {
 	client   *http.Client
@@ -167,11 +172,14 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	limiter, ok := h.limiters[req.RemoteAddr]
-	if !ok {
+	limiter, err := h.getLimiter(req.RemoteAddr)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	} else if limiter == nil {
 		http.Error(
 			w,
-			fmt.Sprintf("address %q is not auhtorized to make requests", req.RemoteAddr),
+			fmt.Sprintf("address %q is not authorized to make requests", req.RemoteAddr),
 			http.StatusForbidden, // = 403
 		)
 		return
@@ -208,6 +216,27 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			w.Header().Add(k, s)
 		}
 	}
+}
+
+// GetLimiter returns the limiter associated with a given address. If a nil
+// limiter is returned without error, that means that the address is not
+// authorized to make requests.
+func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, error) {
+	var limiter *rate.Limiter
+	var ok bool
+	if limiter, ok = h.limiters[addr]; !ok {
+		url, err := url.Parse(addr)
+		if err != nil {
+			return nil, fmt.Errorf("could not parse request address %q: %v", addr, err)
+		}
+		// While the full address may have been in the `-allowed` list, its host
+		// may be; in that case, dynamically add a limiter for that address.
+		if limiter, ok = h.limiters[url.Host]; !ok {
+			limiter = newLimiter()
+			h.limiters[addr] = limiter
+		}
+	}
+	return limiter, nil
 }
 
 // FindCredentials returns the credentials in a provided file, or the default application credentials.
