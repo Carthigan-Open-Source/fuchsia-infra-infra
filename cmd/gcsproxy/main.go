@@ -22,6 +22,8 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"golang.org/x/time/rate"
+
+	"go.fuchsia.dev/fuchsia/tools/lib/retry"
 )
 
 const (
@@ -45,6 +47,10 @@ const (
 	tokenBudgetPerRequest = 2
 	tokenRefreshRate      = (refreshWindowMs / (tokenBudgetPerRequest * maxNumRequests)) * time.Millisecond
 	tokenBurstSize        = 2 * maxNumRequests
+
+	// Constants for retrying communication with GCS.
+	retryBackoff  = 100 * time.Millisecond
+	retryAttempts = 10
 )
 
 var (
@@ -171,6 +177,7 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "cannot handle nil request", http.StatusInternalServerError) // = 501
 		return
 	}
+	ctx := context.Background()
 
 	limiter, ok := h.getLimiter(req.RemoteAddr)
 	if !ok {
@@ -183,7 +190,7 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if !limiter.Allow() {
-		if err := limiter.Wait(context.Background()); err != nil {
+		if err := limiter.Wait(ctx); err != nil {
 			http.Error(w, fmt.Sprintf("rate-limiting error: %v", err), http.StatusInternalServerError)
 		}
 	}
@@ -195,7 +202,13 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// See https://golang.org/pkg/net/http/#Request.
 	req.RequestURI = ""
 
-	resp, err := h.client.Do(req)
+	var resp *http.Response
+	backoff := retry.WithMaxRetries(retry.NewConstantBackoff(retryBackoff), retryAttempts)
+	err := retry.Retry(ctx, backoff, func() error {
+		var err error
+		resp, err = h.client.Do(req)
+		return err
+	}, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
