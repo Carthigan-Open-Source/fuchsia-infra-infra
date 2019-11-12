@@ -231,7 +231,7 @@ func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, error) {
 		}
 		// While the full address may have been in the `-allowed` list, its host
 		// may be; in that case, dynamically add a limiter for that address.
-		if limiter, ok = h.limiters[url.Host]; !ok {
+		if limiter, ok = h.limiters[url.Hostname()]; !ok {
 			limiter = newLimiter()
 			h.limiters[addr] = limiter
 		}
