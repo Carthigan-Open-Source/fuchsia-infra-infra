@@ -13,9 +13,9 @@ import (
 	"io/ioutil"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -172,11 +172,8 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	limiter, err := h.getLimiter(req.RemoteAddr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	} else if limiter == nil {
+	limiter, ok := h.getLimiter(req.RemoteAddr)
+	if !ok {
 		http.Error(
 			w,
 			fmt.Sprintf("address %q is not authorized to make requests", req.RemoteAddr),
@@ -218,25 +215,21 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// GetLimiter returns the limiter associated with a given address. If a nil
-// limiter is returned without error, that means that the address is not
-// authorized to make requests.
-func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, error) {
+// GetLimiter returns the limiter associated with a given address and whether
+// the address is allowed to make requests.
+func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
 	var limiter *rate.Limiter
 	var ok bool
 	if limiter, ok = h.limiters[addr]; !ok {
-		url, err := url.Parse(addr)
-		if err != nil {
-			return nil, fmt.Errorf("could not parse request address %q: %v", addr, err)
-		}
-		// While the full address may have been in the `-allowed` list, its host
-		// may be; in that case, dynamically add a limiter for that address.
-		if limiter, ok = h.limiters[url.Hostname()]; !ok {
+		hostname := strings.Split(addr, ":")[0]
+		// While the full address may have been in the `-allowed` list, its
+		// hostname may be; in that case, dynamically add a limiter for that address.
+		if _, ok = h.limiters[hostname]; ok {
 			limiter = newLimiter()
 			h.limiters[addr] = limiter
 		}
 	}
-	return limiter, nil
+	return limiter, ok
 }
 
 // FindCredentials returns the credentials in a provided file, or the default application credentials.
