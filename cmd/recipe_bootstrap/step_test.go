@@ -10,92 +10,75 @@ import (
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
-	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
+	"go.chromium.org/luci/luciexe/invoke"
 )
 
-func successfulStep(ctx context.Context, build *buildbucketpb.Build) error {
+type successfulStepRunner struct{}
+
+func (sr *successfulStepRunner) runStep(ctx context.Context, name string, fn stepFunc) error {
 	return nil
 }
 
-func failingStep(ctx context.Context, build *buildbucketpb.Build) error {
+func (sr *successfulStepRunner) invoke(ctx context.Context, exePath string, opts *invoke.Options) error {
+	return nil
+}
+
+type failingStepRunner struct{}
+
+func (sr *failingStepRunner) runStep(ctx context.Context, name string, fn stepFunc) error {
 	return errors.New("step failed")
 }
 
-func mockBuildSender() {}
+func (sr *failingStepRunner) invoke(ctx context.Context, exePath string, opts *invoke.Options) error {
+	return errors.New("invoke failed")
+}
+
+func mockStepFunc(context.Context, *buildbucketpb.Build) error {
+	return nil
+}
 
 func TestRunStep(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		stepName        string
-		stepFunc        stepFunc
-		bootstrap       *bootstrap.Bootstrap
-		expectedStatus  buildbucketpb.Status
-		expectedLogName string
-		expectedLogUrl  string
-		expectedErr     bool
+		name               string
+		fn                 stepFunc
+		sr                 stepRunner
+		expectedRunStepErr bool
+		expectedInvokeErr  bool
 	}{
 		{
 			"successful step",
-			successfulStep,
-			&bootstrap.Bootstrap{
-				CoordinatorHost: "foohost",
-				Project:         "fooproject",
-				Prefix:          "fooprefix",
-				Client:          streamclient.NewFake("stderr").Client,
-			},
-			buildbucketpb.Status_SUCCESS,
-			"",
-			"",
+			mockStepFunc,
+			&successfulStepRunner{},
+			false,
 			false,
 		},
 		{
 			"failing step",
-			failingStep,
-			&bootstrap.Bootstrap{
-				CoordinatorHost: "foohost",
-				Project:         "fooproject",
-				Prefix:          "fooprefix",
-				Client:          streamclient.NewFake("stderr").Client,
-			},
-			buildbucketpb.Status_INFRA_FAILURE,
-			"stderr",
-			"logdog://foohost/fooproject/fooprefix/+/failing_step/stderr",
+			mockStepFunc,
+			&failingStepRunner{},
+			true,
 			true,
 		},
 	}
 
 	for _, test := range tests {
 		ctx := context.Background()
-		build := buildbucketpb.Build{Steps: []*buildbucketpb.Step{}}
-		sr := stepRunner{
-			build:     &build,
-			send:      mockBuildSender,
-			bootstrap: test.bootstrap,
-		}
-		err := sr.runStep(ctx, test.stepName, test.stepFunc)
-		step := build.Steps[0]
-		if step.Name != test.stepName {
-			t.Fatalf("expected step name %s, got %s", test.stepName, step.Name)
-		}
-		if step.Status != test.expectedStatus {
-			t.Fatalf("expected status %s, got %s", test.expectedStatus, step.Status)
-		}
-		if test.expectedLogName != "" {
-			log := step.Logs[0]
-			if log.Name != test.expectedLogName {
-				t.Fatalf("expected log name %s, got %s", test.expectedLogName, log.Name)
-			}
-			if log.Url != test.expectedLogUrl {
-				t.Fatalf("expected log url %s, got %s", test.expectedLogUrl, log.Url)
-			}
-		}
+		err := test.sr.runStep(ctx, test.name, test.fn)
 		if err == nil {
-			if test.expectedErr {
+			if test.expectedRunStepErr {
 				t.Fatalf("expected error, got nil")
 			}
-		} else if !test.expectedErr {
+		} else if !test.expectedRunStepErr {
+			t.Fatalf("got unexpected error %v", err)
+		}
+		err = test.sr.invoke(ctx, "", &invoke.Options{})
+		if err == nil {
+			if test.expectedInvokeErr {
+				t.Fatalf("expected error, got nil")
+			}
+		} else if !test.expectedInvokeErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 	}
