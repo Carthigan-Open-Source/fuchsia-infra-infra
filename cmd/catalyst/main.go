@@ -166,6 +166,7 @@ func main() {
 
 	// Handle SIGTERM
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	signals := make(chan os.Signal)
 	defer func() {
 		signal.Stop(signals)
