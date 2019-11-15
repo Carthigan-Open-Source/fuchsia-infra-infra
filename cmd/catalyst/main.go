@@ -21,7 +21,7 @@ import (
 
 const (
 	failureExitCode = 1
-	portEnvVar = "NUC_SERVER_PORT"
+	portEnvVar      = "NUC_SERVER_PORT"
 	// chainloaderExitStr instructs a NUC to exit IPXE and boot from disk
 	chainloaderExitStr = "#!ipxe\necho Catalyst chain loader\nexit 0\n"
 )
@@ -29,7 +29,7 @@ const (
 var (
 	imagesManifest   string
 	deviceConfigPath string
-	bootserverPath string
+	bootserverPath   string
 )
 
 func init() {
@@ -82,14 +82,14 @@ func initNUCServer(ctx context.Context, port int, devices []*DeviceTarget) (*htt
 	chainloader := strings.NewReader(chainloaderExitStr)
 	for _, device := range devices {
 		endpoint := fmt.Sprintf("/%s.ipxe", device.Mac())
-		mux.HandleFunc(endpoint, func(w http.ResponseWriter, r *http.Request){
+		mux.HandleFunc(endpoint, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.ipxe", device.Mac()))
 			io.Copy(w, chainloader)
 		})
 	}
 
 	return &http.Server{
-		Addr: fmt.Sprintf(":%d", port),
+		Addr:    fmt.Sprintf(":%d", port),
 		Handler: mux,
 	}, nil
 }

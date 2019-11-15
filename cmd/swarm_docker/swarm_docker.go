@@ -89,7 +89,7 @@ type Container struct {
 		ReadOnly bool   `json:"readonly,omitempty"`
 	} `json:"mounts,omitempty"`
 	EnvVars    map[string]interface{} `json:"env_vars, omitempty"`
-	CapAdd     []string `json:"capadd,omitempty"`
+	CapAdd     []string               `json:"capadd,omitempty"`
 	hostname   string
 	domainname string
 	cpuset     string
@@ -295,7 +295,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 	}
 	for k, v := range c.EnvVars {
 		config.Env = append(config.Env, fmt.Sprintf("%s=%v", k, v))
-        }
+	}
 	hostConfig := container.HostConfig{
 		CapAdd: strslice.StrSlice{"SYS_PTRACE"},
 		Resources: container.Resources{
