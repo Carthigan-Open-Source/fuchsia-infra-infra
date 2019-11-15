@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"time"
+	"go.chromium.org/luci/common/clock"
 
 	"github.com/golang/protobuf/ptypes/timestamp"
 
@@ -48,9 +48,9 @@ type bootstrapStepRunner struct {
 
 // Calls a named step func, and attaches the step to sr.Build.Steps.
 func (sr *bootstrapStepRunner) runStep(ctx context.Context, name string, fn stepFunc) error {
-	start := time.Now().Unix()
+	start := clock.Now(ctx).Unix()
 	err := fn(ctx, sr.build)
-	end := time.Now().Unix()
+	end := clock.Now(ctx).Unix()
 
 	// If there is an error, mark the step purple and attach a stderr log.
 	var status buildbucketpb.Status

@@ -9,6 +9,12 @@ import (
 	"errors"
 	"testing"
 
+	"time"
+
+	"github.com/golang/protobuf/ptypes"
+	"github.com/golang/protobuf/ptypes/timestamp"
+	"go.chromium.org/luci/common/clock/testclock"
+
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
@@ -37,15 +43,18 @@ func TestBootstrapStepRunner(t *testing.T) {
 	var tests = []struct {
 		name            string
 		fn              stepFunc
+		time            time.Time
 		sr              bootstrapStepRunner
 		expectedStatus  buildbucketpb.Status
 		expectedLogName string
 		expectedLogUrl  string
+		expectedTs      *timestamp.Timestamp
 		expectedErr     bool
 	}{
 		{
 			"successful step",
 			successfulStepFunc,
+			time.Unix(1500000000, 0),
 			bootstrapStepRunner{
 				build:     &buildbucketpb.Build{Steps: []*buildbucketpb.Step{}},
 				send:      mockBuildSender,
@@ -54,11 +63,13 @@ func TestBootstrapStepRunner(t *testing.T) {
 			buildbucketpb.Status_SUCCESS,
 			"",
 			"",
+			&timestamp.Timestamp{Seconds: 1500000000},
 			false,
 		},
 		{
 			"failing step",
 			failingStepFunc,
+			time.Unix(1500000000, 0),
 			bootstrapStepRunner{
 				build:     &buildbucketpb.Build{Steps: []*buildbucketpb.Step{}},
 				send:      mockBuildSender,
@@ -67,12 +78,14 @@ func TestBootstrapStepRunner(t *testing.T) {
 			buildbucketpb.Status_INFRA_FAILURE,
 			"stderr",
 			"logdog://foohost/fooproject/fooprefix/+/failing_step/stderr",
+			&timestamp.Timestamp{Seconds: 1500000000},
 			true,
 		},
 	}
 
 	for _, test := range tests {
 		ctx := context.Background()
+		ctx, _ = testclock.UseTime(ctx, test.time)
 		err := test.sr.runStep(ctx, test.name, test.fn)
 		step := test.sr.build.Steps[0]
 		if step.Name != test.name {
@@ -96,6 +109,24 @@ func TestBootstrapStepRunner(t *testing.T) {
 			}
 		} else if !test.expectedErr {
 			t.Fatalf("got unexpected error %v", err)
+		}
+		st, err := ptypes.Timestamp(step.StartTime)
+		if err != nil {
+			t.Fatalf("got unexpected error during start ts conversion %v", err)
+		}
+		et, err := ptypes.Timestamp(step.EndTime)
+		if err != nil {
+			t.Fatalf("got unexpected error during end ts conversion %v", err)
+		}
+		expt, err := ptypes.Timestamp(test.expectedTs)
+		if err != nil {
+			t.Fatalf("got unexpected error during expected ts conversion %v", err)
+		}
+		if !st.Equal(expt) {
+			t.Fatalf("expected start time %s, got %s", expt, st)
+		}
+		if !et.Equal(expt) {
+			t.Fatalf("expected end time %s, got %s", expt, et)
 		}
 	}
 }
