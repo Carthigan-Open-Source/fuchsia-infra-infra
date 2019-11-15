@@ -101,7 +101,7 @@ func runNUCServer(ctx context.Context, devices []*DeviceTarget) (*http.Server, e
 	}
 
 	srv := &http.Server{
-		Addr: fmt.Sprintf(":%d", port),
+		Addr:    fmt.Sprintf(":%d", port),
 		Handler: mux,
 	}
 	go srv.ListenAndServe()
@@ -138,7 +138,7 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		return runSubprocess(ctx, subcommandArgs), nil
 	}
 	// Contains all necessary bootserver flags except device nodename.
-	bootserverCmdStub := []string {
+	bootserverCmdStub := []string{
 		bootserverPath,
 		"--images", imagesManifest,
 		"--pave-zedboot",

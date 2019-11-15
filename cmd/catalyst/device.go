@@ -86,9 +86,9 @@ func loadDeviceConfigs(path string) ([]DeviceConfig, error) {
 
 // DeviceTarget represents a target device.
 type DeviceTarget struct {
-	config  DeviceConfig
-	signers []ssh.Signer
-	serial  io.ReadWriteCloser
+	config        DeviceConfig
+	signers       []ssh.Signer
+	serial        io.ReadWriteCloser
 	BootserverCmd []string
 }
 
@@ -106,9 +106,9 @@ func newDeviceTarget(ctx context.Context, config DeviceConfig, bootserverCmdStub
 		}
 	}
 	return &DeviceTarget{
-		config:  config,
-		signers: signers,
-		serial:  s,
+		config:        config,
+		signers:       signers,
+		serial:        s,
 		BootserverCmd: append(bootserverCmdStub, config.Network.Nodename),
 	}, nil
 }

@@ -87,7 +87,7 @@ func createMockDevice(name string, mac string, cmd []string) *DeviceTarget {
 			Network: NetworkProperties{
 				Nodename: name,
 				IPv4Addr: "000.000.00.0",
-				Mac: mac,
+				Mac:      mac,
 			},
 		},
 		BootserverCmd: cmd,
@@ -161,7 +161,7 @@ func TestNUCServerEndpoints(t *testing.T) {
 
 	// Wait until the webserver has come online.
 	for {
-		_, err := net.DialTimeout("tcp", "127.0.0.1:8000", 1 * time.Second)
+		_, err := net.DialTimeout("tcp", "127.0.0.1:8000", 1*time.Second)
 		if err == nil {
 			break
 		}
