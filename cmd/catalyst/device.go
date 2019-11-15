@@ -54,14 +54,14 @@ type NetworkProperties struct {
 }
 
 // CreateDevices loads configs from the given file and creates DeviceTargets for each one
-func createDeviceTargets(ctx context.Context, path string) ([]*DeviceTarget, error) {
+func createDeviceTargets(ctx context.Context, path string, bootserverCmdStub []string) ([]*DeviceTarget, error) {
 	deviceConfigs, err := loadDeviceConfigs(path)
 	if err != nil {
 		return nil, err
 	}
 	var devices []*DeviceTarget
 	for _, deviceConfig := range deviceConfigs {
-		device, err := newDeviceTarget(ctx, deviceConfig)
+		device, err := newDeviceTarget(ctx, deviceConfig, bootserverCmdStub)
 		if err != nil {
 			return nil, err
 		}
@@ -89,10 +89,11 @@ type DeviceTarget struct {
 	config  DeviceConfig
 	signers []ssh.Signer
 	serial  io.ReadWriteCloser
+	BootserverCmd []string
 }
 
 // NewDeviceTarget returns a new device target with a given configuration.
-func newDeviceTarget(ctx context.Context, config DeviceConfig) (*DeviceTarget, error) {
+func newDeviceTarget(ctx context.Context, config DeviceConfig, bootserverCmdStub []string) (*DeviceTarget, error) {
 	signers, err := parseOutSigners(config.SSHKeys)
 	if err != nil {
 		return nil, fmt.Errorf("could not parse out signers from private keys: %v", err)
@@ -108,6 +109,7 @@ func newDeviceTarget(ctx context.Context, config DeviceConfig) (*DeviceTarget, e
 		config:  config,
 		signers: signers,
 		serial:  s,
+		BootserverCmd: append(bootserverCmdStub, config.Network.Nodename),
 	}, nil
 }
 

@@ -54,12 +54,14 @@ func rebootDevices(ctx context.Context, devices []*DeviceTarget) {
 }
 
 // Runs a subprocess and sets up a handler that propagates SIGTERM on context cancel.
-func runSubprocess(ctx context.Context, command []string) (int, error) {
+func runSubprocess(ctx context.Context, command []string) int {
 	cmd := exec.Command(command[0], command[1:]...)
 
 	// Spin off handler to exit subprocesses cleanly via SIGTERM.
+	processDone := make(chan bool, 1)
 	go func() {
 		select {
+		case <-processDone:
 		case <-ctx.Done():
 			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 				log.Printf("exited cmd with error %v", err)
@@ -69,15 +71,25 @@ func runSubprocess(ctx context.Context, command []string) (int, error) {
 
 	// Ensure that the context still exists before running the subprocess.
 	if ctx.Err() != nil {
-		return failureExitCode, ctx.Err()
+		return failureExitCode
 	}
 
-	log.Printf("starting cmd: %v", command)
-	err := cmd.Run()
-	return cmd.ProcessState.ExitCode(), err
+	cmd.Run()
+	processDone <- true
+	return cmd.ProcessState.ExitCode()
 }
 
-func initNUCServer(ctx context.Context, port int, devices []*DeviceTarget) (*http.Server, error) {
+func runNUCServer(ctx context.Context, devices []*DeviceTarget) (*http.Server, error) {
+	// Parse the port from the environment variable.
+	portStr := os.Getenv(portEnvVar)
+	if portStr == "" {
+		return nil, nil
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return nil, err
+	}
+
 	mux := http.NewServeMux()
 	chainloader := strings.NewReader(chainloaderExitStr)
 	for _, device := range devices {
@@ -88,23 +100,61 @@ func initNUCServer(ctx context.Context, port int, devices []*DeviceTarget) (*htt
 		})
 	}
 
-	return &http.Server{
-		Addr:    fmt.Sprintf(":%d", port),
+	srv := &http.Server{
+		Addr: fmt.Sprintf(":%d", port),
 		Handler: mux,
-	}, nil
+	}
+	go srv.ListenAndServe()
+	return srv, nil
+}
+
+func runBootservers(ctx context.Context, devices []*DeviceTarget) int {
+	// Execute bootserver for each node
+	exitCodes := make(chan int)
+	for _, device := range devices {
+		go func(device *DeviceTarget) {
+			exitCodes <- runSubprocess(ctx, device.BootserverCmd)
+		}(device)
+	}
+
+	// Wait for all of the bootservers to finish running and ensure success
+	numErrs := 0
+	for i := 0; i < len(devices); i++ {
+		if exitCode := <-exitCodes; exitCode != 0 {
+			log.Printf("bootserver exited with exit code: %d\n", exitCode)
+			numErrs += 1
+		}
+	}
+
+	if numErrs > 0 {
+		return failureExitCode
+	}
+	return 0
 }
 
 func execute(ctx context.Context, subcommandArgs []string) (int, error) {
+	// If this is a QEMU test bench, skip the device setup and just run the subprocess.
+	if deviceConfigPath == "" {
+		return runSubprocess(ctx, subcommandArgs), nil
+	}
+	// Contains all necessary bootserver flags except device nodename.
+	bootserverCmdStub := []string {
+		bootserverPath,
+		"--images", imagesManifest,
+		"--pave-zedboot",
+		"-n",
+	}
 	// Create DeviceTargets for each of the devices in the config file
-	devices, err := createDeviceTargets(ctx, deviceConfigPath)
+	devices, err := createDeviceTargets(ctx, deviceConfigPath, bootserverCmdStub)
 	if err != nil {
 		return failureExitCode, err
 	}
 
-	// If the NUC_SERVER_PORT environment variable is set, start up
-	// a webserver to serve nucs
-	portStr := os.Getenv(portEnvVar)
-	var srv *http.Server = nil
+	// Set up a NUC server. If the port environment variable is not set, this is a no-op.
+	srv, err := runNUCServer(ctx, devices)
+	if err != nil {
+		return failureExitCode, err
+	}
 
 	// Clean up after tests
 	defer func() {
@@ -116,48 +166,12 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		rebootDevices(ctx, devices)
 	}()
 
-	if portStr != "" {
-		port, err := strconv.Atoi(portStr)
-		if err != nil {
-			return failureExitCode, err
-		}
-		srv, err = initNUCServer(ctx, port, devices)
-		if err != nil {
-			return failureExitCode, err
-		}
-		go srv.ListenAndServe()
-	}
-
-	// Execute bootserver for each node
-	errs := make(chan error)
-	exitCodes := make(chan int)
-	for _, device := range devices {
-		go func(device *DeviceTarget) {
-			bootserverCmd := []string{
-				bootserverPath,
-				"-n", device.Nodename(),
-				"--images", imagesManifest,
-				"--pave-zedboot",
-			}
-			exitCode, err := runSubprocess(ctx, bootserverCmd)
-			exitCodes <- exitCode
-			errs <- err
-
-		}(device)
-	}
-
-	// Wait for all of the bootservers to finish running and ensure success
-	for i := 0; i < len(devices); i++ {
-		if err, exitCode := <-errs, <-exitCodes; err != nil {
-			log.Printf("bootserver exited with exit code: %d and error: %s\n", exitCode, err)
-		}
-	}
-	if len(errs) > 0 {
-		return failureExitCode, fmt.Errorf("bootserver subprocesses failed")
+	if exitCode := runBootservers(ctx, devices); exitCode != 0 {
+		return exitCode, nil
 	}
 
 	// Execute the passed in subcommand
-	return runSubprocess(ctx, subcommandArgs)
+	return runSubprocess(ctx, subcommandArgs), nil
 }
 
 func main() {
@@ -183,8 +197,8 @@ func main() {
 	}()
 
 	exitCode, err := execute(ctx, flag.Args())
-	if err != nil {
-		log.Printf("%s\n", err)
+	if err != nil || exitCode != 0 {
+		log.Printf("Exit code: %d, Err: %s\n", exitCode, err)
 	}
 	os.Exit(exitCode)
 }
