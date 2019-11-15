@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // Executor supports chaining subcommand execution and error handling.
@@ -34,16 +35,24 @@ func (e Executor) Exec(path string, args ...string) error {
 	return cmd.Run()
 }
 
-// ExecAll runs all given commands. Upon encountering an error, execution stops and the
-// error is returned. Returns an error if an element in cmds is empty.
-func (e Executor) ExecAll(cmds [][]string) error {
+// ExecAllWithRetries runs all given commands. Upon encountering an error after
+// maxTries, execution stops and the error is returned. Returns an error if an element
+// in cmds is empty.
+func (e Executor) ExecAllWithRetries(cmds [][]string, maxTries int) error {
 	for i, cmd := range cmds {
 		if len(cmd) == 0 {
 			return fmt.Errorf("forbidden empty list in cmds at position %d", i)
 		}
 		path, args := cmd[0], cmd[1:]
-		if err := e.Exec(path, args...); err != nil {
-			return err
+		for tries := 0; tries < maxTries; tries++ {
+			if err := e.Exec(path, args...); err != nil {
+				io.WriteString(e.stdout, fmt.Sprintf("failed to exec cmd: %s; %v", strings.Join(cmd, " "), err))
+				if tries == maxTries-1 {
+					return err
+				}
+				continue
+			}
+			break
 		}
 	}
 	return nil

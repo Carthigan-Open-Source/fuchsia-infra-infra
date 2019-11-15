@@ -93,7 +93,7 @@ func (c checkoutChange) Checkout(executor *execution.Executor) error {
 	host := removeCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
 	ref := gitilesChangeRef(*c.change)
-	return executor.ExecAll([][]string{
+	return executor.ExecAllWithRetries([][]string{
 		// Checkout the patch.
 		{git, "init"},
 		{git, "remote", "add", "origin", url},
@@ -102,7 +102,7 @@ func (c checkoutChange) Checkout(executor *execution.Executor) error {
 		// Rebase on top of parent.
 		{git, "fetch", "origin", c.parent.Id},
 		{git, "rebase", "FETCH_HEAD"},
-	})
+	}, 2)
 }
 
 // checks out from a Gitiles commit.
@@ -125,12 +125,12 @@ func (c checkoutCommit) Equal(o strategy) bool {
 
 func (c checkoutCommit) Checkout(executor *execution.Executor) error {
 	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
-	return executor.ExecAll([][]string{
+	return executor.ExecAllWithRetries([][]string{
 		{git, "init"},
 		{git, "remote", "add", "origin", url},
 		{git, "fetch", "--depth=1", "origin", c.commit.Id},
 		{git, "checkout", "FETCH_HEAD"},
-	})
+	}, 2)
 }
 
 // Converts foo-review.googlesource.com to foo.googlesource.com
