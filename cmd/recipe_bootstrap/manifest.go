@@ -39,7 +39,7 @@ func resolveRecipesPackage(r io.Reader) (*packageDef, error) {
 		return nil, fmt.Errorf("could not parse input as packages XML")
 	}
 	for _, pkg := range manifest.PackageList.Packages {
-		if pkg.Name != recipePackageName {
+		if pkg.Name != recipesPackageName {
 			continue
 		}
 		return &pkg, nil

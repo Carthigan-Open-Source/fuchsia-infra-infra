@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// Root dir to ensure recipes bundle CIPD package.
+	// Root dir to ensure recipe bundle CIPD package.
 	cipdRoot = "rb"
 
 	// Default integration ref to fetch, if not passed through build properties.
@@ -21,8 +21,8 @@ const (
 	// Recipe manifest filename relative to root of an integration checkout.
 	recipesManifest = "infra/recipes"
 
-	// Recipes bundle CIPD package name to use.
-	recipePackageName = "fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes"
+	// Recipe bundle CIPD package name to use.
+	recipesPackageName = "fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes"
 )
 
 func main() {

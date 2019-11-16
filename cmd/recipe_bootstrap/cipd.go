@@ -29,7 +29,7 @@ func (ea *ensureArgs) ToArgs() []string {
 	return []string{"-root", ea.installDir, "-ensure-file", "-"}
 }
 
-// Ensure recipes bundle from CIPD at a specified dir for a specified version.
+// Ensure recipe bundle from CIPD at a specified dir for a specified version.
 func ensure(ctx context.Context, pkg *packageDef, installDir string) error {
 	ef := ensureFile{pkg: pkg}
 	ea := ensureArgs{installDir: installDir}
