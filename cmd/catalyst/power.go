@@ -5,12 +5,9 @@
 package main
 
 import (
-	"context"
+	"errors"
+	"fmt"
 	"io"
-	"log"
-
-	"go.fuchsia.dev/fuchsia/tools/net/sshutil"
-	"golang.org/x/crypto/ssh"
 )
 
 // TODO(IN-977) Clean this up per suggestions in go/fxr/251550
@@ -47,38 +44,26 @@ type Rebooter interface {
 	reboot() error
 }
 
-type SshRebooter struct {
-	nodename string
-	signers  []ssh.Signer
-}
-
 type SerialRebooter struct {
 	serial io.ReadWriter
 }
 
 // RebootDevice attempts to reboot the specified device into recovery, and
 // additionally uses the given configuration to reboot the device if specified.
-func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial io.ReadWriter) error {
+func (c PowerClient) RebootDevice(nodename string, serial io.ReadWriter) error {
 	var rebooter Rebooter
 	if serial != nil {
 		rebooter = NewSerialRebooter(serial)
-	} else {
-		rebooter = NewSSHRebooter(nodename, signers)
-	}
-	// Always attempt to soft reboot the device to recovery.
-	err := rebooter.reboot()
-	if err != nil {
-		log.Printf("soft reboot failed: %v", err)
+		return rebooter.reboot()
 	}
 
-	// Hard reboot the device if specified in the config.
 	switch c.Type {
-	case "amt":
-		return AMTReboot(c.Host, c.Username, c.Password)
-	case "wol":
-		return WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr)
-	default:
-		return err
+		case "amt":
+			return AMTReboot(c.Host, c.Username, c.Password)
+		case "wol":
+			return WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr)
+		default:
+			return errors.New(fmt.Sprintf("%v does not have serial, AMT, or WOL support. Cannot reboot.", nodename))
 	}
 }
 
@@ -88,53 +73,8 @@ func NewSerialRebooter(serial io.ReadWriter) *SerialRebooter {
 	}
 }
 
-func NewSSHRebooter(nodename string, signers []ssh.Signer) *SshRebooter {
-	return &SshRebooter{
-		nodename: nodename,
-		signers:  signers,
-	}
-}
-
 func (s *SerialRebooter) reboot() error {
 	_, err := io.WriteString(s.serial, "\ndm reboot-recovery\n")
 	return err
 }
 
-func (s *SshRebooter) reboot() error {
-	config, err := sshutil.DefaultSSHConfigFromSigners(s.signers...)
-	if err != nil {
-		return err
-	}
-
-	ctx := context.Background()
-	client, err := sshutil.ConnectToNode(ctx, s.nodename, config)
-	if err != nil {
-		return err
-	}
-
-	defer client.Close()
-
-	session, err := client.NewSession()
-	if err != nil {
-		return err
-	}
-
-	defer session.Close()
-
-	// Invoke `dm reboot-recovery` with a 2 second delay in the background, then exit the SSH shell.
-	// This prevents the SSH connection from hanging waiting for `dm reboot-recovery` to return.
-	err = session.Start("{ sleep 2; dm reboot-recovery; } >/dev/null & exit")
-	if err != nil {
-		return err
-	}
-
-	done := make(chan error)
-	go func() {
-		done <- session.Wait()
-	}()
-
-	select {
-	case err := <-done:
-		return err
-	}
-}

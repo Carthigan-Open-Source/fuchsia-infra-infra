@@ -139,7 +139,7 @@ func (t *DeviceTarget) Restart(ctx context.Context) error {
 		defer t.serial.Close()
 	}
 	if t.config.Power != nil {
-		if err := t.config.Power.RebootDevice(t.signers, t.Nodename(), t.serial); err != nil {
+		if err := t.config.Power.RebootDevice(t.Nodename(), t.serial); err != nil {
 			return fmt.Errorf("failed to reboot the device: %v", err)
 		}
 	}
