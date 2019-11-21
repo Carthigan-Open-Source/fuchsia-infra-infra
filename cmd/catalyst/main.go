@@ -141,7 +141,7 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 	bootserverCmdStub := []string{
 		bootserverPath,
 		"--images", imagesManifest,
-		"--pave-zedboot",
+		"--mode", "pave-zedboot",
 		"-n",
 	}
 	// Create DeviceTargets for each of the devices in the config file
