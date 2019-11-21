@@ -74,6 +74,8 @@ func runSubprocess(ctx context.Context, command []string) int {
 		return failureExitCode
 	}
 
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 	cmd.Run()
 	processDone <- true
 	return cmd.ProcessState.ExitCode()
