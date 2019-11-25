@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	devicePkg "go.fuchsia.dev/infra/devices"
 )
 
 const (
@@ -38,7 +40,7 @@ func init() {
 	flag.StringVar(&bootserverPath, "bootserver", "", "Path to the bootserver binary")
 }
 
-func rebootDevices(ctx context.Context, devices []*DeviceTarget) {
+func rebootDevices(ctx context.Context, devices []*devicePkg.DeviceTarget) {
 	errs := make(chan error)
 	defer close(errs)
 	for _, device := range devices {
@@ -81,7 +83,7 @@ func runSubprocess(ctx context.Context, command []string) int {
 	return cmd.ProcessState.ExitCode()
 }
 
-func runNUCServer(ctx context.Context, devices []*DeviceTarget) (*http.Server, error) {
+func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget) (*http.Server, error) {
 	// Parse the port from the environment variable.
 	portStr := os.Getenv(portEnvVar)
 	if portStr == "" {
@@ -110,11 +112,11 @@ func runNUCServer(ctx context.Context, devices []*DeviceTarget) (*http.Server, e
 	return srv, nil
 }
 
-func runBootservers(ctx context.Context, devices []*DeviceTarget) int {
+func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget) int {
 	// Execute bootserver for each node
 	exitCodes := make(chan int)
 	for _, device := range devices {
-		go func(device *DeviceTarget) {
+		go func(device *devicePkg.DeviceTarget) {
 			exitCodes <- runSubprocess(ctx, device.BootserverCmd)
 		}(device)
 	}
@@ -146,8 +148,8 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		"--mode", "pave-zedboot",
 		"-n",
 	}
-	// Create DeviceTargets for each of the devices in the config file
-	devices, err := createDeviceTargets(ctx, deviceConfigPath, bootserverCmdStub)
+	// Create devicePkg.DeviceTargets for each of the devices in the config file
+	devices, err := devicePkg.CreateDeviceTargets(ctx, deviceConfigPath, bootserverCmdStub)
 	if err != nil {
 		return failureExitCode, err
 	}

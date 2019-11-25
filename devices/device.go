@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package devices
 
 import (
 	"context"
@@ -54,14 +54,14 @@ type NetworkProperties struct {
 }
 
 // CreateDevices loads configs from the given file and creates DeviceTargets for each one
-func createDeviceTargets(ctx context.Context, path string, bootserverCmdStub []string) ([]*DeviceTarget, error) {
-	deviceConfigs, err := loadDeviceConfigs(path)
+func CreateDeviceTargets(ctx context.Context, path string, bootserverCmdStub []string) ([]*DeviceTarget, error) {
+	deviceConfigs, err := LoadDeviceConfigs(path)
 	if err != nil {
 		return nil, err
 	}
 	var devices []*DeviceTarget
 	for _, deviceConfig := range deviceConfigs {
-		device, err := newDeviceTarget(ctx, deviceConfig, bootserverCmdStub)
+		device, err := NewDeviceTarget(ctx, deviceConfig, bootserverCmdStub)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +71,7 @@ func createDeviceTargets(ctx context.Context, path string, bootserverCmdStub []s
 }
 
 // LoadDeviceConfigs unmarshalls a slice of device configs from a given file.
-func loadDeviceConfigs(path string) ([]DeviceConfig, error) {
+func LoadDeviceConfigs(path string) ([]DeviceConfig, error) {
 	data, err := ioutil.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read device properties file %q", path)
@@ -93,7 +93,7 @@ type DeviceTarget struct {
 }
 
 // NewDeviceTarget returns a new device target with a given configuration.
-func newDeviceTarget(ctx context.Context, config DeviceConfig, bootserverCmdStub []string) (*DeviceTarget, error) {
+func NewDeviceTarget(ctx context.Context, config DeviceConfig, bootserverCmdStub []string) (*DeviceTarget, error) {
 	signers, err := parseOutSigners(config.SSHKeys)
 	if err != nil {
 		return nil, fmt.Errorf("could not parse out signers from private keys: %v", err)
@@ -111,6 +111,11 @@ func newDeviceTarget(ctx context.Context, config DeviceConfig, bootserverCmdStub
 		serial:        s,
 		BootserverCmd: append(bootserverCmdStub, config.Network.Nodename),
 	}, nil
+}
+
+// SetConfig sets the config field of the given DeviceTarget
+func (t *DeviceTarget) SetConfig(config DeviceConfig) {
+	t.config = config
 }
 
 // Nodename returns the name of the node.
