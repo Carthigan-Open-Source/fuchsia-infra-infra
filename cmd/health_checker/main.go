@@ -14,7 +14,7 @@ import (
 	"os/exec"
 	"time"
 
-	"go.fuchsia.dev/tools/botanist/target"
+	devicePkg "go.fuchsia.dev/infra/devices"
 	"go.fuchsia.dev/tools/netboot"
 )
 
@@ -103,14 +103,14 @@ func init() {
 func main() {
 	flag.Parse()
 	client := netboot.NewClient(timeout)
-	configs, err := target.LoadDeviceConfigs(configFile)
+	configs, err := devicePkg.LoadDeviceConfigs(configFile)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	var devices []*target.DeviceTarget
+	var devices []*devicePkg.DeviceTarget
 	for _, config := range configs {
-		device, err := target.NewDeviceTarget(context.Background(), config, target.Options{})
+		device, err := devicePkg.NewDeviceTarget(context.Background(), config, nil)
 		if err != nil {
 			log.Fatal(err)
 		}
