@@ -36,6 +36,8 @@ const (
 	healthyState   = "healthy"
 	unhealthyState = "unhealthy"
 	logFile        = "/tmp/health_checker.log"
+	zedbootWaitDuration    = 10 * time.Minute
+	zedbootCheckInterval   = 10 * time.Second
 )
 
 // DeviceHealthProperties contains health properties of a hardware device.
@@ -50,29 +52,39 @@ type HealthCheckResult struct {
 	ErrorMsg string `json:"error_msg"`
 }
 
-func checkHealth(n *netboot.Client, nodename string) HealthCheckResult {
+func pingZedboot(n *netboot.Client, nodename string) error {
 	netsvcAddr, err := n.Discover(nodename, false)
 	if err != nil {
-		err = fmt.Errorf("Failed to discover netsvc addr: %v.", err)
-		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+		return fmt.Errorf("Failed to discover netsvc addr: %v.", err)
 	}
 	netsvcIpAddr := &net.IPAddr{IP: netsvcAddr.IP, Zone: netsvcAddr.Zone}
 	cmd := exec.Command("ping", "-6", netsvcIpAddr.String(), "-c", "1")
 	if _, err = cmd.Output(); err != nil {
-		err = fmt.Errorf("Failed to ping netsvc addr %s: %v.", netsvcIpAddr, err)
-		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+		return fmt.Errorf("Failed to ping netsvc addr %s: %v.", netsvcIpAddr, err)
 	}
+	return nil
+}
 
-	// Device should be in Zedboot, so fuchsia address should be unpingable
+func ensureNotFuchsia(n *netboot.Client, nodename string) error {
 	fuchsiaAddr, err := n.Discover(nodename, true)
 	if err != nil {
-		err = fmt.Errorf("Failed to discover fuchsia addr: %v.", err)
-		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+		return fmt.Errorf("Failed to discover fuchsia addr: %v.", err)
 	}
 	fuchsiaIpAddr := &net.IPAddr{IP: fuchsiaAddr.IP, Zone: fuchsiaAddr.Zone}
-	cmd = exec.Command("ping", "-6", fuchsiaIpAddr.String(), "-c", "1")
+	cmd := exec.Command("ping", "-6", fuchsiaIpAddr.String(), "-c", "1")
 	if _, err = cmd.Output(); err == nil {
-		return HealthCheckResult{nodename, unhealthyState, "Device is in Fuchsia, should be in Zedboot."}
+		return fmt.Errorf("Device is in Fuchsia, should be in Zedboot.")
+	}
+	return nil
+}
+
+func checkHealth(n *netboot.Client, nodename string) HealthCheckResult {
+	log.Printf("Checking health for %s", nodename)
+	if err := pingZedboot(n, nodename); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
+	if err := ensureNotFuchsia(n, nodename); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
 	return HealthCheckResult{nodename, healthyState, ""}
 }
@@ -100,21 +112,37 @@ func init() {
 	flag.BoolVar(&rebootIfUnhealthy, "reboot", false, "If true, attempt to reboot the device if unhealthy.")
 }
 
+func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) error {
+	log.Printf("Attempting reboot for %s", device.Nodename())
+
+	// Attempt to restart the device via serial/SSH.
+	if err := device.Restart(ctx); err != nil {
+		return err
+	}
+
+	// Wait for Zedboot to come back up.
+	start := time.Now()
+	for ; time.Since(start) < zedbootWaitDuration;  {
+		time.Sleep(zedbootCheckInterval)
+		if err := pingZedboot(n, device.Nodename()); err == nil {
+			return nil
+		}
+	}
+
+	// If we get here, Zedboot never came back up, so we need to powercycle the device.
+	if err := device.Powercycle(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
 func main() {
 	flag.Parse()
 	client := netboot.NewClient(timeout)
-	configs, err := devicePkg.LoadDeviceConfigs(configFile)
+	ctx := context.Background()
+	devices, err := devicePkg.CreateDeviceTargets(ctx, configFile, nil)
 	if err != nil {
 		log.Fatal(err)
-	}
-
-	var devices []*devicePkg.DeviceTarget
-	for _, config := range configs {
-		device, err := devicePkg.NewDeviceTarget(context.Background(), config, nil)
-		if err != nil {
-			log.Fatal(err)
-		}
-		devices = append(devices, device)
 	}
 
 	f, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
@@ -126,20 +154,14 @@ func main() {
 
 	var checkResultSlice []HealthCheckResult
 	for _, device := range devices {
-		nodename := device.Nodename()
-		if nodename == "" {
-			log.Fatal("no nodename in config")
-		}
-		log.Printf("checking health for %s", nodename)
-		checkResult := checkHealth(client, nodename)
+		checkResult := checkHealth(client, device.Nodename())
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
-			log.Printf("attempting reboot for %s", nodename)
-			if rebootErr := device.Restart(context.Background()); rebootErr != nil {
-				log.Printf("reboot failed with error: %s", rebootErr.Error())
-				checkResult.ErrorMsg += "; " + rebootErr.Error()
+			if err := attemptReboot(ctx, client, device); err != nil {
+				log.Printf("reboot failed with error: %s", err.Error())
+				checkResult.ErrorMsg += "; " + err.Error()
 			} else {
-				log.Printf("reboot succeeded for %s", nodename)
+				log.Printf("reboot succeeded for %s", device.Nodename())
 			}
 		}
 		checkResultSlice = append(checkResultSlice, checkResult)

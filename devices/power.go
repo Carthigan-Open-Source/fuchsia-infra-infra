@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"go.fuchsia.dev/fuchsia/tools/net/sshutil"
 	"golang.org/x/crypto/ssh"
@@ -24,6 +25,9 @@ const (
 	// Controller machines have multiple interfaces, currently
 	// 'eno2' is used for swarming bots.
 	botInterface = "eno2"
+
+	// Duration to wait before sending dm reboot-recovery after powercycle
+	powercycleWait = 10 * time.Second
 )
 
 // PowerClient represents a power management configuration for a particular device.
@@ -73,17 +77,31 @@ func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial 
 }
 
 // Powercycle the device using an out of band method
-func (c PowerClient) Powercycle(nodename string) error {
+func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 	switch c.Type {
 		case "amt":
 			return AMTReboot(c.Host, c.Username, c.Password)
 		case "wol":
-			return WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr)
+			if serial == nil {
+				return errors.New(fmt.Sprintf("WOL Reboot requires serial connection."))
+			}
+			if err := WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr); err != nil {
+				return err
+			}
 		case "pdu":
-			return PDUReboot(c.PDUPort, c.Host, c.Username, c.Password)
+			if serial == nil {
+				return errors.New(fmt.Sprintf("PDU Reboot requires serial connection."))
+			}
+			if err := PDUReboot(c.PDUPort, c.Host, c.Username, c.Password); err != nil {
+				return err
+			}
 		default:
-			return errors.New(fmt.Sprintf("%v does not AMT, WOL, or PDU support. Cannot powercycle.", nodename))
+			return errors.New(fmt.Sprintf("%v does not have AMT, WOL, or PDU support. Cannot powercycle.", nodename))
 	}
+	// Send dm reboot-recovery to the device so that it always boots into zedboot.
+	time.Sleep(powercycleWait)
+	rebooter := NewSerialRebooter(serial)
+	return rebooter.reboot()
 }
 
 func NewSerialRebooter(serial io.ReadWriter) *SerialRebooter {
