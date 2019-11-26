@@ -144,9 +144,17 @@ func (t *DeviceTarget) Restart(ctx context.Context) error {
 		defer t.serial.Close()
 	}
 	if t.config.Power != nil {
-		if err := t.config.Power.RebootDevice(t.Nodename(), t.serial); err != nil {
+		if err := t.config.Power.RebootDevice(t.signers, t.Nodename(), t.serial); err != nil {
 			return fmt.Errorf("failed to reboot the device: %v", err)
 		}
+	}
+	return nil
+}
+
+// Powercycle uses an out of band method to powercycle the target.
+func (t *DeviceTarget) Powercycle(ctx context.Context) error {
+	if t.config.Power != nil {
+		return t.config.Power.Powercycle(t.Nodename())
 	}
 	return nil
 }
