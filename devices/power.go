@@ -38,6 +38,9 @@ type PowerClient struct {
 
 	// Password is the password used to log in to the manager..
 	Password string `json:"password"`
+
+	// PDUPort is the port the PDU uses to connect to this device.
+	PDUPort int `json:"pdu_port"`
 }
 
 type Rebooter interface {
@@ -62,6 +65,8 @@ func (c PowerClient) RebootDevice(nodename string, serial io.ReadWriter) error {
 			return AMTReboot(c.Host, c.Username, c.Password)
 		case "wol":
 			return WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr)
+		case "pdu":
+			return PDUReboot(c.PDUPort, c.Host, c.Username, c.Password)
 		default:
 			return errors.New(fmt.Sprintf("%v does not have serial, AMT, or WOL support. Cannot reboot.", nodename))
 	}
