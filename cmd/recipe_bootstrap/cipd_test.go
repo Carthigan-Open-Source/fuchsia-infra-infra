@@ -45,6 +45,7 @@ func TestEnsureArgs(t *testing.T) {
 		{
 			"install_here",
 			[]string{
+				"ensure",
 				"-root",
 				"install_here",
 				"-ensure-file",

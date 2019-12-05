@@ -26,7 +26,7 @@ type ensureArgs struct {
 
 // Return a string slice representation of ensure args.
 func (ea *ensureArgs) ToArgs() []string {
-	return []string{"-root", ea.installDir, "-ensure-file", "-"}
+	return []string{"ensure", "-root", ea.installDir, "-ensure-file", "-"}
 }
 
 // Ensure recipe bundle from CIPD at a specified dir for a specified version.

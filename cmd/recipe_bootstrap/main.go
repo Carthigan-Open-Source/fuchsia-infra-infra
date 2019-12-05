@@ -150,8 +150,13 @@ func bootstrapRecipe(ctx context.Context, sr stepRunner) error {
 		return err
 	}
 	invokeOpts := invoke.Options{Namespace: namespace}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	luciexePath := filepath.Join(cwd, cipdRoot, "luciexe")
 	// Invoke recipe bundle luciexe.
-	if err := sr.invoke(ctx, filepath.Join(cipdRoot, "luciexe"), &invokeOpts); err != nil {
+	if err := sr.invoke(ctx, luciexePath, &invokeOpts); err != nil {
 		return err
 	}
 	return nil
