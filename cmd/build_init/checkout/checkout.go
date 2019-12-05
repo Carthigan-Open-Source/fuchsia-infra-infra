@@ -18,9 +18,7 @@ func Checkout(input buildbucketpb.Build_Input, repoURL url.URL, specRef string) 
 	if err != nil {
 		return err
 	}
-	// Write everything to stderr. When this becomes the first subcommand to run under
-	// LUCI, writing to stdout would interfere with build.proto output.
-	executor := execution.NewExecutor(os.Stderr, os.Stderr)
+	executor := execution.NewExecutor(os.Stdout, os.Stderr)
 	if err := strat.Checkout(executor); err != nil {
 		return err
 	}
