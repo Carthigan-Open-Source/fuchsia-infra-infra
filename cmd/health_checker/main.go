@@ -36,7 +36,7 @@ const (
 	healthyState   = "healthy"
 	unhealthyState = "unhealthy"
 	logFile        = "/tmp/health_checker.log"
-	zedbootWaitDuration    = 10 * time.Minute
+	zedbootWaitDuration    = 1 * time.Minute
 	zedbootCheckInterval   = 10 * time.Second
 )
 
