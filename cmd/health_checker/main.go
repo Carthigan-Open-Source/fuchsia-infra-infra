@@ -126,7 +126,9 @@ func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.Dev
 	for ; time.Since(start) < zedbootWaitDuration;  {
 		time.Sleep(zedbootCheckInterval)
 		if err := pingZedboot(n, device.Nodename()); err == nil {
-			return nil
+			if err := ensureNotFuchsia(n, device.Nodename()); err == nil {
+				return nil
+			}
 		}
 	}
 

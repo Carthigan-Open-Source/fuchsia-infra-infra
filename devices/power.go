@@ -84,10 +84,10 @@ func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial 
 func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 	log.Printf("Attempting to powercycle device %s", nodename)
 	switch c.Type {
-		case "amt":
+		case "AMT":
 			log.Printf("Using AMT to powercycle.")
 			return AMTReboot(c.Host, c.Username, c.Password)
-		case "wol":
+		case "WOL":
 			if serial == nil {
 				return errors.New(fmt.Sprintf("WOL Reboot requires serial connection."))
 			}
@@ -95,7 +95,7 @@ func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 			if err := WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr); err != nil {
 				return err
 			}
-		case "pdu":
+		case "PDU":
 			if serial == nil {
 				return errors.New(fmt.Sprintf("PDU Reboot requires serial connection."))
 			}
@@ -120,6 +120,9 @@ func NewSerialRebooter(serial io.ReadWriter) *SerialRebooter {
 }
 
 func (s *SerialRebooter) reboot() error {
+	// TODO(fxb/42761): This doesn't work on x86 due to issues in the serial
+	// implementation in tools/net/serial. We will need to solve this if we
+	// want to depend on serial to deliver messages reliably.
 	_, err := io.WriteString(s.serial, "\ndm reboot-recovery\n")
 	return err
 }
