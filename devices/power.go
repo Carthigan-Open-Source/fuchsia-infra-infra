@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"time"
 
 	"go.fuchsia.dev/fuchsia/tools/net/sshutil"
@@ -68,9 +69,12 @@ type SerialRebooter struct {
 // additionally uses the given configuration to reboot the device if specified.
 func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial io.ReadWriter) error {
 	var rebooter Rebooter
+	log.Printf("Attempting to soft reboot device %s", nodename)
 	if serial != nil {
+		log.Printf("Using serial to reboot.")
 		rebooter = NewSerialRebooter(serial)
 	} else {
+		log.Printf("Using SSH to reboot.")
 		rebooter = NewSSHRebooter(nodename, signers)
 	}
 	return rebooter.reboot()
@@ -78,13 +82,16 @@ func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial 
 
 // Powercycle the device using an out of band method
 func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
+	log.Printf("Attempting to powercycle device %s", nodename)
 	switch c.Type {
 		case "amt":
+			log.Printf("Using AMT to powercycle.")
 			return AMTReboot(c.Host, c.Username, c.Password)
 		case "wol":
 			if serial == nil {
 				return errors.New(fmt.Sprintf("WOL Reboot requires serial connection."))
 			}
+			log.Printf("Using WOL to powercycle")
 			if err := WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr); err != nil {
 				return err
 			}
@@ -92,6 +99,7 @@ func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 			if serial == nil {
 				return errors.New(fmt.Sprintf("PDU Reboot requires serial connection."))
 			}
+			log.Printf("Using PDU to powercycle")
 			if err := PDUReboot(c.PDUPort, c.Host, c.Username, c.Password); err != nil {
 				return err
 			}
@@ -99,6 +107,7 @@ func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 			return errors.New(fmt.Sprintf("%v does not have AMT, WOL, or PDU support. Cannot powercycle.", nodename))
 	}
 	// Send dm reboot-recovery to the device so that it always boots into zedboot.
+	log.Printf("Powercycle complete; using serial to send dm reboot recovery.")
 	time.Sleep(powercycleWait)
 	rebooter := NewSerialRebooter(serial)
 	return rebooter.reboot()

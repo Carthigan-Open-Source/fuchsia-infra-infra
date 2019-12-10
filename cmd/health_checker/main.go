@@ -121,6 +121,7 @@ func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.Dev
 	}
 
 	// Wait for Zedboot to come back up.
+	log.Printf("Waiting for Zedboot to come back up.")
 	start := time.Now()
 	for ; time.Since(start) < zedbootWaitDuration;  {
 		time.Sleep(zedbootCheckInterval)
@@ -130,6 +131,7 @@ func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.Dev
 	}
 
 	// If we get here, Zedboot never came back up, so we need to powercycle the device.
+	log.Printf("Zedboot did not come up; attempting powercycle")
 	if err := device.Powercycle(ctx); err != nil {
 		return err
 	}
