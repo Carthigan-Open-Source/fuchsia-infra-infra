@@ -33,11 +33,11 @@ var (
 )
 
 const (
-	healthyState   = "healthy"
-	unhealthyState = "unhealthy"
-	logFile        = "/tmp/health_checker.log"
-	zedbootWaitDuration    = 1 * time.Minute
-	zedbootCheckInterval   = 10 * time.Second
+	healthyState         = "healthy"
+	unhealthyState       = "unhealthy"
+	logFile              = "/tmp/health_checker.log"
+	zedbootWaitDuration  = 1 * time.Minute
+	zedbootCheckInterval = 10 * time.Second
 )
 
 // DeviceHealthProperties contains health properties of a hardware device.
@@ -123,7 +123,7 @@ func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.Dev
 	// Wait for Zedboot to come back up.
 	log.Printf("Waiting for Zedboot to come back up.")
 	start := time.Now()
-	for ; time.Since(start) < zedbootWaitDuration;  {
+	for time.Since(start) < zedbootWaitDuration {
 		time.Sleep(zedbootCheckInterval)
 		if err := pingZedboot(n, device.Nodename()); err == nil {
 			if err := ensureNotFuchsia(n, device.Nodename()); err == nil {

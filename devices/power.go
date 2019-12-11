@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strconv"
 	"time"
 
 	"go.fuchsia.dev/fuchsia/tools/net/sshutil"
@@ -36,7 +37,7 @@ type PowerClient struct {
 	// Type is the type of manager to use.
 	Type string `json:"type"`
 
-	// Host is the network hostname of the manager, e.g. fuchsia-tests-pdu-001.
+	// Host is the network hostname of the manager
 	Host string `json:"host"`
 
 	// HostHwAddr is the ethernet MAC address of the manager,  e.g. 10:10:10:10:10:10
@@ -48,8 +49,11 @@ type PowerClient struct {
 	// Password is the password used to log in to the manager..
 	Password string `json:"password"`
 
+	// PDUIp is the IP address of the pdu
+	PDUIp string `json:"pduIp"`
+
 	// PDUPort is the port the PDU uses to connect to this device.
-	PDUPort int `json:"pdu_port"`
+	PDUPort string `json:"pduPort"`
 }
 
 type Rebooter interface {
@@ -58,7 +62,7 @@ type Rebooter interface {
 
 type SshRebooter struct {
 	nodename string
-	signers []ssh.Signer
+	signers  []ssh.Signer
 }
 
 type SerialRebooter struct {
@@ -84,27 +88,31 @@ func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial 
 func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 	log.Printf("Attempting to powercycle device %s", nodename)
 	switch c.Type {
-		case "AMT":
-			log.Printf("Using AMT to powercycle.")
-			return AMTReboot(c.Host, c.Username, c.Password)
-		case "WOL":
-			if serial == nil {
-				return errors.New(fmt.Sprintf("WOL Reboot requires serial connection."))
-			}
-			log.Printf("Using WOL to powercycle")
-			if err := WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr); err != nil {
-				return err
-			}
-		case "PDU":
-			if serial == nil {
-				return errors.New(fmt.Sprintf("PDU Reboot requires serial connection."))
-			}
-			log.Printf("Using PDU to powercycle")
-			if err := PDUReboot(c.PDUPort, c.Host, c.Username, c.Password); err != nil {
-				return err
-			}
-		default:
-			return errors.New(fmt.Sprintf("%v does not have AMT, WOL, or PDU support. Cannot powercycle.", nodename))
+	case "AMT":
+		log.Printf("Using AMT to powercycle.")
+		return AMTReboot(c.Host, c.Username, c.Password)
+	case "WOL":
+		if serial == nil {
+			return errors.New(fmt.Sprintf("WOL Reboot requires serial connection."))
+		}
+		log.Printf("Using WOL to powercycle")
+		if err := WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr); err != nil {
+			return err
+		}
+	case "PDU":
+		if serial == nil {
+			return errors.New(fmt.Sprintf("PDU Reboot requires serial connection."))
+		}
+		log.Printf("Using PDU to powercycle")
+		port, err := strconv.Atoi(c.PDUPort)
+		if err != nil {
+			return err
+		}
+		if err := PDUReboot(port, c.PDUIp, c.Username, c.Password); err != nil {
+			return err
+		}
+	default:
+		return errors.New(fmt.Sprintf("%v does not have AMT, WOL, or PDU support. Cannot powercycle.", nodename))
 	}
 	// Send dm reboot-recovery to the device so that it always boots into zedboot.
 	log.Printf("Powercycle complete; using serial to send dm reboot recovery.")
@@ -130,7 +138,7 @@ func (s *SerialRebooter) reboot() error {
 func NewSSHRebooter(nodename string, signers []ssh.Signer) *SshRebooter {
 	return &SshRebooter{
 		nodename: nodename,
-		signers: signers,
+		signers:  signers,
 	}
 }
 

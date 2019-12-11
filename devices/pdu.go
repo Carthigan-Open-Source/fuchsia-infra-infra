@@ -44,13 +44,13 @@ type message struct {
 
 // NewPDUConn initializes and returns a new PDUConn struct.
 func NewPDUConn(host string, uname string, pwd string) *PDUConn {
-	return &PDUConn {
+	return &PDUConn{
 		Client: &http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			},
 		},
-		Host: host,
+		Host:     host,
 		Username: uname,
 		Password: pwd,
 	}
