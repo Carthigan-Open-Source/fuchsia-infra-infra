@@ -29,7 +29,7 @@ const (
 	botInterface = "eno2"
 
 	// Duration to wait before sending dm reboot-recovery after powercycle
-	powercycleWait = 10 * time.Second
+	powercycleWait = 1 * time.Minute
 )
 
 // PowerClient represents a power management configuration for a particular device.

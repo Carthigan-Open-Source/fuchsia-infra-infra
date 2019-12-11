@@ -78,12 +78,31 @@ func ensureNotFuchsia(n *netboot.Client, nodename string) error {
 	return nil
 }
 
-func checkHealth(n *netboot.Client, nodename string) HealthCheckResult {
-	log.Printf("Checking health for %s", nodename)
+func deviceInZedboot(n *netboot.Client, nodename string) error {
 	if err := pingZedboot(n, nodename); err != nil {
-		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+		return err
 	}
 	if err := ensureNotFuchsia(n, nodename); err != nil {
+		return err
+	}
+	return nil
+}
+
+func waitOnZedboot(n *netboot.Client, nodename string) error {
+	log.Printf("Waiting for Zedboot to come back up.")
+	start := time.Now()
+	for time.Since(start) < zedbootWaitDuration {
+		time.Sleep(zedbootCheckInterval)
+		if err := deviceInZedboot(n, nodename); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("Device did not come back into zedboot.")
+}
+
+func checkHealth(n *netboot.Client, nodename string) HealthCheckResult {
+	log.Printf("Checking health for %s", nodename)
+	if err := deviceInZedboot(n, nodename); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
 	return HealthCheckResult{nodename, healthyState, ""}
@@ -120,24 +139,18 @@ func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.Dev
 		return err
 	}
 
-	// Wait for Zedboot to come back up.
-	log.Printf("Waiting for Zedboot to come back up.")
-	start := time.Now()
-	for time.Since(start) < zedbootWaitDuration {
-		time.Sleep(zedbootCheckInterval)
-		if err := pingZedboot(n, device.Nodename()); err == nil {
-			if err := ensureNotFuchsia(n, device.Nodename()); err == nil {
-				return nil
-			}
-		}
+	// Wait for Zedboot to come back up. If it comes back up, we're done.
+	if err := waitOnZedboot(n, device.Nodename()); err == nil {
+		return err
 	}
 
 	// If we get here, Zedboot never came back up, so we need to powercycle the device.
+	// Powercycle also sends dm reboot-recovery, so the device should come back in zedboot.
 	log.Printf("Zedboot did not come up; attempting powercycle")
 	if err := device.Powercycle(ctx); err != nil {
 		return err
 	}
-	return nil
+	return waitOnZedboot(n, device.Nodename())
 }
 
 func main() {
