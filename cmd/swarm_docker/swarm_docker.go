@@ -296,6 +296,8 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 	for k, v := range c.EnvVars {
 		config.Env = append(config.Env, fmt.Sprintf("%s=%v", k, v))
 	}
+	sysctlMap := make(map[string]string)
+	sysctlMap["net.ipv6.conf.qemu.disable_ipv6"] = "0"
 	hostConfig := container.HostConfig{
 		CapAdd: strslice.StrSlice{"SYS_PTRACE"},
 		Resources: container.Resources{
@@ -330,6 +332,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 			ReadOnly: true,
 		}},
 		NetworkMode: container.NetworkMode(cfg.NetworkMode),
+		Sysctls: sysctlMap,
 	}
 	for _, d := range c.Devices {
 		hostConfig.Resources.Devices = append(hostConfig.Resources.Devices, container.DeviceMapping{
