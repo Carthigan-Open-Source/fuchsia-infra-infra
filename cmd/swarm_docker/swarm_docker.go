@@ -297,7 +297,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 		config.Env = append(config.Env, fmt.Sprintf("%s=%v", k, v))
 	}
 	sysctlMap := make(map[string]string)
-	sysctlMap["net.ipv6.conf.qemu.disable_ipv6"] = "0"
+	sysctlMap["net.ipv6.conf.all.disable_ipv6"] = "0"
 	hostConfig := container.HostConfig{
 		CapAdd: strslice.StrSlice{"SYS_PTRACE"},
 		Resources: container.Resources{
