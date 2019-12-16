@@ -95,6 +95,8 @@ func waitOnZedboot(n *netboot.Client, nodename string) error {
 		time.Sleep(zedbootCheckInterval)
 		if err := deviceInZedboot(n, nodename); err == nil {
 			return nil
+		} else {
+			log.Printf("%s is not in zedboot yet: %s", nodename, err)
 		}
 	}
 	return fmt.Errorf("Device did not come back into zedboot.")
