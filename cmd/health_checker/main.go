@@ -181,6 +181,8 @@ func main() {
 				checkResult.ErrorMsg += "; " + err.Error()
 			} else {
 				log.Printf("reboot succeeded for %s", device.Nodename())
+				checkResult.State = "healthy"
+				checkResult.ErrorMsg = ""
 			}
 		}
 		checkResultSlice = append(checkResultSlice, checkResult)
