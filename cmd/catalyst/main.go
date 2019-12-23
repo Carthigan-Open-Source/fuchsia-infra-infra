@@ -95,11 +95,11 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget) (*http
 	}
 
 	mux := http.NewServeMux()
-	chainloader := strings.NewReader(chainloaderExitStr)
 	for _, device := range devices {
 		endpoint := fmt.Sprintf("/%s.ipxe", device.Mac())
 		mux.HandleFunc(endpoint, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.ipxe", device.Mac()))
+			chainloader := strings.NewReader(chainloaderExitStr)
 			io.Copy(w, chainloader)
 		})
 	}
