@@ -40,9 +40,6 @@ type PowerClient struct {
 	// Host is the network hostname of the manager
 	Host string `json:"host"`
 
-	// HostHwAddr is the ethernet MAC address of the manager,  e.g. 10:10:10:10:10:10
-	HostMACAddr string `json:"host_mac_addr"`
-
 	// Username is the username used to log in to the manager.
 	Username string `json:"username"`
 
@@ -85,7 +82,7 @@ func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial 
 }
 
 // Powercycle the device using an out of band method
-func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
+func (c PowerClient) Powercycle(nodename string, mac string, serial io.ReadWriter) error {
 	log.Printf("Attempting to powercycle device %s", nodename)
 	switch c.Type {
 	case "AMT":
@@ -96,7 +93,7 @@ func (c PowerClient) Powercycle(nodename string, serial io.ReadWriter) error {
 			return errors.New(fmt.Sprintf("WOL Reboot requires serial connection."))
 		}
 		log.Printf("Using WOL to powercycle")
-		if err := WOLReboot(botBroadcastAddr, botInterface, c.HostMACAddr); err != nil {
+		if err := WOLReboot(botBroadcastAddr, botInterface, mac); err != nil {
 			return err
 		}
 	case "PDU":
