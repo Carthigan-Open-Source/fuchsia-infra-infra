@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	devicePkg "go.fuchsia.dev/infra/devices"
 )
@@ -26,6 +27,7 @@ const (
 	portEnvVar      = "NUC_SERVER_PORT"
 	// chainloaderExitStr instructs a NUC to exit IPXE and boot from disk
 	chainloaderExitStr = "#!ipxe\necho Catalyst chain loader\nexit 0\n"
+	rebootDuration = 1 * time.Minute
 )
 
 var (
@@ -174,6 +176,7 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		return exitCode, nil
 	}
 
+	time.Sleep(rebootDuration)
 	// Execute the passed in subcommand
 	return runSubprocess(ctx, subcommandArgs), nil
 }
