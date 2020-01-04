@@ -27,7 +27,7 @@ const (
 	portEnvVar      = "NUC_SERVER_PORT"
 	// chainloaderExitStr instructs a NUC to exit IPXE and boot from disk
 	chainloaderExitStr = "#!ipxe\necho Catalyst chain loader\nexit 0\n"
-	rebootDuration = 1 * time.Minute
+	rebootDuration     = 1 * time.Minute
 )
 
 var (
@@ -203,7 +203,15 @@ func main() {
 		}
 	}()
 
-	exitCode, err := execute(ctx, flag.Args())
+	// Resolve environment variables within the subcommand's command line, as
+	// Swarming does not do it automatically, and best to have this done once and
+	// uniformly across all possible test task commands.
+	var subcmdArgs []string
+	for _, arg := range flag.Args() {
+		subcmdArgs = append(subcmdArgs, os.ExpandEnv(arg))
+	}
+	exitCode, err := execute(ctx, subcmdArgs)
+
 	if err != nil || exitCode != 0 {
 		log.Printf("Exit code: %d, Err: %s\n", exitCode, err)
 	}
