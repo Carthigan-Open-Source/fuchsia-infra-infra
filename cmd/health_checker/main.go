@@ -136,14 +136,13 @@ func init() {
 func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) error {
 	log.Printf("Attempting reboot for %s", device.Nodename())
 
-	// Attempt to restart the device via serial/SSH.
+	// Attempt to restart the device via serial/SSH. If the restart succeeds,
+	// wait for zedboot to come up. If the restart fails, continue to powercycle.
 	if err := device.Restart(ctx); err != nil {
-		return err
-	}
-
-	// Wait for Zedboot to come back up. If it comes back up, we're done.
-	if err := waitOnZedboot(n, device.Nodename()); err == nil {
-		return err
+		log.Printf("Error soft rebooting device: %s", err)
+	} else if err := waitOnZedboot(n, device.Nodename()); err == nil {
+		// Wait for Zedboot to come back up. If it comes back up, we're done.
+		return nil
 	}
 
 	// If we get here, Zedboot never came back up, so we need to powercycle the device.
