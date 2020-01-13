@@ -25,8 +25,13 @@ const (
 	netstackTimeout = 90 * time.Second
 )
 
+type DeviceType string
+
 // DeviceConfig contains the static properties of a target device.
 type DeviceConfig struct {
+	// Type tells us what kind of machine this is.
+	Type string `json:"type"`
+
 	// Network is the network properties of the target.
 	Network NetworkProperties `json:"network"`
 
@@ -53,23 +58,6 @@ type NetworkProperties struct {
 	Mac string `json:"mac"`
 }
 
-// CreateDevices loads configs from the given file and creates DeviceTargets for each one
-func CreateDeviceTargets(ctx context.Context, path string, bootserverCmdStub []string) ([]*DeviceTarget, error) {
-	deviceConfigs, err := LoadDeviceConfigs(path)
-	if err != nil {
-		return nil, err
-	}
-	var devices []*DeviceTarget
-	for _, deviceConfig := range deviceConfigs {
-		device, err := NewDeviceTarget(ctx, deviceConfig, bootserverCmdStub)
-		if err != nil {
-			return nil, err
-		}
-		devices = append(devices, device)
-	}
-	return devices, nil
-}
-
 // LoadDeviceConfigs unmarshalls a slice of device configs from a given file.
 func LoadDeviceConfigs(path string) ([]DeviceConfig, error) {
 	data, err := ioutil.ReadFile(path)
@@ -86,10 +74,28 @@ func LoadDeviceConfigs(path string) ([]DeviceConfig, error) {
 
 // DeviceTarget represents a target device.
 type DeviceTarget struct {
+	deviceType    DeviceType
 	config        DeviceConfig
 	signers       []ssh.Signer
 	serial        io.ReadWriteCloser
 	BootserverCmd []string
+}
+
+// CreateDeviceTargets loads configs from the given file and creates DeviceTargets for each one
+func CreateDeviceTargets(ctx context.Context, path string, bootserverCmdStub []string) ([]*DeviceTarget, error) {
+	deviceConfigs, err := LoadDeviceConfigs(path)
+	if err != nil {
+		return nil, err
+	}
+	var devices []*DeviceTarget
+	for _, deviceConfig := range deviceConfigs {
+		device, err := NewDeviceTarget(ctx, deviceConfig, bootserverCmdStub)
+		if err != nil {
+			return nil, err
+		}
+		devices = append(devices, device)
+	}
+	return devices, nil
 }
 
 // NewDeviceTarget returns a new device target with a given configuration.
@@ -105,12 +111,35 @@ func NewDeviceTarget(ctx context.Context, config DeviceConfig, bootserverCmdStub
 			log.Printf("unable to open %s: %v", config.Serial, err)
 		}
 	}
+	deviceType, err := ConvertConfigType(config)
+	if err != nil {
+		return nil, err
+	}
 	return &DeviceTarget{
+		deviceType:    deviceType,
 		config:        config,
 		signers:       signers,
 		serial:        s,
 		BootserverCmd: append(bootserverCmdStub, config.Network.Nodename),
 	}, nil
+}
+
+// ConvertConfigType converts a device type from the configs into a more
+// manageable representation.
+func ConvertConfigType(config DeviceConfig) (DeviceType, error) {
+	switch config.Type {
+	case "Intel NUC Kit NUC7i5DNHE":
+		return "nuc", nil
+	case "Khadas Vim2 Max":
+		return "vim2", nil
+	case "Astro":
+		return "astro", nil
+	case "Sherlock":
+		return "sherlock", nil
+	case "Nelson":
+		return "nelson", nil
+	}
+	return "", fmt.Errorf("Invalid device type in configs: %s", config.Type)
 }
 
 // SetConfig sets the config field of the given DeviceTarget
@@ -136,6 +165,11 @@ func (t *DeviceTarget) Mac() string {
 // Serial returns the serial device associated with the target for serial i/o.
 func (t *DeviceTarget) Serial() io.ReadWriteCloser {
 	return t.serial
+}
+
+// Type returns the type of the device.
+func (t *DeviceTarget) Type() DeviceType {
+	return t.deviceType
 }
 
 // Restart restarts the target.

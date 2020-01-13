@@ -131,17 +131,25 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget) (*http
 }
 
 func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget) int {
-	// Execute bootserver for each node
+	// Execute bootserver for each node that isn't a NUC
 	exitCodes := make(chan int)
+	numSubprocesses := 0
 	for _, device := range devices {
-		go func(device *devicePkg.DeviceTarget) {
-			exitCodes <- runSubprocess(ctx, device.BootserverCmd)
-		}(device)
+		if device.Type() != "nuc" {
+			go func(device *devicePkg.DeviceTarget) {
+				exitCodes <- runSubprocess(ctx, device.BootserverCmd)
+			}(device)
+			numSubprocesses += 1
+		} else {
+			// If this is a NUC, rebooting will allow iPXE to retrieve the
+			// new version of zedboot.
+			device.Powercycle(ctx)
+		}
 	}
 
 	// Wait for all of the bootservers to finish running and ensure success
 	numErrs := 0
-	for i := 0; i < len(devices); i++ {
+	for i := 0; i < numSubprocesses; i++ {
 		if exitCode := <-exitCodes; exitCode != 0 {
 			log.Printf("bootserver exited with exit code: %d\n", exitCode)
 			numErrs += 1
