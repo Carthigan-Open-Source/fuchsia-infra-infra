@@ -86,12 +86,12 @@ func TestSigtermDoneSubprocess(t *testing.T) {
 func createMockDevice(name string, mac string, cmd []string) *devicePkg.DeviceTarget {
 	target := &devicePkg.DeviceTarget{BootserverCmd: cmd}
 	config := devicePkg.DeviceConfig{
-			Network: devicePkg.NetworkProperties{
-				Nodename: name,
-				IPv4Addr: "000.000.00.0",
-				Mac:      mac,
-			},
-		}
+		Network: devicePkg.NetworkProperties{
+			Nodename: name,
+			IPv4Addr: "000.000.00.0",
+			Mac:      mac,
+		},
+	}
 	target.SetConfig(config)
 	return target
 }

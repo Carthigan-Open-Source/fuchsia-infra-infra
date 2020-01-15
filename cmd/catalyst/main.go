@@ -11,14 +11,17 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"cloud.google.com/go/storage"
 	devicePkg "go.fuchsia.dev/infra/devices"
 )
 
@@ -60,6 +63,9 @@ func rebootDevices(ctx context.Context, devices []*devicePkg.DeviceTarget) {
 
 // Runs a subprocess and sets up a handler that propagates SIGTERM on context cancel.
 func runSubprocess(ctx context.Context, command []string) int {
+	if len(command) == 0 {
+		return 0
+	}
 	cmd := exec.Command(command[0], command[1:]...)
 
 	// Spin off handler to exit subprocesses cleanly via SIGTERM.
@@ -162,6 +168,58 @@ func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget) int 
 	return 0
 }
 
+func hasNUC(devices []*devicePkg.DeviceTarget) bool {
+	for _, device := range devices {
+		if device.Type() == "nuc" {
+			return true
+		}
+	}
+	return false
+}
+
+func downloadZedboot(ctx context.Context, imageURL *url.URL, devices []*devicePkg.DeviceTarget) error {
+	// Ensure that we have a NUC that needs a local zedboot.zbi.
+	if !hasNUC(devices) {
+		return nil
+	}
+
+	// If we are not getting images from GCS, then this is a no-op.
+	if imageURL.Scheme != "gs" {
+		return nil
+	}
+	// Connect to GCS.
+	bucket := imageURL.Host
+	client, err := storage.NewClient(ctx)
+	if err != nil {
+		return err
+	}
+	bkt := client.Bucket(bucket)
+
+	// Construct path to zedboot given images manifest path.
+	gcsZedbootPath := strings.TrimLeft(
+		fmt.Sprintf("%s/%s", filepath.Dir(imageURL.Path), zedbootPath), "/",
+	)
+
+	// Get reader to GCS object.
+	r, err := bkt.Object(gcsZedbootPath).NewReader(ctx)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	// Open a local zedboot file and download remote data into it.
+	file, err := os.Create(zedbootPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	if _, err := io.Copy(file, r); err != nil {
+		return err
+	}
+	return nil
+}
+
 func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 	// If this is a QEMU test bench, skip the device setup and just run the subprocess.
 	if deviceConfigPath == "" {
@@ -174,9 +232,20 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		"--mode", "pave-zedboot",
 		"-n",
 	}
+
 	// Create devicePkg.DeviceTargets for each of the devices in the config file
 	devices, err := devicePkg.CreateDeviceTargets(ctx, deviceConfigPath, bootserverCmdStub)
 	if err != nil {
+		return failureExitCode, err
+	}
+
+	// If there is a NUC among the device targets, download zedboot. Is a no-op if no NUCs
+	// exist on this testbed.
+	imageURL, err := url.Parse(imagesManifest)
+	if err != nil {
+		return failureExitCode, err
+	}
+	if err := downloadZedboot(ctx, imageURL, devices); err != nil {
 		return failureExitCode, err
 	}
 
