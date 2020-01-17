@@ -119,6 +119,7 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget) (*http
 		}
 		mux.HandleFunc(fmt.Sprintf("/zedboot/%s", device.Mac()), func(w http.ResponseWriter, r *http.Request) {
 			if zedbootFile == nil {
+				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", device.Mac()))
