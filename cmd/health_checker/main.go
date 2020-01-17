@@ -30,6 +30,7 @@ var (
 	timeout           time.Duration
 	configFile        string
 	rebootIfUnhealthy bool
+	forceReboot       bool
 )
 
 const (
@@ -131,6 +132,7 @@ func init() {
 	flag.DurationVar(&timeout, "timeout", 10*time.Second,
 		"The timeout for checking each device. The format should be a value acceptable to time.ParseDuration.")
 	flag.BoolVar(&rebootIfUnhealthy, "reboot", false, "If true, attempt to reboot the device if unhealthy.")
+	flag.BoolVar(&forceReboot, "force-reboot", false, "If true, will skip health checks and reboot the device.")
 }
 
 func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) error {
@@ -169,6 +171,15 @@ func main() {
 	}
 	defer f.Close()
 	log.SetOutput(f)
+
+	if forceReboot {
+		for _, device := range devices {
+			if err := attemptReboot(ctx, client, device); err != nil {
+				log.Printf("force reboot failed with error: %s", err.Error())
+			}
+		}
+		return
+	}
 
 	var checkResultSlice []HealthCheckResult
 	for _, device := range devices {
