@@ -152,12 +152,10 @@ func main() {
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
 			if err := device.Powercycle(ctx); err != nil {
-				log.Printf("reboot failed with error: %s", err.Error())
+				log.Printf("powercycle call failed with error: %s", err.Error())
 				checkResult.ErrorMsg += "; " + err.Error()
 			} else {
-				log.Printf("reboot succeeded for %s", device.Nodename())
-				checkResult.State = "healthy"
-				checkResult.ErrorMsg = ""
+				log.Printf("powercycle call succeeded for %s", device.Nodename())
 			}
 		}
 		checkResultSlice = append(checkResultSlice, checkResult)
