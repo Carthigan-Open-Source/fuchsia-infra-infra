@@ -69,18 +69,15 @@ type SerialRebooter struct {
 // RebootDevice attempts to reboot the specified device into recovery, and
 // additionally uses the given configuration to reboot the device if specified.
 func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial io.ReadWriter) error {
-	// TODO(fxb/42761): Remove this short circuit once NUCs can accept serial properly
-	if c.Type == "AMT" {
-		return c.Powercycle(nodename, "", serial)
-	}
 	var rebooter Rebooter
 	log.Printf("Attempting to soft reboot device %s", nodename)
-	if serial != nil {
-		log.Printf("Using serial to reboot.")
-		rebooter = NewSerialRebooter(serial)
-	} else {
+	// TODO(fxb/42761): Remove this short circuit once NUCs can accept serial properly
+	if c.Type == "AMT" || serial == nil {
 		log.Printf("Using SSH to reboot.")
 		rebooter = NewSSHRebooter(nodename, signers)
+	} else {
+		log.Printf("Using serial to reboot.")
+		rebooter = NewSerialRebooter(serial)
 	}
 	return rebooter.reboot()
 }
