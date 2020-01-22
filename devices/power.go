@@ -160,9 +160,8 @@ func (s *SshRebooter) reboot() error {
 
 	defer session.Close()
 
-	// Invoke `dm reboot-recovery` with a 2 second delay in the background, then exit the SSH shell.
-	// This prevents the SSH connection from hanging waiting for `dm reboot-recovery` to return.
-	err = session.Start("{ sleep 2; dm reboot-recovery; } >/dev/null & exit")
+	// Invoke `dm reboot-recovery`
+	err = session.Start("dm reboot-recovery")
 	if err != nil {
 		return err
 	}
@@ -175,5 +174,7 @@ func (s *SshRebooter) reboot() error {
 	select {
 	case err := <-done:
 		return err
+	case <-time.After(10*time.Second):
+		return nil
 	}
 }
