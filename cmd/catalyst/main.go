@@ -46,21 +46,6 @@ func init() {
 	flag.StringVar(&bootserverPath, "bootserver", "", "Path to the bootserver binary")
 }
 
-func rebootDevices(ctx context.Context, devices []*devicePkg.DeviceTarget) {
-	errs := make(chan error)
-	defer close(errs)
-	for _, device := range devices {
-		go func() {
-			errs <- device.Restart(ctx)
-		}()
-	}
-	for i := 0; i < len(devices); i++ {
-		if err := <-errs; err != nil {
-			log.Printf("%s\n", err)
-		}
-	}
-}
-
 // Runs a subprocess and sets up a handler that propagates SIGTERM on context cancel.
 func runSubprocess(ctx context.Context, command []string) int {
 	if len(command) == 0 {
@@ -263,7 +248,6 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 				log.Printf("NUC server shutdown failed: %v", err)
 			}
 		}
-		rebootDevices(ctx, devices)
 	}()
 
 	if exitCode := runBootservers(ctx, devices); exitCode != 0 {

@@ -37,8 +37,6 @@ const (
 	healthyState         = "healthy"
 	unhealthyState       = "unhealthy"
 	logFile              = "/tmp/health_checker.log"
-	zedbootWaitDuration  = 1 * time.Minute
-	zedbootCheckInterval = 10 * time.Second
 )
 
 // DeviceHealthProperties contains health properties of a hardware device.
@@ -89,20 +87,6 @@ func deviceInZedboot(n *netboot.Client, nodename string) error {
 	return nil
 }
 
-func waitOnZedboot(n *netboot.Client, nodename string) error {
-	log.Printf("Waiting for Zedboot to come back up.")
-	start := time.Now()
-	for time.Since(start) < zedbootWaitDuration {
-		time.Sleep(zedbootCheckInterval)
-		if err := deviceInZedboot(n, nodename); err == nil {
-			return nil
-		} else {
-			log.Printf("%s is not in zedboot yet: %s", nodename, err)
-		}
-	}
-	return fmt.Errorf("Device did not come back into zedboot.")
-}
-
 func checkHealth(n *netboot.Client, nodename string) HealthCheckResult {
 	log.Printf("Checking health for %s", nodename)
 	if err := deviceInZedboot(n, nodename); err != nil {
@@ -135,27 +119,6 @@ func init() {
 	flag.BoolVar(&forceReboot, "force-reboot", false, "If true, will skip health checks and reboot the device.")
 }
 
-func attemptReboot(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) error {
-	log.Printf("Attempting reboot for %s", device.Nodename())
-
-	// Attempt to restart the device via serial/SSH. If the restart succeeds,
-	// wait for zedboot to come up. If the restart fails, continue to powercycle.
-	if err := device.Restart(ctx); err != nil {
-		log.Printf("Error soft rebooting device: %s", err)
-	} else if err := waitOnZedboot(n, device.Nodename()); err == nil {
-		// Wait for Zedboot to come back up. If it comes back up, we're done.
-		return nil
-	}
-
-	// If we get here, Zedboot never came back up, so we need to powercycle the device.
-	// Powercycle also sends dm reboot-recovery, so the device should come back in zedboot.
-	log.Printf("Zedboot did not come up; attempting powercycle")
-	if err := device.Powercycle(ctx); err != nil {
-		return err
-	}
-	return waitOnZedboot(n, device.Nodename())
-}
-
 func main() {
 	flag.Parse()
 	client := netboot.NewClient(timeout)
@@ -174,9 +137,11 @@ func main() {
 
 	if forceReboot {
 		for _, device := range devices {
-			if err := attemptReboot(ctx, client, device); err != nil {
-				log.Printf("force reboot failed with error: %s", err.Error())
+			log.Printf("attempting forced device restart for: %s", device.Nodename())
+			if err := device.Restart(ctx); err != nil {
+				log.Printf("forced restart failed with error: %s", err.Error())
 			}
+			log.Printf("forced restart for device %s is complete", device.Nodename())
 		}
 		return
 	}
@@ -186,7 +151,7 @@ func main() {
 		checkResult := checkHealth(client, device.Nodename())
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
-			if err := attemptReboot(ctx, client, device); err != nil {
+			if err := device.Powercycle(ctx); err != nil {
 				log.Printf("reboot failed with error: %s", err.Error())
 				checkResult.ErrorMsg += "; " + err.Error()
 			} else {
