@@ -128,8 +128,17 @@ func (s *SerialRebooter) reboot() error {
 	// TODO(fxb/42761): This doesn't work on x86 due to issues in the serial
 	// implementation in tools/net/serial. We will need to solve this if we
 	// want to depend on serial to deliver messages reliably.
-	_, err := io.WriteString(s.serial, "\ndm reboot-recovery\n")
-	return err
+	errorGenerated := false
+	for _, c := range "\ndm reboot-recovery\n" {
+		if _, err := io.WriteString(s.serial, string(c)); err != nil {
+			errorGenerated = true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if errorGenerated {
+		return fmt.Errorf("Error writing serial.")
+	}
+	return nil
 }
 
 func NewSSHRebooter(nodename string, signers []ssh.Signer) *SshRebooter {
