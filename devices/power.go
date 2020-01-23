@@ -71,8 +71,7 @@ type SerialRebooter struct {
 func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial io.ReadWriter) error {
 	var rebooter Rebooter
 	log.Printf("Attempting to soft reboot device %s", nodename)
-	// TODO(fxb/42761): Remove this short circuit once NUCs can accept serial properly
-	if c.Type == "AMT" || serial == nil {
+	if serial == nil {
 		log.Printf("Using SSH to reboot.")
 		rebooter = NewSSHRebooter(nodename, signers)
 	} else {
