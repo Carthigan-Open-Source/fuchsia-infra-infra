@@ -294,7 +294,7 @@ func main() {
 	}
 	exitCode, err := execute(ctx, subcmdArgs)
 
-	if err != nil || exitCode != 0 {
+	if err != nil {
 		log.Printf("Exit code: %d, Err: %s\n", exitCode, err)
 	}
 	os.Exit(exitCode)
