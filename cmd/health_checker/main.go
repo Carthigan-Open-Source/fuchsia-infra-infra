@@ -138,8 +138,16 @@ func main() {
 	if forceReboot {
 		for _, device := range devices {
 			log.Printf("attempting forced device restart for: %s", device.Nodename())
-			if err := device.Restart(ctx); err != nil {
-				log.Printf("forced restart failed with error: %s", err.Error())
+			if device.Serial() == nil {
+				log.Printf("device does not have serial, powercycling")
+				if err := device.Powercycle(ctx); err != nil {
+					log.Printf("powercycle failed: %s", err.Error())
+				}
+			} else {
+				log.Printf("device has serial, restarting")
+				if err := device.Restart(ctx); err != nil {
+					log.Printf("forced restart failed with error: %s", err.Error())
+				}
 			}
 			log.Printf("forced restart for device %s is complete", device.Nodename())
 		}
