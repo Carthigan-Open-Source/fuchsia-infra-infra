@@ -225,14 +225,18 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		return failureExitCode, err
 	}
 
-	// If there is a NUC among the device targets, download zedboot. Is a no-op if no NUCs
-	// exist on this testbed.
+	// If the image manifest provided is a gcs url and we have a NUC, we need to download
+	// zedboot. If the image manifest is a file path, then zedboot.zbi should exist in this
+	// directory.
 	imageURL, err := url.Parse(imagesManifest)
 	if err != nil {
 		return failureExitCode, err
 	}
-	if err := downloadZedboot(ctx, imageURL, devices); err != nil {
-		return failureExitCode, err
+	if imageURL.Scheme == "gs" {
+		// This is a no-op if no NUCs exist on this testbed.
+		if err := downloadZedboot(ctx, imageURL, devices); err != nil {
+			return failureExitCode, err
+		}
 	}
 
 	// Set up a NUC server. If the port environment variable is not set, this is a no-op.
