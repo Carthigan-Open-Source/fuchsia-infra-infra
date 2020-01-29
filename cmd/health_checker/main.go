@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -87,9 +88,53 @@ func deviceInZedboot(n *netboot.Client, nodename string) error {
 	return nil
 }
 
-func checkHealth(n *netboot.Client, nodename string) HealthCheckResult {
+// checkSerial sends an echo command over serial and ensures that the proper
+// response is received - is a no-op if the device doesn't have serial
+func checkSerial(device *devicePkg.DeviceTarget) error {
+	if device.Serial() == nil {
+		return nil
+	}
+	cmdString := "\necho hello\n"
+	resultString := "\r\n$ echo hello\r\nhello"
+	if _, err := io.WriteString(device.Serial(), cmdString); err != nil {
+		return err
+	}
+	buffer := make([]byte, len(resultString))
+	if _, err := io.ReadAtLeast(device.Serial(), buffer, len(resultString)); err != nil {
+		return err
+	}
+	if string(buffer) != resultString {
+		log.Printf("serial test got unexpected output: %s", string(buffer))
+		return fmt.Errorf("serial test got unexpected output")
+	}
+	return nil
+}
+
+// checkBroadcasting ensures that broadcast packets are being sent by the device
+// is a no-op on NUCs
+func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error {
+	if device.Type() == "nuc" {
+		return nil
+	}
+	if _, err := n.Beacon(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func checkHealth(n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
+	nodename := device.Nodename()
 	log.Printf("Checking health for %s", nodename)
+	// Check the device is in zedboot.
 	if err := deviceInZedboot(n, nodename); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
+	// Check the device is responding to serial. Is a no-op if serial line doesn't exist.
+	if err := checkSerial(device); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
+	// Check the device is broadcasting. Is a no-op on NUCs.
+	if err := checkBroadcasting(n, device); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
 	return HealthCheckResult{nodename, healthyState, ""}
@@ -156,7 +201,7 @@ func main() {
 
 	var checkResultSlice []HealthCheckResult
 	for _, device := range devices {
-		checkResult := checkHealth(client, device.Nodename())
+		checkResult := checkHealth(client, device)
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
 			if err := device.Powercycle(ctx); err != nil {
