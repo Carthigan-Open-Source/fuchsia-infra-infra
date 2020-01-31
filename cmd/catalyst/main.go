@@ -35,15 +35,17 @@ const (
 )
 
 var (
-	imagesManifest   string
-	deviceConfigPath string
-	bootserverPath   string
+	imagesManifest      string
+	deviceConfigPath    string
+	bootserverPath      string
+	disableRebootServer bool
 )
 
 func init() {
 	flag.StringVar(&imagesManifest, "images", "", "Path to the images manifest json")
 	flag.StringVar(&deviceConfigPath, "config", "", "Path to the device config file")
 	flag.StringVar(&bootserverPath, "bootserver", "", "Path to the bootserver binary")
+	flag.BoolVar(&disableRebootServer, "disable-reboot-server", false, "Disables the NUC soft reboot server")
 }
 
 // Runs a subprocess and sets up a handler that propagates SIGTERM on context cancel.
@@ -77,10 +79,10 @@ func runSubprocess(ctx context.Context, command []string) int {
 	return cmd.ProcessState.ExitCode()
 }
 
-func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget) (*http.Server, error) {
+func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabled bool) (*http.Server, error) {
 	// Parse the port from the environment variable.
 	portStr := os.Getenv(portEnvVar)
-	if portStr == "" {
+	if portStr == "" || disabled {
 		return nil, nil
 	}
 	port, err := strconv.Atoi(portStr)
@@ -239,8 +241,9 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		}
 	}
 
-	// Set up a NUC server. If the port environment variable is not set, this is a no-op.
-	srv, err := runNUCServer(ctx, devices)
+	// Set up a NUC server. If the port environment variable is not set, or if
+	// the disableRebootServer flag is set, this is a no-op.
+	srv, err := runNUCServer(ctx, devices, disableRebootServer)
 	if err != nil {
 		return failureExitCode, err
 	}
