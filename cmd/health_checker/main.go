@@ -206,7 +206,12 @@ func main() {
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
 			if err := device.Powercycle(ctx); err != nil {
 				log.Printf("powercycle call failed with error: %s", err.Error())
-				checkResult.ErrorMsg += "; " + err.Error()
+				if err := device.Restart(ctx); err != nil {
+					log.Printf("restart call failed with error: %s", err.Error())
+					checkResult.ErrorMsg += "; Failed to perform powercycle and restart"
+				} else {
+					checkResult.ErrorMsg += "; Failed to perform powercycle; restart succeeded"
+				}
 			} else {
 				log.Printf("powercycle call succeeded for %s", device.Nodename())
 			}
