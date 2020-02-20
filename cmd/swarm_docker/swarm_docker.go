@@ -43,7 +43,6 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/strslice"
 	docker "github.com/docker/docker/client"
 
 	"go.fuchsia.dev/tools/retry"
@@ -296,41 +295,15 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 	for k, v := range c.EnvVars {
 		config.Env = append(config.Env, fmt.Sprintf("%s=%v", k, v))
 	}
+	// TODO(nmulcahey): sysctl isn't configurable via the config file.
+	// Don't forget to move this to Salt.
 	sysctlMap := make(map[string]string)
 	sysctlMap["net.ipv6.conf.all.disable_ipv6"] = "0"
 	hostConfig := container.HostConfig{
-		CapAdd: strslice.StrSlice{"SYS_PTRACE"},
 		Resources: container.Resources{
 			Memory:     int64(c.memory) * 1024 * 1024 * 1024,
 			CpusetCpus: c.cpuset,
 		},
-		Mounts: []mount.Mount{{
-			Type:     mount.TypeBind,
-			Source:   "/etc/group",
-			Target:   "/etc/group",
-			ReadOnly: true,
-		}, {
-			Type:     mount.TypeBind,
-			Source:   "/etc/passwd",
-			Target:   "/etc/passwd",
-			ReadOnly: true,
-		}, {
-			Type:     mount.TypeBind,
-			Source:   "/etc/shadow",
-			Target:   "/etc/shadow",
-			ReadOnly: true,
-		}, {
-			Type:     mount.TypeBind,
-			Source:   "/home/swarming",
-			Target:   "/home/swarming",
-			ReadOnly: false,
-		}, {
-			// Needed by swarming bot to auth with server.
-			Type:     mount.TypeBind,
-			Source:   "/var/lib/luci_machine_tokend",
-			Target:   "/var/lib/luci_machine_tokend",
-			ReadOnly: true,
-		}},
 		NetworkMode: container.NetworkMode(cfg.NetworkMode),
 		Sysctls: sysctlMap,
 	}
