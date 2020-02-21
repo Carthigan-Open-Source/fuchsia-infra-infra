@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"os"
@@ -35,9 +34,9 @@ var (
 )
 
 const (
-	healthyState         = "healthy"
-	unhealthyState       = "unhealthy"
-	logFile              = "/tmp/health_checker.log"
+	healthyState   = "healthy"
+	unhealthyState = "unhealthy"
+	logFile        = "/tmp/health_checker.log"
 )
 
 // DeviceHealthProperties contains health properties of a hardware device.
@@ -92,20 +91,17 @@ func deviceInZedboot(n *netboot.Client, nodename string) error {
 // response is received - is a no-op if the device doesn't have serial
 // this is also a no-op for everything other than NUC, as the check seems flaky
 // on astros/sherlocks
-func checkSerial(device *devicePkg.DeviceTarget) error {
-	if device.Type() != "nuc" {
+func checkSerial(device devicePkg.Device) error {
+	if _, ok := device.(*devicePkg.Nuc); !ok {
 		return nil
 	}
-	if device.Serial() == nil {
-		return nil
-	}
-	cmdString := "\necho hello\n"
+	cmdString := "echo hello"
 	resultString := "\r\n$ echo hello\r\nhello"
-	if _, err := io.WriteString(device.Serial(), cmdString); err != nil {
+	if err := device.SendSerialCommand(context.Background(), cmdString); err != nil {
 		return err
 	}
 	buffer := make([]byte, len(resultString))
-	if _, err := io.ReadAtLeast(device.Serial(), buffer, len(resultString)); err != nil {
+	if err := device.ReadSerialData(context.Background(), buffer); err != nil {
 		return err
 	}
 	if string(buffer) != resultString {
@@ -117,8 +113,8 @@ func checkSerial(device *devicePkg.DeviceTarget) error {
 
 // checkBroadcasting ensures that broadcast packets are being sent by the device
 // is a no-op on NUCs
-func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error {
-	if device.Type() == "nuc" {
+func checkBroadcasting(n *netboot.Client, device devicePkg.Device) error {
+	if _, ok := device.(*devicePkg.ArmCDCether); !ok {
 		return nil
 	}
 	if _, err := n.Beacon(); err != nil {
@@ -127,7 +123,7 @@ func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error 
 	return nil
 }
 
-func checkHealth(n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
+func checkHealth(n *netboot.Client, device devicePkg.Device) HealthCheckResult {
 	nodename := device.Nodename()
 	log.Printf("Checking health for %s", nodename)
 	// Check the device is in zedboot.
@@ -173,7 +169,11 @@ func main() {
 	flag.Parse()
 	client := netboot.NewClient(timeout)
 	ctx := context.Background()
-	devices, err := devicePkg.CreateDeviceTargets(ctx, configFile, nil)
+	configs, err := devicePkg.LoadDeviceConfigs(configFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	devices, err := devicePkg.CreateDevices(ctx, configs, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -188,15 +188,18 @@ func main() {
 	if forceReboot {
 		for _, device := range devices {
 			log.Printf("attempting forced device restart for: %s", device.Nodename())
-			if device.Serial() == nil {
-				log.Printf("device does not have serial, powercycling")
-				if err := device.Powercycle(ctx); err != nil {
-					log.Printf("powercycle failed: %s", err.Error())
+			if err := device.Powercycle(ctx); err == nil {
+				time.Sleep(1 * time.Minute)
+			} else {
+				log.Printf("powercycle failed: %v", err)
+			}
+			if device.HasSerial() {
+				if err := device.SoftReboot(ctx, "R", "serial"); err != nil {
+					log.Printf("serial reboot failed: %v", err)
 				}
 			} else {
-				log.Printf("device has serial, restarting")
-				if err := device.Restart(ctx); err != nil {
-					log.Printf("forced restart failed with error: %s", err.Error())
+				if err := device.SoftReboot(ctx, "R", "ssh"); err != nil {
+					log.Printf("ssh reboot failed: %v", err)
 				}
 			}
 			log.Printf("forced restart for device %s is complete", device.Nodename())
@@ -209,16 +212,19 @@ func main() {
 		checkResult := checkHealth(client, device)
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
-			if err := device.Powercycle(ctx); err != nil {
-				log.Printf("powercycle call failed with error: %s", err.Error())
-				if err := device.Restart(ctx); err != nil {
-					log.Printf("restart call failed with error: %s", err.Error())
-					checkResult.ErrorMsg += "; Failed to perform powercycle and restart"
-				} else {
-					checkResult.ErrorMsg += "; Failed to perform powercycle; restart succeeded"
+			if err := device.Powercycle(ctx); err == nil {
+				time.Sleep(1 * time.Minute)
+			} else {
+				log.Printf("powercycle failed: %v", err)
+			}
+			if device.HasSerial() {
+				if err := device.SoftReboot(ctx, "R", "serial"); err != nil {
+					log.Printf("serial reboot failed: %v", err)
 				}
 			} else {
-				log.Printf("powercycle call succeeded for %s", device.Nodename())
+				if err := device.SoftReboot(ctx, "R", "ssh"); err != nil {
+					log.Printf("ssh reboot failed: %v", err)
+				}
 			}
 		}
 		checkResultSlice = append(checkResultSlice, checkResult)

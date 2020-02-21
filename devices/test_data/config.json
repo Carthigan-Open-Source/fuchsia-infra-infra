@@ -1,0 +1,44 @@
+[
+    {
+        "type": "Astro",
+        "network": {
+          "nodename": "astro-test-device",
+          "ipv4": "255.255.255.255",
+          "mac": "00:00:00:00:00:00"
+        },
+        "power": {
+            "host": "255.255.255.255",
+            "password": "password",
+            "pduIp": "255.255.255.255",
+            "pduPort": "1",
+            "type": "PDU",
+            "username": "username"
+        }
+    },
+    {
+        "type": "Intel NUC Kit NUC7i5DNHE",
+        "network": {
+          "nodename": "nuc-test-device",
+          "ipv4": "255.255.255.255",
+          "mac": "00:00:00:00:00:00"
+        },
+        "power": {
+            "username": "username",
+            "host": "255.255.255.255",
+            "password": "password",
+            "type": "AMT"
+        }
+    },
+    {
+        "type": "Khadas Vim2 Max",
+        "network": {
+          "nodename": "vim-test-device",
+          "ipv4": "255.255.255.255",
+          "mac": "00:00:00:00:00:00"
+        },
+        "power": {
+            "host": "255.255.255.255",
+            "type": "WOL"
+        }
+    }
+]

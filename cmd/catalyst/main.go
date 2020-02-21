@@ -79,7 +79,9 @@ func runSubprocess(ctx context.Context, command []string) int {
 	return cmd.ProcessState.ExitCode()
 }
 
-func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabled bool) (*http.Server, error) {
+// runNUCServer runs an http server that delivers chainloaders/images to NUCs based on their mac.
+// These chainloaders deliver a build's version of zedboot and an exit chainloader (to allow reboot from disk).
+func runNUCServer(ctx context.Context, devices []devicePkg.Device, disabled bool) (*http.Server, error) {
 	// Parse the port from the environment variable.
 	portStr := os.Getenv(portEnvVar)
 	if portStr == "" || disabled {
@@ -124,48 +126,36 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabl
 	return srv, nil
 }
 
-func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget) int {
-	// Execute bootserver for each node that isn't a NUC
-	exitCodes := make(chan int)
-	numSubprocesses := 0
+// prepDevices puts all devices into TaskState.
+func prepDevices(ctx context.Context, devices []devicePkg.Device) error {
+	// Put each device into TaskState.
+	errorChannel := make(chan error)
 	for _, device := range devices {
-		if device.Type() != "nuc" {
-			go func(device *devicePkg.DeviceTarget) {
-				exitCodes <- runSubprocess(ctx, device.BootserverCmd)
-			}(device)
-			numSubprocesses += 1
-		} else {
-			// If this is a NUC, rebooting will allow iPXE to retrieve the
-			// new version of zedboot.
-			device.Powercycle(ctx)
+		go func(device devicePkg.Device) {
+			errorChannel <- device.ToTaskState(ctx)
+		}(device)
+	}
+	for i := 0; i < len(devices); i++ {
+		if err := <-errorChannel; err != nil {
+			return err
 		}
 	}
-
-	// Wait for all of the bootservers to finish running and ensure success
-	numErrs := 0
-	for i := 0; i < numSubprocesses; i++ {
-		if exitCode := <-exitCodes; exitCode != 0 {
-			log.Printf("bootserver exited with exit code: %d\n", exitCode)
-			numErrs += 1
-		}
-	}
-
-	if numErrs > 0 {
-		return failureExitCode
-	}
-	return 0
+	return nil
 }
 
-func hasNUC(devices []*devicePkg.DeviceTarget) bool {
+// hasNUC returns true iff this testbed contains a NUC.
+func hasNUC(devices []devicePkg.Device) bool {
 	for _, device := range devices {
-		if device.Type() == "nuc" {
+		if _, ok := device.(*devicePkg.Nuc); ok {
 			return true
 		}
 	}
 	return false
 }
 
-func downloadZedboot(ctx context.Context, imageURL *url.URL, devices []*devicePkg.DeviceTarget) error {
+// downloadZedboot retrieves zedboot.zbi from GCS so that we can use the proper image
+// in NUCs.
+func downloadZedboot(ctx context.Context, imageURL *url.URL, devices []devicePkg.Device) error {
 	// Ensure that we have a NUC that needs a local zedboot.zbi.
 	if !hasNUC(devices) {
 		return nil
@@ -221,8 +211,12 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		"-n",
 	}
 
-	// Create devicePkg.DeviceTargets for each of the devices in the config file
-	devices, err := devicePkg.CreateDeviceTargets(ctx, deviceConfigPath, bootserverCmdStub)
+	// Create devicePkg.Devices for each of the devices in the config file
+	configs, err := devicePkg.LoadDeviceConfigs(deviceConfigPath)
+	if err != nil {
+		return failureExitCode, err
+	}
+	devices, err := devicePkg.CreateDevices(ctx, configs, bootserverCmdStub)
 	if err != nil {
 		return failureExitCode, err
 	}
@@ -257,8 +251,8 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		}
 	}()
 
-	if exitCode := runBootservers(ctx, devices); exitCode != 0 {
-		return exitCode, nil
+	if err := prepDevices(ctx, devices); err != nil {
+		return failureExitCode, err
 	}
 
 	time.Sleep(rebootDuration)
