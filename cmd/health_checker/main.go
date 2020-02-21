@@ -90,7 +90,12 @@ func deviceInZedboot(n *netboot.Client, nodename string) error {
 
 // checkSerial sends an echo command over serial and ensures that the proper
 // response is received - is a no-op if the device doesn't have serial
+// this is also a no-op for everything other than NUC, as the check seems flaky
+// on astros/sherlocks
 func checkSerial(device *devicePkg.DeviceTarget) error {
+	if device.Type() != "nuc" {
+		return nil
+	}
 	if device.Serial() == nil {
 		return nil
 	}
