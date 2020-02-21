@@ -26,6 +26,9 @@ type DeviceConfig struct {
 
 	// Serial is the path to the device file for serial i/o.
 	Serial string `json:"serial,omitempty"`
+
+	// FastbootSernum is the serial number of the device.
+	FastbootSernum string `json:"fastboot_sernum,omitempty"`
 }
 
 // NetworkProperties are the static network properties of a target.
@@ -79,7 +82,6 @@ type Device interface {
 	Transition(context.Context) error
 	ToTaskState(context.Context) error
 	Powercycle(context.Context) error
-	SoftReboot(context.Context, string, string) error
 	SendSerialCommand(context.Context, string) error
 	ReadSerialData(context.Context, []byte) error
 }
@@ -99,22 +101,22 @@ func LoadDeviceConfigs(path string) ([]DeviceConfig, error) {
 }
 
 // CreateDevices loads configs from the given file and creates an appropriate Device for each one.
-func CreateDevices(ctx context.Context, deviceConfigs []DeviceConfig, bootserverCmdStub []string) ([]Device, error) {
+func CreateDevices(ctx context.Context, deviceConfigs []DeviceConfig) ([]Device, error) {
 	var devices []Device
 	for _, deviceConfig := range deviceConfigs {
 		var device Device
 		var err error
 		switch deviceConfig.Type {
 		case "Intel NUC Kit NUC7i5DNHE":
-			device, err = NewNuc(deviceConfig, bootserverCmdStub)
+			device, err = NewNuc(deviceConfig)
 		case "Khadas Vim2 Max":
-			device, err = NewVim(deviceConfig, bootserverCmdStub)
+			device, err = NewVim(deviceConfig)
 		case "Astro":
 			fallthrough
 		case "Sherlock":
 			fallthrough
 		case "Nelson":
-			device, err = NewArmCDCether(deviceConfig, bootserverCmdStub)
+			device, err = NewArmCDCether(deviceConfig)
 		}
 		if err != nil {
 			return nil, err

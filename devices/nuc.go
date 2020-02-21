@@ -16,7 +16,7 @@ type Nuc struct {
 }
 
 // NewNuc initializes a NUC for use by other infra utilites.
-func NewNuc(config DeviceConfig, bootserverCmdStub []string) (*Nuc, error) {
+func NewNuc(config DeviceConfig) (*Nuc, error) {
 	n := &Nuc{
 		fuchsiaDevice{
 			power: power.NewAMTPowerManager(
@@ -26,19 +26,13 @@ func NewNuc(config DeviceConfig, bootserverCmdStub []string) (*Nuc, error) {
 			),
 		},
 	}
-	if err := initFuchsiaDevice(&n.fuchsiaDevice, config, bootserverCmdStub); err != nil {
+	if err := initFuchsiaDevice(&n.fuchsiaDevice, config); err != nil {
 		return nil, err
 	}
 
 	// All transitions in a NUC attempt to get it into Zedboot.
 	transitionMap := map[DeviceState]*Transition{
-		Initial: &Transition{
-			PerformAction: n.sshRebootRecovery,
-			Validate:      n.checkTransitionSuccess,
-			SuccessState:  Healthy,
-			FailureState:  "ssh_failed",
-		},
-		"ssh_failed": &Transition{
+		Initial : &Transition{
 			PerformAction: n.serialRebootRecovery,
 			Validate:      n.checkTransitionSuccess,
 			SuccessState:  Healthy,
@@ -90,5 +84,8 @@ func (n *Nuc) checkTransitionSuccess(ctx context.Context) error {
 func (n *Nuc) ToTaskState(ctx context.Context) error {
 	// This assumes that there is a NUC reboot server running to
 	// deliver the build's version of zedboot.
+	// TODO(rudymathu): Eventually, we should just use the grpc server to manage the NUC
+	// reboot server. This function would then need to send an RPC to the server
+	// to register the necessary endpoints.
 	return n.Powercycle(ctx)
 }

@@ -1,6 +1,7 @@
 [
     {
         "type": "Astro",
+        "fastboot_sernum": "fastboot",
         "network": {
           "nodename": "astro-test-device",
           "ipv4": "255.255.255.255",
@@ -31,6 +32,7 @@
     },
     {
         "type": "Khadas Vim2 Max",
+        "fastboot_sernum": "fastboot",
         "network": {
           "nodename": "vim-test-device",
           "ipv4": "255.255.255.255",

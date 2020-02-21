@@ -3,10 +3,7 @@ package devices
 import (
 	"context"
 	"fmt"
-	"log"
-	"os"
-	"os/exec"
-	"syscall"
+	"strings"
 	"time"
 
 	"go.fuchsia.dev/infra/devices/power"
@@ -16,42 +13,57 @@ import (
 // Vim represents a VIM2 (and eventually a VIM3)
 type Vim struct {
 	fuchsiaDevice
+	fastbootSernum string
 }
 
 // NewVim initializes a Vim for use by other infra utilities.
-func NewVim(config DeviceConfig, bootserverCmdStub []string) (*Vim, error) {
+func NewVim(config DeviceConfig) (*Vim, error) {
+	// If the config doesn't have a fastboot serial number, this isn't a valid device.
+	if config.FastbootSernum == "" {
+		return nil, fmt.Errorf("device %s does not specify a fastboot serial number", config.Network.Nodename)
+	}
 	v := &Vim{
-		fuchsiaDevice{
+		fuchsiaDevice: fuchsiaDevice{
 			power: power.NewWOLPowerManager(config.Network.Mac),
 		},
+		fastbootSernum: config.FastbootSernum,
 	}
-	if err := initFuchsiaDevice(&v.fuchsiaDevice, config, bootserverCmdStub); err != nil {
+	if err := initFuchsiaDevice(&v.fuchsiaDevice, config); err != nil {
 		return nil, err
 	}
 
 	// All transitions in Vim attempt to get the device into zedboot.
 	transitionMap := map[DeviceState]*Transition{
 		Initial: &Transition{
-			PerformAction: v.sshRebootRecovery,
-			Validate:      v.checkTransitionSuccess,
-			SuccessState:  Healthy,
-			FailureState:  "ssh_failed",
-		},
-		"ssh_failed": &Transition{
-			PerformAction: v.serialRebootRecovery,
-			Validate:      v.checkTransitionSuccess,
+			PerformAction: v.serialRebootBootloader,
+			Validate:      v.isInFastboot,
 			SuccessState:  Healthy,
 			FailureState:  "serial_failed",
 		},
 		"serial_failed": &Transition{
-			PerformAction: v.Powercycle,
-			Validate:      v.checkTransitionSuccess,
+			PerformAction: v.PowercycleIntoBootloader,
+			Validate:      v.isInFastboot,
 			SuccessState:  Healthy,
 			FailureState:  Unrecoverable,
 		},
 	}
 	v.transitionMap = transitionMap
 	return v, nil
+}
+
+// PowercycleIntoRecovery powercycles the device and then sends a serial command
+// to boot into the recovery partition.
+func (v *Vim) PowercycleIntoBootloader(ctx context.Context) error {
+	if err := v.Powercycle(ctx); err != nil {
+		return err
+	}
+	for i := 1; i < 5000; i++ {
+		if err := v.SendSerialCommand(ctx, "f"); err != nil {
+			return err
+		}
+		time.Sleep(1 * time.Millisecond)
+	}
+	return nil
 }
 
 // checkTransitionSuccess is the validation function used by all transitions
@@ -63,34 +75,26 @@ func (v *Vim) checkTransitionSuccess(ctx context.Context) error {
 	return deviceInZedboot(client, v.nodename)
 }
 
-// ToTaskState puts the Vim into a state in which it can run a test task.
-func (v *Vim) ToTaskState(ctx context.Context) error {
-	cmd := exec.Command(v.BootserverCmd[0], v.BootserverCmd[1:]...)
-
-	// Spin up handler to exit subprocess cleanly on sigterm.
-	processDone := make(chan bool, 1)
-	go func() {
-		select {
-		case <-processDone:
-		case <-ctx.Done():
-			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-				log.Printf("exited cmd with error %v", err)
-			}
-		}
-	}()
-
-	// Ensure the context still exists before running the subprocess.
-	if ctx.Err() != nil {
-		return nil
+// isInFastboot returns error if the device is not in fastboot.
+func (v *Vim) isInFastboot(ctx context.Context) error {
+	output, err := runSubprocess(ctx, []string{"fastboot", "devices"}, 0)
+	if err != nil {
+		return err
 	}
 
-	// Run the bootserver.
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Run()
-	processDone <- true
-	if !cmd.ProcessState.Success() {
-		return fmt.Errorf("bootserver for %s exited with exit code %d", v.nodename, cmd.ProcessState.ExitCode())
+	if !strings.Contains(string(output), v.fastbootSernum) {
+		return fmt.Errorf("device %s is not in fastboot", v.nodename)
 	}
 	return nil
+}
+
+// ToTaskState puts the Vim into a state in which it can run a test task.
+func (v *Vim) ToTaskState(ctx context.Context) error {
+	images, err := DownloadImages(ctx)
+	if err != nil {
+		return err
+	}
+	fastbootCmd := buildFastbootCmd(ctx, v.fastbootSernum, images)
+	_, err = runSubprocess(ctx, fastbootCmd, 10 * time.Second)
+	return err
 }
