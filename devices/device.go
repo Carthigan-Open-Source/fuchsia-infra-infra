@@ -56,6 +56,9 @@ type NetworkProperties struct {
 
 	// Mac is the mac address of the device
 	Mac string `json:"mac"`
+
+	// The network interface used to communicate with this device.
+	Interface string `json:"interface"`
 }
 
 // LoadDeviceConfigs unmarshalls a slice of device configs from a given file.
@@ -160,6 +163,11 @@ func (t *DeviceTarget) IPv4Addr() (net.IP, error) {
 // Mac returns the Mac address of the node from the config
 func (t *DeviceTarget) Mac() string {
 	return t.config.Network.Mac
+}
+
+// Interface returns the interface this device is listening on.
+func (t *DeviceTarget) Interface() string {
+	return t.config.Network.Interface
 }
 
 // Serial returns the serial device associated with the target for serial i/o.
