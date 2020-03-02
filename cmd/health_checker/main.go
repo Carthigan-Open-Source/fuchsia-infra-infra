@@ -121,12 +121,8 @@ func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error 
 	if device.Type() == "nuc" {
 		return nil
 	}
-	addr, err := n.Beacon()
-	if err != nil {
+	if _, err := n.Beacon(); err != nil {
 		return err
-	}
-	if addr.Zone != device.Interface() {
-		return fmt.Errorf("device %s is not broadcasting", device.Nodename())
 	}
 	return nil
 }
