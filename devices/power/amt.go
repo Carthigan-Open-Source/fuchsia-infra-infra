@@ -5,7 +5,6 @@
 package power
 
 import (
-	"context"
 	"fmt"
 	"io/ioutil"
 	"net/http"
@@ -112,6 +111,6 @@ func NewAMTPowerManager(host string, user string, pwd string) *AMTPowerManager {
 	}
 }
 
-func (a *AMTPowerManager) Powercycle(ctx context.Context) error {
+func (a *AMTPowerManager) Powercycle() error {
 	return AMTReboot(a.host, a.user, a.pwd)
 }

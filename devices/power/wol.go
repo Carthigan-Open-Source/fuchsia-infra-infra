@@ -5,7 +5,6 @@
 package power
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -129,6 +128,6 @@ func NewWOLPowerManager(mac string) *WOLPowerManager {
 	}
 }
 
-func (w *WOLPowerManager) Powercycle(ctx context.Context) error {
+func (w *WOLPowerManager) Powercycle() error {
 	return WOLReboot(w.botBroadcastAddr, w.botInterface, w.mac)
 }

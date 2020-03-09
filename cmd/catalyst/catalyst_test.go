@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"math/rand"
 	"net"
 	"net/http"
@@ -84,29 +83,43 @@ func TestSigtermDoneSubprocess(t *testing.T) {
 	checkExitCode(t, exitCode, successExitCode)
 }
 
-func createMockDevice(name string, mac string, cmd []string) devicePkg.Device {
+func createMockDevice(name string, mac string, cmd []string) *devicePkg.DeviceTarget {
+	target := &devicePkg.DeviceTarget{BootserverCmd: cmd}
 	config := devicePkg.DeviceConfig{
-		Network: &devicePkg.NetworkProperties{
+		Network: devicePkg.NetworkProperties{
 			Nodename: name,
 			IPv4Addr: "000.000.00.0",
 			Mac:      mac,
 		},
-		Power: &devicePkg.PowerClient{
-			Host:     "000.000.00.0",
-			Username: "user",
-			Password: "Pwd",
-		},
 	}
-	target, err := devicePkg.NewNuc(config, cmd)
-	if err != nil {
-		log.Fatalf("creating mock device failed: %v", err)
-	}
+	target.SetConfig(config)
 	return target
+}
+
+// Test running runBootservers with successful results using mock devices.
+func TestBootserverSuccess(t *testing.T) {
+	cmd := constructDummyCmd(false)
+	devices := []*devicePkg.DeviceTarget{
+		createMockDevice("dummy1", "00:00:00:00:00", cmd),
+		createMockDevice("dummy2", "00:00:00:00:01", cmd),
+	}
+	exitCode := runBootservers(context.Background(), devices)
+	checkExitCode(t, exitCode, successExitCode)
+}
+
+// Test running runBootservers with failed results using mock devices.
+func TestBootserverFailure(t *testing.T) {
+	devices := []*devicePkg.DeviceTarget{
+		createMockDevice("dummy1", "00:00:00:00:00", constructDummyCmd(false)),
+		createMockDevice("dummy2", "00:00:00:00:01", constructDummyCmd(true)),
+	}
+	exitCode := runBootservers(context.Background(), devices)
+	checkExitCode(t, exitCode, failureExitCode)
 }
 
 // Test that NUC server does not start up when port environment variable isn't set.
 func TestNUCServerNonexistence(t *testing.T) {
-	var devices []devicePkg.Device
+	var devices []*devicePkg.DeviceTarget
 	srv, err := runNUCServer(context.Background(), devices, false)
 	if srv != nil {
 		t.Errorf("NUC server was created without port set.")
@@ -117,7 +130,7 @@ func TestNUCServerNonexistence(t *testing.T) {
 
 // Test that NUC server is disabled when flag is set and port environment variable is set.
 func TestNUCServerDisabled(t *testing.T) {
-	var devices []devicePkg.Device
+	var devices []*devicePkg.DeviceTarget
 	os.Setenv(portEnvVar, "8000")
 	srv, err := runNUCServer(context.Background(), devices, true)
 	if srv != nil {
@@ -130,7 +143,7 @@ func TestNUCServerDisabled(t *testing.T) {
 
 // Test that NUC server is started up when port environment variable is set.
 func TestNUCServerExistence(t *testing.T) {
-	var devices []devicePkg.Device
+	var devices []*devicePkg.DeviceTarget
 	os.Setenv(portEnvVar, "8000")
 	srv, err := runNUCServer(context.Background(), devices, false)
 	os.Setenv(portEnvVar, "")
@@ -147,7 +160,7 @@ func TestNUCServerExistence(t *testing.T) {
 func TestNUCServerEndpoints(t *testing.T) {
 	// Create mock devices
 	cmd := constructDummyCmd(false)
-	devices := []devicePkg.Device{
+	devices := []*devicePkg.DeviceTarget{
 		createMockDevice("dummy1", "00:00:00:00:00", cmd),
 		createMockDevice("dummy2", "00:00:00:00:01", cmd),
 	}

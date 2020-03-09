@@ -6,7 +6,6 @@ package power
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -222,6 +221,6 @@ func NewPDUPowerManager(ip string, user string, pwd string, port int) *PDUPowerM
 	}
 }
 
-func (p *PDUPowerManager) Powercycle(ctx context.Context) error {
+func (p *PDUPowerManager) Powercycle() error {
 	return PDUReboot(p.devicePort, p.pduIp, p.pduUser, p.pduPwd)
 }
