@@ -79,7 +79,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	devices, err := devicePkg.CreateDevices(ctx, configs)
+	devices, err := devicePkg.CreateDevices(ctx, configs, nil)
 	if err != nil {
 		log.Fatal(err)
 	}

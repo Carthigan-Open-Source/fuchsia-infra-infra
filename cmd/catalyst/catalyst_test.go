@@ -97,7 +97,7 @@ func createMockDevice(name string, mac string, cmd []string) devicePkg.Device {
 			Password: "Pwd",
 		},
 	}
-	target, err := devicePkg.NewNuc(config)
+	target, err := devicePkg.NewNuc(config, cmd)
 	if err != nil {
 		log.Fatalf("creating mock device failed: %v", err)
 	}
@@ -107,7 +107,7 @@ func createMockDevice(name string, mac string, cmd []string) devicePkg.Device {
 // Test that NUC server does not start up when port environment variable isn't set.
 func TestNUCServerNonexistence(t *testing.T) {
 	var devices []devicePkg.Device
-	srv, err := runNUCServer(context.Background(), devices)
+	srv, err := runNUCServer(context.Background(), devices, false)
 	if srv != nil {
 		t.Errorf("NUC server was created without port set.")
 	} else if err != nil {
@@ -115,11 +115,24 @@ func TestNUCServerNonexistence(t *testing.T) {
 	}
 }
 
+// Test that NUC server is disabled when flag is set and port environment variable is set.
+func TestNUCServerDisabled(t *testing.T) {
+	var devices []devicePkg.Device
+	os.Setenv(portEnvVar, "8000")
+	srv, err := runNUCServer(context.Background(), devices, true)
+	if srv != nil {
+		t.Errorf("NUC server was created without port set.")
+	} else if err != nil {
+		t.Errorf("%v\n", err)
+	}
+	os.Setenv(portEnvVar, "")
+}
+
 // Test that NUC server is started up when port environment variable is set.
 func TestNUCServerExistence(t *testing.T) {
 	var devices []devicePkg.Device
 	os.Setenv(portEnvVar, "8000")
-	srv, err := runNUCServer(context.Background(), devices)
+	srv, err := runNUCServer(context.Background(), devices, false)
 	os.Setenv(portEnvVar, "")
 	if srv == nil {
 		t.Errorf("NUC server was not created even with port var set.")
@@ -139,7 +152,7 @@ func TestNUCServerEndpoints(t *testing.T) {
 		createMockDevice("dummy2", "00:00:00:00:01", cmd),
 	}
 	os.Setenv(portEnvVar, "8000")
-	srv, err := runNUCServer(context.Background(), devices)
+	srv, err := runNUCServer(context.Background(), devices, false)
 	os.Setenv(portEnvVar, "")
 	if srv == nil {
 		t.Errorf("NUC server was not created even with port var set.")

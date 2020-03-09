@@ -11,7 +11,6 @@ var (
 	testDeviceConfigs = []DeviceConfig{
 		DeviceConfig{
 			Type: "Astro",
-			FastbootSernum: "fastboot",
 			Network: &NetworkProperties{
 				Nodename: "astro-test-device",
 				IPv4Addr: "255.255.255.255",
@@ -42,7 +41,6 @@ var (
 		},
 		DeviceConfig{
 			Type: "Khadas Vim2 Max",
-			FastbootSernum: "fastboot",
 			Network: &NetworkProperties{
 				Nodename: "vim-test-device",
 				IPv4Addr: "255.255.255.255",
@@ -94,7 +92,7 @@ func TestLoadDeviceConfigs(t *testing.T) {
 
 func TestCreateDevices(t *testing.T) {
 	ctx := context.Background()
-	devices, err := CreateDevices(ctx, testDeviceConfigs)
+	devices, err := CreateDevices(ctx, testDeviceConfigs, []string{"test"})
 	if err != nil {
 		t.Fatalf("creating devices from configs failed: %v", err)
 	}

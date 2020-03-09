@@ -37,12 +37,12 @@ type Transition struct {
 
 const (
 	// Healthy refers to the state in which the device is booted into zedboot.
-	Healthy DeviceState = "zedboot"
+	Healthy       DeviceState = "zedboot"
 	// Devices are marked Unrecoverable if all recovery attempts fail.
 	Unrecoverable DeviceState = "unrecoverable"
 	// All devices are created in the Inital state. This is the entrypoint into the
 	// state machine.
-	Initial DeviceState = "unknown"
+	Initial       DeviceState = "unknown"
 	// Duration to wait before sending dm reboot-recovery after powercycle.
 	powercycleWait = 1 * time.Minute
 	// netbootTimeout is the duration to wait when creating a new netboot client.
@@ -66,12 +66,13 @@ type fuchsiaDevice struct {
 	transitionMap map[DeviceState]*Transition
 	signers       []ssh.Signer
 	serial        io.ReadWriteCloser
+	BootserverCmd []string
 	power         powerManager
 }
 
 // initFuchsiaDevice initializes the fields in fuchsiaDevice using the given config.
 // Concrete implementations of fuchsiaDevice can use this to avoid code duplication.
-func initFuchsiaDevice(device *fuchsiaDevice, config DeviceConfig) error {
+func initFuchsiaDevice(device *fuchsiaDevice, config DeviceConfig, bootserverCmdStub []string) error {
 	var signers []ssh.Signer
 	var err error
 	if config.SSHKeys != nil {
@@ -93,6 +94,7 @@ func initFuchsiaDevice(device *fuchsiaDevice, config DeviceConfig) error {
 	device.signers = signers
 	device.serial = s
 	device.mac = config.Network.Mac
+	device.BootserverCmd = append(bootserverCmdStub, device.nodename)
 	return nil
 }
 
@@ -112,12 +114,14 @@ func (f *fuchsiaDevice) HasSerial() bool {
 }
 
 // Powercycle uses an out of band method to reboot a fuchsia device.
-// Returns error if no out of band is possible.
+// Is a no-op if no out of band is possible.
+// TODO(rudymathu): remove the no-op as soon as all devices have an out of band
+// reboot method.
 func (f *fuchsiaDevice) Powercycle(ctx context.Context) error {
 	if f.power != nil {
 		return f.power.Powercycle(ctx)
 	}
-	return fmt.Errorf("device %s does not support powercycling", f.Nodename())
+	return nil
 }
 
 // SendSSHCommand lets us send a command via SSH to the fuchsia device.
@@ -178,6 +182,26 @@ func (f *fuchsiaDevice) ReadSerialData(ctx context.Context, buf []byte) error {
 	return err
 }
 
+// SoftReboot is a convenience function that reboots into the specified partition
+// using the specified method.
+func (f *fuchsiaDevice) SoftReboot(ctx context.Context, partition string, method string) error {
+	command := ""
+	if partition == "A" {
+		command = "dm reboot"
+	} else if partition == "R" {
+		command = "dm reboot-recovery"
+	} else {
+		return fmt.Errorf("rebooting into partition %s is not supported", partition)
+	}
+
+	if method == "ssh" {
+		return f.SendSSHCommand(ctx, command)
+	} else if method == "serial" {
+		return f.SendSerialCommand(ctx, command)
+	}
+	return fmt.Errorf("reboot method %s is not supported", method)
+}
+
 // State returns the current state of the fuchsia device.
 func (f *fuchsiaDevice) State() DeviceState {
 	return f.state
@@ -210,12 +234,12 @@ func (f *fuchsiaDevice) Transition(ctx context.Context) error {
 	return nil
 }
 
-func (f *fuchsiaDevice) serialRebootBootloader(ctx context.Context) error {
-	return f.SendSerialCommand(ctx, "dm reboot-bootloader")
+func (f *fuchsiaDevice) serialRebootRecovery(ctx context.Context) error {
+	return f.SoftReboot(ctx, "R", "serial")
 }
 
-func (f *fuchsiaDevice) serialRebootRecovery(ctx context.Context) error {
-	return f.SendSerialCommand(ctx, "dm reboot-recovery")
+func (f *fuchsiaDevice) sshRebootRecovery(ctx context.Context) error {
+	return f.SoftReboot(ctx, "R", "ssh")
 }
 
 // pingZedboot creates a netboot client and attempts to ping the zedboot ipv6
