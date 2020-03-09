@@ -92,6 +92,11 @@ func runFastbootDevices() string {
 	return strings.Split(string(output), "\t")[0]
 }
 
+func runFastbootReboot() error {
+	cmd := exec.Command("fastboot", "reboot")
+	return cmd.Run()
+}
+
 func getSerialNumber(fPath string) (string, error) {
 	device, err := serial.Open(fPath)
 	defer device.Close()
@@ -103,7 +108,9 @@ func getSerialNumber(fPath string) (string, error) {
 	}
 	time.Sleep(15 * time.Second)
 	if serial := runFastbootDevices(); serial != "" {
-		io.WriteString(device, "\x03")
+		if err := runFastbootReboot(); err != nil {
+			return "", err
+		}
 		return serial, nil
 	}
 	return "", fmt.Errorf("could not get device into fastboot")
@@ -140,6 +147,7 @@ func main() {
 	fmt.Printf("\n\nserial\tnodename\tmac\tfastbootSernum\n")
 	for k, v := range mapping {
 		serial, err := getSerialNumber(k)
+		time.Sleep(30 * time.Second)
 		if err != nil {
 			fmt.Printf("err: %v\n", err)
 			continue
