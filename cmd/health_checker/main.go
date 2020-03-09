@@ -115,31 +115,21 @@ func checkSerial(device *devicePkg.DeviceTarget) error {
 	return nil
 }
 
-// checkBroadcasting ensures that broadcast packets are being sent by the device
-// is a no-op on NUCs
-func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error {
-	if device.Type() == "nuc" {
-		return nil
-	}
-	if _, err := n.BeaconOnInterface(device.Interface()); err != nil {
-		return err
-	}
-	return nil
-}
 
 func checkHealth(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
 	nodename := device.Nodename()
 	log.Printf("Checking health for %s", nodename)
+
+	// Check the device is broadcasting. Is a no-op on NUCs.
+	if err := checkBroadcasting(n, device); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
 	// Check the device is in zedboot.
 	if err := deviceInZedboot(ctx, n, nodename); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
 	// Check the device is responding to serial. Is a no-op if serial line doesn't exist.
 	if err := checkSerial(device); err != nil {
-		return HealthCheckResult{nodename, unhealthyState, err.Error()}
-	}
-	// Check the device is broadcasting. Is a no-op on NUCs.
-	if err := checkBroadcasting(n, device); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
 	return HealthCheckResult{nodename, healthyState, ""}
