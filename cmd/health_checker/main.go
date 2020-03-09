@@ -16,7 +16,7 @@ import (
 	"time"
 
 	devicePkg "go.fuchsia.dev/infra/devices"
-	"go.fuchsia.dev/tools/netboot"
+	"go.fuchsia.dev/fuchsia/tools/net/netboot"
 )
 
 const usage = `usage: health_checker [options]
@@ -52,8 +52,8 @@ type HealthCheckResult struct {
 	ErrorMsg string `json:"error_msg"`
 }
 
-func pingZedboot(n *netboot.Client, nodename string) error {
-	netsvcAddr, err := n.Discover(nodename, false)
+func pingZedboot(ctx context.Context, n *netboot.Client, nodename string) error {
+	netsvcAddr, err := n.Discover(ctx, nodename, false)
 	if err != nil {
 		return fmt.Errorf("Failed to discover netsvc addr: %v.", err)
 	}
@@ -65,8 +65,8 @@ func pingZedboot(n *netboot.Client, nodename string) error {
 	return nil
 }
 
-func ensureNotFuchsia(n *netboot.Client, nodename string) error {
-	fuchsiaAddr, err := n.Discover(nodename, true)
+func ensureNotFuchsia(ctx context.Context, n *netboot.Client, nodename string) error {
+	fuchsiaAddr, err := n.Discover(ctx, nodename, true)
 	if err != nil {
 		return fmt.Errorf("Failed to discover fuchsia addr: %v.", err)
 	}
@@ -78,11 +78,11 @@ func ensureNotFuchsia(n *netboot.Client, nodename string) error {
 	return nil
 }
 
-func deviceInZedboot(n *netboot.Client, nodename string) error {
-	if err := pingZedboot(n, nodename); err != nil {
+func deviceInZedboot(ctx context.Context, n *netboot.Client, nodename string) error {
+	if err := pingZedboot(ctx, n, nodename); err != nil {
 		return err
 	}
-	if err := ensureNotFuchsia(n, nodename); err != nil {
+	if err := ensureNotFuchsia(ctx, n, nodename); err != nil {
 		return err
 	}
 	return nil
@@ -121,17 +121,17 @@ func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error 
 	if device.Type() == "nuc" {
 		return nil
 	}
-	if _, err := n.Beacon(); err != nil {
+	if _, err := n.BeaconOnInterface(device.Interface()); err != nil {
 		return err
 	}
 	return nil
 }
 
-func checkHealth(n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
+func checkHealth(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
 	nodename := device.Nodename()
 	log.Printf("Checking health for %s", nodename)
 	// Check the device is in zedboot.
-	if err := deviceInZedboot(n, nodename); err != nil {
+	if err := deviceInZedboot(ctx, n, nodename); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
 	// Check the device is responding to serial. Is a no-op if serial line doesn't exist.
@@ -206,7 +206,7 @@ func main() {
 
 	var checkResultSlice []HealthCheckResult
 	for _, device := range devices {
-		checkResult := checkHealth(client, device)
+		checkResult := checkHealth(ctx, client, device)
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
 			if err := device.Powercycle(ctx); err != nil {

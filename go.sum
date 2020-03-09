@@ -103,6 +103,8 @@ go.chromium.org/luci v0.0.0-20191115202806-9995ad79f7de h1:U6ijdWPiyQ1VFILYWe3JY
 go.fuchsia.dev/fuchsia v0.0.0-20191028205438-b2854501c7e8 h1:3gtAEZz7mCUOiL1SQVwcbLN8i10x2HlDNeP9jVikZcc=
 go.fuchsia.dev/fuchsia v0.0.0-20191028235900-b658fcc5cd8e h1:BwZ52WXBOXVNo27ghK00/fCi+Ilt4p+yNbsP4uXSMKs=
 go.fuchsia.dev/fuchsia v0.0.0-20191028235900-b658fcc5cd8e/go.mod h1:UW6wH97UX+1WpRyT15aaOnHLqC1nGmmxF1GGmHXP8kc=
+go.fuchsia.dev/fuchsia v0.0.0-20200309183353-41465cab5d53 h1:ggF93fycpyqL0lbN64RG43F9ZEHvc6DhHUyoRmfiC/U=
+go.fuchsia.dev/fuchsia v0.0.0-20200309183353-41465cab5d53/go.mod h1:UW6wH97UX+1WpRyT15aaOnHLqC1nGmmxF1GGmHXP8kc=
 go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff h1:FKDLyKcMCfPoFxjcNp97H5t4T2Zr2pKt+e4e9PGW+2g=
 go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff/go.mod h1:znzJJzHv56puY8HPB9lntj0U3v3VxTxqlkHXOaFCKlE=
 go.fuchsia.dev/tools v0.0.0-20190906014811-b7e8e889839d h1:GSIU8hRQHWJaJDJd/jwuPExvf0rbzmS+/ENoqkF69m8=

@@ -15,7 +15,7 @@ import (
 	"net"
 	"time"
 
-	"go.fuchsia.dev/fuchsia/tools/net/serial"
+	"go.fuchsia.dev/fuchsia/tools/serial"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -56,6 +56,9 @@ type NetworkProperties struct {
 
 	// Mac is the mac address of the device
 	Mac string `json:"mac"`
+
+	// Interface is the network interface this device is listening on.
+	Interface string `json:"interface, omitempty"`
 }
 
 // LoadDeviceConfigs unmarshalls a slice of device configs from a given file.
@@ -155,6 +158,11 @@ func (t *DeviceTarget) Nodename() string {
 // IPv4Addr returns the IPv4 address of the node from the config
 func (t *DeviceTarget) IPv4Addr() (net.IP, error) {
 	return net.ParseIP(t.config.Network.IPv4Addr), nil
+}
+
+// Interface returns the network interface of the device.
+func (t *DeviceTarget) Interface() string {
+	return t.config.Network.Interface
 }
 
 // Mac returns the Mac address of the node from the config
