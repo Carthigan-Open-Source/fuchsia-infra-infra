@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os/exec"
 	"time"
@@ -37,12 +36,12 @@ type Transition struct {
 
 const (
 	// Healthy refers to the state in which the device is booted into zedboot.
-	Healthy       DeviceState = "zedboot"
+	Healthy DeviceState = "zedboot"
 	// Devices are marked Unrecoverable if all recovery attempts fail.
 	Unrecoverable DeviceState = "unrecoverable"
 	// All devices are created in the Inital state. This is the entrypoint into the
 	// state machine.
-	Initial       DeviceState = "unknown"
+	Initial DeviceState = "unknown"
 	// Duration to wait before sending dm reboot-recovery after powercycle.
 	powercycleWait = 1 * time.Minute
 	// netbootTimeout is the duration to wait when creating a new netboot client.
@@ -218,18 +217,15 @@ func (f *fuchsiaDevice) Nodename() string {
 // 3) Validating if the action worked, and moving the device into the corresponding
 //    failure or success state.
 func (f *fuchsiaDevice) Transition(ctx context.Context) error {
-	log.Printf("transitioning device %s; current state: %v", f.Nodename(), f.state)
 	transition := f.transitionMap[f.state]
 	if err := transition.PerformAction(ctx); err != nil {
 		f.state = transition.FailureState
 		return err
 	}
 	if err := transition.Validate(ctx); err != nil {
-		log.Printf("transition failed")
 		f.state = transition.FailureState
 		return err
 	}
-	log.Printf("transition succeeded")
 	f.state = transition.SuccessState
 	return nil
 }

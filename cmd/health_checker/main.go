@@ -9,10 +9,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
+	"os/exec"
 	"time"
 
 	devicePkg "go.fuchsia.dev/infra/devices"
+	"go.fuchsia.dev/tools/netboot"
 )
 
 const usage = `usage: health_checker [options]
@@ -48,6 +51,96 @@ type HealthCheckResult struct {
 	ErrorMsg string `json:"error_msg"`
 }
 
+func pingZedboot(n *netboot.Client, nodename string) error {
+	netsvcAddr, err := n.Discover(nodename, false)
+	if err != nil {
+		return fmt.Errorf("Failed to discover netsvc addr: %v.", err)
+	}
+	netsvcIpAddr := &net.IPAddr{IP: netsvcAddr.IP, Zone: netsvcAddr.Zone}
+	cmd := exec.Command("ping", "-6", netsvcIpAddr.String(), "-c", "1")
+	if _, err = cmd.Output(); err != nil {
+		return fmt.Errorf("Failed to ping netsvc addr %s: %v.", netsvcIpAddr, err)
+	}
+	return nil
+}
+
+func ensureNotFuchsia(n *netboot.Client, nodename string) error {
+	fuchsiaAddr, err := n.Discover(nodename, true)
+	if err != nil {
+		return fmt.Errorf("Failed to discover fuchsia addr: %v.", err)
+	}
+	fuchsiaIpAddr := &net.IPAddr{IP: fuchsiaAddr.IP, Zone: fuchsiaAddr.Zone}
+	cmd := exec.Command("ping", "-6", fuchsiaIpAddr.String(), "-c", "1")
+	if _, err = cmd.Output(); err == nil {
+		return fmt.Errorf("Device is in Fuchsia, should be in Zedboot.")
+	}
+	return nil
+}
+
+func deviceInZedboot(n *netboot.Client, nodename string) error {
+	if err := pingZedboot(n, nodename); err != nil {
+		return err
+	}
+	if err := ensureNotFuchsia(n, nodename); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkSerial sends an echo command over serial and ensures that the proper
+// response is received - is a no-op if the device doesn't have serial
+// this is also a no-op for everything other than NUC, as the check seems flaky
+// on astros/sherlocks
+func checkSerial(device devicePkg.Device) error {
+	if _, ok := device.(*devicePkg.Nuc); !ok {
+		return nil
+	}
+	cmdString := "echo hello"
+	resultString := "\r\n$ echo hello\r\nhello"
+	if err := device.SendSerialCommand(context.Background(), cmdString); err != nil {
+		return err
+	}
+	buffer := make([]byte, len(resultString))
+	if err := device.ReadSerialData(context.Background(), buffer); err != nil {
+		return err
+	}
+	if string(buffer) != resultString {
+		log.Printf("serial test got unexpected output: %s", string(buffer))
+		return fmt.Errorf("serial test got unexpected output")
+	}
+	return nil
+}
+
+// checkBroadcasting ensures that broadcast packets are being sent by the device
+// is a no-op on NUCs
+func checkBroadcasting(n *netboot.Client, device devicePkg.Device) error {
+	if _, ok := device.(*devicePkg.ArmCDCether); !ok {
+		return nil
+	}
+	if _, err := n.Beacon(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func checkHealth(n *netboot.Client, device devicePkg.Device) HealthCheckResult {
+	nodename := device.Nodename()
+	log.Printf("Checking health for %s", nodename)
+	// Check the device is in zedboot.
+	if err := deviceInZedboot(n, nodename); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
+	// Check the device is responding to serial. Is a no-op if serial line doesn't exist.
+	if err := checkSerial(device); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
+	// Check the device is broadcasting. Is a no-op on NUCs.
+	if err := checkBroadcasting(n, device); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
+	return HealthCheckResult{nodename, healthyState, ""}
+}
+
 func printHealthCheckResults(checkResults []HealthCheckResult) error {
 	output, err := json.Marshal(checkResults)
 	if err != nil {
@@ -74,6 +167,7 @@ func init() {
 
 func main() {
 	flag.Parse()
+	client := netboot.NewClient(timeout)
 	ctx := context.Background()
 	configs, err := devicePkg.LoadDeviceConfigs(configFile)
 	if err != nil {
@@ -94,59 +188,48 @@ func main() {
 	if forceReboot {
 		for _, device := range devices {
 			log.Printf("attempting forced device restart for: %s", device.Nodename())
-			if err := device.Powercycle(ctx); err != nil {
-				log.Printf("powercycle failed for device %s", device.Nodename())
+			if err := device.Powercycle(ctx); err == nil {
+				time.Sleep(1 * time.Minute)
 			} else {
-				log.Printf("forced restart for device %s is complete", device.Nodename())
+				log.Printf("powercycle failed: %v", err)
 			}
+			if device.HasSerial() {
+				if err := device.SoftReboot(ctx, "R", "serial"); err != nil {
+					log.Printf("serial reboot failed: %v", err)
+				}
+			} else {
+				if err := device.SoftReboot(ctx, "R", "ssh"); err != nil {
+					log.Printf("ssh reboot failed: %v", err)
+				}
+			}
+			log.Printf("forced restart for device %s is complete", device.Nodename())
 		}
 		return
 	}
 
-	resultChannel := make(chan HealthCheckResult)
+	var checkResultSlice []HealthCheckResult
 	for _, device := range devices {
-		go func(device devicePkg.Device) {
-			numFailedTransitions := 0
-			for {
-				if device.State() == devicePkg.Healthy {
-					resultChannel <- HealthCheckResult{
-						Nodename: device.Nodename(),
-						State:    "healthy",
-						ErrorMsg: "",
-					}
-					break
+		checkResult := checkHealth(client, device)
+		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
+		if checkResult.State == unhealthyState && rebootIfUnhealthy {
+			if err := device.Powercycle(ctx); err == nil {
+				time.Sleep(1 * time.Minute)
+			} else {
+				log.Printf("powercycle failed: %v", err)
+			}
+			if device.HasSerial() {
+				if err := device.SoftReboot(ctx, "R", "serial"); err != nil {
+					log.Printf("serial reboot failed: %v", err)
 				}
-				if device.State() == devicePkg.Unrecoverable {
-					resultChannel <- HealthCheckResult{
-						Nodename: device.Nodename(),
-						// TODO(rudymathu): This should put the device in maintenance mode.
-						State:    "unhealthy",
-						ErrorMsg: "could not get device back into zedboot - unrecoverable",
-					}
-					break
-				}
-				if err := device.Transition(ctx); err != nil {
-					log.Printf("transitioning %s resulted in this error: %v", device.Nodename(), err)
-					numFailedTransitions += 1
-					if numFailedTransitions > 3 {
-						resultChannel <- HealthCheckResult{
-							Nodename: device.Nodename(),
-							State:    "unhealthy",
-							ErrorMsg: "could not get device back into zedboot - too many failed attempts",
-						}
-						break
-					}
+			} else {
+				if err := device.SoftReboot(ctx, "R", "ssh"); err != nil {
+					log.Printf("ssh reboot failed: %v", err)
 				}
 			}
-		}(device)
+		}
+		checkResultSlice = append(checkResultSlice, checkResult)
 	}
-
-	var results []HealthCheckResult
-	for i := 0; i < len(devices); i++ {
-		result := <-resultChannel
-		results = append(results, result)
-	}
-	if err := printHealthCheckResults(results); err != nil {
-		log.Printf("failed to print health check result: %v", err)
+	if err = printHealthCheckResults(checkResultSlice); err != nil {
+		log.Fatal(err)
 	}
 }
