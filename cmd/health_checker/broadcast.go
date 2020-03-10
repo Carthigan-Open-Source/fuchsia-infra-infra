@@ -57,6 +57,14 @@ func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error 
 		return err
 	}
 
+	// Set a timeout so we don't block forever.
+	timeout := &syscall.Timeval{
+		Sec: 10,
+	}
+	if err := syscall.SetsockoptTimeval(socket, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, timeout); err != nil {
+		return err
+	}
+
 	// Set bind to device to only check for this device.
 	if err := syscall.SetsockoptString(socket, syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, device.Interface()); err != nil {
 		return err
