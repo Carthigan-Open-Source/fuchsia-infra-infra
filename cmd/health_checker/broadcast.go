@@ -9,10 +9,16 @@ import (
 	"fmt"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 	devicePkg "go.fuchsia.dev/infra/devices"
 	"go.fuchsia.dev/fuchsia/tools/net/netboot"
+)
+
+const (
+	// broadcastRetryTimeout defines how long we can retry broadcast packet reads.
+	broadcastRetryTimeout = 10 * time.Second
 )
 
 // netbootHeader is the netboot protocol message header.
@@ -82,8 +88,18 @@ func checkBroadcasting(n *netboot.Client, device *devicePkg.DeviceTarget) error 
 
 	// Read a packet in from the socket.
 	b := make([]byte, 4096)
-	if _, err := syscall.Read(socket, b); err != nil {
-		return err
+	startTime := time.Now()
+	for {
+		if _, err := syscall.Read(socket, b); err != nil {
+			if err != syscall.EINTR {
+				return err
+			}
+		} else {
+			break
+		}
+		if time.Now().Sub(startTime) >= broadcastRetryTimeout {
+			return errors.New("failed to read broadcast packets")
+		}
 	}
 
 	r := bytes.NewReader(b)
