@@ -46,10 +46,12 @@ import (
 	docker "github.com/docker/docker/client"
 
 	"go.fuchsia.dev/tools/retry"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
-	registryDomain = "gcr.io"
+	registryDomain    = "gcr.io"
+	permissionsFolder = "/sys/fs/cgroup/devices/docker"
 )
 
 var (
@@ -107,6 +109,22 @@ func (s *stringsFlag) Set(value string) error {
 	return nil
 }
 
+type permissionWriter interface {
+	writePermissions(context.Context, string) error
+}
+
+type dockerPermissionWriter struct {
+	dockerPermissionsFolder string
+}
+
+// WritePermissions gives the container with the given ID rwm permissions to
+// all serial/fastboot/adb devices.
+func (d *dockerPermissionWriter) writePermissions(ctx context.Context, id string) error {
+	path := fmt.Sprintf("%s/%s/devices.allow", d.dockerPermissionsFolder, id)
+	log.Printf("Attempting to write serial permissions to %s", path)
+	return ioutil.WriteFile(path, []byte("c 188:* rwm\nc 189:* rwm"), 0666)
+}
+
 // Pool is used to manage a static pool of container instances.
 type Pool struct {
 	client     docker.CommonAPIClient
@@ -116,13 +134,15 @@ type Pool struct {
 	lock       sync.RWMutex
 	ctx        context.Context
 	cancel     context.CancelFunc
+	pWriter    permissionWriter
 }
 
 // NewPool creates a new Pool instance.
-func NewPool(client docker.CommonAPIClient) *Pool {
+func NewPool(client docker.CommonAPIClient, pWriter permissionWriter) *Pool {
 	return &Pool{
 		client:     client,
 		containers: map[string]Container{},
+		pWriter:    pWriter,
 	}
 }
 
@@ -160,12 +180,11 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 	errc := make(chan error)
 	p.started = time.Now()
 
-	var wg sync.WaitGroup
+	var eg errgroup.Group
 	p.lock.RLock()
 	for id := range p.containers {
-		wg.Add(1)
-		go func(id string) {
-			defer wg.Done()
+		id := id
+		eg.Go(func() error {
 			log.Printf("starting container %s\n", id)
 			if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, id, types.ContainerStartOptions{}) }, nil); err != nil {
 				log.Printf("failed to start container %s: %v\n", id, err)
@@ -174,11 +193,17 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 				p.lock.Unlock()
 			} else {
 				log.Printf("container %s started\n", id)
+				if err := p.pWriter.writePermissions(ctx, id); err != nil {
+					return fmt.Errorf("failed to write permissions for container %s: %v", id, err)
+				}
 			}
-		}(id)
+			return nil
+		})
 	}
 	p.lock.RUnlock()
-	wg.Wait()
+	if err := eg.Wait(); err != nil {
+		errc <- err
+	}
 
 	args := []filters.KeyValuePair{{Key: "type", Value: "container"}}
 	for id := range p.containers {
@@ -204,6 +229,8 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 						log.Printf("restart %s\n", name)
 						if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, msg.Actor.ID, types.ContainerStartOptions{}) }, nil); err != nil {
 							errc <- err
+						} else if err := p.pWriter.writePermissions(ctx, msg.Actor.ID); err != nil {
+							errc <- fmt.Errorf("failed to write permissions for container %s: %v", msg.Actor.ID, err)
 						}
 					}()
 				}
@@ -305,7 +332,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 			CpusetCpus: c.cpuset,
 		},
 		NetworkMode: container.NetworkMode(cfg.NetworkMode),
-		Sysctls: sysctlMap,
+		Sysctls:     sysctlMap,
 	}
 	for _, d := range c.Devices {
 		hostConfig.Resources.Devices = append(hostConfig.Resources.Devices, container.DeviceMapping{
@@ -536,8 +563,12 @@ func main() {
 		}
 	}
 
+	// Create a permissions writer.
+	pWriter := &dockerPermissionWriter{
+		dockerPermissionsFolder: permissionsFolder,
+	}
 	// Create and start the pool.
-	pool := NewPool(client)
+	pool := NewPool(client, pWriter)
 	for err := range pool.Create(ctx, config, containers) {
 		log.Fatalln("failed to create pool", err)
 	}

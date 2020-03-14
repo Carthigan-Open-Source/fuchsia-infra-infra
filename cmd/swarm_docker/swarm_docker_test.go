@@ -19,6 +19,13 @@ import (
 	"github.com/docker/docker/client"
 )
 
+// mockPermissionWriter provides a mock implementation of a permission writer.
+type mockPermissionWriter struct{}
+
+func (*mockPermissionWriter) writePermissions(ctx context.Context, id string) error {
+	return nil
+}
+
 // mockedCommonAPIClient provides mock implementations of Docker client methods needed by Pool.
 type mockedCommonAPIClient struct {
 	client.CommonAPIClient
@@ -150,7 +157,7 @@ func TestPool(t *testing.T) {
 			errors:   errs,
 		}
 
-		pool := NewPool(&mockClient)
+		pool := NewPool(&mockClient, &mockPermissionWriter{})
 		if err := <-pool.Create(ctx, config, containers); err != nil {
 			t.Error("pool creation failed", err)
 		}
@@ -175,7 +182,7 @@ func TestPool(t *testing.T) {
 			},
 		}
 
-		pool := NewPool(&mockClient)
+		pool := NewPool(&mockClient, &mockPermissionWriter{})
 		if err := <-pool.Create(ctx, config, containers); err != nil {
 			t.Error("pool creation failed", err)
 		}
