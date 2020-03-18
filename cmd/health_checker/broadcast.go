@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-	devicePkg "go.fuchsia.dev/infra/devices"
 	"go.fuchsia.dev/fuchsia/tools/net/netboot"
+	devicePkg "go.fuchsia.dev/infra/devices"
+	"golang.org/x/sys/unix"
 )
 
 const (

@@ -118,6 +118,39 @@ func (c PowerClient) Powercycle(nodename string, mac string, serial io.ReadWrite
 	return rebooter.reboot()
 }
 
+// PowercycleIntoFastboot powercycles an Astro or Sherlock into fastboot.
+func (c PowerClient) PowercycleIntoFastboot(nodename string, mac string, serial io.ReadWriter) error {
+	if c.Type != "PDU" {
+		return errors.New("fastboot not supported for device")
+	}
+	if serial == nil {
+		return errors.New("PDU Reboot requires serial connection.")
+	}
+	log.Printf("Using PDU to powercycle")
+	port, err := strconv.Atoi(c.PDUPort)
+	if err != nil {
+		return err
+	}
+	if err := PDUReboot(port, c.PDUIp, c.Username, c.Password); err != nil {
+		return err
+	}
+
+	// Spam the serial line to get into fastboot mode.
+	// We spam the line so much because it gives us the greatest chance of entering fastboot.
+	for i := 1; i < 5000; i++ {
+		if _, err := io.WriteString(serial, "\nf\n"); err != nil {
+			return err
+		}
+		time.Sleep(1 * time.Millisecond)
+	}
+	time.Sleep(1 * time.Second)
+	// This serial command instructs Sherlocks to enter fastboot mode.
+	if _, err := io.WriteString(serial, "\nfastboot 0\n"); err != nil {
+		return err
+	}
+	return nil
+}
+
 func NewSerialRebooter(serial io.ReadWriter) *SerialRebooter {
 	return &SerialRebooter{
 		serial: serial,

@@ -103,7 +103,7 @@ func TestBootserverSuccess(t *testing.T) {
 		createMockDevice("dummy1", "00:00:00:00:00", cmd),
 		createMockDevice("dummy2", "00:00:00:00:01", cmd),
 	}
-	exitCode := runBootservers(context.Background(), devices)
+	exitCode := runBootservers(context.Background(), devices, []string{})
 	checkExitCode(t, exitCode, successExitCode)
 }
 
@@ -113,7 +113,7 @@ func TestBootserverFailure(t *testing.T) {
 		createMockDevice("dummy1", "00:00:00:00:00", constructDummyCmd(false)),
 		createMockDevice("dummy2", "00:00:00:00:01", constructDummyCmd(true)),
 	}
-	exitCode := runBootservers(context.Background(), devices)
+	exitCode := runBootservers(context.Background(), devices, []string{})
 	checkExitCode(t, exitCode, failureExitCode)
 }
 

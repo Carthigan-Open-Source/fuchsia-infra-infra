@@ -43,6 +43,9 @@ type DeviceConfig struct {
 
 	// Serial is the path to the device file for serial i/o.
 	Serial string `json:"serial,omitempty"`
+
+	// FastbootSernum is the serial number of the device.
+	FastbootSernum string `json:"fastboot_sernum,omitempty"`
 }
 
 // NetworkProperties are the static network properties of a target.
@@ -175,6 +178,11 @@ func (t *DeviceTarget) Serial() io.ReadWriteCloser {
 	return t.serial
 }
 
+// FastbootSernum retuns the fastboot serial number.
+func (t *DeviceTarget) FastbootSernum() string {
+	return t.config.FastbootSernum
+}
+
 // Type returns the type of the device.
 func (t *DeviceTarget) Type() DeviceType {
 	return t.deviceType
@@ -199,6 +207,20 @@ func (t *DeviceTarget) Powercycle(ctx context.Context) error {
 		return t.config.Power.Powercycle(t.Nodename(), t.Mac(), t.serial)
 	}
 	return nil
+}
+
+// PowercycleIntoFastboot powercycles the device and gets it into fastboot.
+func (t *DeviceTarget) PowercycleIntoFastboot(ctx context.Context) error {
+	if t.config.Power != nil {
+		return t.config.Power.PowercycleIntoFastboot(t.Nodename(), t.Mac(), t.serial)
+	}
+	return nil
+}
+
+// RebootIntoFastboot reboots the target into fastboot.
+func (t *DeviceTarget) RebootIntoFastboot(ctx context.Context) error {
+	_, err := io.WriteString(t.serial, "\ndm reboot-bootloader\n")
+	return err
 }
 
 func parseOutSigners(keyPaths []string) ([]ssh.Signer, error) {

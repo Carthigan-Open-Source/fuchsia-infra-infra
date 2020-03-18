@@ -4,8 +4,8 @@ package main
 
 import (
 	"errors"
-	devicePkg "go.fuchsia.dev/infra/devices"
 	"go.fuchsia.dev/fuchsia/tools/net/netboot"
+	devicePkg "go.fuchsia.dev/infra/devices"
 )
 
 // checkBroadcasting ensures that broadcast packets are being sent by the device

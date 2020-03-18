@@ -11,17 +11,14 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"cloud.google.com/go/storage"
 	devicePkg "go.fuchsia.dev/infra/devices"
 )
 
@@ -30,7 +27,7 @@ const (
 	portEnvVar      = "NUC_SERVER_PORT"
 	// chainloaderExitStr instructs a NUC to exit IPXE and boot from disk
 	chainloaderExitStr = "#!ipxe\necho Catalyst chain loader\nexit 0\n"
-	rebootDuration     = 1 * time.Minute
+	rebootDuration     = 15 * time.Second
 	zedbootPath        = "zedboot.zbi"
 )
 
@@ -124,20 +121,27 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabl
 	return srv, nil
 }
 
-func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget) int {
+func runFastbootFlash(ctx context.Context, device *devicePkg.DeviceTarget, files []string) int {
+	cmdSlice := BuildFastbootCmd(ctx, device.FastbootSernum(), files)
+	return runSubprocess(ctx, cmdSlice)
+}
+
+func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget, files []string) int {
 	// Execute bootserver for each node that isn't a NUC
 	exitCodes := make(chan int)
 	numSubprocesses := 0
 	for _, device := range devices {
-		if device.Type() != "nuc" {
+		if device.Type() == "nuc" {
+			device.Powercycle(ctx)
+		} else if device.Type() == "astro" || device.Type() == "sherlock" {
+			if exitCode := runFastbootFlash(ctx, device, files); exitCode != 0 {
+				log.Printf("fastboot flash failed for %s", device.Nodename())
+			}
+		} else {
 			go func(device *devicePkg.DeviceTarget) {
 				exitCodes <- runSubprocess(ctx, device.BootserverCmd)
 			}(device)
 			numSubprocesses += 1
-		} else {
-			// If this is a NUC, rebooting will allow iPXE to retrieve the
-			// new version of zedboot.
-			device.Powercycle(ctx)
 		}
 	}
 
@@ -156,63 +160,18 @@ func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget) int 
 	return 0
 }
 
-func hasNUC(devices []*devicePkg.DeviceTarget) bool {
-	for _, device := range devices {
-		if device.Type() == "nuc" {
-			return true
-		}
-	}
-	return false
-}
-
-func downloadZedboot(ctx context.Context, imageURL *url.URL, devices []*devicePkg.DeviceTarget) error {
-	// Ensure that we have a NUC that needs a local zedboot.zbi.
-	if !hasNUC(devices) {
-		return nil
-	}
-
-	// If we are not getting images from GCS, then this is a no-op.
-	if imageURL.Scheme != "gs" {
-		return nil
-	}
-	// Connect to GCS.
-	bucket := imageURL.Host
-	client, err := storage.NewClient(ctx)
-	if err != nil {
-		return err
-	}
-	bkt := client.Bucket(bucket)
-
-	// Construct path to zedboot given images manifest path.
-	gcsZedbootPath := strings.TrimLeft(
-		fmt.Sprintf("%s/%s", filepath.Dir(imageURL.Path), zedbootPath), "/",
-	)
-
-	// Get reader to GCS object.
-	r, err := bkt.Object(gcsZedbootPath).NewReader(ctx)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-
-	// Open a local zedboot file and download remote data into it.
-	file, err := os.Create(zedbootPath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	if _, err := io.Copy(file, r); err != nil {
-		return err
-	}
-	return nil
-}
-
 func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 	// If this is a QEMU test bench, skip the device setup and just run the subprocess.
 	if deviceConfigPath == "" {
 		return runSubprocess(ctx, subcommandArgs), nil
 	}
+
+	// Download any needed images.
+	files, err := DownloadImages(ctx)
+	if err != nil {
+		return failureExitCode, err
+	}
+
 	// Contains all necessary bootserver flags except device nodename.
 	bootserverCmdStub := []string{
 		bootserverPath,
@@ -225,20 +184,6 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 	devices, err := devicePkg.CreateDeviceTargets(ctx, deviceConfigPath, bootserverCmdStub)
 	if err != nil {
 		return failureExitCode, err
-	}
-
-	// If the image manifest provided is a gcs url and we have a NUC, we need to download
-	// zedboot. If the image manifest is a file path, then zedboot.zbi should exist in this
-	// directory.
-	imageURL, err := url.Parse(imagesManifest)
-	if err != nil {
-		return failureExitCode, err
-	}
-	if imageURL.Scheme == "gs" {
-		// This is a no-op if no NUCs exist on this testbed.
-		if err := downloadZedboot(ctx, imageURL, devices); err != nil {
-			return failureExitCode, err
-		}
 	}
 
 	// Set up a NUC server. If the port environment variable is not set, or if
@@ -257,7 +202,7 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		}
 	}()
 
-	if exitCode := runBootservers(ctx, devices); exitCode != 0 {
+	if exitCode := runBootservers(ctx, devices, files); exitCode != 0 {
 		return exitCode, nil
 	}
 

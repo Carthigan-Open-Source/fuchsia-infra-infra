@@ -13,10 +13,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
-	devicePkg "go.fuchsia.dev/infra/devices"
 	"go.fuchsia.dev/fuchsia/tools/net/netboot"
+	devicePkg "go.fuchsia.dev/infra/devices"
 )
 
 const usage = `usage: health_checker [options]
@@ -35,9 +36,9 @@ var (
 )
 
 const (
-	healthyState         = "healthy"
-	unhealthyState       = "unhealthy"
-	logFile              = "/tmp/health_checker.log"
+	healthyState   = "healthy"
+	unhealthyState = "unhealthy"
+	logFile        = "/tmp/health_checker.log"
 )
 
 // DeviceHealthProperties contains health properties of a hardware device.
@@ -115,15 +116,30 @@ func checkSerial(device *devicePkg.DeviceTarget) error {
 	return nil
 }
 
+func checkIfInFastboot(ctx context.Context, device *devicePkg.DeviceTarget) error {
+	timeoutContext, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(timeoutContext, "fastboot", "devices")
+	output, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(output), device.FastbootSernum()) {
+		return fmt.Errorf("device %s is not in fastboot", device.Nodename())
+	}
+	return nil
+}
 
 func checkHealth(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
 	nodename := device.Nodename()
 	log.Printf("Checking health for %s", nodename)
-
-	// Check the device is broadcasting. Is a no-op on NUCs.
-	if err := checkBroadcasting(n, device); err != nil {
-		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	if device.Type() == "astro" || device.Type() == "sherlock" {
+		if err := checkIfInFastboot(ctx, device); err != nil {
+			return HealthCheckResult{nodename, unhealthyState, err.Error()}
+		}
+		return HealthCheckResult{nodename, healthyState, ""}
 	}
+
 	// Check the device is in zedboot.
 	if err := deviceInZedboot(ctx, n, nodename); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
@@ -178,15 +194,21 @@ func main() {
 	if forceReboot {
 		for _, device := range devices {
 			log.Printf("attempting forced device restart for: %s", device.Nodename())
-			if device.Serial() == nil {
-				log.Printf("device does not have serial, powercycling")
-				if err := device.Powercycle(ctx); err != nil {
-					log.Printf("powercycle failed: %s", err.Error())
+			if device.Type() == "astro" || device.Type() == "sherlock" {
+				if err := device.RebootIntoFastboot(ctx); err != nil {
+					log.Printf("reboot into fastboot failed: %s", err.Error())
 				}
 			} else {
-				log.Printf("device has serial, restarting")
-				if err := device.Restart(ctx); err != nil {
-					log.Printf("forced restart failed with error: %s", err.Error())
+				if device.Serial() == nil {
+					log.Printf("device does not have serial, powercycling")
+					if err := device.Powercycle(ctx); err != nil {
+						log.Printf("powercycle failed: %s", err.Error())
+					}
+				} else {
+					log.Printf("device has serial, restarting")
+					if err := device.Restart(ctx); err != nil {
+						log.Printf("forced restart failed with error: %s", err.Error())
+					}
 				}
 			}
 			log.Printf("forced restart for device %s is complete", device.Nodename())
@@ -199,16 +221,23 @@ func main() {
 		checkResult := checkHealth(ctx, client, device)
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
-			if err := device.Powercycle(ctx); err != nil {
-				log.Printf("powercycle call failed with error: %s", err.Error())
-				if err := device.Restart(ctx); err != nil {
-					log.Printf("restart call failed with error: %s", err.Error())
-					checkResult.ErrorMsg += "; Failed to perform powercycle and restart"
-				} else {
-					checkResult.ErrorMsg += "; Failed to perform powercycle; restart succeeded"
+			if device.Type() == "astro" || device.Type() == "sherlock" {
+				if err := device.PowercycleIntoFastboot(ctx); err != nil {
+					log.Printf("powercycle into fastboot call failed with error: %s", err.Error())
+					checkResult.ErrorMsg += "; Failed to perform powercycle into bootloader"
 				}
 			} else {
-				log.Printf("powercycle call succeeded for %s", device.Nodename())
+				if err := device.Powercycle(ctx); err != nil {
+					log.Printf("powercycle call failed with error: %s", err.Error())
+					if err := device.Restart(ctx); err != nil {
+						log.Printf("restart call failed with error: %s", err.Error())
+						checkResult.ErrorMsg += "; Failed to perform powercycle and restart"
+					} else {
+						checkResult.ErrorMsg += "; Failed to perform powercycle; restart succeeded"
+					}
+				} else {
+					log.Printf("powercycle call succeeded for %s", device.Nodename())
+				}
 			}
 		}
 		checkResultSlice = append(checkResultSlice, checkResult)
