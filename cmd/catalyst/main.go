@@ -122,8 +122,10 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabl
 }
 
 func runFastbootFlash(ctx context.Context, device *devicePkg.DeviceTarget, files []string) int {
+	timeoutCtx, cancel := context.WithTimeout(ctx, 30 * time.Second)
+	defer cancel()
 	cmdSlice := BuildFastbootCmd(ctx, device.FastbootSernum(), files)
-	return runSubprocess(ctx, cmdSlice)
+	return runSubprocess(timeoutCtx, cmdSlice)
 }
 
 func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget, files []string) int {
