@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"net/url"
 	"os"
 	"strings"
+
+	"golang.org/x/oauth2/google"
+	"google.golang.org/api/option"
 
 	"cloud.google.com/go/storage"
 )
@@ -19,14 +23,34 @@ var (
 	}
 )
 
+func createClient(ctx context.Context, credentialsPath string) (*storage.Client, error) {
+	var options []option.ClientOption
+	if credentialsPath != "" {
+		contents, err := ioutil.ReadFile(credentialsPath)
+		if err != nil {
+			return nil, err
+		}
+		creds, err := google.CredentialsFromJSON(ctx, contents, storage.ScopeReadOnly)
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, option.WithCredentials(creds))
+	}
+	client, err := storage.NewClient(ctx, options...)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
 // DownloadImages is a helper that downloads all images from gcs.
 // Specifically, it attempts to download images for the bootloader and
 // zedboot. This allows us to put the device in 1 state prior to handing
 // off to platform code.
 // Returns a list of filenames downloaded on success.
 // TODO(rudymathu): Deprecate this in favor of allowing platform to put devices in 1 state
-func DownloadImages(ctx context.Context) ([]string, error) {
-	client, err := storage.NewClient(ctx)
+func DownloadImages(ctx context.Context, credentialsPath string) ([]string, error) {
+	client, err := createClient(ctx, credentialsPath)
 	if err != nil {
 		return nil, err
 	}

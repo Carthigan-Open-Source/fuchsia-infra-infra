@@ -36,12 +36,14 @@ var (
 	deviceConfigPath    string
 	bootserverPath      string
 	disableRebootServer bool
+	credentialsPath string
 )
 
 func init() {
 	flag.StringVar(&imagesManifest, "images", "", "Path to the images manifest json")
 	flag.StringVar(&deviceConfigPath, "config", "", "Path to the device config file")
 	flag.StringVar(&bootserverPath, "bootserver", "", "Path to the bootserver binary")
+	flag.StringVar(&credentialsPath, "credentials", "", "Path to the service account json to use")
 	flag.BoolVar(&disableRebootServer, "disable-reboot-server", false, "Disables the NUC soft reboot server")
 }
 
@@ -169,7 +171,7 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 	}
 
 	// Download any needed images.
-	files, err := DownloadImages(ctx)
+	files, err := DownloadImages(ctx, credentialsPath)
 	if err != nil {
 		return failureExitCode, err
 	}
