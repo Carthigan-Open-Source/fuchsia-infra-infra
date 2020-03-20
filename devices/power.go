@@ -137,7 +137,7 @@ func (c PowerClient) PowercycleIntoFastboot(nodename string, mac string, serial 
 
 	// Spam the serial line to get into fastboot mode.
 	// We spam the line so much because it gives us the greatest chance of entering fastboot.
-	for i := 1; i < 5000; i++ {
+	for i := 1; i < 15000; i++ {
 		if _, err := io.WriteString(serial, "\nf\n"); err != nil {
 			return err
 		}
