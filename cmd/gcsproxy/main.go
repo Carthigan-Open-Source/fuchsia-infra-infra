@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -123,9 +124,9 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 		return err
 	}
 
-	limiters := make(map[string]*rate.Limiter)
+	var limiters sync.Map
 	for _, addr := range allowedAddrs {
-		limiters[addr] = newLimiter()
+		limiters.Store(addr, newLimiter())
 	}
 
 	redirect := redirectHandler{
@@ -168,8 +169,9 @@ func newLimiter() *rate.Limiter {
 
 // RedirectHandler is a simple handler that redirects requests to GCS.
 type redirectHandler struct {
-	client   *http.Client
-	limiters map[string]*rate.Limiter
+	client *http.Client
+	// limiters is a map of string: *rate.Limiter.
+	limiters sync.Map
 }
 
 func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -231,18 +233,18 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // GetLimiter returns the limiter associated with a given address and whether
 // the address is allowed to make requests.
 func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
-	var limiter *rate.Limiter
+	var limiter interface{}
 	var ok bool
-	if limiter, ok = h.limiters[addr]; !ok {
+	if limiter, ok = h.limiters.Load(addr); !ok {
 		hostname := strings.Split(addr, ":")[0]
 		// While the full address may have been in the `-allowed` list, its
 		// hostname may be; in that case, dynamically add a limiter for that address.
-		if _, ok = h.limiters[hostname]; ok {
+		if _, ok = h.limiters.Load(hostname); ok {
 			limiter = newLimiter()
-			h.limiters[addr] = limiter
+			h.limiters.Store(addr, limiter)
 		}
 	}
-	return limiter, ok
+	return limiter.(*rate.Limiter), ok
 }
 
 // FindCredentials returns the credentials in a provided file, or the default application credentials.
