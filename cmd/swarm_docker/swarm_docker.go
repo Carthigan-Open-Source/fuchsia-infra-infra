@@ -122,7 +122,16 @@ type dockerPermissionWriter struct {
 func (d *dockerPermissionWriter) writePermissions(ctx context.Context, id string) error {
 	path := fmt.Sprintf("%s/%s/devices.allow", d.dockerPermissionsFolder, id)
 	log.Printf("Attempting to write serial permissions to %s", path)
-	return ioutil.WriteFile(path, []byte("c 188:* rwm\nc 180:* rwm\nc 189:* rwm"), 0666)
+	if err := ioutil.WriteFile(path, []byte("c 180:* rwm"), 0666); err != nil {
+		return err
+	}
+	if err := ioutil.WriteFile(path, []byte("c 188:* rwm"), 0666); err != nil {
+		return err
+	}
+	if err := ioutil.WriteFile(path, []byte("c 189:* rwm"), 0666); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Pool is used to manage a static pool of container instances.
