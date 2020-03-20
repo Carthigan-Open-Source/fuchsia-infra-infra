@@ -60,8 +60,12 @@ func runSubprocess(ctx context.Context, command []string) int {
 		select {
 		case <-processDone:
 		case <-ctx.Done():
-			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-				log.Printf("exited cmd with error %v", err)
+			// We need to check if the process is nil because it won't exist if
+			// it has been SIGKILL'd already.
+			if cmd.Process != nil {
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					log.Printf("exited cmd with error %v", err)
+				}
 			}
 		}
 	}()
