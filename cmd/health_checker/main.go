@@ -117,7 +117,7 @@ func checkSerial(device *devicePkg.DeviceTarget) error {
 }
 
 func checkIfInFastboot(ctx context.Context, device *devicePkg.DeviceTarget) error {
-	timeoutContext, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeoutContext, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(timeoutContext, "fastboot", "devices")
 	output, err := cmd.Output()

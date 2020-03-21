@@ -72,12 +72,15 @@ func runSubprocess(ctx context.Context, command []string) int {
 
 	// Ensure that the context still exists before running the subprocess.
 	if ctx.Err() != nil {
+		log.Print("context exited before starting subprocess")
 		return failureExitCode
 	}
 
-	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Run()
+	cmd.Stdout = os.Stdout
+	if err := cmd.Run(); err != nil {
+		log.Printf("err running subprocess: %v", err)
+	}
 	processDone <- true
 	return cmd.ProcessState.ExitCode()
 }
@@ -128,7 +131,7 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabl
 }
 
 func runFastbootFlash(ctx context.Context, device *devicePkg.DeviceTarget, files []string) int {
-	timeoutCtx, cancel := context.WithTimeout(ctx, 30 * time.Second)
+	timeoutCtx, cancel := context.WithTimeout(ctx, 60 * time.Second)
 	defer cancel()
 	cmdSlice := BuildFastbootCmd(ctx, device.FastbootSernum(), files)
 	return runSubprocess(timeoutCtx, cmdSlice)
@@ -143,7 +146,7 @@ func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget, file
 			device.Powercycle(ctx)
 		} else if device.Type() == "astro" || device.Type() == "sherlock" {
 			if exitCode := runFastbootFlash(ctx, device, files); exitCode != 0 {
-				log.Printf("fastboot flash failed for %s", device.Nodename())
+				log.Printf("fastboot flash failed for %s: exit code: %d", device.Nodename(), exitCode)
 			}
 		} else {
 			go func(device *devicePkg.DeviceTarget) {
