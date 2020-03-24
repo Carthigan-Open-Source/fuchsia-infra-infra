@@ -124,12 +124,12 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 		return err
 	}
 
-	var limiters sync.Map
+	limiters := new(sync.Map)
 	for _, addr := range allowedAddrs {
 		limiters.Store(addr, newLimiter())
 	}
 
-	redirect := redirectHandler{
+	redirect := &redirectHandler{
 		client:   client,
 		limiters: limiters,
 	}
@@ -171,10 +171,10 @@ func newLimiter() *rate.Limiter {
 type redirectHandler struct {
 	client *http.Client
 	// limiters is a map of string: *rate.Limiter.
-	limiters sync.Map
+	limiters *sync.Map
 }
 
-func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if req == nil {
 		http.Error(w, "cannot handle nil request", http.StatusInternalServerError) // = 501
 		return
