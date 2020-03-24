@@ -71,7 +71,7 @@ func init() {
 	flag.Usage = usage
 	flag.StringVar(&credentialsFile, "credentials", "", "path to a credentials file in the Google Credentials File format; if none provided, default application credentials will be used.")
 	flag.StringVar(&port, "port", "", "port at which the server should listen.")
-	flag.StringVar(&allowedAddrsFile, "allowed", "", "a flat JSON list of remote addresses allowed to make requests of the proxy server")
+	flag.StringVar(&allowedAddrsFile, "allowed", "", "a flat JSON list of remote addresses allowed to make requests of the proxy server; if not provided, all addresses will be allowed")
 }
 
 func main() {
@@ -99,8 +99,6 @@ func main() {
 func execute(ctx context.Context, credFile, port, addrsFile string) error {
 	if port == "" {
 		return fmt.Errorf("-port is required")
-	} else if allowedAddrsFile == "" {
-		return fmt.Errorf("-allowed is required")
 	}
 
 	credentials, err := findCredentials(ctx, credFile)
@@ -116,12 +114,14 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 	}
 
 	var allowedAddrs []string
-	b, err := ioutil.ReadFile(addrsFile)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(b, &allowedAddrs); err != nil {
-		return err
+	if allowedAddrsFile != "" {
+		b, err := ioutil.ReadFile(allowedAddrsFile)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &allowedAddrs); err != nil {
+			return err
+		}
 	}
 
 	limiters := new(sync.Map)
@@ -130,8 +130,9 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 	}
 
 	redirect := &redirectHandler{
-		client:   client,
-		limiters: limiters,
+		client:        client,
+		restrictAddrs: allowedAddrs != nil,
+		limiters:      limiters,
 	}
 
 	mux := http.NewServeMux()
@@ -170,6 +171,8 @@ func newLimiter() *rate.Limiter {
 // RedirectHandler is a simple handler that redirects requests to GCS.
 type redirectHandler struct {
 	client *http.Client
+	// Whether to only serve to addresses present in the limiter map.
+	restrictAddrs bool
 	// limiters is a map of string: *rate.Limiter.
 	limiters *sync.Map
 }
@@ -237,12 +240,15 @@ func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
 	var limiter interface{}
 	var ok bool
 	if limiter, ok = h.limiters.Load(addr); !ok {
-		hostname := strings.Split(addr, ":")[0]
 		// While the full address may have been in the `-allowed` list, its
 		// hostname may be; in that case, dynamically add a limiter for that address.
-		if _, ok = h.limiters.Load(hostname); ok {
+		hostname := strings.Split(addr, ":")[0]
+		_, hostOK := h.limiters.Load(hostname)
+
+		if !h.restrictAddrs || hostOK {
 			limiter = newLimiter()
 			h.limiters.Store(addr, limiter)
+			ok = true
 		}
 	}
 	return limiter.(*rate.Limiter), ok
