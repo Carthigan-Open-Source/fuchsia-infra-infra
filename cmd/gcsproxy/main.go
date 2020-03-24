@@ -223,6 +223,7 @@ func (h redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			w.Header().Add(k, s)
 		}
 	}
+	w.WriteHeader(resp.StatusCode)
 
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
