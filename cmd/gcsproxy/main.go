@@ -25,6 +25,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"go.fuchsia.dev/fuchsia/tools/lib/retry"
+	"go.fuchsia.dev/fuchsia/tools/lib/runner"
 )
 
 const (
@@ -61,9 +62,11 @@ var (
 )
 
 func usage() {
-	fmt.Printf(`gcsproxy [flags]
+	fmt.Printf(`gcsproxy [flags] [subcommand]
 
 Starts a proxy server that forwards requests to GCS with authentication.
+If positional arguments are provided, they will be run as subprocess and
+the lifetime of the server will be scoped to the lifetime of that process.
 `)
 }
 
@@ -90,13 +93,13 @@ func main() {
 		}
 	}()
 
-	if err := execute(ctx, credentialsFile, port, allowedAddrsFile); err != nil {
+	if err := execute(ctx, credentialsFile, port, allowedAddrsFile, flag.Args()); err != nil {
 		log.Fatal(err)
 	}
 }
 
 // Execute starts the proxy server.
-func execute(ctx context.Context, credFile, port, addrsFile string) error {
+func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []string) error {
 	if port == "" {
 		return fmt.Errorf("-port is required")
 	}
@@ -148,6 +151,15 @@ func execute(ctx context.Context, credFile, port, addrsFile string) error {
 		log.Printf("starting a GCS proxy server at localhost:%s", port)
 		errs <- s.ListenAndServe()
 	}()
+
+	if len(subCmd) > 0 {
+		r := runner.SubprocessRunner{
+			Env: os.Environ(),
+		}
+		go func() {
+			errs <- r.Run(ctx, subCmd, os.Stdout, os.Stderr)
+		}()
+	}
 
 	shutdown := func() error {
 		log.Printf("Shutting down GCS proxy server at localhost:%s", port)
