@@ -37,6 +37,7 @@ var (
 	bootserverPath      string
 	disableRebootServer bool
 	credentialsPath string
+	enableFastboot bool
 )
 
 func init() {
@@ -45,6 +46,7 @@ func init() {
 	flag.StringVar(&bootserverPath, "bootserver", "", "Path to the bootserver binary")
 	flag.StringVar(&credentialsPath, "credentials", "", "Path to the service account json to use")
 	flag.BoolVar(&disableRebootServer, "disable-reboot-server", false, "Disables the NUC soft reboot server")
+	flag.BoolVar(&enableFastboot, "enable-fastboot", false, "Enable fastboot flashing")
 }
 
 // Runs a subprocess and sets up a handler that propagates SIGTERM on context cancel.
@@ -144,7 +146,7 @@ func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget, file
 	for _, device := range devices {
 		if device.Type() == "nuc" {
 			device.Powercycle(ctx)
-		} else if device.Type() == "astro" || device.Type() == "sherlock" {
+		} else if enableFastboot && device.Type() == "astro" || device.Type() == "sherlock" {
 			if exitCode := runFastbootFlash(ctx, device, files); exitCode != 0 {
 				log.Printf("fastboot flash failed for %s: exit code: %d", device.Nodename(), exitCode)
 			}
