@@ -146,7 +146,7 @@ func runBootservers(ctx context.Context, devices []*devicePkg.DeviceTarget, file
 	for _, device := range devices {
 		if device.Type() == "nuc" {
 			device.Powercycle(ctx)
-		} else if enableFastboot && device.Type() == "astro" || device.Type() == "sherlock" {
+		} else if enableFastboot && (device.Type() == "astro" || device.Type() == "sherlock") {
 			if exitCode := runFastbootFlash(ctx, device, files); exitCode != 0 {
 				log.Printf("fastboot flash failed for %s: exit code: %d", device.Nodename(), exitCode)
 			}
