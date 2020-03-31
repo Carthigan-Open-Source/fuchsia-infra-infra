@@ -104,16 +104,9 @@ func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []str
 		return fmt.Errorf("-port is required")
 	}
 
-	credentials, err := findCredentials(ctx, credFile)
+	client, err := httpClient(ctx, credFile)
 	if err != nil {
 		return err
-	}
-
-	var client *http.Client
-	if credentials == nil {
-		client = http.DefaultClient
-	} else {
-		client = oauth2.NewClient(ctx, credentials.TokenSource)
 	}
 
 	var allowedAddrs []string
@@ -266,17 +259,28 @@ func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
 	return limiter.(*rate.Limiter), ok
 }
 
-// FindCredentials returns the credentials in a provided file, or the default application credentials.
-func findCredentials(ctx context.Context, credFile string) (*google.Credentials, error) {
+// Returns an HTTP client with the credentials to read from GCS. If no
+// credential file is supplied, then the default application credentials
+// will be used.
+func httpClient(ctx context.Context, credFile string) (*http.Client, error) {
+	var creds *google.Credentials
+	var err error
 	if credFile == "" {
-		return nil, nil
+		creds, err = google.FindDefaultCredentials(ctx, gcsReadOnlyScope)
+		if err != nil {
+			return nil, fmt.Errorf("failed to find default credentials: %w", err)
+		}
+	} else {
+		contents, err := ioutil.ReadFile(credFile)
+		if err != nil {
+			return nil, err
+		}
+		creds, err = google.CredentialsFromJSON(ctx, contents, gcsReadOnlyScope)
+		if err != nil {
+			return nil, fmt.Errorf("failed to derive the derive credentials from supplied file: %w", err)
+		}
 	}
-
-	contents, err := ioutil.ReadFile(credFile)
-	if err != nil {
-		return nil, err
-	}
-	return google.CredentialsFromJSON(ctx, contents, gcsReadOnlyScope)
+	return oauth2.NewClient(ctx, creds.TokenSource), nil
 }
 
 func isIn(s string, l []string) bool {
