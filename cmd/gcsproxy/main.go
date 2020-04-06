@@ -139,7 +139,6 @@ func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []str
 	}
 
 	errs := make(chan error)
-	defer close(errs)
 	go func() {
 		log.Printf("starting a GCS proxy server at localhost:%s", port)
 		errs <- s.ListenAndServe()
