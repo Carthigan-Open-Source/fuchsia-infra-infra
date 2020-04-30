@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,12 +59,15 @@ func runSubprocess(ctx context.Context, command []string) int {
 
 	// Spin off handler to exit subprocesses cleanly via SIGTERM.
 	processDone := make(chan bool, 1)
+	var processMu sync.Mutex
 	go func() {
 		select {
 		case <-processDone:
 		case <-ctx.Done():
 			// We need to check if the process is nil because it won't exist if
 			// it has been SIGKILL'd already.
+			processMu.Lock()
+			defer processMu.Unlock()
 			if cmd.Process != nil {
 				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 					log.Printf("exited cmd with error %v", err)
@@ -80,7 +84,15 @@ func runSubprocess(ctx context.Context, command []string) int {
 
 	cmd.Stderr = os.Stderr
 	cmd.Stdout = os.Stdout
-	if err := cmd.Run(); err != nil {
+	// We need to make this a critical section because running Start changes
+	// cmd.Process, which we attempt to access in the goroutine above. Not locking
+	// causes a data race.
+	processMu.Lock()
+	if err := cmd.Start(); err != nil {
+		log.Printf("err starting subprocess: %v", err)
+	}
+	processMu.Unlock()
+	if err := cmd.Wait(); err != nil {
 		log.Printf("err running subprocess: %v", err)
 	}
 	processDone <- true
