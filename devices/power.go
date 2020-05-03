@@ -203,7 +203,7 @@ func (s *SshRebooter) reboot() error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(10*time.Second):
+	case <-time.After(10 * time.Second):
 		return nil
 	}
 }

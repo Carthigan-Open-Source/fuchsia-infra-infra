@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+
 	"go.fuchsia.dev/fuchsia/tools/net/netboot"
 	devicePkg "go.fuchsia.dev/infra/devices"
 )

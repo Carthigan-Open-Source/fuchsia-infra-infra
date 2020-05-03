@@ -19,7 +19,7 @@ var (
 	envVarToPathMapping = map[string]string{
 		"BOOTLOADER_PATH":       "bootloader.img",
 		"CATALYST_ZIRCONA_PATH": "zedboot.zbi",
-		"CATALYST_VBMETAA_PATH":  "zedboot.vbmeta",
+		"CATALYST_VBMETAA_PATH": "zedboot.vbmeta",
 	}
 )
 

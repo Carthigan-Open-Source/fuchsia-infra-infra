@@ -37,8 +37,8 @@ var (
 	deviceConfigPath    string
 	bootserverPath      string
 	disableRebootServer bool
-	credentialsPath string
-	enableFastboot bool
+	credentialsPath     string
+	enableFastboot      bool
 )
 
 func init() {
@@ -145,7 +145,7 @@ func runNUCServer(ctx context.Context, devices []*devicePkg.DeviceTarget, disabl
 }
 
 func runFastbootFlash(ctx context.Context, device *devicePkg.DeviceTarget, files []string) int {
-	timeoutCtx, cancel := context.WithTimeout(ctx, 60 * time.Second)
+	timeoutCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmdSlice := BuildFastbootCmd(ctx, device.FastbootSernum(), files)
 	return runSubprocess(timeoutCtx, cmdSlice)
