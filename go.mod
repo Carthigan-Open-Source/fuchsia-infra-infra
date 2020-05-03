@@ -27,7 +27,7 @@ require (
 	github.com/texttheater/golang-levenshtein v0.0.0-20180516184445-d188e65d659e // indirect
 	go.chromium.org/gae v0.0.0-20190826183307-50a499513efa // indirect
 	go.chromium.org/luci v0.0.0-20200502172955-ba1dbf255208
-	go.fuchsia.dev/fuchsia v0.0.0-20200309183353-41465cab5d53
+	go.fuchsia.dev/fuchsia v0.0.0-20200428055653-c6718692bc20
 	go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff
 	golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550
 	golang.org/x/oauth2 v0.0.0-20200107190931-bf48bf16ab8d

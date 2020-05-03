@@ -212,7 +212,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	req.RequestURI = ""
 
 	var resp *http.Response
-	backoff := retry.WithMaxRetries(retry.NewConstantBackoff(retryBackoff), retryAttempts)
+	backoff := retry.WithMaxAttempts(retry.NewConstantBackoff(retryBackoff), retryAttempts)
 	err := retry.Retry(ctx, backoff, func() error {
 		var err error
 		resp, err = h.client.Do(req)

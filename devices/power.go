@@ -175,7 +175,7 @@ func (s *SshRebooter) reboot() error {
 		return err
 	}
 
-	client, err := sshutil.ConnectToNode(context.Background(), s.nodename, config)
+	client, err := sshutil.ConnectToNodeDeprecated(context.Background(), s.nodename, config)
 	if err != nil {
 		return err
 	}
