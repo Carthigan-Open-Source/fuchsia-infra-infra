@@ -82,7 +82,7 @@ func (c PowerClient) RebootDevice(signers []ssh.Signer, nodename string, serial 
 }
 
 // Powercycle the device using an out of band method
-func (c PowerClient) Powercycle(nodename string, mac string, serial io.ReadWriter) error {
+func (c PowerClient) Powercycle(nodename, mac string, serial io.ReadWriter, signers []ssh.Signer) error {
 	log.Printf("Attempting to powercycle device %s", nodename)
 	switch c.Type {
 	case "AMT":
@@ -107,6 +107,23 @@ func (c PowerClient) Powercycle(nodename string, mac string, serial io.ReadWrite
 		}
 		if err := PDUReboot(port, c.PDUIp, c.Username, c.Password); err != nil {
 			return err
+		}
+	case "ACTS_PDU":
+		port, err := strconv.Atoi(c.PDUPort)
+		if err != nil {
+			return err
+		}
+		conn := NewActsPDUConn(c.PDUIp, c.Username, c.Password)
+		if err := conn.Reboot(port); err != nil {
+			return err
+		}
+		// TODO(rudymathu): Remove this dependency on ssh when all connectivity testbeds have
+		// serial connections.
+		if serial == nil {
+			log.Printf("Powercycle complete; using ssh to send dm reboot recovery.")
+			time.Sleep(powercycleWait)
+			rebooter := NewSSHRebooter(nodename, signers)
+			return rebooter.reboot()
 		}
 	default:
 		return errors.New(fmt.Sprintf("%v does not have AMT, WOL, or PDU support. Cannot powercycle.", nodename))

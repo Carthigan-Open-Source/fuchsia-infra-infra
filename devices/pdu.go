@@ -113,7 +113,7 @@ func (c *PDUConn) Login() error {
 }
 
 // PDUReboot powercycles the given outlet.
-func PDUReboot(outlet int, host string, uname string, pwd string) error {
+func PDUReboot(outlet int, host, uname, pwd string) error {
 	conn := NewPDUConn(host, uname, pwd)
 	if err := conn.Login(); err != nil {
 		return err

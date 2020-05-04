@@ -204,7 +204,7 @@ func (t *DeviceTarget) Restart(ctx context.Context) error {
 // Powercycle uses an out of band method to powercycle the target.
 func (t *DeviceTarget) Powercycle(ctx context.Context) error {
 	if t.config.Power != nil {
-		return t.config.Power.Powercycle(t.Nodename(), t.Mac(), t.serial)
+		return t.config.Power.Powercycle(t.Nodename(), t.Mac(), t.serial, t.signers)
 	}
 	return nil
 }
