@@ -33,6 +33,7 @@ var (
 	configFile        string
 	rebootIfUnhealthy bool
 	forceReboot       bool
+	enableFastboot    bool
 )
 
 const (
@@ -173,6 +174,7 @@ func init() {
 		"The timeout for checking each device. The format should be a value acceptable to time.ParseDuration.")
 	flag.BoolVar(&rebootIfUnhealthy, "reboot", false, "If true, attempt to reboot the device if unhealthy.")
 	flag.BoolVar(&forceReboot, "force-reboot", false, "If true, will skip health checks and reboot the device.")
+	flag.BoolVar(&enableFastboot, "fastboot", false, "If true, use fastboot as the healthy state.")
 }
 
 func main() {
@@ -194,7 +196,7 @@ func main() {
 	if forceReboot {
 		for _, device := range devices {
 			log.Printf("attempting forced device restart for: %s", device.Nodename())
-			if device.Type() == "astro" || device.Type() == "sherlock" {
+			if enableFastboot && (device.Type() == "astro" || device.Type() == "sherlock") {
 				if err := device.RebootIntoFastboot(ctx); err != nil {
 					log.Printf("reboot into fastboot failed: %s", err.Error())
 				}
@@ -221,7 +223,7 @@ func main() {
 		checkResult := checkHealth(ctx, client, device)
 		log.Printf("state=%s, error_msg=%s", checkResult.State, checkResult.ErrorMsg)
 		if checkResult.State == unhealthyState && rebootIfUnhealthy {
-			if device.Type() == "astro" || device.Type() == "sherlock" {
+			if enableFastboot && (device.Type() == "astro" || device.Type() == "sherlock") {
 				if err := device.PowercycleIntoFastboot(ctx); err != nil {
 					log.Printf("powercycle into fastboot call failed with error: %s", err.Error())
 					checkResult.ErrorMsg += "; Failed to perform powercycle into bootloader"
