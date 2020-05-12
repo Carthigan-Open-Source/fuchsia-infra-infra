@@ -1,7 +1,8 @@
 module go.fuchsia.dev/infra
 
 require (
-	cloud.google.com/go v0.53.0
+	cloud.google.com/go v0.53.0 // indirect
+	cloud.google.com/go/storage v1.5.0
 	github.com/Microsoft/go-winio v0.4.14 // indirect
 	github.com/docker/distribution v0.0.0-20171207180435-f4118485915a // indirect
 	github.com/docker/docker v0.0.0-20171228233519-daded8da9178
@@ -14,8 +15,7 @@ require (
 	github.com/google/uuid v1.1.1
 	github.com/gopherjs/gopherjs v0.0.0-20181103185306-d547d1d9531e // indirect
 	github.com/julienschmidt/httprouter v1.2.0 // indirect
-	github.com/kr/pretty v0.1.0 // indirect
-	github.com/maruel/subcommands v0.0.0-20181220013616-967e945be48b
+	github.com/maruel/subcommands v0.0.0-20181220013616-967e945be48b // indirect
 	github.com/maruel/ut v1.0.0 // indirect
 	github.com/microsoft/go-winio v0.4.11 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
