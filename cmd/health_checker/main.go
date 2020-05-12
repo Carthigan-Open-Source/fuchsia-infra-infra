@@ -134,7 +134,7 @@ func checkIfInFastboot(ctx context.Context, device *devicePkg.DeviceTarget) erro
 func checkHealth(ctx context.Context, n *netboot.Client, device *devicePkg.DeviceTarget) HealthCheckResult {
 	nodename := device.Nodename()
 	log.Printf("Checking health for %s", nodename)
-	if device.Type() == "astro" || device.Type() == "sherlock" {
+	if enableFastboot && (device.Type() == "astro" || device.Type() == "sherlock") {
 		if err := checkIfInFastboot(ctx, device); err != nil {
 			return HealthCheckResult{nodename, unhealthyState, err.Error()}
 		}
