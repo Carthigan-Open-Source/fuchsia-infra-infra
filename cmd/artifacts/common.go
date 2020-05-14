@@ -18,14 +18,17 @@ import (
 
 // The name of the recipe property passed to Fuchsia builders, which communicates which
 // Cloud storage bucket to upload artifacts to.
-const bucketPropertyName = "gcs_bucket"
+const bucketPropertyName = "artifact_gcs_bucket"
+
+// TODO(fxb/45302): Remove once no longer in use.
+const archiveBucketPropertyName = "gcs_bucket"
 
 // buildsClient sends RPCs to a BuildBucket server.
 type buildsClient interface {
 	GetBuild(context.Context, *buildbucketpb.GetBuildRequest, ...grpc.CallOption) (*buildbucketpb.Build, error)
 }
 
-func getStorageBucket(ctx context.Context, client buildsClient, build string) (string, error) {
+func getStorageBucket(ctx context.Context, client buildsClient, build string, withArchives bool) (string, error) {
 	buildID, err := strconv.ParseInt(build, 10, 64)
 	if err != nil {
 		return "", err
@@ -46,10 +49,14 @@ func getStorageBucket(ctx context.Context, client buildsClient, build string) (s
 		return "", fmt.Errorf("build %s not found", build)
 	}
 
+	propertyName := bucketPropertyName
+	if withArchives {
+		propertyName = archiveBucketPropertyName
+	}
 	wrapper := buildbucket.Build(*response)
-	property, ok := wrapper.OutputProperty(bucketPropertyName)
+	property, ok := wrapper.OutputProperty(propertyName)
 	if !ok {
-		return "", fmt.Errorf("no output property %q found for build %q", bucketPropertyName, build)
+		return "", fmt.Errorf("no output property %q found for build %q", propertyName, build)
 	}
 
 	return property.StringValue(), nil

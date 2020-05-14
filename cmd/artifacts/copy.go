@@ -8,16 +8,21 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"log"
-	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/google/subcommands"
 	"go.chromium.org/luci/auth/client/authcli"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 	"go.fuchsia.dev/infra/artifacts"
 	"go.fuchsia.dev/infra/buildbucket"
+	"golang.org/x/sync/errgroup"
 )
+
+type artifactsClient interface {
+	GetBuildDir(bucket, build string) artifacts.Directory
+}
 
 type CopyCommand struct {
 	authFlags authcli.Flags
@@ -28,6 +33,10 @@ type CopyCommand struct {
 
 	// The local path to write the artifact to.
 	dest string
+
+	// Whether source should be relative to the Cloud Storage bucket's root directory.
+	// If false, source will be relative to the target build's Cloud Storage directory.
+	fromRoot bool
 }
 
 func (*CopyCommand) Name() string {
@@ -45,8 +54,10 @@ func (*CopyCommand) Synopsis() string {
 func (cmd *CopyCommand) SetFlags(f *flag.FlagSet) {
 	cmd.authFlags.Register(flag.CommandLine, chromeinfra.DefaultAuthOptions())
 	f.StringVar(&cmd.build, "build", "", "the ID of the build that produced the artifacts")
-	f.StringVar(&cmd.source, "src", "", "The artifact to download from the build's Cloud Storage directory")
-	f.StringVar(&cmd.dest, "dst", "", "The local path to write the artifact to")
+	f.StringVar(&cmd.source, "src", "", "The artifact file or directory to download from the build's Cloud Storage directory")
+	f.StringVar(&cmd.dest, "dst", "", "The local path to write the artifact(s) to")
+	f.BoolVar(&cmd.fromRoot, "root", false, "Whether src is relative to the root directory of the Cloud Storage bucket."+
+		"If false, src will be taken as a relative path to the build-specific directory under the Cloud Storage bucket.")
 }
 
 func (cmd *CopyCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
@@ -84,24 +95,46 @@ func (cmd *CopyCommand) validateAndExecute(ctx context.Context) error {
 	return cmd.execute(ctx, buildsCli, artifactsCli)
 }
 
-func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli *artifacts.Client) error {
-	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build)
+func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli artifactsClient) error {
+	// If cmd.source is an archive, it will have an extension like .tgz or .tar.gz.
+	// Otherwise, we assume it to be a directory in the artifacts bucket.
+	// getStorageBucket will retrieve the appropriate bucket based on whether the source
+	// is an archive or not.
+	fetchArchive := filepath.Ext(cmd.source) != ""
+	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build, fetchArchive)
 	if err != nil {
 		return err
 	}
 
-	dir := artifactsCli.GetBuildDir(bucket, cmd.build)
-	obj := dir.Object(cmd.source)
-	input, err := obj.NewReader(ctx)
+	build := cmd.build
+	if cmd.fromRoot {
+		build = ""
+	}
+	dir := artifactsCli.GetBuildDir(bucket, build)
+	objs, err := dir.List(ctx, cmd.source)
 	if err != nil {
 		return err
 	}
-
-	output, err := os.Create(cmd.dest)
-	if err != nil {
-		return err
+	var eg errgroup.Group
+	for _, obj := range objs {
+		obj := obj
+		eg.Go(func() error {
+			var dest string
+			if obj == cmd.source {
+				// cmd.source is a single artifact. Copy it directly to cmd.dest.
+				dest = cmd.dest
+			} else {
+				// obj is a path relative to the dir with cmd.source as its prefix.
+				// We want to get the relative path to cmd.source so that we can write
+				// it to the same relative path to cmd.dest.
+				relPath := strings.TrimPrefix(obj, cmd.source+"/")
+				dest = filepath.Join(cmd.dest, relPath)
+			}
+			if err := dir.CopyFile(ctx, obj, dest); err != nil {
+				return err
+			}
+			return nil
+		})
 	}
-
-	_, err = io.Copy(output, input)
-	return err
+	return eg.Wait()
 }

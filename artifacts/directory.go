@@ -7,15 +7,25 @@ package artifacts
 import (
 	"context"
 	"fmt"
+	"io"
+	"path"
 	"strings"
 
 	"cloud.google.com/go/storage"
+	"go.fuchsia.dev/fuchsia/tools/lib/osmisc"
 	"google.golang.org/api/iterator"
 )
 
 // The default name of a test's output file. We only store a single file containing a
 // test's combined stdout and stderr streams today.  This will change in the future.
 const DefaultTestOutputName = "stdout-stderr.txt"
+
+// Directory is an interface for interacting with a Cloud Storage "directory".
+type Directory interface {
+	Object(string) *storage.ObjectHandle
+	CopyFile(ctx context.Context, src, dest string) error
+	List(context.Context, string) ([]string, error)
+}
 
 // BuildDirectory represents a Fuchsia CI build's artifact directory. Refer to the
 // layout in doc.go for the layout of this directory. When amending the layout, prefer
@@ -41,16 +51,35 @@ type directory struct {
 	root   string
 }
 
-// Object returns a handle to the given object within this directory. path is the path to
+// Object returns a handle to the given object within this directory. objPath is the path to
 // the object relative to this directory.
-func (d *directory) Object(path string) *storage.ObjectHandle {
-	path = fmt.Sprintf("%s/%s", d.root, path)
-	return d.bucket.Object(path)
+func (d *directory) Object(objPath string) *storage.ObjectHandle {
+	objPath = path.Join(d.root, objPath)
+	return d.bucket.Object(objPath)
 }
 
-// List lists all of the objects in this directory.
-func (d *directory) List(ctx context.Context) ([]string, error) {
-	prefix := strings.Join([]string{d.root}, "/")
+// CopyFile copies the object from src to dst, creating all the parent directories
+// of dest if they don't exist.
+func (d *directory) CopyFile(ctx context.Context, src, dest string) error {
+	obj := d.Object(src)
+	input, err := obj.NewReader(ctx)
+	if err != nil {
+		return err
+	}
+
+	output, err := osmisc.CreateFile(dest)
+	if err != nil {
+		return err
+	}
+
+	_, err = io.Copy(output, input)
+	return err
+}
+
+// List lists all of the objects in this directory with the given prefix. If prefix == "",
+// it will list everything in this directory.
+func (d *directory) List(ctx context.Context, prefix string) ([]string, error) {
+	prefix = path.Join(d.root, prefix)
 	iter := d.bucket.Objects(ctx, &storage.Query{
 		Prefix: prefix,
 	})
@@ -64,7 +93,7 @@ func (d *directory) List(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, strings.TrimPrefix(attrs.Name, prefix+"/"))
+		items = append(items, strings.TrimPrefix(attrs.Name, d.root+"/"))
 	}
 
 	return items, nil

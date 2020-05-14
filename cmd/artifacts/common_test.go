@@ -53,7 +53,7 @@ func TestGetStorageBucket(t *testing.T) {
 					Output: &buildbucketpb.Build_Output{
 						Properties: &_struct.Struct{
 							Fields: map[string]*_struct.Value{
-								"gcs_bucket": &_struct.Value{
+								"artifact_gcs_bucket": {
 									Kind: &_struct.Value_StringValue{
 										StringValue: "the_bucket",
 									},
@@ -122,7 +122,7 @@ func TestGetStorageBucket(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bucket, err := getStorageBucket(context.Background(), &tt.mock, tt.input)
+			bucket, err := getStorageBucket(context.Background(), &tt.mock, tt.input, false)
 			if err != nil != tt.expectErr {
 				if err == nil {
 					t.Error("wanted an error but got nil")

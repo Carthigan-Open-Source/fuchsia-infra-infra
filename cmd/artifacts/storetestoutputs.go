@@ -161,7 +161,7 @@ func (cmd *StoreTestOutputsCommand) worker(ctx context.Context, wg *sync.WaitGro
 		errs <- err
 		return
 	}
-	dir := cli.GetBuildDir(cmd.bucket, cmd.build)
+	dir := cli.GetBuildDir(cmd.bucket, cmd.build).(*artifacts.BuildDirectory)
 	for output := range outputs {
 		if err := cmd.upload(context.Background(), output, dir); err != nil {
 			errs <- err

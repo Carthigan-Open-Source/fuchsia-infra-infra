@@ -67,13 +67,18 @@ func (cmd *ListCommand) validateAndExecute(ctx context.Context) error {
 }
 
 func (cmd *ListCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli *artifacts.Client) error {
-	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build)
+	// This is currently only called to check that the build's artifacts were uploaded to GCS.
+	// All builders that upload archives will also have uploaded artifacts to the artifacts bucket,
+	// so we can just list the contents of the archive bucket here, and it will mean that artifacts
+	// have been uploaded to both the archive and the artifacts buckets. Once support for fetching
+	// archives is removed, this will list the contents of the artifacts bucket.
+	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build, true)
 	if err != nil {
 		return err
 	}
 
 	dir := artifactsCli.GetBuildDir(bucket, cmd.build)
-	items, err := dir.List(ctx)
+	items, err := dir.List(ctx, "")
 	if err != nil {
 		return err
 	}

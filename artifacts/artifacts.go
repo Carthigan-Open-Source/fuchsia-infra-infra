@@ -7,7 +7,7 @@ package artifacts
 import (
 	"context"
 	"fmt"
-	"strings"
+	"path"
 
 	"cloud.google.com/go/storage"
 
@@ -38,10 +38,14 @@ func NewClient(ctx context.Context, opts auth.Options) (*Client, error) {
 
 // GetBuildDir returns the BuildDirectory for the given build. bucket is the GCS bucket.
 // build is the BuildBucket build ID.
-func (c *Client) GetBuildDir(bucket, build string) *BuildDirectory {
+func (c *Client) GetBuildDir(bucket, build string) Directory {
 	bkt := c.client.Bucket(bucket)
+	root := ""
+	if build != "" {
+		root = path.Join("builds", build)
+	}
 	return &BuildDirectory{&directory{
 		bucket: bkt,
-		root:   strings.Join([]string{"builds", build}, "/"),
+		root:   root,
 	}}
 }
