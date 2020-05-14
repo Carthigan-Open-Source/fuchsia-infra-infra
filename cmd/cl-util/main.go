@@ -19,7 +19,7 @@ import (
 )
 
 // Version must be updated on functional change (behavior, arguments, supported commands).
-const version = "0.0.1"
+const version = "0.0.2"
 
 func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplication {
 	defaultAuthOpts.Scopes = []string{gitiles.OAuthScope, gerrit.OAuthScope}
@@ -29,6 +29,7 @@ func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplicatio
 		Commands: []*subcommands.Command{
 			cmdCreateCL(defaultAuthOpts),
 			cmdTriggerCQ(defaultAuthOpts),
+			cmdAbandonCL(defaultAuthOpts),
 			authcli.SubcommandInfo(defaultAuthOpts, "whoami", false),
 			authcli.SubcommandLogin(defaultAuthOpts, "login", false),
 			authcli.SubcommandLogout(defaultAuthOpts, "logout", false),

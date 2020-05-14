@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -43,10 +44,10 @@ func (c *createCLRun) Parse(a subcommands.Application, args []string) error {
 		return err
 	}
 	if c.subject == "" {
-		return fmt.Errorf("-subject is required")
+		return errors.New("-subject is required")
 	}
 	if len(c.edits) == 0 {
-		return fmt.Errorf("at least one -file-edit is required")
+		return errors.New("at least one -file-edit is required")
 	}
 	return nil
 }

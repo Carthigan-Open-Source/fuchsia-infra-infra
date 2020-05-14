@@ -117,3 +117,12 @@ func (c *gerritClientWrapper) checkCQCompletion(ctx context.Context, changeNum i
 	}
 	return nil
 }
+
+// abandonChange abandons a Gerrit change.
+func (c *gerritClientWrapper) abandonChange(ctx context.Context, changeNum int64) error {
+	_, err := c.client.AbandonChange(ctx, &gerritpb.AbandonChangeRequest{
+		Number:  changeNum,
+		Project: c.project,
+	})
+	return err
+}

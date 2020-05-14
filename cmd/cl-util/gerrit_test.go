@@ -410,3 +410,36 @@ func TestUnfinishedCheckCQCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestAbandonChange(t *testing.T) {
+	t.Parallel()
+	var tests = []struct {
+		project   string
+		changeNum int64
+	}{
+		{
+			project:   "test-project",
+			changeNum: int64(123456),
+		},
+	}
+	for _, test := range tests {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
+		req := gerritpb.AbandonChangeRequest{
+			Number:  test.changeNum,
+			Project: test.project,
+		}
+		resp := gerritpb.ChangeInfo{}
+		mockGerritClient.EXPECT().AbandonChange(gomock.Any(), &req).Return(&resp, nil)
+		mockGerritClientWrapper := gerritClientWrapper{
+			client:  mockGerritClient,
+			project: test.project,
+		}
+		ctx := context.Background()
+		err := mockGerritClientWrapper.abandonChange(ctx, test.changeNum)
+		if err != nil {
+			t.Fatalf("got unexpected err: %v", err)
+		}
+	}
+}

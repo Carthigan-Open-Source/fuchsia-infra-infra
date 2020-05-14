@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -49,7 +50,7 @@ func (c *triggerCQRun) Parse(a subcommands.Application, args []string) error {
 		return err
 	}
 	if c.changeNum == 0 {
-		return fmt.Errorf("-change-num is required")
+		return errors.New("-change-num is required")
 	}
 	return nil
 }
