@@ -149,6 +149,11 @@ func checkHealth(ctx context.Context, n *netboot.Client, device *devicePkg.Devic
 	if err := checkSerial(device); err != nil {
 		return HealthCheckResult{nodename, unhealthyState, err.Error()}
 	}
+
+	// Check that the device is broadcasting. Is a no-op on NUCs.
+	if err := checkBroadcasting(n, device); err != nil {
+		return HealthCheckResult{nodename, unhealthyState, err.Error()}
+	}
 	return HealthCheckResult{nodename, healthyState, ""}
 }
 
