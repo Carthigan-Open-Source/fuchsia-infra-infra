@@ -12,6 +12,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -32,10 +33,18 @@ const (
 	serialDir = "/dev/serial/by-id"
 )
 
+var (
+	getFastbootSernums bool
+)
+
 type DeviceInfo struct {
 	mac      string
 	nodename string
 	serial   string
+}
+
+func init() {
+	flag.BoolVar(&getFastbootSernums, "get-fastboot-sernums", false, "Retrieve the fastboot serial numbers as well.")
 }
 
 func getDeviceInfo(fPath string) (*DeviceInfo, error) {
@@ -146,13 +155,14 @@ func main() {
 	wg.Wait()
 	fmt.Printf("\n\nserial\tnodename\tmac\tfastbootSernum\n")
 	for k, v := range mapping {
-		serial, err := getSerialNumber(k)
-		time.Sleep(30 * time.Second)
-		if err != nil {
-			fmt.Printf("err: %v\n", err)
-			continue
+		if getFastbootSernums {
+			serial, err := getSerialNumber(k)
+			time.Sleep(30 * time.Second)
+			if err != nil {
+				fmt.Printf("err: %v\n", err)
+			}
+			v.serial = serial
 		}
-		v.serial = serial
 		fmt.Printf("%s\t%s\t%s\t%s\n", k, v.nodename, v.mac, v.serial)
 	}
 }
