@@ -6,8 +6,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/maruel/subcommands"
@@ -16,7 +18,7 @@ import (
 
 func cmdCreateCL(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "create-cl -host <gerrit-host> -project <gerrit-project> -subject <cl-subject> -file-edit <filepath1>:<contents1>, ...",
+		UsageLine: "create-cl -host <gerrit-host> -project <gerrit-project> -subject <cl-subject> -file-edit <filepath1>:<contents1>, ... -json-output <json-output>",
 		ShortDesc: "Create a CL with file edits.",
 		LongDesc:  "Create a CL with file edits.",
 		CommandRun: func() subcommands.CommandRun {
@@ -29,14 +31,16 @@ func cmdCreateCL(authOpts auth.Options) *subcommands.Command {
 
 type createCLRun struct {
 	commonFlags
-	edits   fileEdits
-	subject string
+	edits      fileEdits
+	subject    string
+	jsonOutput string
 }
 
 func (c *createCLRun) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
 	c.Flags.StringVar(&c.subject, "subject", "", "CL subject.")
 	c.Flags.Var(&c.edits, "file-edit", "filepath:content pairs. Repeatable.")
+	c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Path to write gerrit.ChangeInfo to.")
 }
 
 func (c *createCLRun) Parse(a subcommands.Application, args []string) error {
@@ -48,6 +52,9 @@ func (c *createCLRun) Parse(a subcommands.Application, args []string) error {
 	}
 	if len(c.edits) == 0 {
 		return errors.New("at least one -file-edit is required")
+	}
+	if c.jsonOutput == "" {
+		return errors.New("-json-output is required")
 	}
 	return nil
 }
@@ -126,7 +133,17 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err := gerritClient.publishEdits(ctx, changeInfo.Number); err != nil {
 		return err
 	}
-	fmt.Printf("%d\n", changeInfo.Number)
+	out := os.Stdout
+	if c.jsonOutput != "-" {
+		out, err := os.Create(c.jsonOutput)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+	}
+	if err := json.NewEncoder(out).Encode(changeInfo); err != nil {
+		return fmt.Errorf("failed to encode: %v", err)
+	}
 	return nil
 }
 
