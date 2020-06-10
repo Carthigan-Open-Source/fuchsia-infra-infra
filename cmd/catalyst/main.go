@@ -202,6 +202,9 @@ func execute(ctx context.Context, subcommandArgs []string) (int, error) {
 		bootserverPath,
 		"--images", imagesManifest,
 		"--mode", "pave-zedboot",
+		"--allow-zedboot-version-mismatch",
+		// Boot once and exit.
+		"-1",
 		"-n",
 	}
 
