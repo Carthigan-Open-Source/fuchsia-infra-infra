@@ -19,7 +19,7 @@ func (sr *successfulStepRunner) runStep(ctx context.Context, name string, fn ste
 	return nil
 }
 
-func (sr *successfulStepRunner) invoke(ctx context.Context, exePath string, opts *invoke.Options) error {
+func (sr *successfulStepRunner) invoke(ctx context.Context, exeArgs []string, opts *invoke.Options) error {
 	return nil
 }
 
@@ -29,7 +29,7 @@ func (sr *failingStepRunner) runStep(ctx context.Context, name string, fn stepFu
 	return errors.New("step failed")
 }
 
-func (sr *failingStepRunner) invoke(ctx context.Context, exePath string, opts *invoke.Options) error {
+func (sr *failingStepRunner) invoke(ctx context.Context, exeArgs []string, opts *invoke.Options) error {
 	return errors.New("invoke failed")
 }
 
@@ -73,7 +73,7 @@ func TestRunStep(t *testing.T) {
 		} else if !test.expectedRunStepErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
-		err = test.sr.invoke(ctx, "", &invoke.Options{})
+		err = test.sr.invoke(ctx, []string{}, &invoke.Options{})
 		if err == nil {
 			if test.expectedInvokeErr {
 				t.Fatalf("expected error, got nil")

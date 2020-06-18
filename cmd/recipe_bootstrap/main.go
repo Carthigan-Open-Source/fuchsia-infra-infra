@@ -79,8 +79,8 @@ func (sr *bootstrapStepRunner) runStep(ctx context.Context, name string, fn step
 }
 
 // Calls a luciexe, attaching its steps to sr.Build.Steps.
-func (sr *bootstrapStepRunner) invoke(ctx context.Context, exePath string, opts *invoke.Options) error {
-	subprocess, err := invoke.Start(ctx, exePath, sr.build, opts)
+func (sr *bootstrapStepRunner) invoke(ctx context.Context, exeArgs []string, opts *invoke.Options) error {
+	subprocess, err := invoke.Start(ctx, exeArgs, sr.build, opts)
 	if err != nil {
 		return err
 	}
@@ -156,20 +156,20 @@ func bootstrapRecipe(ctx context.Context, sr stepRunner) error {
 	}
 	luciexePath := filepath.Join(cwd, cipdRoot, "luciexe")
 	// Invoke recipe bundle luciexe.
-	if err := sr.invoke(ctx, luciexePath, &invokeOpts); err != nil {
+	if err := sr.invoke(ctx, []string{luciexePath}, &invokeOpts); err != nil {
 		return err
 	}
 	return nil
 }
 
 func main() {
-	exe.Run(func(ctx context.Context, build *buildbucketpb.Build, send exe.BuildSender) error {
+	exe.Run(func(ctx context.Context, input *buildbucketpb.Build, userArgs []string, send exe.BuildSender) error {
 		logdogBootstrap, err := bootstrap.Get()
 		if err != nil {
 			return err
 		}
 		return bootstrapRecipe(ctx, &bootstrapStepRunner{
-			build:     build,
+			build:     input,
 			send:      send,
 			bootstrap: logdogBootstrap,
 		})

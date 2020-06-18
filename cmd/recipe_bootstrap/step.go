@@ -19,5 +19,5 @@ type stepRunner interface {
 	runStep(ctx context.Context, name string, fn stepFunc) error
 
 	// Invoke calls a luciexe, attaching its Steps to Build.Steps.
-	invoke(ctx context.Context, exePath string, opts *invoke.Options) error
+	invoke(ctx context.Context, exeArgs []string, opts *invoke.Options) error
 }
