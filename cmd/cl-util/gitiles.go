@@ -40,7 +40,7 @@ func (c *gitilesClientWrapper) getLatestCommit(ctx context.Context) (string, err
 		PageSize:   1,
 	})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to get log for project %s: %v", c.project, err)
 	}
 	if len(resp.Log) == 0 {
 		return "", fmt.Errorf("empty log for project %s", c.project)
