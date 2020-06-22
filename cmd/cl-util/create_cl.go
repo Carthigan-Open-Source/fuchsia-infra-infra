@@ -135,7 +135,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	}
 	out := os.Stdout
 	if c.jsonOutput != "-" {
-		out, err := os.Create(c.jsonOutput)
+		out, err = os.Create(c.jsonOutput)
 		if err != nil {
 			return err
 		}
