@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/common/api/gerrit"
@@ -58,7 +59,12 @@ func (c *gerritClientWrapper) editFile(ctx context.Context, changeNum int64, fil
 		FilePath: filepath,
 		Content:  []byte(content),
 	}); err != nil {
-		return fmt.Errorf("failed to edit file: %v", err)
+		errorMsg := fmt.Sprintf("failed to edit %s: %v", filepath, err)
+		if strings.Contains(err.Error(), "404") {
+			// 404 error may be transient, as change may not yet be visible.
+			return errors.New(errorMsg, transient.Tag)
+		}
+		return errors.New(errorMsg)
 	}
 	return nil
 }
