@@ -40,7 +40,7 @@ type triggerCQRun struct {
 func (c *triggerCQRun) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Gerrit change number.")
-	c.Flags.BoolVar(&c.wait, "wait", true, "If set, to wait for CQ to complete.")
+	c.Flags.BoolVar(&c.wait, "wait", true, "If set, wait for CQ to complete.")
 	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for CQ to finish; indefinite if not set.")
 	c.Flags.BoolVar(&c.dryRun, "dryrun", false, "If set, apply CQ+1; otherwise apply CQ+2.")
 }

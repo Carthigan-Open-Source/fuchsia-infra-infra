@@ -15,6 +15,59 @@ import (
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 )
 
+func TestGetChange(t *testing.T) {
+	t.Parallel()
+	var tests = []struct {
+		project   string
+		changeNum int64
+		expected  *gerritpb.ChangeInfo
+	}{
+		{
+			project:   "test-project",
+			changeNum: int64(123456),
+			expected: &gerritpb.ChangeInfo{
+				Number:          int64(123456),
+				CurrentRevision: "bar",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"foo": {Number: 1},
+					"bar": {Number: 2},
+				},
+			},
+		},
+	}
+	for _, test := range tests {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
+		req := gerritpb.GetChangeRequest{
+			Number:  test.changeNum,
+			Options: []gerritpb.QueryOption{gerritpb.QueryOption_ALL_REVISIONS},
+		}
+		// Client returns a successful ChangeInfo response.
+		resp := gerritpb.ChangeInfo{
+			Number:          int64(123456),
+			CurrentRevision: "bar",
+			Revisions: map[string]*gerritpb.RevisionInfo{
+				"foo": {Number: 1},
+				"bar": {Number: 2},
+			},
+		}
+		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
+		mockGerritClientWrapper := gerritClientWrapper{
+			client:  mockGerritClient,
+			project: test.project,
+		}
+		ctx := context.Background()
+		changeInfo, err := mockGerritClientWrapper.getChange(ctx, test.changeNum)
+		if err != nil {
+			t.Fatalf("got unexpected err: %v", err)
+		}
+		if diff := cmp.Diff(test.expected, changeInfo); diff != "" {
+			t.Fatalf("different (-want +got):\n%s", diff)
+		}
+	}
+}
+
 func TestCreateChange(t *testing.T) {
 	t.Parallel()
 	var tests = []struct {

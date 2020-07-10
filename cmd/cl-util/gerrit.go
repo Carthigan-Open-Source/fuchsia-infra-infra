@@ -37,6 +37,18 @@ func newGerritClient(ctx context.Context, host, project string, authOpts auth.Op
 	return &gerritClientWrapper{client: client, project: project}, nil
 }
 
+// getChange gets info for a Gerrit change.
+func (c *gerritClientWrapper) getChange(ctx context.Context, changeNum int64) (*gerritpb.ChangeInfo, error) {
+	resp, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
+		Number:  changeNum,
+		Options: []gerritpb.QueryOption{gerritpb.QueryOption_ALL_REVISIONS},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get change: %v", err)
+	}
+	return resp, nil
+}
+
 // createChange creates an empty Gerrit change.
 func (c *gerritClientWrapper) createChange(ctx context.Context, subject, baseCommit string) (*gerritpb.ChangeInfo, error) {
 	resp, err := c.client.CreateChange(ctx, &gerritpb.CreateChangeRequest{

@@ -148,6 +148,11 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err := gerritClient.publishEdits(ctx, changeInfo.Number); err != nil {
 		return err
 	}
+	// Grab post-edit ChangeInfo prior to dumping to JSON.
+	changeInfo, err = gerritClient.getChange(ctx, changeInfo.Number)
+	if err != nil {
+		return err
+	}
 	out := os.Stdout
 	if c.jsonOutput != "-" {
 		out, err = os.Create(c.jsonOutput)
