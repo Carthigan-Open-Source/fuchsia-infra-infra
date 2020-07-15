@@ -161,6 +161,8 @@ go.chromium.org/luci v0.0.0-20200502172955-ba1dbf255208 h1:ZhAof78/orfTT3L0crZ5K
 go.chromium.org/luci v0.0.0-20200502172955-ba1dbf255208/go.mod h1:MIQewVTLvOvc0UioV0JNqTNO/RspKFS0XEeoKrOxsdM=
 go.chromium.org/luci v0.0.0-20200618184218-0a74025c6b50 h1:5UP/hlkUwUM36dYoSVR7XzydvHLkblFprg5UfQ+RVlU=
 go.chromium.org/luci v0.0.0-20200618184218-0a74025c6b50/go.mod h1:MIQewVTLvOvc0UioV0JNqTNO/RspKFS0XEeoKrOxsdM=
+go.chromium.org/luci v0.0.0-20200714225445-1392f6f70b6d h1:xcPVd/CAMAMaXmQ6LolssPFGrztQ5ZaB5u5/t+kgdIw=
+go.chromium.org/luci v0.0.0-20200714225445-1392f6f70b6d/go.mod h1:MIQewVTLvOvc0UioV0JNqTNO/RspKFS0XEeoKrOxsdM=
 go.fuchsia.dev/fuchsia v0.0.0-20200428055653-c6718692bc20 h1:eDwOWbKauksACQGG3csBzFxPeGFy7Wag83ba6D8EvRw=
 go.fuchsia.dev/fuchsia v0.0.0-20200428055653-c6718692bc20/go.mod h1:UW6wH97UX+1WpRyT15aaOnHLqC1nGmmxF1GGmHXP8kc=
 go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff h1:FKDLyKcMCfPoFxjcNp97H5t4T2Zr2pKt+e4e9PGW+2g=
