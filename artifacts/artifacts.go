@@ -46,6 +46,7 @@ func (c *Client) GetBuildDir(bucket, build string) Directory {
 	}
 	return &BuildDirectory{&directory{
 		bucket: bkt,
+		bucketName: bucket,
 		root:   root,
 	}}
 }

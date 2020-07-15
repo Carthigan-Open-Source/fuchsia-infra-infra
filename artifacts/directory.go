@@ -47,8 +47,9 @@ func (d BuildDirectory) NewTestOutputObject(ctx context.Context, testName, envNa
 // filesystem-like interface for a Cloud Storage object hierarchy where "/" is used as the
 // path separator. Any methods added to this struct are forward to other directory types.
 type directory struct {
-	bucket *storage.BucketHandle
-	root   string
+	bucket     *storage.BucketHandle
+	bucketName string
+	root       string
 }
 
 // Object returns a handle to the given object within this directory. objPath is the path to
@@ -96,6 +97,9 @@ func (d *directory) List(ctx context.Context, prefix string) ([]string, error) {
 		items = append(items, strings.TrimPrefix(attrs.Name, d.root+"/"))
 	}
 
+	if len(items) == 0 {
+		return nil, fmt.Errorf("nothing matched prefix gs://%s/%s", d.bucketName, prefix)
+	}
 	return items, nil
 }
 
