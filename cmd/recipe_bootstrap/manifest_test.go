@@ -16,7 +16,7 @@ func TestResolveRecipesPackage(t *testing.T) {
 		prebuiltsXML    string
 		expectedName    string
 		expectedVersion string
-		expectedErr     bool
+		expectErr       bool
 	}{
 		{
 			`
@@ -73,7 +73,7 @@ func TestResolveRecipesPackage(t *testing.T) {
 	for _, test := range tests {
 		pkg, err := resolveRecipesPackage(strings.NewReader(test.prebuiltsXML))
 		if err == nil {
-			if test.expectedErr {
+			if test.expectErr {
 				t.Fatalf("expected error, got nil")
 			}
 			if pkg.Name != test.expectedName {
@@ -82,7 +82,7 @@ func TestResolveRecipesPackage(t *testing.T) {
 			if pkg.Version != test.expectedVersion {
 				t.Fatalf("version %q does not match expected %q", pkg.Version, test.expectedVersion)
 			}
-		} else if !test.expectedErr {
+		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 	}

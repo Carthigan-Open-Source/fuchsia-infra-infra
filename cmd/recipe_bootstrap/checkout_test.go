@@ -18,7 +18,7 @@ func TestResolveIntegrationURL(t *testing.T) {
 		gerritHost  string
 		gitilesHost string
 		expectedURL string
-		expectedErr bool
+		expectErr   bool
 	}{
 		{
 			"https://fuchsia-review.googlesource.com",
@@ -53,13 +53,13 @@ func TestResolveIntegrationURL(t *testing.T) {
 		}
 		integrationURL, err := resolveIntegrationURL(&buildInput)
 		if err == nil {
-			if test.expectedErr {
+			if test.expectErr {
 				t.Fatalf("expected error, got nil")
 			}
 			if integrationURL.String() != expectedURL.String() {
 				t.Fatalf("integration URL %q does not match expected %q", integrationURL, expectedURL)
 			}
-		} else if !test.expectedErr {
+		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 	}

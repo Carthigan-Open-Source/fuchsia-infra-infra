@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -117,17 +118,27 @@ func (sr *bootstrapStepRunner) getStderrLog(ctx context.Context, name string, st
 	return &log, nil
 }
 
-// A stepFunc which resolves an integration checkout.
-func resolveCheckout(ctx context.Context, build *buildbucketpb.Build) error {
+// A stepFunc which resolves the recipe version to use.
+// If the recipe version is not set in Build.Input.Properties,
+// resolves the recipe version in a checkout and sets the recipe
+// version property.
+func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error {
+	recipeVersion, err := getRecipeVersionProperty(build)
+	if err != nil {
+		return err
+	}
+	// If the recipe version property is already set, we're done.
+	if recipeVersion != "" {
+		return nil
+	}
+	// Otherwise, resolve the recipe version from the checkout.
 	integrationURL, err := resolveIntegrationURL(build.Input)
 	if err != nil {
 		return err
 	}
-	return checkout.Checkout(*build.Input, *integrationURL, defaultIntegrationRef)
-}
-
-// A stepFunc which resolves the recipes version in a checkout and downloads the bundle.
-func resolveRecipeBundle(ctx context.Context, build *buildbucketpb.Build) error {
+	if err := checkout.Checkout(*build.Input, *integrationURL, defaultIntegrationRef); err != nil {
+		return err
+	}
 	manifestXML, err := os.Open(recipesManifest)
 	if err != nil {
 		return err
@@ -137,16 +148,33 @@ func resolveRecipeBundle(ctx context.Context, build *buildbucketpb.Build) error 
 	if err != nil {
 		return err
 	}
-	return ensure(ctx, pkg, cipdRoot)
+	return setRecipeVersionProperty(build, pkg.Version)
 }
 
-// BootstrapRecipe resolves the recipes version to use, downloads
-// the recipe bundle from CIPD, and uses the bundle to run the build.
-func bootstrapRecipe(ctx context.Context, sr stepRunner) error {
-	if err := sr.runStep(ctx, "resolve checkout", resolveCheckout); err != nil {
+// A stepFunc which downloads the recipe bundle at the version
+// specified by Build.Input.Properties.
+func downloadRecipeBundle(ctx context.Context, build *buildbucketpb.Build) error {
+	recipeVersion, err := getRecipeVersionProperty(build)
+	if err != nil {
 		return err
 	}
-	if err := sr.runStep(ctx, "resolve recipe bundle", resolveRecipeBundle); err != nil {
+	if recipeVersion == "" {
+		return errors.New("recipe_version property is unexpectedly empty")
+	}
+	pkg := packageDef{
+		Name:    recipesPackageName,
+		Version: recipeVersion,
+	}
+	return ensure(ctx, &pkg, cipdRoot)
+}
+
+// BootstrapRecipe resolves the recipe version to use, downloads
+// the recipe bundle from CIPD, and uses the bundle to run the build.
+func bootstrapRecipe(ctx context.Context, sr stepRunner) error {
+	if err := sr.runStep(ctx, "resolve recipe version", resolveRecipeVersion); err != nil {
+		return err
+	}
+	if err := sr.runStep(ctx, "download recipe bundle", downloadRecipeBundle); err != nil {
 		return err
 	}
 	invokeOpts := invoke.Options{Namespace: namespace}

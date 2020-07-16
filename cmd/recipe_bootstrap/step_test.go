@@ -41,11 +41,11 @@ func TestRunStep(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		name               string
-		fn                 stepFunc
-		sr                 stepRunner
-		expectedRunStepErr bool
-		expectedInvokeErr  bool
+		name             string
+		fn               stepFunc
+		sr               stepRunner
+		expectRunStepErr bool
+		expectInvokeErr  bool
 	}{
 		{
 			"successful step",
@@ -67,18 +67,18 @@ func TestRunStep(t *testing.T) {
 		ctx := context.Background()
 		err := test.sr.runStep(ctx, test.name, test.fn)
 		if err == nil {
-			if test.expectedRunStepErr {
+			if test.expectRunStepErr {
 				t.Fatalf("expected error, got nil")
 			}
-		} else if !test.expectedRunStepErr {
+		} else if !test.expectRunStepErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 		err = test.sr.invoke(ctx, []string{}, &invoke.Options{})
 		if err == nil {
-			if test.expectedInvokeErr {
+			if test.expectInvokeErr {
 				t.Fatalf("expected error, got nil")
 			}
-		} else if !test.expectedInvokeErr {
+		} else if !test.expectInvokeErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 	}
