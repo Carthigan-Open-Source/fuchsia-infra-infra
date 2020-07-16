@@ -49,7 +49,7 @@ func TestBootstrapStepRunner(t *testing.T) {
 		expectedLogName string
 		expectedLogUrl  string
 		expectedTs      *timestamp.Timestamp
-		expectedErr     bool
+		expectErr       bool
 	}{
 		{
 			"successful step",
@@ -94,6 +94,9 @@ func TestBootstrapStepRunner(t *testing.T) {
 		if step.Status != test.expectedStatus {
 			t.Fatalf("expected status %s, got %s", test.expectedStatus, step.Status)
 		}
+		if step.Status == buildbucketpb.Status_INFRA_FAILURE && test.sr.build.Status != buildbucketpb.Status_INFRA_FAILURE {
+			t.Fatalf("expected build status %s, got %s", buildbucketpb.Status_INFRA_FAILURE, test.sr.build.Status)
+		}
 		if test.expectedLogName != "" {
 			log := step.Logs[0]
 			if log.Name != test.expectedLogName {
@@ -104,10 +107,10 @@ func TestBootstrapStepRunner(t *testing.T) {
 			}
 		}
 		if err == nil {
-			if test.expectedErr {
+			if test.expectErr {
 				t.Fatalf("expected error, got nil")
 			}
-		} else if !test.expectedErr {
+		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 		st, err := ptypes.Timestamp(step.StartTime)
@@ -135,8 +138,8 @@ func TestBootstrapRecipe(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		sr          stepRunner
-		expectedErr bool
+		sr        stepRunner
+		expectErr bool
 	}{
 		{
 			&successfulStepRunner{},
@@ -152,10 +155,10 @@ func TestBootstrapRecipe(t *testing.T) {
 		ctx := context.Background()
 		err := bootstrapRecipe(ctx, test.sr)
 		if err == nil {
-			if test.expectedErr {
+			if test.expectErr {
 				t.Fatalf("expected error, got nil")
 			}
-		} else if !test.expectedErr {
+		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
 	}

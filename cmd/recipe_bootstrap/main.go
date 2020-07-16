@@ -58,6 +58,8 @@ func (sr *bootstrapStepRunner) runStep(ctx context.Context, name string, fn step
 	logs := []*buildbucketpb.Log{}
 	if err != nil {
 		status = buildbucketpb.Status_INFRA_FAILURE
+		// Mark the overall build purple as well.
+		sr.build.Status = status
 		log, logErr := sr.getStderrLog(ctx, name, err)
 		if logErr != nil {
 			return logErr
