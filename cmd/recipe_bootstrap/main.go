@@ -56,10 +56,21 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	if err != nil {
 		return err
 	}
-	if err := checkout.Checkout(*build.Input, *integrationURL, defaultIntegrationRef); err != nil {
+	// Do a checkout in a temporary directory to avoid checkout conflicts with
+	// the recipe's working directory.
+	cwd, err := os.Getwd()
+	if err != nil {
 		return err
 	}
-	manifestXML, err := os.Open(recipesManifest)
+	dir, err := ioutil.TempDir(cwd, "checkout")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := checkout.Checkout(*build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
+		return err
+	}
+	manifestXML, err := os.Open(filepath.Join(dir, recipesManifest))
 	if err != nil {
 		return err
 	}

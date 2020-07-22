@@ -56,7 +56,7 @@ func TestCheckoutChange(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	executor := execution.NewExecutor(&stdout, &stderr)
+	executor := execution.NewExecutor(&stdout, &stderr, "")
 	// Use the path to git loaded in the checkout package's init() function.
 	if err := executor.Exec(git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
 		t.Fatal(err, stderr.String())
@@ -95,7 +95,7 @@ func TestCheckoutCommit(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	executor := execution.NewExecutor(&stdout, &stderr)
+	executor := execution.NewExecutor(&stdout, &stderr, "")
 
 	// Use the path to git loaded in the checkout package's init() function.
 	if err := executor.Exec(git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
@@ -136,7 +136,7 @@ func doCheckout(input buildbucketpb.Build_Input, repoURL url.URL) error {
 	if isInGitCheckout() {
 		return errors.New("failed test precondition: already in a git checkout")
 	}
-	if err := Checkout(input, repoURL, "HEAD"); err != nil {
+	if err := Checkout(input, repoURL, "HEAD", ""); err != nil {
 		return fmt.Errorf("checkout failed: %v", err)
 	}
 	if !isInGitCheckout() {
@@ -146,7 +146,7 @@ func doCheckout(input buildbucketpb.Build_Input, repoURL url.URL) error {
 }
 
 func isInGitCheckout() bool {
-	executor := execution.NewExecutor(os.Stdout, os.Stderr)
+	executor := execution.NewExecutor(os.Stdout, os.Stderr, "")
 	err := executor.Exec(git, "status")
 	if err == nil {
 		log.Println(err)

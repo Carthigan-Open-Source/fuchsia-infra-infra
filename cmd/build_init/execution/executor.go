@@ -16,11 +16,12 @@ import (
 type Executor struct {
 	stdout io.Writer
 	stderr io.Writer
+	dir    string
 }
 
 // NewExecutor returns a new Executor that writes to stdout and stderr.
-func NewExecutor(stdout, stderr io.Writer) *Executor {
-	return &Executor{stdout: stdout, stderr: stderr}
+func NewExecutor(stdout, stderr io.Writer, dir string) *Executor {
+	return &Executor{stdout: stdout, stderr: stderr, dir: dir}
 }
 
 // Exec runs the command at path with args.
@@ -31,6 +32,7 @@ func (e Executor) Exec(path string, args ...string) error {
 		Env:    os.Environ(),
 		Stdout: e.stdout,
 		Stderr: e.stderr,
+		Dir:    e.dir,
 	}
 	return cmd.Run()
 }

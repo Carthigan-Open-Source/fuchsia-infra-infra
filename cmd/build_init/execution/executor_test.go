@@ -37,7 +37,7 @@ func TestExecAllWithRetries(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			executor := NewExecutor(&stdout, &stderr)
+			executor := NewExecutor(&stdout, &stderr, "")
 			var cmds [][]string
 			var expectedErr bool
 			for _, cmd := range test.cmds {

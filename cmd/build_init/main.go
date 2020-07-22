@@ -130,7 +130,7 @@ func validateBuild(build buildbucketpb.Build) error {
 
 // Execute runs the program. Public for testing.
 func Execute(ctx context.Context, build *buildbucketpb.Build, specRepoURL *url.URL, specPath string, specRef string) (code int) {
-	if err := checkout.Checkout(*build.Input, *specRepoURL, specRef); err != nil {
+	if err := checkout.Checkout(*build.Input, *specRepoURL, specRef, ""); err != nil {
 		log.Printf("failed to checkout %s: %v", specRepoURL.String(), err)
 		return ExitFatal
 	}
