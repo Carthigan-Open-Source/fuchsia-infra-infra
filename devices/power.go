@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"strconv"
 	"time"
 
@@ -192,29 +193,23 @@ func (s *SshRebooter) reboot() error {
 		return err
 	}
 
-	client, err := sshutil.ConnectToNodeDeprecated(context.Background(), s.nodename, config)
+	client, err := sshutil.ConnectToNode(context.Background(), s.nodename, config)
 	if err != nil {
 		return err
 	}
 
 	defer client.Close()
 
-	session, err := client.NewSession()
+	session, err := client.Start(context.Background(), []string{"dm", "reboot-recovery"}, os.Stdout, os.Stderr)
 	if err != nil {
 		return err
 	}
 
 	defer session.Close()
 
-	// Invoke `dm reboot-recovery`
-	err = session.Start("dm reboot-recovery")
-	if err != nil {
-		return err
-	}
-
 	done := make(chan error)
 	go func() {
-		done <- session.Wait()
+		done <- session.Wait(context.Background())
 	}()
 
 	select {
