@@ -2,71 +2,46 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
-	"fmt"
-	"io/ioutil"
 	"log"
 	"net"
 	"os"
 	"os/signal"
 	"syscall"
 	"go.fuchsia.dev/fuchsia/tools/serial"
-	"golang.org/x/sync/errgroup"
 )
 
 var (
-	configPath string
+	serialPath string
+	serialSocketPath string
 )
 
-type Config struct {
-	// Path to the serial device.
-	Serial string `json:"serial"`
-	// Path to the serial socket.
-	SerialSocket string `json:"serial_socket"`
-}
-
 func init() {
-	flag.StringVar(&configPath, "config", "/etc/device_management/device_config.json", "path to the device config file")
+	flag.StringVar(&serialPath, "serial", "", "Path to the serial device")
+	flag.StringVar(&serialSocketPath, "socket", "", "Path to the socket you wish to create")
 }
 
 func execute(ctx context.Context) error {
-	configData, err := ioutil.ReadFile(configPath)
+	serialDevice, err := serial.Open(serialPath)
 	if err != nil {
 		return err
 	}
-	var configs []Config
-	if err := json.Unmarshal(configData, &configs); err != nil {
+	if err := os.Remove(serialSocketPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-
-	var eg errgroup.Group
-	for _, c := range configs {
-		fmt.Printf("setting up mux for %s\n", c.Serial)
-		serialDevice, err := serial.Open(c.Serial)
-		if err != nil {
-			return err
-		}
-		if err := os.Remove(c.SerialSocket); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		addr := &net.UnixAddr{Name: c.SerialSocket, Net: "unix"}
-		l, err := net.ListenUnix("unix", addr)
-		if err != nil {
-			return err
-		}
-		sOpts := serial.ServerOptions{
-			StartAtEnd: true,
-		}
-		server := serial.NewServer(serialDevice, sOpts)
-		eg.Go(func() error {
-			if err := server.Run(ctx, l); err != nil && ctx.Err() == nil {
-				return err
-			}
-			return nil
-		})
+	addr := &net.UnixAddr{Name: serialSocketPath, Net: "unix"}
+	l, err := net.ListenUnix("unix", addr)
+	if err != nil {
+		return err
 	}
-	return eg.Wait()
+	sOpts := serial.ServerOptions{
+		StartAtEnd: true,
+	}
+	server := serial.NewServer(serialDevice, sOpts)
+	if err := server.Run(ctx, l); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
 }
 
 func main() {
