@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io/ioutil"
 	"log"
@@ -85,10 +86,13 @@ func runBeforeTaskCmds(ctx context.Context, botfilePath string) (int, error) {
 			return failureExitCode, err
 		}
 		for _, c := range cmds.Commands {
+			log.Printf("running command: %v", c)
 			if exitCode := runSubprocess(ctx, c); exitCode != 0 {
-				return exitCode, nil
+				return exitCode, errors.New("failed to run before task hook")
 			}
 		}
+	} else {
+		log.Printf("botfile path was empty, no hooks found")
 	}
 	return 0, nil
 }
@@ -106,6 +110,9 @@ func execute(ctx context.Context, subcommandArgs []string, botfilePath string) (
 func main() {
 	// Initialize
 	flag.Parse()
+
+	log.SetFlags(log.Ltime | log.Lmicroseconds)
+	log.SetPrefix("catalyst")
 
 	// Handle SIGTERM
 	ctx, cancel := context.WithCancel(context.Background())

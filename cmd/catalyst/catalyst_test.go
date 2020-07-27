@@ -76,4 +76,3 @@ func TestSigtermDoneSubprocess(t *testing.T) {
 	exitCode := runSubprocess(subprocessCtx, cmd)
 	checkExitCode(t, exitCode, successExitCode)
 }
-
