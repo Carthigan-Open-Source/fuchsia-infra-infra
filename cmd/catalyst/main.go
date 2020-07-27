@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -91,6 +92,10 @@ func runBeforeTaskCmds(ctx context.Context, botfilePath string) (int, error) {
 				return exitCode, errors.New("failed to run before task hook")
 			}
 		}
+		// Sleep for 30 seconds to allow any side effects of the before task hooks to complete.
+		// This is necessary for things like reboots.
+		// TODO(fxb/57158): Poll instead of sleeping.
+		time.Sleep(30 * time.Second)
 	} else {
 		log.Printf("botfile path was empty, no hooks found")
 	}
@@ -112,7 +117,7 @@ func main() {
 	flag.Parse()
 
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
-	log.SetPrefix("catalyst")
+	log.SetPrefix("[catalyst] ")
 
 	// Handle SIGTERM
 	ctx, cancel := context.WithCancel(context.Background())
