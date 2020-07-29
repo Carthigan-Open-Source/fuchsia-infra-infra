@@ -127,6 +127,7 @@ func getSerialNumber(fPath string) (string, error) {
 
 func main() {
 	ctx := context.Background()
+	flag.Parse()
 
 	files, err := ioutil.ReadDir(serialDir)
 	if err != nil {
