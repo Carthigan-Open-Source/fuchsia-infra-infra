@@ -2,36 +2,47 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log"
+	"io/ioutil"
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"go.fuchsia.dev/fuchsia/tools/serial"
 )
 
 var (
-	serialPath string
-	serialSocketPath string
+	configPath string
 )
 
-func init() {
-	flag.StringVar(&serialPath, "serial", "", "Path to the serial device")
-	flag.StringVar(&serialSocketPath, "socket", "", "Path to the socket you wish to create")
+type Config struct {
+	SerialPath string `json:"serial"`
+	SerialSocketPath string `json:"serial_socket"`
 }
 
-func execute(ctx context.Context) error {
+func init() {
+	flag.StringVar(&configPath, "config", "/etc/device_management/device_config.json", "Path to the device config file")
+}
+
+func runSingleMultiplexer(ctx context.Context, serialPath string, serialSocketPath string) error {
 	serialDevice, err := serial.Open(serialPath)
 	if err != nil {
 		return err
 	}
+	defer serialDevice.Close()
 	if err := os.Remove(serialSocketPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	addr := &net.UnixAddr{Name: serialSocketPath, Net: "unix"}
 	l, err := net.ListenUnix("unix", addr)
 	if err != nil {
+		return err
+	}
+	defer os.Remove(serialSocketPath)
+	if err := os.Chmod(serialSocketPath, 0777); err != nil {
 		return err
 	}
 	sOpts := serial.ServerOptions{
@@ -41,6 +52,39 @@ func execute(ctx context.Context) error {
 	if err := server.Run(ctx, l); err != nil && ctx.Err() == nil {
 		return err
 	}
+	return nil
+}
+
+func execute(ctx context.Context) error {
+	// Read and unmarshal the config.
+	data, err := ioutil.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var configs []Config
+	if err := json.Unmarshal(data, &configs); err != nil {
+		return err
+	}
+
+	var wg sync.WaitGroup
+	for _, c := range configs {
+		wg.Add(1)
+		go func(c Config) {
+			log.Printf("starting mux at %s for serial line %s", c.SerialSocketPath, c.SerialPath)
+
+			// Create a multiplexer. Keep retrying on failure. This will make this resistant to unexpected unplug
+			// events.
+			for {
+				if err := runSingleMultiplexer(ctx, c.SerialPath, c.SerialSocketPath); err != nil {
+					log.Printf("serial server for %s failed with error: %v, retrying", c.SerialPath, err)
+				} else {
+					break
+				}
+			}
+			wg.Done()
+		}(c)
+	}
+	wg.Wait()
 	return nil
 }
 
@@ -61,6 +105,6 @@ func main() {
 		}
 	}()
 	if err := execute(ctx); err != nil {
-		log.Fatalf("serial server error: %v", err)
+		log.Fatal(err)
 	}
 }
