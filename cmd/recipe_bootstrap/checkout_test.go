@@ -17,22 +17,33 @@ func TestResolveIntegrationURL(t *testing.T) {
 	var tests = []struct {
 		gerritHost  string
 		gitilesHost string
+		project     string
 		expectedURL string
 		expectErr   bool
 	}{
 		{
-			"https://fuchsia-review.googlesource.com",
+			"fuchsia-review.googlesource.com",
 			"",
+			"integration",
 			"https://fuchsia.googlesource.com/integration",
 			false,
 		},
 		{
 			"",
-			"https://fuchsia.googlesource.com",
+			"fuchsia.googlesource.com",
+			"integration",
 			"https://fuchsia.googlesource.com/integration",
 			false,
 		},
 		{
+			"",
+			"fuchsia.googlesource.com",
+			"fuchsia",
+			"https://fuchsia.googlesource.com/integration",
+			false,
+		},
+		{
+			"",
 			"",
 			"",
 			"",
@@ -43,9 +54,9 @@ func TestResolveIntegrationURL(t *testing.T) {
 	for _, test := range tests {
 		buildInput := buildbucketpb.Build_Input{}
 		if test.gerritHost != "" {
-			buildInput.GerritChanges = []*buildbucketpb.GerritChange{{Host: test.gerritHost}}
+			buildInput.GerritChanges = []*buildbucketpb.GerritChange{{Host: test.gerritHost, Project: test.project}}
 		} else if test.gitilesHost != "" {
-			buildInput.GitilesCommit = &buildbucketpb.GitilesCommit{Host: test.gitilesHost}
+			buildInput.GitilesCommit = &buildbucketpb.GitilesCommit{Host: test.gitilesHost, Project: test.project}
 		}
 		expectedURL, err := url.Parse(test.expectedURL)
 		if err != nil {

@@ -7,7 +7,6 @@ package main
 import (
 	"fmt"
 	"net/url"
-	"path"
 	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -23,10 +22,9 @@ func resolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, err
 	} else {
 		return nil, fmt.Errorf("could not resolve host")
 	}
-	resolvedURL, err := url.Parse(host)
-	if err != nil {
-		return nil, fmt.Errorf("could not parse host as URL: %v", err)
-	}
-	resolvedURL.Path = path.Join(resolvedURL.Path, "integration")
-	return resolvedURL, nil
+	return &url.URL{
+		Scheme: "https",
+		Host:   host,
+		Path:   "integration",
+	}, nil
 }

@@ -68,7 +68,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	}
 	defer os.RemoveAll(dir)
 	if err := checkout.Checkout(*build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
-		return err
+		return fmt.Errorf("failed to checkout: %v", err)
 	}
 	manifestXML, err := os.Open(filepath.Join(dir, recipesManifest))
 	if err != nil {
