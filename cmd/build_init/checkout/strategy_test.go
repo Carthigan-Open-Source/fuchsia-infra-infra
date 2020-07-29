@@ -84,6 +84,26 @@ func TestNewCheckoutStrategy(t *testing.T) {
 			},
 		},
 		{
+			name: "should checkout gerrit change if no gitiles commit",
+			specRepoURL: url.URL{
+				Scheme: "https",
+				Host:   "fuchsia.googlesource.com",
+				Path:   "/repo",
+			},
+			input: buildbucketpb.Build_Input{
+				GerritChanges: []*buildbucketpb.GerritChange{{
+					Host:    "fuchsia-review.googlesource.com",
+					Project: "repo",
+				}},
+			},
+			expectedStrategy: &checkoutChange{
+				change: &buildbucketpb.GerritChange{
+					Host:    "fuchsia-review.googlesource.com",
+					Project: "repo",
+				},
+			},
+		},
+		{
 			name: "should checkout from specRef if the gitiles commit is for a different project",
 			specRepoURL: url.URL{
 				Scheme: "https",

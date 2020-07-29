@@ -93,16 +93,21 @@ func (c checkoutChange) Checkout(executor *execution.Executor) error {
 	host := removeCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
 	ref := gitilesChangeRef(*c.change)
-	return executor.ExecAllWithRetries([][]string{
+	cmds := [][]string{
 		// Checkout the patch.
 		{git, "init"},
 		{git, "remote", "add", "origin", url},
 		{git, "fetch", "--tags", "origin", ref},
 		{git, "checkout", "--force", "FETCH_HEAD"},
-		// Rebase on top of parent.
-		{git, "fetch", "origin", c.parent.Id},
-		{git, "rebase", "FETCH_HEAD"},
-	}, 2)
+	}
+	if c.parent != nil {
+		cmds = append(cmds, [][]string{
+			// Rebase on top of parent.
+			{git, "fetch", "origin", c.parent.Id},
+			{git, "rebase", "FETCH_HEAD"},
+		}...)
+	}
+	return executor.ExecAllWithRetries(cmds, 2)
 }
 
 // checks out from a Gitiles commit.
