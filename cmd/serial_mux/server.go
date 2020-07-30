@@ -1,0 +1,200 @@
+// Copyright 2020 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can
+// found in the LICENSE file.
+
+// +build !darwin
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"syscall"
+)
+
+const (
+	maxConnections = 32
+	bufferSize     = 4096
+)
+
+// Server is a serial multiplexing server that redirects i/o over
+// unix domain sockets.
+type Server struct {
+	ServerOptions
+	serialFd  int
+	clientFds map[int]bool
+}
+
+// ServerOptions specifies additional options that modify the behavior
+// off the server.
+type ServerOptions struct {
+	// Logger when set to non-nil receives debugging output.
+	Logger *log.Logger
+}
+
+// NewServer instantiates a new serial server that multiplexes i/o
+// from the given serial device.
+func NewServer(serialFd int, opts *ServerOptions) *Server {
+	return &Server{
+		serialFd:  serialFd,
+		clientFds: make(map[int]bool),
+	}
+}
+
+func (s *Server) copyData(buffer []byte, src int, dests ...int) error {
+	// Read data from the src.
+	bytesRead, err := syscall.Read(src, buffer)
+	if err != nil {
+		return err
+	}
+
+	// Write data asynchronously to all destinations.
+	dataSlice := buffer[0:bytesRead]
+	for _, dest := range dests {
+		dst := dest
+		go syscall.Write(dst, dataSlice)
+	}
+	return nil
+}
+
+func (s *Server) acceptConnection(epfd int, listenerFd int) error {
+	connFd, _, err := syscall.Accept(listenerFd)
+	if err != nil {
+		return err
+	}
+	s.logf("fd %d has connected", connFd)
+	// Nonblocking sockets help minimize epoll_wait() time.
+	if err := syscall.SetNonblock(connFd, true); err != nil {
+		return err
+	}
+	event := &syscall.EpollEvent{
+		Events: syscall.EPOLLIN,
+		Fd:     int32(connFd),
+	}
+	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, connFd, event); err != nil {
+		return err
+	}
+	s.clientFds[connFd] = true
+	return nil
+}
+
+func (s *Server) removeConnection(epfd int, connFd int) error {
+	s.logf("fd %d has disconnected", connFd)
+	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_DEL, connFd, nil); err != nil {
+		return err
+	}
+	if err := syscall.Close(connFd); err != nil {
+		return err
+	}
+	delete(s.clientFds, connFd)
+	return nil
+}
+
+// Run begins the server and blocks until the context signals done or an error
+// is encountered reading from serial. While running, all serial i/o is
+// forwarded to and from the any connection accepted by the listener.
+// The listener is closed by the time Run returns.
+func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
+	// Get a copy of the fd to the listener.
+	listenerFile, err := listener.File()
+	if err != nil {
+		return err
+	}
+	defer listenerFile.Close()
+	// We have to close the listener as well, because listener.File() creates
+	// and returns a copy of the desired file descriptor.
+	defer listener.Close()
+	listenerFd := int(listenerFile.Fd())
+
+	epfd, err := syscall.EpollCreate(maxConnections)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(epfd)
+
+	// Register the serial line and socket with the epoll instance.
+	event := &syscall.EpollEvent{
+		Events: syscall.EPOLLIN,
+		Fd:     int32(s.serialFd),
+	}
+	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, s.serialFd, event); err != nil {
+		return err
+	}
+	event = &syscall.EpollEvent{
+		Events: syscall.EPOLLIN,
+		Fd:     int32(listenerFd),
+	}
+	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, listenerFd, event); err != nil {
+		return err
+	}
+	events := make([]syscall.EpollEvent, maxConnections)
+	for {
+		// If the context has been canceled, close all sockets and exit out.
+		if err := ctx.Err(); err != nil {
+			for connFd := range s.clientFds {
+				syscall.Close(connFd)
+			}
+			break
+		}
+		numFds, err := syscall.EpollWait(epfd, events, 1000) // Wait for 1s before timing out.
+		if err != nil {
+			// EINTR is (primarily) triggered by EpollWait timeouts, which are
+			// part of proper functionality in this server.
+			if err == syscall.EINTR {
+				continue
+			}
+			return err
+		}
+		serialBuffer := make([]byte, bufferSize)
+		connBuffer := make([]byte, bufferSize)
+		for _, event := range events[0:numFds] {
+			switch eventFd := int(event.Fd); eventFd {
+			case listenerFd:
+				if (event.Events & syscall.EPOLLIN) > 0 {
+					// Handle new incoming connections.
+					if err := s.acceptConnection(epfd, listenerFd); err != nil {
+						return err
+					}
+				} else {
+					// The listener was closed or corrupted, exit.
+					return fmt.Errorf("unable to handle event 0x%x on listener", event.Events)
+				}
+			case s.serialFd:
+				if (event.Events & syscall.EPOLLIN) > 0 {
+					// Handle input from the serial device.
+					connSlice := []int{}
+					for connFd := range s.clientFds {
+						connSlice = append(connSlice, connFd)
+					}
+					if err := s.copyData(serialBuffer, int(s.serialFd), connSlice...); err != nil {
+						return err
+					}
+				} else {
+					// The serial device was closed or corrupted, exit.
+					return fmt.Errorf("unable to handle event 0x%x on listener", event.Events)
+				}
+			default:
+				// Handle either input or hangup from a client.
+				if (event.Events & syscall.EPOLLHUP) > 0 {
+					if err := s.removeConnection(epfd, eventFd); err != nil {
+						return err
+					}
+				} else if (event.Events & syscall.EPOLLIN) > 0 {
+					// Handle incoming data on connections.
+					if err := s.copyData(connBuffer, int(event.Fd), s.serialFd); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) logf(format string, args ...interface{}) {
+	if s.Logger != nil {
+		s.Logger.Printf(format, args...)
+	}
+}

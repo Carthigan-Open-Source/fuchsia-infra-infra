@@ -1,17 +1,22 @@
+// Copyright 2020 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can
+// found in the LICENSE file.
+
+// +build !darwin
+
 package main
 
 import (
 	"context"
 	"encoding/json"
 	"flag"
-	"log"
 	"io/ioutil"
+	"log"
 	"net"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
-	"go.fuchsia.dev/fuchsia/tools/serial"
 )
 
 var (
@@ -19,7 +24,7 @@ var (
 )
 
 type Config struct {
-	SerialPath string `json:"serial"`
+	SerialPath       string `json:"serial"`
 	SerialSocketPath string `json:"serial_socket"`
 }
 
@@ -28,7 +33,7 @@ func init() {
 }
 
 func runSingleMultiplexer(ctx context.Context, serialPath string, serialSocketPath string) error {
-	serialDevice, err := serial.Open(serialPath)
+	serialDevice, err := Open(serialPath)
 	if err != nil {
 		return err
 	}
@@ -45,10 +50,7 @@ func runSingleMultiplexer(ctx context.Context, serialPath string, serialSocketPa
 	if err := os.Chmod(serialSocketPath, 0777); err != nil {
 		return err
 	}
-	sOpts := serial.ServerOptions{
-		StartAtEnd: true,
-	}
-	server := serial.NewServer(serialDevice, sOpts)
+	server := NewServer(int(serialDevice.Fd()), &ServerOptions{})
 	if err := server.Run(ctx, l); err != nil && ctx.Err() == nil {
 		return err
 	}
