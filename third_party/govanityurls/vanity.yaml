@@ -1,0 +1,26 @@
+host: go.fuchsia.dev
+
+paths:
+  /fuchsia:
+    repo: https://fuchsia.googlesource.com/fuchsia
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/fuchsia
+      https://fuchsia.googlesource.com/fuchsia/+/master{/dir}
+      https://fuchsia.googlesource.com/fuchsia/+/master{/dir}/{file}#{line}
+
+  /infra:
+    repo: https://fuchsia.googlesource.com/infra/infra
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/infra/infra
+      https://fuchsia.googlesource.com/infra/infra/+/master{/dir}
+      https://fuchsia.googlesource.com/infra/infra/+/master{/dir}/{file}#{line}
+
+  /tools:
+    repo: https://fuchsia.googlesource.com/tools
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/tools
+      https://fuchsia.googlesource.com/tools/+/master{/dir}
+      https://fuchsia.googlesource.com/tools/+/master{/dir}/{file}#{line}
