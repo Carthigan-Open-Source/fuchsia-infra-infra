@@ -17,6 +17,11 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
+)
+
+const (
+	retryInterval = 5 * time.Second
 )
 
 var (
@@ -76,7 +81,7 @@ func execute(ctx context.Context) error {
 
 			// Create a multiplexer. Keep retrying on failure. This will make this resistant to unexpected unplug
 			// events.
-			for {
+			for range time.Tick(retryInterval) {
 				if err := runSingleMultiplexer(ctx, c.SerialPath, c.SerialSocketPath); err != nil {
 					log.Printf("serial server for %s failed with error: %v, retrying", c.SerialPath, err)
 				} else {
