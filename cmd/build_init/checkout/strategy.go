@@ -93,11 +93,20 @@ func (c checkoutChange) Checkout(executor *execution.Executor) error {
 	host := removeCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
 	ref := gitilesChangeRef(*c.change)
+
+	// If rebase is not necessary, we only need to fetch depth 1.
+	var fetchOpt string
+	if c.parent == nil {
+		fetchOpt = "--depth=1"
+	} else {
+		fetchOpt = "--tags"
+	}
+
 	cmds := [][]string{
 		// Checkout the patch.
 		{git, "init"},
 		{git, "remote", "add", "origin", url},
-		{git, "fetch", "--tags", "origin", ref},
+		{git, "fetch", fetchOpt, "origin", ref},
 		{git, "checkout", "--force", "FETCH_HEAD"},
 	}
 	if c.parent != nil {
