@@ -43,18 +43,22 @@ func NewServer(serialFd int, opts *ServerOptions) *Server {
 	}
 }
 
-func (s *Server) copyData(buffer []byte, src int, dests ...int) error {
+func (s *Server) copyData(sync bool, buffer []byte, src int, dests ...int) error {
 	// Read data from the src.
 	bytesRead, err := syscall.Read(src, buffer)
 	if err != nil {
 		return err
 	}
 
-	// Write data asynchronously to all destinations.
+	// Write data to all destinations.
 	dataSlice := buffer[0:bytesRead]
 	for _, dest := range dests {
 		dst := dest
-		go syscall.Write(dst, dataSlice)
+		if sync {
+			syscall.Write(dst, dataSlice)
+		} else {
+			go syscall.Write(dst, dataSlice)
+		}
 	}
 	return nil
 }
@@ -168,7 +172,7 @@ func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
 					for connFd := range s.clientFds {
 						connSlice = append(connSlice, connFd)
 					}
-					if err := s.copyData(serialBuffer, int(s.serialFd), connSlice...); err != nil {
+					if err := s.copyData(false, serialBuffer, int(s.serialFd), connSlice...); err != nil {
 						return err
 					}
 				} else {
@@ -176,14 +180,19 @@ func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
 					return fmt.Errorf("unable to handle event 0x%x on listener", event.Events)
 				}
 			default:
-				// Handle either input or hangup from a client.
-				if (event.Events & syscall.EPOLLHUP) > 0 {
-					if err := s.removeConnection(epfd, eventFd); err != nil {
+				// Handle input from a client.
+				if (event.Events & syscall.EPOLLIN) > 0 {
+					// Handle incoming data on connections. We force blocking writes when performing
+					// this copy, as we don't want input from multiple clients interleaved when
+					// writing to the serial line.
+					if err := s.copyData(true, connBuffer, int(event.Fd), s.serialFd); err != nil {
 						return err
 					}
-				} else if (event.Events & syscall.EPOLLIN) > 0 {
-					// Handle incoming data on connections.
-					if err := s.copyData(connBuffer, int(event.Fd), s.serialFd); err != nil {
+				}
+
+				// Handle a hangup from a client.
+				if (event.Events & syscall.EPOLLHUP) > 0 {
+					if err := s.removeConnection(epfd, eventFd); err != nil {
 						return err
 					}
 				}
