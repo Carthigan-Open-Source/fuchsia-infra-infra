@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/ioutil"
+	"log"
 	"os/exec"
 	"path"
 	"regexp"
@@ -23,7 +24,6 @@ import (
 	"sync"
 	"time"
 
-	"go.fuchsia.dev/tools/logger"
 	"go.fuchsia.dev/tools/serial"
 )
 
@@ -31,6 +31,8 @@ const (
 	// The default path under which /lib/udev/rules.d/60-serial.rules
 	// will create serial device files with full identifiers.
 	serialDir = "/dev/serial/by-id"
+	timeout = 30 * time.Second
+	rebootTimeout = 25 * time.Second
 )
 
 var (
@@ -54,6 +56,11 @@ func getDeviceInfo(fPath string) (*DeviceInfo, error) {
 		return nil, err
 	}
 
+	if _, err := io.WriteString(device, "\ndm reboot-recovery\n"); err != nil {
+		return nil, err
+	}
+	time.Sleep(rebootTimeout)
+
 	if _, err = io.WriteString(device, "\ndlog\n"); err != nil {
 		return nil, err
 	}
@@ -67,7 +74,11 @@ func getDeviceInfo(fPath string) (*DeviceInfo, error) {
 		mac:      "",
 		serial:   "",
 	}
+	startTime := time.Now()
 	for scanner.Scan() {
+		if time.Since(startTime) >= timeout {
+			break
+		}
 		line := scanner.Text()
 		nodenameMatch := nodenameRe.FindStringSubmatch(line)
 		macMatch := macRe.FindStringSubmatch(line)
@@ -92,8 +103,8 @@ func getDeviceInfo(fPath string) (*DeviceInfo, error) {
 	return info, nil
 }
 
-func runFastbootDevices() string {
-	cmd := exec.Command("fastboot", "devices")
+func runFastbootDevices(ctx context.Context) string {
+	cmd := exec.CommandContext(ctx, "fastboot", "devices")
 	output, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -101,12 +112,12 @@ func runFastbootDevices() string {
 	return strings.Split(string(output), "\t")[0]
 }
 
-func runFastbootReboot() error {
-	cmd := exec.Command("fastboot", "reboot")
+func runFastbootReboot(ctx context.Context) error {
+	cmd := exec.CommandContext(ctx, "fastboot", "reboot")
 	return cmd.Run()
 }
 
-func getSerialNumber(fPath string) (string, error) {
+func getSerialNumber(ctx context.Context, fPath string) (string, error) {
 	device, err := serial.Open(fPath)
 	defer device.Close()
 	if err != nil {
@@ -115,9 +126,9 @@ func getSerialNumber(fPath string) (string, error) {
 	if _, err := io.WriteString(device, "\ndm reboot-bootloader\n"); err != nil {
 		return "", err
 	}
-	time.Sleep(15 * time.Second)
-	if serial := runFastbootDevices(); serial != "" {
-		if err := runFastbootReboot(); err != nil {
+	time.Sleep(rebootTimeout)
+	if serial := runFastbootDevices(ctx); serial != "" {
+		if err := runFastbootReboot(ctx); err != nil {
 			return "", err
 		}
 		return serial, nil
@@ -125,18 +136,25 @@ func getSerialNumber(fPath string) (string, error) {
 	return "", fmt.Errorf("could not get device into fastboot")
 }
 
-func main() {
-	ctx := context.Background()
-	flag.Parse()
-
-	files, err := ioutil.ReadDir(serialDir)
-	if err != nil {
-		logger.Fatalf(ctx, "failed to readdir() %s: %s", serialDir, err)
+func prettyPrint(mapping map[string]*DeviceInfo) {
+	fmt.Printf("nodename\tmac\tfastboot_sernum\tserial_path\n")
+	for path, info := range mapping {
+		fmt.Printf("%s\t%s\t%s\t%s\n", info.nodename, info.mac, info.serial, path)
 	}
+}
 
+func execute(ctx context.Context) error {
+	log.Printf("Starting serial mapping, this can take up to 15 minutes")
+	// Get mac/nodename/ftdi mappings.
 	mapping := make(map[string]*DeviceInfo)
 	var mapLock sync.Mutex
 
+	files, err := ioutil.ReadDir(serialDir)
+	if err != nil {
+		log.Fatalf("failed to readdir() %s: %s", serialDir, err)
+	}
+
+	log.Printf("Getting nodename/mac from device dlogs")
 	var wg sync.WaitGroup
 	wg.Add(len(files))
 	for _, f := range files {
@@ -145,7 +163,7 @@ func main() {
 			defer wg.Done()
 			info, err := getDeviceInfo(fPath)
 			if err != nil {
-				logger.Errorf(ctx, "could not get device info from %s: %v", fPath, err)
+				log.Printf("could not get device info from %s: %v", fPath, err)
 			} else {
 				mapLock.Lock()
 				mapping[fPath] = info
@@ -154,16 +172,33 @@ func main() {
 		}()
 	}
 	wg.Wait()
-	fmt.Printf("\n\nserial\tnodename\tmac\tfastbootSernum\n")
-	for k, v := range mapping {
-		if getFastbootSernums {
-			serial, err := getSerialNumber(k)
-			time.Sleep(30 * time.Second)
+	log.Printf("Done getting nodenames/macs")
+
+	// If the user requested getting fastboot serial numbers, retrieve them.
+	if getFastbootSernums {
+		for k, v := range mapping {
+			log.Printf("Getting fastboot serial number for %s", v.nodename)
+			timeoutCtx, _ := context.WithTimeout(ctx, timeout)
+			serial, err := getSerialNumber(timeoutCtx, k)
 			if err != nil {
-				fmt.Printf("err: %v\n", err)
+				log.Printf("failed to get fastboot serial number for %s: %v", v.nodename, err)
+			} else {
+				log.Printf("Done")
 			}
 			v.serial = serial
 		}
-		fmt.Printf("%s\t%s\t%s\t%s\n", k, v.nodename, v.mac, v.serial)
+	}
+
+	// Print the results out.
+	prettyPrint(mapping)
+	return nil
+}
+
+func main() {
+	ctx := context.Background()
+	flag.Parse()
+
+	if err := execute(ctx); err != nil {
+		log.Fatal(err)
 	}
 }
