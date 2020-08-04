@@ -9,15 +9,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io/ioutil"
 	"log"
 	"net"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 
 var (
 	configPath string
+	notify bool
 )
 
 type Config struct {
@@ -35,28 +38,24 @@ type Config struct {
 
 func init() {
 	flag.StringVar(&configPath, "config", "/etc/device_management/device_config.json", "Path to the device config file")
+	flag.BoolVar(&notify, "notify", false, "True if running as a systemd service, and we need to notify when ready")
 }
 
-func runSingleMultiplexer(ctx context.Context, serialPath string, serialSocketPath string) error {
-	serialDevice, err := Open(serialPath)
+// Notify systemd that we are ready.
+func notifySd() error {
+	if !notify {
+		return nil
+	}
+	notifySocket := os.Getenv("NOTIFY_SOCKET")
+	if notifySocket == "" {
+		return errors.New("NOTIFY_SOCKET not set")
+	}
+	conn, err := net.Dial("unixgram", notifySocket)
 	if err != nil {
 		return err
 	}
-	defer serialDevice.Close()
-	if err := os.Remove(serialSocketPath); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	addr := &net.UnixAddr{Name: serialSocketPath, Net: "unix"}
-	l, err := net.ListenUnix("unix", addr)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(serialSocketPath)
-	if err := os.Chmod(serialSocketPath, 0777); err != nil {
-		return err
-	}
-	server := NewServer(int(serialDevice.Fd()), &ServerOptions{})
-	if err := server.Run(ctx, l); err != nil && ctx.Err() == nil {
+	defer conn.Close()
+	if _, err := conn.Write([]byte("READY=1")); err != nil {
 		return err
 	}
 	return nil
@@ -73,26 +72,23 @@ func execute(ctx context.Context) error {
 		return err
 	}
 
-	var wg sync.WaitGroup
+	eg, ctx := errgroup.WithContext(ctx)
 	for _, c := range configs {
-		wg.Add(1)
-		go func(c Config) {
-			log.Printf("starting mux at %s for serial line %s", c.SerialSocketPath, c.SerialPath)
+		log.Printf("starting mux at %s for serial line %s", c.SerialSocketPath, c.SerialPath)
 
-			// Create a multiplexer. Keep retrying on failure. This will make this resistant to unexpected unplug
-			// events.
-			for range time.Tick(retryInterval) {
-				if err := runSingleMultiplexer(ctx, c.SerialPath, c.SerialSocketPath); err != nil {
-					log.Printf("serial server for %s failed with error: %v, retrying", c.SerialPath, err)
-				} else {
-					break
-				}
-			}
-			wg.Done()
-		}(c)
+		srv, err := NewServer(c.SerialPath, c.SerialSocketPath, &ServerOptions{})
+		if err != nil {
+			log.Printf("error initializing server: %v", err)
+			return err
+		}
+		eg.Go(func() error {
+			return srv.Run(ctx)
+		})
 	}
-	wg.Wait()
-	return nil
+	if err := notifySd(); err != nil {
+		return err
+	}
+	return eg.Wait()
 }
 
 func main() {

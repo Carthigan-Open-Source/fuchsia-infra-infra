@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"syscall"
 )
 
@@ -23,7 +24,8 @@ const (
 // unix domain sockets.
 type Server struct {
 	ServerOptions
-	serialFd  int
+	serialDevice *os.File
+	listener *net.UnixListener
 	clientFds map[int]bool
 }
 
@@ -35,12 +37,28 @@ type ServerOptions struct {
 }
 
 // NewServer instantiates a new serial server that multiplexes i/o
-// from the given serial device.
-func NewServer(serialFd int, opts *ServerOptions) *Server {
-	return &Server{
-		serialFd:  serialFd,
-		clientFds: make(map[int]bool),
+// from the given serial path and socket path.
+func NewServer(serialPath, serialSocketPath string, opts *ServerOptions) (*Server, error) {
+	serialDevice, err := Open(serialPath)
+	if err != nil {
+		return nil, err
 	}
+	if err := os.Remove(serialSocketPath); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	addr := &net.UnixAddr{Name: serialSocketPath, Net: "unix"}
+	l, err := net.ListenUnix("unix", addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(serialSocketPath, 0777); err != nil {
+		return nil, err
+	}
+	return &Server{
+		serialDevice: serialDevice,
+		listener: l,
+		clientFds: make(map[int]bool),
+	}, nil
 }
 
 func (s *Server) copyData(sync bool, buffer []byte, src int, dests ...int) error {
@@ -99,17 +117,19 @@ func (s *Server) removeConnection(epfd int, connFd int) error {
 // Run begins the server and blocks until the context signals done or an error
 // is encountered reading from serial. While running, all serial i/o is
 // forwarded to and from the any connection accepted by the listener.
-// The listener is closed by the time Run returns.
-func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
+// The listener is closed by the time Run returns, as is the serial device.
+func (s *Server) Run(ctx context.Context) error {
+	serialFd := int(s.serialDevice.Fd())
+	defer s.serialDevice.Close()
 	// Get a copy of the fd to the listener.
-	listenerFile, err := listener.File()
+	listenerFile, err := s.listener.File()
 	if err != nil {
 		return err
 	}
 	defer listenerFile.Close()
 	// We have to close the listener as well, because listener.File() creates
 	// and returns a copy of the desired file descriptor.
-	defer listener.Close()
+	defer s.listener.Close()
 	listenerFd := int(listenerFile.Fd())
 
 	epfd, err := syscall.EpollCreate(maxConnections)
@@ -121,9 +141,9 @@ func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
 	// Register the serial line and socket with the epoll instance.
 	event := &syscall.EpollEvent{
 		Events: syscall.EPOLLIN,
-		Fd:     int32(s.serialFd),
+		Fd:     int32(serialFd),
 	}
-	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, s.serialFd, event); err != nil {
+	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, serialFd, event); err != nil {
 		return err
 	}
 	event = &syscall.EpollEvent{
@@ -165,14 +185,14 @@ func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
 					// The listener was closed or corrupted, exit.
 					return fmt.Errorf("unable to handle event 0x%x on listener", event.Events)
 				}
-			case s.serialFd:
+			case serialFd:
 				if (event.Events & syscall.EPOLLIN) > 0 {
 					// Handle input from the serial device.
 					connSlice := []int{}
 					for connFd := range s.clientFds {
 						connSlice = append(connSlice, connFd)
 					}
-					if err := s.copyData(false, serialBuffer, int(s.serialFd), connSlice...); err != nil {
+					if err := s.copyData(false, serialBuffer, int(serialFd), connSlice...); err != nil {
 						return err
 					}
 				} else {
@@ -185,7 +205,7 @@ func (s *Server) Run(ctx context.Context, listener *net.UnixListener) error {
 					// Handle incoming data on connections. We force blocking writes when performing
 					// this copy, as we don't want input from multiple clients interleaved when
 					// writing to the serial line.
-					if err := s.copyData(true, connBuffer, int(event.Fd), s.serialFd); err != nil {
+					if err := s.copyData(true, connBuffer, int(event.Fd), serialFd); err != nil {
 						return err
 					}
 				}
