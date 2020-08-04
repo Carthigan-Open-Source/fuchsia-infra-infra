@@ -82,6 +82,10 @@ func runBeforeTaskCmds(ctx context.Context, botfilePath string) (int, error) {
 		if err != nil {
 			return failureExitCode, err
 		}
+		if len(data) == 0 {
+			// There were no commands in the botfile, exit out.
+			return 0, nil
+		}
 		var cmds beforeTaskCommands
 		if err := json.Unmarshal(data, &cmds); err != nil {
 			return failureExitCode, err
