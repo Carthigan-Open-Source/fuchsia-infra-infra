@@ -13,22 +13,22 @@ import (
 
 type manifest struct {
 	XMLName     xml.Name `xml:"manifest"`
-	PackageList packages `xml:"packages"`
+	ProjectList projects `xml:"projects"`
 }
 
-type packages struct {
-	XMLName  xml.Name     `xml:"packages"`
-	Packages []packageDef `xml:"package"`
+type projects struct {
+	XMLName  xml.Name     `xml:"projects"`
+	Projects []projectDef `xml:"project"`
 }
 
-type packageDef struct {
-	XMLName xml.Name `xml:"package"`
-	Name    string   `xml:"name,attr"`
-	Version string   `xml:"version,attr"`
+type projectDef struct {
+	XMLName  xml.Name `xml:"project"`
+	Remote   string   `xml:"remote,attr"`
+	Revision string   `xml:"revision,attr"`
 }
 
-// Resolve the recipes package given a manifest input.
-func resolveRecipesPackage(r io.Reader) (*packageDef, error) {
+// Resolve the recipes project given a manifest input.
+func resolveRecipesProject(r io.Reader) (*projectDef, error) {
 	bytes, err := ioutil.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("could not read input")
@@ -36,13 +36,13 @@ func resolveRecipesPackage(r io.Reader) (*packageDef, error) {
 	var manifest manifest
 	err = xml.Unmarshal(bytes, &manifest)
 	if err != nil {
-		return nil, fmt.Errorf("could not parse input as packages XML")
+		return nil, fmt.Errorf("could not parse input as manifest XML")
 	}
-	for _, pkg := range manifest.PackageList.Packages {
-		if pkg.Name != recipesPackageName {
+	for _, proj := range manifest.ProjectList.Projects {
+		if proj.Remote != recipesRemote {
 			continue
 		}
-		return &pkg, nil
+		return &proj, nil
 	}
-	return nil, fmt.Errorf("could not find recipes package")
+	return nil, fmt.Errorf("could not find %s project", recipesRemote)
 }

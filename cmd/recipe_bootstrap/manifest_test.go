@@ -9,59 +9,57 @@ import (
 	"testing"
 )
 
-func TestResolveRecipesPackage(t *testing.T) {
+func TestResolveRecipesProject(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		prebuiltsXML    string
-		expectedName    string
-		expectedVersion string
-		expectErr       bool
+		projectsXML      string
+		expectedRemote   string
+		expectedRevision string
+		expectErr        bool
 	}{
 		{
 			`
 			<manifest>
-				<packages>
-					<package name="fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes"
-					 path="foo/bar"
-					 version="git_revision:foo"
-					 attributes="recipes"/>
-				</packages>
+				<projects>
+					<project remote="https://fuchsia.googlesource.com/infra/recipes"
+					 path="a/b/c"
+					 revision="foo"/>
+				</projects>
 			</manifest>
 			`,
-			"fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes",
-			"git_revision:foo",
+			"https://fuchsia.googlesource.com/infra/recipes",
+			"foo",
 			false,
 		},
 		{
 			`
 			<manifest>
-				<packages>
-					<package name="nonsense"
-					 path="foo/nonsense"
-					 version="git_revision:nonsense"/>
-					<package name="fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes"
-					 path="foo/bar"
-					 version="git_revision:foo"
-					 attributes="recipes"/>
-					<package name="other"
-					 path="foo/other"
-					 version="version:other_version"/>
-				</packages>
+				<projects>
+					<project remote="https://fuchsia.googlesource.com/dunno"
+					 path="a/b/c"
+					 revision="foo"/>
+					<project remote="https://fuchsia.googlesource.com/infra/recipes"
+					 path="a/b/c"
+					 revision="bar"/>
+					<project remote="https://fuchsia.googlesource.com/other"
+					 path="a/b/c"
+					 revision="baz"/>
+				</projects>
 			</manifest>
 			`,
-			"fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes",
-			"git_revision:foo",
+			"https://fuchsia.googlesource.com/infra/recipes",
+			"bar",
 			false,
 		},
 		{
 			`
 			<manifest>
-				<packages>
-					<package name="nonsense"
-					 path="foo/bar"
-					 version="git_revision:foo"/>
-				</packages>
+				<projects>
+					<project remote="https://fuchsia.googlesource.com/dunno"
+					 path="a/b/c"
+					 revision="foo"/>
+				</projects>
 			</manifest>
 			`,
 			"",
@@ -71,16 +69,16 @@ func TestResolveRecipesPackage(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		pkg, err := resolveRecipesPackage(strings.NewReader(test.prebuiltsXML))
+		proj, err := resolveRecipesProject(strings.NewReader(test.projectsXML))
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
 			}
-			if pkg.Name != test.expectedName {
-				t.Fatalf("package %q does not match expected %q", pkg.Name, test.expectedName)
+			if proj.Remote != test.expectedRemote {
+				t.Fatalf("project %q does not match expected %q", proj.Remote, test.expectedRemote)
 			}
-			if pkg.Version != test.expectedVersion {
-				t.Fatalf("version %q does not match expected %q", pkg.Version, test.expectedVersion)
+			if proj.Revision != test.expectedRevision {
+				t.Fatalf("revision %q does not match expected %q", proj.Revision, test.expectedRevision)
 			}
 		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)

@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/golang/protobuf/proto"
 	"go.fuchsia.dev/infra/cmd/build_init/checkout"
@@ -24,17 +27,14 @@ import (
 )
 
 const (
-	// Root dir to ensure recipe bundle CIPD package.
-	cipdRoot = "rb"
-
 	// Default integration ref to fetch, if not passed through build properties.
 	defaultIntegrationRef = "HEAD"
 
 	// Recipe manifest filename relative to root of an integration checkout.
 	recipesManifest = "infra/recipes"
 
-	// Recipe bundle CIPD package name to use.
-	recipesPackageName = "fuchsia/infra/recipe_bundles/fuchsia.googlesource.com/infra/recipes"
+	// Recipes.git remote.
+	recipesRemote = "https://fuchsia.googlesource.com/infra/recipes"
 )
 
 // resolveRecipeVersion resolves the recipe version to use, ensuring that it
@@ -75,16 +75,16 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		return err
 	}
 	defer manifestXML.Close()
-	pkg, err := resolveRecipesPackage(manifestXML)
+	proj, err := resolveRecipesProject(manifestXML)
 	if err != nil {
 		return err
 	}
-	return setRecipeVersionProperty(build, pkg.Version)
+	return setRecipeVersionProperty(build, proj.Revision)
 }
 
-// downloadRecipeBundle downloads the recipe bundle at the version specified by
-// Build.Input.Properties.
-func downloadRecipeBundle(ctx context.Context, build *buildbucketpb.Build) error {
+// checkoutRecipes checks out the recipes.git repo in dir at the revision
+// specified by Build.Input.Properties.
+func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build) error {
 	recipeVersion, err := getRecipeVersionProperty(build)
 	if err != nil {
 		return err
@@ -92,16 +92,26 @@ func downloadRecipeBundle(ctx context.Context, build *buildbucketpb.Build) error
 	if recipeVersion == "" {
 		return errors.New("recipe_version property is unexpectedly empty")
 	}
-	pkg := packageDef{
-		Name:    recipesPackageName,
-		Version: recipeVersion,
+	recipesURL, err := url.Parse(recipesRemote)
+	if err != nil {
+		return fmt.Errorf("could not parse URL %s", recipesRemote)
 	}
-	return ensure(ctx, &pkg, cipdRoot)
+	input := buildbucketpb.Build_Input{
+		GitilesCommit: &buildbucketpb.GitilesCommit{
+			Host:    recipesURL.Host,
+			Project: strings.TrimLeft(recipesURL.Path, "/"),
+			Id:      recipeVersion,
+		},
+	}
+	if err := checkout.Checkout(input, *recipesURL, "", dir); err != nil {
+		return fmt.Errorf("failed to checkout: %v", err)
+	}
+	return nil
 }
 
-// executeRecipe exec's a recipe bundle, passing build.proto through stdin.
-func executeRecipe(ctx context.Context, rbPath string, build *buildbucketpb.Build) error {
-	cmd := exec.CommandContext(ctx, rbPath)
+// executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
+func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build) error {
+	cmd := exec.CommandContext(ctx, path.Join(dir, "recipes.py"), "luciexe")
 	inputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %v", err)
@@ -110,29 +120,42 @@ func executeRecipe(ctx context.Context, rbPath string, build *buildbucketpb.Buil
 	return cmd.Run()
 }
 
+// fail logs an error and returns exit code 1.
+func fail(ctx context.Context, reason string) {
+	logging.Errorf(ctx, reason)
+	os.Exit(1)
+}
+
 func main() {
 	ctx := context.Background()
 	ctx = gologger.StdConfig.Use(ctx)
 	data, err := ioutil.ReadAll(os.Stdin)
 	if err != nil {
-		logging.Errorf(ctx, "failed to read build.proto from stdin: %v", err)
+		fail(ctx, fmt.Sprintf("failed to read build.proto from stdin: %v", err))
 	}
 	build := &buildbucketpb.Build{}
 	if err := proto.Unmarshal(data, build); err != nil {
-		logging.Errorf(ctx, "failed to unmarshal build.proto from stdin: %v", err)
+		fail(ctx, fmt.Sprintf("failed to unmarshal build.proto from stdin: %v", err))
 	}
 	if err := resolveRecipeVersion(ctx, build); err != nil {
-		logging.Errorf(ctx, "failed to resolve recipe version: %v", err)
+		fail(ctx, fmt.Sprintf("failed to resolve recipe version: %v", err))
 	}
-	if err := downloadRecipeBundle(ctx, build); err != nil {
-		logging.Errorf(ctx, "failed to download recipe bundle: %v", err)
-	}
+	// Do recipes checkout in a temporary directory to avoid checkout conflicts
+	// with the recipe's working directory.
 	cwd, err := os.Getwd()
 	if err != nil {
-		logging.Errorf(ctx, "failed to get working directory: %v", err)
+		fail(ctx, fmt.Sprintf("failed to get working directory: %v", err))
+	}
+	dir, err := ioutil.TempDir(cwd, "recipes-checkout")
+	if err != nil {
+		fail(ctx, fmt.Sprintf("failed to get create tempdir: %v", err))
+	}
+	defer os.RemoveAll(dir)
+	if err := checkoutRecipes(ctx, dir, build); err != nil {
+		fail(ctx, fmt.Sprintf("failed to download recipe bundle: %v", err))
 	}
 	os.Stderr.Sync()
-	if err := executeRecipe(ctx, filepath.Join(cwd, cipdRoot, "luciexe"), build); err != nil {
-		logging.Errorf(ctx, "failed to execute recipe: %v", err)
+	if err := executeRecipe(ctx, dir, build); err != nil {
+		fail(ctx, fmt.Sprintf("failed to execute recipe: %v", err))
 	}
 }
