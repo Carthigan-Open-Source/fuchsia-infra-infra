@@ -23,9 +23,16 @@ func getRecipeVersionProperty(build *buildbucketpb.Build) (string, error) {
 	return rv, nil
 }
 
-// Sets recipe version property on Build.Input.Properties.
+// Sets recipe version property on Build.Input.Properties and Build.Output.Properties.
+// Input is set so recipe can read it, and pass it to children.
+// Output is set so LUCI UI will show it.
 func setRecipeVersionProperty(build *buildbucketpb.Build, version string) error {
-	return exe.WriteProperties(build.Input.Properties, map[string]interface{}{
+	if err := exe.WriteProperties(build.Input.Properties, map[string]interface{}{
+		"recipe_version": version,
+	}); err != nil {
+		return err
+	}
+	return exe.WriteProperties(build.Output.Properties, map[string]interface{}{
 		"recipe_version": version,
 	})
 }
