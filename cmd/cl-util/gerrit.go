@@ -72,9 +72,12 @@ func (c *gerritClientWrapper) editFile(ctx context.Context, changeNum int64, fil
 		Content:  []byte(content),
 	}); err != nil {
 		errorMsg := fmt.Sprintf("failed to edit %s: %v", filepath, err)
-		if strings.Contains(err.Error(), "404") {
-			// 404 error may be transient, as change may not yet be visible.
-			return errors.New(errorMsg, transient.Tag)
+		for _, httpCode := range []string{"404", "409", "500"} {
+			// 404 or 409 errors may be transient, as change may not yet be visible.
+			// 500 errors is a catch-all error from Gerrit which may be transient as well.
+			if strings.Contains(err.Error(), httpCode) {
+				return errors.New(errorMsg, transient.Tag)
+			}
 		}
 		return errors.New(errorMsg)
 	}
