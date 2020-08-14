@@ -7,11 +7,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"testing"
 
 	"github.com/golang/mock/gomock"
 	"github.com/golang/protobuf/ptypes/empty"
+	"github.com/google/go-cmp/cmp"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 )
 
@@ -62,8 +62,8 @@ func TestGetChange(t *testing.T) {
 		if err != nil {
 			t.Fatalf("got unexpected err: %v", err)
 		}
-		if !reflect.DeepEqual(test.expected, changeInfo) {
-			t.Fatalf("%s not equal to %s", test.expected, changeInfo)
+		if diff := cmp.Diff(test.expected, changeInfo); diff != "" {
+			t.Fatalf("different (-want +got):\n%s", diff)
 		}
 	}
 }
@@ -105,8 +105,8 @@ func TestCreateChange(t *testing.T) {
 		if err != nil {
 			t.Fatalf("got unexpected err: %v", err)
 		}
-		if !reflect.DeepEqual(test.expected, changeInfo) {
-			t.Fatalf("%s not equal to %s", test.expected, changeInfo)
+		if diff := cmp.Diff(test.expected, changeInfo); diff != "" {
+			t.Fatalf("different (-want +got):\n%s", diff)
 		}
 	}
 }

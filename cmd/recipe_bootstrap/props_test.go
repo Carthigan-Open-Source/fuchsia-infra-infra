@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	structpb "github.com/golang/protobuf/ptypes/struct"
-	"go.chromium.org/luci/luciexe/exe"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
@@ -93,19 +92,18 @@ func TestSetRecipeVersionProperty(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		build   *buildbucketpb.Build
-		version string
+		build     *buildbucketpb.Build
+		version   string
+		expectErr bool
 	}{
 		{
 			&buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{},
 				},
-				Output: &buildbucketpb.Build_Output{
-					Properties: &structpb.Struct{},
-				},
 			},
 			"foo",
+			false,
 		},
 		{
 			&buildbucketpb.Build{
@@ -126,35 +124,31 @@ func TestSetRecipeVersionProperty(t *testing.T) {
 						},
 					},
 				},
-				Output: &buildbucketpb.Build_Output{
-					Properties: &structpb.Struct{},
-				},
 			},
 			"foo",
+			false,
 		},
 	}
 
 	for _, test := range tests {
 		err := setRecipeVersionProperty(test.build, test.version)
-		if err != nil {
-			t.Fatalf("got unexpected error setting recipe version: %v", err)
+		if err == nil {
+			if test.expectErr {
+				t.Fatalf("expected error, got nil")
+			}
+		} else if !test.expectErr {
+			t.Fatalf("got unexpected error %v", err)
 		}
-		var gotVersion string
-		if err := exe.ParseProperties(test.build.Output.Properties, map[string]interface{}{
-			"recipe_version": &gotVersion,
-		}); err != nil {
-			t.Fatalf("got unexpected error parsing input version: %v", err)
-		}
-		if test.version != gotVersion {
-			t.Fatalf("expected input version %s, got %s", test.version, gotVersion)
-		}
-		if err := exe.ParseProperties(test.build.Output.Properties, map[string]interface{}{
-			"recipe_version": &gotVersion,
-		}); err != nil {
-			t.Fatalf("got unexpected error parsing output version: %v", err)
+		gotVersion, err := getRecipeVersionProperty(test.build)
+		if err == nil {
+			if test.expectErr {
+				t.Fatalf("expected error, got nil")
+			}
+		} else if !test.expectErr {
+			t.Fatalf("got unexpected error %v", err)
 		}
 		if test.version != gotVersion {
-			t.Fatalf("expected output version %s, got %s", test.version, gotVersion)
+			t.Fatalf("expected version %s, got %s", test.version, gotVersion)
 		}
 	}
 }
