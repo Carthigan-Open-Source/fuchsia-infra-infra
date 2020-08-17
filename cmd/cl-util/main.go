@@ -19,7 +19,7 @@ import (
 )
 
 // Version must be updated on functional change (behavior, arguments, supported commands).
-const version = "0.0.3"
+const version = "0.0.4"
 
 func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplication {
 	defaultAuthOpts.Scopes = []string{gitiles.OAuthScope, gerrit.OAuthScope}
