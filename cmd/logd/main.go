@@ -53,7 +53,8 @@ func execute(ctx context.Context, logsToPersist []string) error {
 	// 1) Ensure that it is in /var/log/
 	// 2) Spin up a goroutine to persist messages to cloud.
 	eg, ctx := errgroup.WithContext(ctx)
-	for _, logName := range logsToPersist {
+	for _, name := range logsToPersist {
+		logName := name
 		logPath := filepath.Join(logDir, logName)
 		logger := client.Logger(fmt.Sprintf("%s-%s", controller, logName))
 		watcher, err := fsnotify.NewWatcher()
