@@ -2,12 +2,14 @@ module go.fuchsia.dev/infra
 
 require (
 	cloud.google.com/go v0.53.0 // indirect
+	cloud.google.com/go/logging v1.0.0
 	cloud.google.com/go/storage v1.5.0
 	github.com/Microsoft/go-winio v0.4.14 // indirect
 	github.com/docker/distribution v0.0.0-20171207180435-f4118485915a // indirect
 	github.com/docker/docker v0.0.0-20171228233519-daded8da9178
 	github.com/docker/go-connections v0.3.0 // indirect
 	github.com/docker/go-units v0.3.3 // indirect
+	github.com/fsnotify/fsnotify v1.4.9
 	github.com/gogo/protobuf v1.1.1 // indirect
 	github.com/golang-collections/collections v0.0.0-20130729185459-604e922904d3
 	github.com/golang/mock v1.4.0
