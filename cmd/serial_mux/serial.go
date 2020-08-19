@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	defaultBaudRate = 115200
+	defaultBaudRate    = 115200
 	defaultTimeoutSecs = 10
 )
 

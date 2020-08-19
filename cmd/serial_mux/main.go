@@ -28,7 +28,7 @@ const (
 
 var (
 	configPath string
-	notify bool
+	notify     bool
 )
 
 type Config struct {

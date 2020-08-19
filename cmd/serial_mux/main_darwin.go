@@ -10,8 +10,6 @@ import (
 	"log"
 )
 
-func main(){
+func main() {
 	log.Fatalf("serial multiplexing is not supported for macs.")
 }
-
-

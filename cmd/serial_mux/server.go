@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"syscall"
+	"time"
 )
 
 const (
@@ -24,9 +25,10 @@ const (
 // unix domain sockets.
 type Server struct {
 	ServerOptions
+	serialPath   string
 	serialDevice *os.File
-	listener *net.UnixListener
-	clientFds map[int]bool
+	listener     *net.UnixListener
+	clientFds    map[int]bool
 }
 
 // ServerOptions specifies additional options that modify the behavior
@@ -55,9 +57,10 @@ func NewServer(serialPath, serialSocketPath string, opts *ServerOptions) (*Serve
 		return nil, err
 	}
 	return &Server{
+		serialPath:   serialPath,
 		serialDevice: serialDevice,
-		listener: l,
-		clientFds: make(map[int]bool),
+		listener:     l,
+		clientFds:    make(map[int]bool),
 	}, nil
 }
 
@@ -162,6 +165,31 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			break
 		}
+		if _, err := os.Stat(s.serialPath); os.IsNotExist(err) {
+			log.Printf("reopening serial line: %s", s.serialPath)
+			// Normally, we'd want to delete the serialFd from the Epoll file descriptor,
+			// but udev appears to attempt to close all fds, which then automatically removes it
+			// from the epoll fd.
+			s.serialDevice.Close()
+			for {
+				var err error
+				s.serialDevice, err = Open(s.serialPath)
+				if err != nil {
+					time.Sleep(1 * time.Second)
+				} else {
+					break
+				}
+			}
+			serialFd = int(s.serialDevice.Fd())
+			event := &syscall.EpollEvent{
+				Events: syscall.EPOLLIN,
+				Fd:     int32(serialFd),
+			}
+			if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, serialFd, event); err != nil {
+				return err
+			}
+			log.Printf("done reopening: %s", s.serialPath)
+		}
 		numFds, err := syscall.EpollWait(epfd, events, 1000) // Wait for 1s before timing out.
 		if err != nil {
 			// EINTR is (primarily) triggered by EpollWait timeouts, which are
@@ -174,8 +202,8 @@ func (s *Server) Run(ctx context.Context) error {
 		serialBuffer := make([]byte, bufferSize)
 		connBuffer := make([]byte, bufferSize)
 		for _, event := range events[0:numFds] {
-			switch eventFd := int(event.Fd); eventFd {
-			case listenerFd:
+			eventFd := int(event.Fd)
+			if eventFd == listenerFd {
 				if (event.Events & syscall.EPOLLIN) > 0 {
 					// Handle new incoming connections.
 					if err := s.acceptConnection(epfd, listenerFd); err != nil {
@@ -185,7 +213,7 @@ func (s *Server) Run(ctx context.Context) error {
 					// The listener was closed or corrupted, exit.
 					return fmt.Errorf("unable to handle event 0x%x on listener", event.Events)
 				}
-			case serialFd:
+			} else if eventFd == serialFd {
 				if (event.Events & syscall.EPOLLIN) > 0 {
 					// Handle input from the serial device.
 					connSlice := []int{}
@@ -199,7 +227,7 @@ func (s *Server) Run(ctx context.Context) error {
 					// The serial device was closed or corrupted, exit.
 					return fmt.Errorf("unable to handle event 0x%x on listener", event.Events)
 				}
-			default:
+			} else {
 				// Handle input from a client.
 				if (event.Events & syscall.EPOLLIN) > 0 {
 					// Handle incoming data on connections. We force blocking writes when performing
