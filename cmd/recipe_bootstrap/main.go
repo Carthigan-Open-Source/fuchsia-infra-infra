@@ -30,12 +30,28 @@ const (
 	// Default integration ref to fetch, if not passed through build properties.
 	defaultIntegrationRef = "HEAD"
 
+	// Default integration.git remote, for when build has no input, e.g. when
+	// the build is manually triggered with LUCI scheduler.
+	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
+
 	// Recipe manifest filename relative to root of an integration checkout.
 	recipesManifest = "infra/recipes"
 
 	// Recipes.git remote.
 	recipesRemote = "https://fuchsia.googlesource.com/infra/recipes"
 )
+
+// ensureInput ensures that the incoming build input always has either a
+// GitilesCommit or a GitilesChange.
+//
+// If the build input has neither, set Build.Input.GitilesCommit to the default
+// integration host at HEAD. HEAD will be resolved during recipe resolution.
+func ensureBuildInput(build *buildbucketpb.Build) error {
+	if len(build.Input.GerritChanges) > 0 || build.Input.GitilesCommit != nil {
+		return nil
+	}
+	return setGitilesCommit(build.Input, defaultIntegrationRemote, defaultIntegrationRef)
+}
 
 // resolveRecipeVersion resolves the recipe version to use, ensuring that it
 // is set in Build.Input.Properties.
@@ -136,6 +152,9 @@ func main() {
 	build := &buildbucketpb.Build{}
 	if err := proto.Unmarshal(data, build); err != nil {
 		fail(ctx, fmt.Sprintf("failed to unmarshal build.proto from stdin: %v", err))
+	}
+	if err := ensureBuildInput(build); err != nil {
+		fail(ctx, fmt.Sprintf("failed to ensure build has input: %v", err))
 	}
 	if err := resolveRecipeVersion(ctx, build); err != nil {
 		fail(ctx, fmt.Sprintf("failed to resolve recipe version: %v", err))

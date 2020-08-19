@@ -6,10 +6,42 @@ package main
 
 import (
 	"net/url"
+	"reflect"
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
+
+func TestSetGitilesCommit(t *testing.T) {
+	t.Parallel()
+
+	var tests = []struct {
+		input    *buildbucketpb.Build_Input
+		remote   string
+		ref      string
+		expected *buildbucketpb.Build_Input
+	}{
+		{
+			&buildbucketpb.Build_Input{},
+			"https://fuchsia.googlesource.com/project",
+			"foo",
+			&buildbucketpb.Build_Input{
+				GitilesCommit: &buildbucketpb.GitilesCommit{
+					Host:    "fuchsia.googlesource.com",
+					Project: "project",
+					Id:      "foo",
+				},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		setGitilesCommit(test.input, test.remote, test.ref)
+		if !reflect.DeepEqual(test.input, test.expected) {
+			t.Fatalf("wanted:\n%v\ngot:\n%v\n", test.input, test.expected)
+		}
+	}
+}
 
 func TestResolveIntegrationURL(t *testing.T) {
 	t.Parallel()

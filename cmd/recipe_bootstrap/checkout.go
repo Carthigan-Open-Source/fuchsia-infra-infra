@@ -12,6 +12,20 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
+// Set a build input's GitilesCommit corresponding to a remote and ref.
+func setGitilesCommit(buildInput *buildbucketpb.Build_Input, remote string, ref string) error {
+	remoteURL, err := url.Parse(remote)
+	if err != nil {
+		return fmt.Errorf("could not parse URL %s", remote)
+	}
+	buildInput.GitilesCommit = &buildbucketpb.GitilesCommit{
+		Host:    remoteURL.Host,
+		Project: strings.TrimLeft(remoteURL.Path, "/"),
+		Id:      ref,
+	}
+	return nil
+}
+
 // Resolve a build input's integration URL.
 func resolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, error) {
 	var host string
