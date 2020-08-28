@@ -5,6 +5,7 @@
 package checkout
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -18,7 +19,7 @@ import (
 
 // strategy checks out a git repository according to a Buildbucket build input.
 type strategy interface {
-	Checkout(*execution.Executor) error
+	Checkout(ctx context.Context, e *execution.Executor) error
 	Equal(other strategy) bool
 }
 
@@ -89,7 +90,7 @@ func (c checkoutChange) String() string {
 	return fmt.Sprintf("change: %v parent: %v", c.change.String(), c.parent.String())
 }
 
-func (c checkoutChange) Checkout(executor *execution.Executor) error {
+func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Executor) error {
 	host := removeCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
 	ref := gitilesChangeRef(*c.change)
@@ -116,7 +117,7 @@ func (c checkoutChange) Checkout(executor *execution.Executor) error {
 			{git, "rebase", "FETCH_HEAD"},
 		}...)
 	}
-	return executor.ExecAllWithRetries(cmds, 2)
+	return executor.ExecAllWithRetries(ctx, cmds, 2)
 }
 
 // checks out from a Gitiles commit.
@@ -137,9 +138,9 @@ func (c checkoutCommit) Equal(o strategy) bool {
 	}
 }
 
-func (c checkoutCommit) Checkout(executor *execution.Executor) error {
+func (c checkoutCommit) Checkout(ctx context.Context, executor *execution.Executor) error {
 	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
-	return executor.ExecAllWithRetries([][]string{
+	return executor.ExecAllWithRetries(ctx, [][]string{
 		{git, "init"},
 		{git, "remote", "add", "origin", url},
 		{git, "fetch", "--depth=1", "origin", c.commit.Id},

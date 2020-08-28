@@ -5,6 +5,7 @@
 package checkout
 
 import (
+	"context"
 	"net/url"
 	"os"
 
@@ -13,13 +14,13 @@ import (
 )
 
 // Checkout checks out the git repo at repoURL according to the given build input.
-func Checkout(input buildbucketpb.Build_Input, repoURL url.URL, specRef, dir string) error {
+func Checkout(ctx context.Context, input buildbucketpb.Build_Input, repoURL url.URL, specRef, dir string) error {
 	strat, err := newStrategy(input, repoURL, specRef)
 	if err != nil {
 		return err
 	}
 	executor := execution.NewExecutor(os.Stdout, os.Stderr, dir)
-	if err := strat.Checkout(executor); err != nil {
+	if err := strat.Checkout(ctx, executor); err != nil {
 		return err
 	}
 	return nil

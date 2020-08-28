@@ -10,6 +10,7 @@ package checkout
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -33,6 +34,7 @@ func TestCheckoutChange(t *testing.T) {
 	tb.Setup()
 	defer tb.Teardown()
 
+	ctx := context.Background()
 	repo := url.URL{
 		Scheme: "https",
 		Host:   "fuchsia.googlesource.com",
@@ -51,14 +53,15 @@ func TestCheckoutChange(t *testing.T) {
 			Patchset: 3,
 		}},
 	}
-	if err := doCheckout(input, repo); err != nil {
+	if err := doCheckout(ctx, input, repo); err != nil {
 		t.Fatal(err)
 	}
 
 	var stdout, stderr bytes.Buffer
 	executor := execution.NewExecutor(&stdout, &stderr, "")
+
 	// Use the path to git loaded in the checkout package's init() function.
-	if err := executor.Exec(git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
+	if err := executor.Exec(ctx, git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
 		t.Fatal(err, stderr.String())
 	}
 	t.Log(stdout.String())
@@ -78,6 +81,7 @@ func TestCheckoutCommit(t *testing.T) {
 	tb.Setup()
 	defer tb.Teardown()
 
+	ctx := context.Background()
 	repo := url.URL{
 		Scheme: "https",
 		Host:   "fuchsia.googlesource.com",
@@ -90,7 +94,7 @@ func TestCheckoutCommit(t *testing.T) {
 			Id:      "813624618670bf1ae072a5e24d05b0bbda7240a0",
 		},
 	}
-	if err := doCheckout(input, repo); err != nil {
+	if err := doCheckout(ctx, input, repo); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,7 +102,7 @@ func TestCheckoutCommit(t *testing.T) {
 	executor := execution.NewExecutor(&stdout, &stderr, "")
 
 	// Use the path to git loaded in the checkout package's init() function.
-	if err := executor.Exec(git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
+	if err := executor.Exec(ctx, git, "log", "--pretty=oneline", "--abbrev-commit"); err != nil {
 		t.Fatal(err, stderr.String())
 	}
 	t.Log(stdout.String())
@@ -116,6 +120,7 @@ func TestCheckoutHead(t *testing.T) {
 	tb.Setup()
 	defer tb.Teardown()
 
+	ctx := context.Background()
 	repo := url.URL{
 		Scheme: "https",
 		Host:   "fuchsia.googlesource.com",
@@ -125,29 +130,29 @@ func TestCheckoutHead(t *testing.T) {
 		// Empty commit to force a checkout at HEAD.
 		GitilesCommit: &buildbucketpb.GitilesCommit{},
 	}
-	if err := doCheckout(input, repo); err != nil {
+	if err := doCheckout(ctx, input, repo); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func doCheckout(input buildbucketpb.Build_Input, repoURL url.URL) error {
+func doCheckout(ctx context.Context, input buildbucketpb.Build_Input, repoURL url.URL) error {
 	// Verify the cwd is not a git checkout, but ends up being one after Checkout()
 	// completes.
-	if isInGitCheckout() {
+	if isInGitCheckout(ctx) {
 		return errors.New("failed test precondition: already in a git checkout")
 	}
-	if err := Checkout(input, repoURL, "HEAD", ""); err != nil {
+	if err := Checkout(ctx, input, repoURL, "HEAD", ""); err != nil {
 		return fmt.Errorf("checkout failed: %v", err)
 	}
-	if !isInGitCheckout() {
+	if !isInGitCheckout(ctx) {
 		return errors.New("expected to be in a git checkout after Checkout()")
 	}
 	return nil
 }
 
-func isInGitCheckout() bool {
+func isInGitCheckout(ctx context.Context) bool {
 	executor := execution.NewExecutor(os.Stdout, os.Stderr, "")
-	err := executor.Exec(git, "status")
+	err := executor.Exec(ctx, git, "status")
 	if err == nil {
 		log.Println(err)
 		return true

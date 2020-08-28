@@ -6,6 +6,7 @@ package execution
 
 import (
 	"bytes"
+	"context"
 	"os/exec"
 	"strings"
 	"testing"
@@ -36,6 +37,7 @@ func TestExecAllWithRetries(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
 			var stdout, stderr bytes.Buffer
 			executor := NewExecutor(&stdout, &stderr, "")
 			var cmds [][]string
@@ -46,7 +48,7 @@ func TestExecAllWithRetries(t *testing.T) {
 					expectedErr = true
 				}
 			}
-			err := executor.ExecAllWithRetries(cmds, test.maxTries)
+			err := executor.ExecAllWithRetries(ctx, cmds, test.maxTries)
 			if expectedErr && err == nil {
 				t.Fatal("expected an error but didn't get one.")
 			}
