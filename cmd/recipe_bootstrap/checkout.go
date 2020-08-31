@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 
+	"go.fuchsia.dev/infra/cmd/build_init/checkout"
+
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
@@ -30,7 +32,7 @@ func setGitilesCommit(buildInput *buildbucketpb.Build_Input, remote string, ref 
 func resolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, error) {
 	var host string
 	if changes := buildInput.GetGerritChanges(); changes != nil {
-		host = strings.ReplaceAll(changes[0].GetHost(), "-review.googlesource.com", ".googlesource.com")
+		host = checkout.RemoveCodeReviewSuffix(changes[0].GetHost())
 	} else if gitilesCommit := buildInput.GetGitilesCommit(); gitilesCommit != nil {
 		host = gitilesCommit.GetHost()
 	} else {
@@ -41,4 +43,16 @@ func resolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, err
 		Host:   host,
 		Path:   "integration",
 	}, nil
+}
+
+// Check whether a change is a recipe change.
+func isRecipeChange(change *buildbucketpb.GerritChange, remote string) (bool, error) {
+	remoteURL, err := url.Parse(remote)
+	if err != nil {
+		return false, fmt.Errorf("could not parse URL %s", remote)
+	}
+	if change.Project == strings.TrimLeft(remoteURL.Path, "/") && checkout.RemoveCodeReviewSuffix(change.GetHost()) == remoteURL.Host {
+		return true, nil
+	}
+	return false, nil
 }

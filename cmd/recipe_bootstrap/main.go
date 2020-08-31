@@ -56,8 +56,11 @@ func ensureBuildInput(build *buildbucketpb.Build) error {
 // resolveRecipeVersion resolves the recipe version to use, ensuring that it
 // is set in Build.Input.Properties.
 //
-// If the recipe version is not already set in Build.Input.Properties, this
-// function does a checkout and sets the recipe version property.
+// If the recipe version is not already set in Build.Input.Properties, and the
+// recipes repo is under test, this function sets the recipe version property
+// to the recipes patchset.
+//
+// Otherwise, this function does a checkout and sets the recipe version property.
 func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error {
 	recipeVersion, err := getRecipeVersionProperty(build)
 	if err != nil {
@@ -66,6 +69,15 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	// If the recipe version property is already set, we're done.
 	if recipeVersion != "" {
 		return nil
+	}
+	// If the recipes repo is under test, set the recipe version to the patchset.
+	if len(build.Input.GerritChanges) > 0 {
+		ok, err := isRecipeChange(build.Input.GerritChanges[0], recipesRemote)
+		if err != nil {
+			return err
+		} else if ok {
+			return setRecipeVersionProperty(build, checkout.GitilesChangeRef(*build.Input.GerritChanges[0]))
+		}
 	}
 	// Otherwise, resolve the recipe version from the checkout.
 	integrationURL, err := resolveIntegrationURL(build.Input)

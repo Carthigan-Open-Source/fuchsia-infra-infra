@@ -107,3 +107,50 @@ func TestResolveIntegrationURL(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRecipeChange(t *testing.T) {
+	t.Parallel()
+
+	var tests = []struct {
+		change   *buildbucketpb.GerritChange
+		expected bool
+	}{
+		{
+			&buildbucketpb.GerritChange{
+				Host:     "fuchsia-review.googlesource.com",
+				Project:  "infra/recipes",
+				Change:   123456,
+				Patchset: 1,
+			},
+			true,
+		},
+		{
+			&buildbucketpb.GerritChange{
+				Host:     "foo-review.googlesource.com",
+				Project:  "infra/recipes",
+				Change:   123456,
+				Patchset: 1,
+			},
+			false,
+		},
+		{
+			&buildbucketpb.GerritChange{
+				Host:     "fuchsia-review.googlesource.com",
+				Project:  "fuchsia",
+				Change:   123456,
+				Patchset: 1,
+			},
+			false,
+		},
+	}
+
+	for _, test := range tests {
+		ok, err := isRecipeChange(test.change, recipesRemote)
+		if err != nil {
+			t.Fatalf("got unexpected error %v", err)
+		}
+		if ok != test.expected {
+			t.Fatalf("expected %t, got %t", ok, test.expected)
+		}
+	}
+}

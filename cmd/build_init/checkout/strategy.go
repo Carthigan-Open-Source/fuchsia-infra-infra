@@ -45,7 +45,7 @@ func newStrategy(input buildbucketpb.Build_Input, repoURL url.URL, specRef strin
 		change := input.GerritChanges[0]
 		changeURL := url.URL{
 			Scheme: repoURL.Scheme, // gerrit changes have no scheme.
-			Host:   removeCodeReviewSuffix(change.Host),
+			Host:   RemoveCodeReviewSuffix(change.Host),
 			Path:   change.Project,
 		}
 		if changeURL.String() == repoURL.String() {
@@ -91,9 +91,9 @@ func (c checkoutChange) String() string {
 }
 
 func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Executor) error {
-	host := removeCodeReviewSuffix(c.change.Host)
+	host := RemoveCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
-	ref := gitilesChangeRef(*c.change)
+	ref := GitilesChangeRef(*c.change)
 
 	// If rebase is not necessary, we only need to fetch depth 1.
 	var fetchOpt string
@@ -149,13 +149,13 @@ func (c checkoutCommit) Checkout(ctx context.Context, executor *execution.Execut
 }
 
 // Converts foo-review.googlesource.com to foo.googlesource.com
-func removeCodeReviewSuffix(host string) string {
+func RemoveCodeReviewSuffix(host string) string {
 	return strings.ReplaceAll(host, "-review.googlesource.com", ".googlesource.com")
 }
 
 // Returns the Gitiles ref for a gerrit changeNumber. The ref has the form xx/yyyy/zz
 // where xx is `yyyy modulo 100` (always 2 digits), and zz is the patchset number.
-func gitilesChangeRef(change buildbucketpb.GerritChange) string {
+func GitilesChangeRef(change buildbucketpb.GerritChange) string {
 	changeno := change.Change
 	return fmt.Sprintf("refs/changes/%02d/%d/%d", changeno%100, changeno, change.Patchset)
 }

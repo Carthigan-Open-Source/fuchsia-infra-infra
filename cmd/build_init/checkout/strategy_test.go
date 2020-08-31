@@ -239,7 +239,7 @@ func TestGitilesChangeRef(t *testing.T) {
 
 	for _, tt := range test {
 		t.Run(tt.name, func(t *testing.T) {
-			actual := gitilesChangeRef(tt.change)
+			actual := GitilesChangeRef(tt.change)
 			if tt.expected != actual {
 				t.Errorf("wanted:%v got %v", tt.expected, actual)
 			}
