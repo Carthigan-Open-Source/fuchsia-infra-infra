@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/golang/protobuf/proto"
 	"go.fuchsia.dev/infra/cmd/build_init/checkout"
@@ -39,6 +40,9 @@ const (
 
 	// Recipes.git remote.
 	recipesRemote = "https://fuchsia.googlesource.com/infra/recipes"
+
+	// Default timeout for checkout operations.
+	defaultCheckoutTimeout = 5 * time.Minute
 )
 
 // ensureInput ensures that the incoming build input always has either a
@@ -95,7 +99,9 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err := checkout.Checkout(ctx, *build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
+	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
+	defer cancel()
+	if err := checkout.Checkout(tctx, *build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
 		return fmt.Errorf("failed to checkout: %v", err)
 	}
 	manifestXML, err := os.Open(filepath.Join(dir, recipesManifest))
@@ -131,7 +137,9 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 			Id:      recipeVersion,
 		},
 	}
-	if err := checkout.Checkout(ctx, input, *recipesURL, "", dir); err != nil {
+	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
+	defer cancel()
+	if err := checkout.Checkout(tctx, input, *recipesURL, "", dir); err != nil {
 		return fmt.Errorf("failed to checkout: %v", err)
 	}
 	return nil
