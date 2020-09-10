@@ -95,6 +95,6 @@ func expectCreationSuccess(inputURL string, expectedURL string, t *testing.T) {
 	expectedContentLength := int64(len(actualContent))
 	if contentLength != expectedContentLength {
 		t.Errorf("execpted Content-Length %v for %v. Got %v",
-			expectedContentLength, actualContent, string(contentLength))
+			expectedContentLength, actualContent, contentLength)
 	}
 }
