@@ -66,22 +66,22 @@ func expectCreationSuccess(inputURL string, expectedURL string, t *testing.T) {
 
 	actualURL := req.URL.String()
 	if actualURL != expectedURL {
-		t.Errorf("expected URL %v. Got %v", expectedURL, actualURL)
+		t.Errorf("expected URL %s. Got %s", expectedURL, actualURL)
 	}
 
 	if req.Method != http.MethodPost {
-		t.Errorf("expected method %v. Got %v", http.MethodPost, req.Method)
+		t.Errorf("expected method %s. Got %s", http.MethodPost, req.Method)
 	}
 
 	userAgent := req.Header.Get("User-Agent")
 	if userAgent != catapult.FuchsiaUserAgent {
-		t.Errorf("expected User-Agent: %v. Got %v", catapult.FuchsiaUserAgent, userAgent)
+		t.Errorf("expected User-Agent: %s. Got %s", catapult.FuchsiaUserAgent, userAgent)
 	}
 
 	expectedContentType := "application/x-www-form-urlencoded"
 	contentType := req.Header.Get("Content-Type")
 	if contentType != expectedContentType {
-		t.Errorf("expected Content-Type: %v. Got %v", expectedContentType, contentType)
+		t.Errorf("expected Content-Type: %s. Got %s", expectedContentType, contentType)
 	}
 
 	contentLength, err := strconv.ParseInt(req.Header.Get("Content-Length"), 10, 64)
@@ -94,7 +94,7 @@ func expectCreationSuccess(inputURL string, expectedURL string, t *testing.T) {
 	}
 	expectedContentLength := int64(len(actualContent))
 	if contentLength != expectedContentLength {
-		t.Errorf("execpted Content-Length %v for %v. Got %v",
+		t.Errorf("expected Content-Length %d for %s. Got %d",
 			expectedContentLength, actualContent, contentLength)
 	}
 }
