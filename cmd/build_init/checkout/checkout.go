@@ -19,7 +19,9 @@ func Checkout(ctx context.Context, input buildbucketpb.Build_Input, repoURL url.
 	if err != nil {
 		return err
 	}
-	executor := execution.NewExecutor(os.Stdout, os.Stderr, dir)
+	// Write everything to stderr. Recipes expect the stdout of the build_init tool
+	// to be a proto.
+	executor := execution.NewExecutor(os.Stderr, os.Stderr, dir)
 	if err := strat.Checkout(ctx, executor); err != nil {
 		return err
 	}

@@ -151,7 +151,7 @@ func doCheckout(ctx context.Context, input buildbucketpb.Build_Input, repoURL ur
 }
 
 func isInGitCheckout(ctx context.Context) bool {
-	executor := execution.NewExecutor(os.Stdout, os.Stderr, "")
+	executor := execution.NewExecutor(os.Stderr, os.Stderr, "")
 	err := executor.Exec(ctx, git, "status")
 	if err == nil {
 		log.Println(err)
