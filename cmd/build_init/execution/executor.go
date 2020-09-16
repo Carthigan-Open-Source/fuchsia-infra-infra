@@ -11,6 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
+
+	"go.fuchsia.dev/tools/retry"
 )
 
 // Executor supports chaining subcommand execution and error handling.
@@ -44,15 +47,19 @@ func (e Executor) ExecAllWithRetries(ctx context.Context, cmds [][]string, maxTr
 			return fmt.Errorf("forbidden empty list in cmds at position %d", i)
 		}
 		path, args := cmd[0], cmd[1:]
-		for tries := 0; tries < maxTries; tries++ {
-			if err := e.Exec(ctx, path, args...); err != nil {
-				io.WriteString(e.stdout, fmt.Sprintf("failed to exec cmd: %s; %v", strings.Join(cmd, " "), err))
-				if tries == maxTries-1 {
-					return err
-				}
-				continue
+		// Retry each cmd with a 1m timeout per attempt, up to maxTries attempts.
+		policy := retry.WithMaxRetries(&retry.ZeroBackoff{}, uint64(maxTries-1))
+		prettyCmd := strings.Join(cmd, " ")
+		if err := retry.Retry(ctx, policy, func() error {
+			tctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			err := e.Exec(tctx, path, args...)
+			if err != nil {
+				io.WriteString(e.stdout, fmt.Sprintf("failed to exec cmd: %s; %v", prettyCmd, err))
 			}
-			break
+			return err
+		}, nil); err != nil {
+			return fmt.Errorf("failed to exec cmd: %s after %d attempts; %v", prettyCmd, maxTries, err)
 		}
 	}
 	return nil
