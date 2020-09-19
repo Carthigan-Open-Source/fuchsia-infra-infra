@@ -55,7 +55,7 @@ func (e Executor) ExecAllWithRetries(ctx context.Context, cmds [][]string, maxTr
 			defer cancel()
 			err := e.Exec(tctx, path, args...)
 			if err != nil {
-				io.WriteString(e.stdout, fmt.Sprintf("failed to exec cmd: %s; %v", prettyCmd, err))
+				fmt.Fprintf(e.stdout, "failed to exec cmd: %s; %v\n", prettyCmd, err)
 			}
 			return err
 		}, nil); err != nil {
