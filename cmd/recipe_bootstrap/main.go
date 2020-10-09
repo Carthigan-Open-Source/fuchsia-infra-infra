@@ -153,6 +153,8 @@ func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build) 
 		return fmt.Errorf("could not marshal input build: %v", err)
 	}
 	cmd.Stdin = bytes.NewBuffer(inputData)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
 
