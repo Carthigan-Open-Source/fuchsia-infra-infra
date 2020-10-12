@@ -2,13 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package gitiles
 
 import (
 	"context"
 	"fmt"
+	"net/http"
 
-	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/common/api/gitiles"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
 )
@@ -19,21 +19,17 @@ type gitilesClientWrapper struct {
 	project string
 }
 
-// newGitilesClient returns an authenticated gitilesClientWrapper.
-func newGitilesClient(ctx context.Context, host, project string, authOpts auth.Options) (*gitilesClientWrapper, error) {
-	authClient, err := newAuthClient(ctx, authOpts)
-	if err != nil {
-		return nil, err
-	}
-	client, err := gitiles.NewRESTClient(authClient, host, true)
+// NewClient returns a gitilesClientWrapper for a host and project.
+func NewClient(ctx context.Context, host, project string, httpClient *http.Client) (*gitilesClientWrapper, error) {
+	client, err := gitiles.NewRESTClient(httpClient, host, true)
 	if err != nil {
 		return nil, err
 	}
 	return &gitilesClientWrapper{client: client, project: project}, nil
 }
 
-// getLatestCommit returns the revision at refs/heads/master HEAD.
-func (c *gitilesClientWrapper) getLatestCommit(ctx context.Context) (string, error) {
+// LatestCommit returns the revision at refs/heads/master HEAD.
+func (c *gitilesClientWrapper) LatestCommit(ctx context.Context) (string, error) {
 	resp, err := c.client.Log(ctx, &gitilespb.LogRequest{
 		Project:    c.project,
 		Committish: "refs/heads/master",

@@ -17,6 +17,8 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
+
+	"go.fuchsia.dev/infra/gitiles"
 )
 
 func cmdCreateCL(authOpts auth.Options) *subcommands.Command {
@@ -111,7 +113,11 @@ func (f fileEdits) Get() interface{} {
 
 func (c *createCLRun) main(a subcommands.Application) error {
 	ctx := context.Background()
-	gitilesClient, err := newGitilesClient(ctx, strings.Replace(c.gerritHost, "-review", "", 1), c.gerritProject, c.parsedAuthOpts)
+	authClient, err := newAuthClient(ctx, c.parsedAuthOpts)
+	if err != nil {
+		return err
+	}
+	gitilesClient, err := gitiles.NewClient(ctx, strings.Replace(c.gerritHost, "-review", "", 1), c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}
@@ -120,7 +126,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 		return err
 	}
 	// Create the change at refs/heads/master HEAD.
-	commit, err := gitilesClient.getLatestCommit(ctx)
+	commit, err := gitilesClient.LatestCommit(ctx)
 	if err != nil {
 		return err
 	}

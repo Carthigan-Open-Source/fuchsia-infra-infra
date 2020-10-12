@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package gitiles
 
 import (
 	"context"
@@ -43,7 +43,7 @@ func TestGetLatestCommit(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		commit, err := mockGitilesClientWrapper.getLatestCommit(ctx)
+		commit, err := mockGitilesClientWrapper.LatestCommit(ctx)
 		if err != nil {
 			t.Errorf("got unexpected err %v", err)
 		}
