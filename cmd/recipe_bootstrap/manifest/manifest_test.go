@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package manifest
 
 import (
 	"strings"
@@ -69,7 +69,7 @@ func TestResolveRecipesProject(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		proj, err := resolveRecipesProject(strings.NewReader(test.projectsXML))
+		proj, err := ResolveRecipesProject(strings.NewReader(test.projectsXML), "https://fuchsia.googlesource.com/infra/recipes")
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")

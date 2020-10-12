@@ -21,6 +21,7 @@ import (
 	"github.com/golang/protobuf/proto"
 	"go.fuchsia.dev/infra/cmd/build_init/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
 
 	"go.chromium.org/luci/common/logging"
@@ -121,7 +122,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		return err
 	}
 	defer manifestXML.Close()
-	proj, err := resolveRecipesProject(manifestXML)
+	proj, err := manifest.ResolveRecipesProject(manifestXML, recipesRemote)
 	if err != nil {
 		return err
 	}

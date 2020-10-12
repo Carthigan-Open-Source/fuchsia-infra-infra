@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package manifest
 
 import (
 	"encoding/xml"
@@ -28,7 +28,7 @@ type projectDef struct {
 }
 
 // Resolve the recipes project given a manifest input.
-func resolveRecipesProject(r io.Reader) (*projectDef, error) {
+func ResolveRecipesProject(r io.Reader, remote string) (*projectDef, error) {
 	bytes, err := ioutil.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("could not read input")
@@ -39,10 +39,10 @@ func resolveRecipesProject(r io.Reader) (*projectDef, error) {
 		return nil, fmt.Errorf("could not parse input as manifest XML")
 	}
 	for _, proj := range manifest.ProjectList.Projects {
-		if proj.Remote != recipesRemote {
+		if proj.Remote != remote {
 			continue
 		}
 		return &proj, nil
 	}
-	return nil, fmt.Errorf("could not find %s project", recipesRemote)
+	return nil, fmt.Errorf("could not find %s project", remote)
 }
