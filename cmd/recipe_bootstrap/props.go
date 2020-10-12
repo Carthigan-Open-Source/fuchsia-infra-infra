@@ -14,10 +14,9 @@ import (
 // If property was not set, returns empty string and a nil error.
 func getRecipeVersionProperty(build *buildbucketpb.Build) (string, error) {
 	var rv string
-	err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
+	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
 		"recipe_version": &rv,
-	})
-	if err != nil {
+	}); err != nil {
 		return "", err
 	}
 	return rv, nil
@@ -28,4 +27,16 @@ func setRecipeVersionProperty(build *buildbucketpb.Build, version string) error 
 	return exe.WriteProperties(build.Input.Properties, map[string]interface{}{
 		"recipe_version": version,
 	})
+}
+
+// Gets recipe_integration_remote property from Build.Input.Properties.
+// If property was not set, returns empty string and a nil error.
+func getIntegrationRemoteProperty(build *buildbucketpb.Build) (string, error) {
+	var remote string
+	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
+		"recipe_integration_remote": &remote,
+	}); err != nil {
+		return "", err
+	}
+	return remote, nil
 }

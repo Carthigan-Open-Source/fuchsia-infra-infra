@@ -48,13 +48,23 @@ const (
 // ensureInput ensures that the incoming build input always has either a
 // GitilesCommit or a GitilesChange.
 //
-// If the build input has neither, set Build.Input.GitilesCommit to the default
-// integration host at HEAD. HEAD will be resolved during recipe resolution.
+// If the build input has neither, set Build.Input.GitilesCommit to the
+// integration remote at HEAD. HEAD will be resolved during recipe resolution.
+//
+// Integration remote is either the default set in this file, or the override
+// set by the input property `recipe_integration_remote`.
 func ensureBuildInput(build *buildbucketpb.Build) error {
 	if len(build.Input.GerritChanges) > 0 || build.Input.GitilesCommit != nil {
 		return nil
 	}
-	return setGitilesCommit(build.Input, defaultIntegrationRemote, defaultIntegrationRef)
+	remote, err := getIntegrationRemoteProperty(build)
+	if err != nil {
+		return fmt.Errorf("failed to resolve recipe_integration_remote property: %v", err)
+	}
+	if remote == "" {
+		remote = defaultIntegrationRemote
+	}
+	return setGitilesCommit(build.Input, remote, defaultIntegrationRef)
 }
 
 // resolveRecipeVersion resolves the recipe version to use, ensuring that it
