@@ -8,11 +8,10 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
-	"strings"
 	"testing"
 )
 
-func TestExecAllWithRetries(t *testing.T) {
+func TestExecAll(t *testing.T) {
 	echo, err := exec.LookPath("echo")
 	if err != nil {
 		t.Fatal(err)
@@ -28,11 +27,10 @@ func TestExecAllWithRetries(t *testing.T) {
 	tests := []struct {
 		name     string
 		cmds     []command
-		maxTries int
 	}{
-		{"All pass", []command{helloCmd, byeCmd}, 3},
-		{"Middle command fails", []command{helloCmd, unknownCmd, byeCmd}, 3},
-		{"Last command fails", []command{helloCmd, byeCmd, unknownCmd}, 3},
+		{"All pass", []command{helloCmd, byeCmd}},
+		{"Middle command fails", []command{helloCmd, unknownCmd, byeCmd}},
+		{"Last command fails", []command{helloCmd, byeCmd, unknownCmd}},
 	}
 
 	for _, test := range tests {
@@ -48,27 +46,12 @@ func TestExecAllWithRetries(t *testing.T) {
 					expectedErr = true
 				}
 			}
-			err := executor.ExecAllWithRetries(ctx, cmds, test.maxTries)
+			err := executor.ExecAll(ctx, cmds)
 			if expectedErr && err == nil {
 				t.Fatal("expected an error but didn't get one.")
 			}
 			if !expectedErr && err != nil {
 				t.Fatalf("failed with error: %v", err)
-			}
-			encounteredFail := false
-			for _, cmd := range test.cmds {
-				expectedCount := 0
-				if !encounteredFail {
-					if cmd.expectedSuccess {
-						expectedCount = 1
-					} else {
-						expectedCount = test.maxTries
-						encounteredFail = true
-					}
-				}
-				if count := strings.Count(stdout.String(), cmd.expectedOutput); count != expectedCount {
-					t.Fatalf("expected cmd to be run %d times but it ran %d times.", expectedCount, count)
-				}
 			}
 		})
 	}

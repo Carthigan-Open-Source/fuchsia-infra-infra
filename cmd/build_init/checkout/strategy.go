@@ -117,7 +117,7 @@ func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Execut
 			{git, "rebase", "FETCH_HEAD"},
 		}...)
 	}
-	return executor.ExecAllWithRetries(ctx, cmds, 2)
+	return executor.ExecAll(ctx, cmds)
 }
 
 // checks out from a Gitiles commit.
@@ -140,12 +140,12 @@ func (c checkoutCommit) Equal(o strategy) bool {
 
 func (c checkoutCommit) Checkout(ctx context.Context, executor *execution.Executor) error {
 	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
-	return executor.ExecAllWithRetries(ctx, [][]string{
+	return executor.ExecAll(ctx, [][]string{
 		{git, "init"},
 		{git, "remote", "add", "origin", url},
 		{git, "fetch", "--depth=1", "origin", c.commit.Id},
 		{git, "checkout", "FETCH_HEAD"},
-	}, 2)
+	})
 }
 
 // Converts foo-review.googlesource.com to foo.googlesource.com
