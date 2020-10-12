@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package props
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
-func TestGetRecipeVersionProperty(t *testing.T) {
+func TestRecipeVersion(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
@@ -91,7 +91,7 @@ func TestGetRecipeVersionProperty(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		version, err := getRecipeVersionProperty(test.build)
+		version, err := RecipeVersion(test.build)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -105,7 +105,7 @@ func TestGetRecipeVersionProperty(t *testing.T) {
 	}
 }
 
-func TestGetIntegrationRemoteProperty(t *testing.T) {
+func TestIntegrationRemote(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
@@ -176,7 +176,7 @@ func TestGetIntegrationRemoteProperty(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		version, err := getIntegrationRemoteProperty(test.build)
+		version, err := IntegrationRemote(test.build)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -190,7 +190,7 @@ func TestGetIntegrationRemoteProperty(t *testing.T) {
 	}
 }
 
-func TestSetRecipeVersionProperty(t *testing.T) {
+func TestSetRecipeVersion(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
@@ -233,7 +233,7 @@ func TestSetRecipeVersionProperty(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		err := setRecipeVersionProperty(test.build, test.version)
+		err := SetRecipeVersion(test.build, test.version)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -241,7 +241,7 @@ func TestSetRecipeVersionProperty(t *testing.T) {
 		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
-		gotVersion, err := getRecipeVersionProperty(test.build)
+		gotVersion, err := RecipeVersion(test.build)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")

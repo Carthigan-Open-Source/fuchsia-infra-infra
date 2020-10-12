@@ -20,6 +20,7 @@ import (
 
 	"github.com/golang/protobuf/proto"
 	"go.fuchsia.dev/infra/cmd/build_init/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
@@ -57,7 +58,7 @@ func ensureBuildInput(build *buildbucketpb.Build) error {
 	if len(build.Input.GerritChanges) > 0 || build.Input.GitilesCommit != nil {
 		return nil
 	}
-	remote, err := getIntegrationRemoteProperty(build)
+	remote, err := props.IntegrationRemote(build)
 	if err != nil {
 		return fmt.Errorf("failed to resolve recipe_integration_remote property: %v", err)
 	}
@@ -76,7 +77,7 @@ func ensureBuildInput(build *buildbucketpb.Build) error {
 //
 // Otherwise, this function does a checkout and sets the recipe version property.
 func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error {
-	recipeVersion, err := getRecipeVersionProperty(build)
+	recipeVersion, err := props.RecipeVersion(build)
 	if err != nil {
 		return err
 	}
@@ -90,7 +91,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		if err != nil {
 			return err
 		} else if ok {
-			return setRecipeVersionProperty(build, checkout.GitilesChangeRef(*build.Input.GerritChanges[0]))
+			return props.SetRecipeVersion(build, checkout.GitilesChangeRef(*build.Input.GerritChanges[0]))
 		}
 	}
 	// Otherwise, resolve the recipe version from the checkout.
@@ -123,13 +124,13 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	if err != nil {
 		return err
 	}
-	return setRecipeVersionProperty(build, proj.Revision)
+	return props.SetRecipeVersion(build, proj.Revision)
 }
 
 // checkoutRecipes checks out the recipes.git repo in dir at the revision
 // specified by Build.Input.Properties.
 func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build) error {
-	recipeVersion, err := getRecipeVersionProperty(build)
+	recipeVersion, err := props.RecipeVersion(build)
 	if err != nil {
 		return err
 	}
