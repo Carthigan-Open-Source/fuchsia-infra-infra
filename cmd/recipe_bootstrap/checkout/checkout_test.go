@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package checkout
 
 import (
 	"net/url"
@@ -36,7 +36,7 @@ func TestSetGitilesCommit(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		setGitilesCommit(test.input, test.remote, test.ref)
+		SetGitilesCommit(test.input, test.remote, test.ref)
 		if !reflect.DeepEqual(test.input, test.expected) {
 			t.Fatalf("wanted:\n%v\ngot:\n%v\n", test.input, test.expected)
 		}
@@ -94,7 +94,7 @@ func TestResolveIntegrationURL(t *testing.T) {
 		if err != nil {
 			t.Fatalf("invalid test input URL %q", test.expectedURL)
 		}
-		integrationURL, err := resolveIntegrationURL(&buildInput)
+		integrationURL, err := ResolveIntegrationURL(&buildInput)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -145,7 +145,7 @@ func TestIsRecipeChange(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		ok, err := isRecipeChange(test.change, recipesRemote)
+		ok, err := IsRecipeChange(test.change, "https://fuchsia.googlesource.com/infra/recipes")
 		if err != nil {
 			t.Fatalf("got unexpected error %v", err)
 		}

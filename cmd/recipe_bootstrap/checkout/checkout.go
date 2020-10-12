@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package checkout
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 )
 
 // Set a build input's GitilesCommit corresponding to a remote and ref.
-func setGitilesCommit(buildInput *buildbucketpb.Build_Input, remote string, ref string) error {
+func SetGitilesCommit(buildInput *buildbucketpb.Build_Input, remote string, ref string) error {
 	remoteURL, err := url.Parse(remote)
 	if err != nil {
 		return fmt.Errorf("could not parse URL %s", remote)
@@ -29,7 +29,7 @@ func setGitilesCommit(buildInput *buildbucketpb.Build_Input, remote string, ref 
 }
 
 // Resolve a build input's integration URL.
-func resolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, error) {
+func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, error) {
 	var host string
 	if changes := buildInput.GetGerritChanges(); changes != nil {
 		host = checkout.RemoveCodeReviewSuffix(changes[0].GetHost())
@@ -46,7 +46,7 @@ func resolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, err
 }
 
 // Check whether a change is a recipe change.
-func isRecipeChange(change *buildbucketpb.GerritChange, remote string) (bool, error) {
+func IsRecipeChange(change *buildbucketpb.GerritChange, remote string) (bool, error) {
 	remoteURL, err := url.Parse(remote)
 	if err != nil {
 		return false, fmt.Errorf("could not parse URL %s", remote)

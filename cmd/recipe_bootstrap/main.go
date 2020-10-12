@@ -20,6 +20,7 @@ import (
 
 	"github.com/golang/protobuf/proto"
 	"go.fuchsia.dev/infra/cmd/build_init/checkout"
+	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
 
 	"go.chromium.org/luci/common/logging"
@@ -65,7 +66,7 @@ func ensureBuildInput(build *buildbucketpb.Build) error {
 	if remote == "" {
 		remote = defaultIntegrationRemote
 	}
-	return setGitilesCommit(build.Input, remote, defaultIntegrationRef)
+	return rbc.SetGitilesCommit(build.Input, remote, defaultIntegrationRef)
 }
 
 // resolveRecipeVersion resolves the recipe version to use, ensuring that it
@@ -87,7 +88,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	}
 	// If the recipes repo is under test, set the recipe version to the patchset.
 	if len(build.Input.GerritChanges) > 0 {
-		ok, err := isRecipeChange(build.Input.GerritChanges[0], recipesRemote)
+		ok, err := rbc.IsRecipeChange(build.Input.GerritChanges[0], recipesRemote)
 		if err != nil {
 			return err
 		} else if ok {
@@ -95,7 +96,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		}
 	}
 	// Otherwise, resolve the recipe version from the checkout.
-	integrationURL, err := resolveIntegrationURL(build.Input)
+	integrationURL, err := rbc.ResolveIntegrationURL(build.Input)
 	if err != nil {
 		return err
 	}
