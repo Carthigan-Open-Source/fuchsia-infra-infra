@@ -115,7 +115,14 @@ func (c *gerritClientWrapper) setCQLabel(ctx context.Context, changeNum int64, d
 		Labels:     map[string]int32{commitQueueLabel: cqValue},
 	})
 	if err != nil {
-		return fmt.Errorf("failed to set CQ label: %v", err)
+		errorMsg := fmt.Sprintf("failed to set CQ label: %v", err)
+		for _, errSubstr := range []string{"NotFound", "409", "500"} {
+			// NotFound, 409, or 500 errors are all possibly transient when setting a label.
+			if strings.Contains(err.Error(), errSubstr) {
+				return errors.New(errorMsg, transient.Tag)
+			}
+		}
+		return errors.New(errorMsg)
 	}
 	setValue, ok := reviewRes.Labels[commitQueueLabel]
 	if !ok {

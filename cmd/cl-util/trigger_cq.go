@@ -61,7 +61,19 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	if err := client.setCQLabel(ctx, c.changeNum, c.dryRun); err != nil {
+	// Retry transient failures when setting CQ label.
+	setLabelRetryPolicy := transient.Only(func() retry.Iterator {
+		return &retry.ExponentialBackoff{
+			Limited: retry.Limited{
+				Delay:   20 * time.Second,
+				Retries: 3,
+			},
+			Multiplier: 1,
+		}
+	})
+	if err := retry.Retry(ctx, setLabelRetryPolicy, func() error {
+		return client.setCQLabel(ctx, c.changeNum, c.dryRun)
+	}, nil); err != nil {
 		return err
 	}
 	if !c.wait {
