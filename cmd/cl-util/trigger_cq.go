@@ -14,6 +14,8 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
+
+	"go.fuchsia.dev/infra/gerrit"
 )
 
 func cmdTriggerCQ(authOpts auth.Options) *subcommands.Command {
@@ -57,7 +59,11 @@ func (c *triggerCQRun) Parse(a subcommands.Application, args []string) error {
 
 func (c *triggerCQRun) main(a subcommands.Application) error {
 	ctx := context.Background()
-	client, err := newGerritClient(ctx, c.gerritHost, c.gerritProject, c.parsedAuthOpts)
+	authClient, err := newAuthClient(ctx, c.parsedAuthOpts)
+	if err != nil {
+		return err
+	}
+	client, err := gerrit.NewClient(ctx, c.gerritHost, c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}
@@ -72,7 +78,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 		}
 	})
 	if err := retry.Retry(ctx, setLabelRetryPolicy, func() error {
-		return client.setCQLabel(ctx, c.changeNum, c.dryRun)
+		return client.SetCQLabel(ctx, c.changeNum, c.dryRun)
 	}, nil); err != nil {
 		return err
 	}
@@ -95,7 +101,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 		defer cancel()
 	}
 	return retry.Retry(ctx, retryPolicy, func() error {
-		return client.checkCQCompletion(ctx, c.changeNum)
+		return client.CheckCQCompletion(ctx, c.changeNum)
 	}, nil)
 }
 

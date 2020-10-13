@@ -18,6 +18,7 @@ import (
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
 
+	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 )
 
@@ -121,7 +122,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	gerritClient, err := newGerritClient(ctx, c.gerritHost, c.gerritProject, c.parsedAuthOpts)
+	gerritClient, err := gerrit.NewClient(ctx, c.gerritHost, c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}
@@ -130,7 +131,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	changeInfo, err := gerritClient.createChange(ctx, c.subject, commit)
+	changeInfo, err := gerritClient.CreateChange(ctx, c.subject, commit)
 	if err != nil {
 		return err
 	}
@@ -146,16 +147,16 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	})
 	for _, edit := range c.edits {
 		if err := retry.Retry(ctx, editRetryPolicy, func() error {
-			return gerritClient.editFile(ctx, changeInfo.Number, edit.filepath, edit.contents)
+			return gerritClient.EditFile(ctx, changeInfo.Number, edit.filepath, edit.contents)
 		}, nil); err != nil {
 			return err
 		}
 	}
-	if err := gerritClient.publishEdits(ctx, changeInfo.Number); err != nil {
+	if err := gerritClient.PublishEdits(ctx, changeInfo.Number); err != nil {
 		return err
 	}
 	// Grab post-edit ChangeInfo prior to dumping to JSON.
-	changeInfo, err = gerritClient.getChange(ctx, changeInfo.Number)
+	changeInfo, err = gerritClient.GetChange(ctx, changeInfo.Number)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,8 @@ import (
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
+
+	"go.fuchsia.dev/infra/gerrit"
 )
 
 func cmdAbandonCL(authOpts auth.Options) *subcommands.Command {
@@ -48,11 +50,15 @@ func (c *abandonCLRun) Parse(a subcommands.Application, args []string) error {
 
 func (c *abandonCLRun) main(a subcommands.Application) error {
 	ctx := context.Background()
-	gerritClient, err := newGerritClient(ctx, c.gerritHost, c.gerritProject, c.parsedAuthOpts)
+	authClient, err := newAuthClient(ctx, c.parsedAuthOpts)
 	if err != nil {
 		return err
 	}
-	return gerritClient.abandonChange(ctx, c.changeNum)
+	gerritClient, err := gerrit.NewClient(ctx, c.gerritHost, c.gerritProject, authClient)
+	if err != nil {
+		return err
+	}
+	return gerritClient.AbandonChange(ctx, c.changeNum)
 }
 
 func (c *abandonCLRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {

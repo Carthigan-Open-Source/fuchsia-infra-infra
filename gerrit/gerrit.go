@@ -2,14 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package gerrit
 
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 
-	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/common/api/gerrit"
 	"go.chromium.org/luci/common/errors"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
@@ -24,21 +24,17 @@ type gerritClientWrapper struct {
 	project string
 }
 
-// newGerritClient returns an authenticated gerritClientWrapper.
-func newGerritClient(ctx context.Context, host, project string, authOpts auth.Options) (*gerritClientWrapper, error) {
-	authClient, err := newAuthClient(ctx, authOpts)
-	if err != nil {
-		return nil, err
-	}
-	client, err := gerrit.NewRESTClient(authClient, host, true)
+// NewClient returns a gerritClientWrapper for a host and project.
+func NewClient(ctx context.Context, host, project string, httpClient *http.Client) (*gerritClientWrapper, error) {
+	client, err := gerrit.NewRESTClient(httpClient, host, true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize gerrit client: %v", err)
 	}
 	return &gerritClientWrapper{client: client, project: project}, nil
 }
 
-// getChange gets info for a Gerrit change.
-func (c *gerritClientWrapper) getChange(ctx context.Context, changeNum int64) (*gerritpb.ChangeInfo, error) {
+// GetChange gets info for a Gerrit change.
+func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64) (*gerritpb.ChangeInfo, error) {
 	resp, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
 		Number:  changeNum,
 		Options: []gerritpb.QueryOption{gerritpb.QueryOption_ALL_REVISIONS},
@@ -49,8 +45,8 @@ func (c *gerritClientWrapper) getChange(ctx context.Context, changeNum int64) (*
 	return resp, nil
 }
 
-// createChange creates an empty Gerrit change.
-func (c *gerritClientWrapper) createChange(ctx context.Context, subject, baseCommit string) (*gerritpb.ChangeInfo, error) {
+// CreateChange creates an empty Gerrit change.
+func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCommit string) (*gerritpb.ChangeInfo, error) {
 	resp, err := c.client.CreateChange(ctx, &gerritpb.CreateChangeRequest{
 		Project:    c.project,
 		Ref:        "refs/heads/master",
@@ -63,8 +59,8 @@ func (c *gerritClientWrapper) createChange(ctx context.Context, subject, baseCom
 	return resp, nil
 }
 
-// editFile edits a single file for a Gerrit change.
-func (c *gerritClientWrapper) editFile(ctx context.Context, changeNum int64, filepath, content string) error {
+// EditFile edits a single file for a Gerrit change.
+func (c *gerritClientWrapper) EditFile(ctx context.Context, changeNum int64, filepath, content string) error {
 	if _, err := c.client.ChangeEditFileContent(ctx, &gerritpb.ChangeEditFileContentRequest{
 		Number:   changeNum,
 		Project:  c.project,
@@ -84,8 +80,8 @@ func (c *gerritClientWrapper) editFile(ctx context.Context, changeNum int64, fil
 	return nil
 }
 
-// publishEdits publishes all pending edits on a Gerrit change.
-func (c *gerritClientWrapper) publishEdits(ctx context.Context, changeNum int64) error {
+// PublishEdits publishes all pending edits on a Gerrit change.
+func (c *gerritClientWrapper) PublishEdits(ctx context.Context, changeNum int64) error {
 	if _, err := c.client.ChangeEditPublish(ctx, &gerritpb.ChangeEditPublishRequest{
 		Number:  changeNum,
 		Project: c.project,
@@ -95,8 +91,8 @@ func (c *gerritClientWrapper) publishEdits(ctx context.Context, changeNum int64)
 	return nil
 }
 
-// setCQLabel sets the CQ+1/2 label on a Gerrit change.
-func (c *gerritClientWrapper) setCQLabel(ctx context.Context, changeNum int64, dryRun bool) error {
+// SetCQLabel sets the CQ+1/2 label on a Gerrit change.
+func (c *gerritClientWrapper) SetCQLabel(ctx context.Context, changeNum int64, dryRun bool) error {
 	cqValue := int32(2)
 	if dryRun {
 		cqValue = int32(1)
@@ -134,8 +130,8 @@ func (c *gerritClientWrapper) setCQLabel(ctx context.Context, changeNum int64, d
 	return nil
 }
 
-// checkCQCompletion checks if a Gerrit change's CQ label is unset.
-func (c *gerritClientWrapper) checkCQCompletion(ctx context.Context, changeNum int64) error {
+// CheckCQCompletion checks if a Gerrit change's CQ label is unset.
+func (c *gerritClientWrapper) CheckCQCompletion(ctx context.Context, changeNum int64) error {
 	changeInfo, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
 		Number:  changeNum,
 		Options: []gerritpb.QueryOption{gerritpb.QueryOption_LABELS},
@@ -154,8 +150,8 @@ func (c *gerritClientWrapper) checkCQCompletion(ctx context.Context, changeNum i
 	return nil
 }
 
-// abandonChange abandons a Gerrit change.
-func (c *gerritClientWrapper) abandonChange(ctx context.Context, changeNum int64) error {
+// AbandonChange abandons a Gerrit change.
+func (c *gerritClientWrapper) AbandonChange(ctx context.Context, changeNum int64) error {
 	if _, err := c.client.AbandonChange(ctx, &gerritpb.AbandonChangeRequest{
 		Number:  changeNum,
 		Project: c.project,
