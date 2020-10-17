@@ -14,18 +14,29 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
-// Set a build input's GitilesCommit corresponding to a remote and ref.
-func SetGitilesCommit(buildInput *buildbucketpb.Build_Input, remote string, ref string) error {
-	remoteURL, err := url.Parse(remote)
-	if err != nil {
-		return fmt.Errorf("could not parse URL %s", remote)
+// ResolveRepo returns the host and project associated with the build's input.
+//
+// If the build input has a GitilesCommit, return its host and project.
+// If the build input only has a GerritChange, return its host and project.
+// If the build input has neither, return the host and project based on the
+// provided fallback remote.
+func ResolveRepo(buildInput *buildbucketpb.Build_Input, fallbackRemote string) (string, string, error) {
+	var host, project string
+	if buildInput.GitilesCommit != nil {
+		return buildInput.GitilesCommit.Host, buildInput.GitilesCommit.Project, nil
 	}
-	buildInput.GitilesCommit = &buildbucketpb.GitilesCommit{
-		Host:    remoteURL.Host,
-		Project: strings.TrimLeft(remoteURL.Path, "/"),
-		Id:      ref,
+	if len(buildInput.GerritChanges) > 0 {
+		host = checkout.RemoveCodeReviewSuffix(buildInput.GerritChanges[0].Host)
+		project = buildInput.GerritChanges[0].Project
+	} else {
+		remoteURL, err := url.Parse(fallbackRemote)
+		if err != nil {
+			return "", "", fmt.Errorf("could not parse remote %s as URL: %v", fallbackRemote, err)
+		}
+		host = remoteURL.Host
+		project = strings.TrimLeft(remoteURL.Path, "/")
 	}
-	return nil
+	return host, project, nil
 }
 
 // Resolve a build input's integration URL.
@@ -45,12 +56,16 @@ func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, err
 	}, nil
 }
 
-// Check whether a change is a recipe change.
-func IsRecipeChange(change *buildbucketpb.GerritChange, remote string) (bool, error) {
+// Check whether a build input has a GerritChange from `remote`.
+func HasRepoChange(buildInput *buildbucketpb.Build_Input, remote string) (bool, error) {
+	if len(buildInput.GerritChanges) == 0 {
+		return false, nil
+	}
 	remoteURL, err := url.Parse(remote)
 	if err != nil {
 		return false, fmt.Errorf("could not parse URL %s", remote)
 	}
+	change := buildInput.GerritChanges[0]
 	if change.Project == strings.TrimLeft(remoteURL.Path, "/") && checkout.RemoveCodeReviewSuffix(change.GetHost()) == remoteURL.Host {
 		return true, nil
 	}

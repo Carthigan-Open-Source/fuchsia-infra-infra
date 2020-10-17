@@ -23,7 +23,10 @@ import (
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
+	"go.fuchsia.dev/infra/gitiles"
 
+	"go.chromium.org/luci/auth"
+	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 
@@ -48,36 +51,61 @@ const (
 	defaultCheckoutTimeout = 5 * time.Minute
 )
 
-// ensureInput ensures that the incoming build input always has either a
-// GitilesCommit or a GitilesChange.
+// resolveHead returns a resolved sha1 from the HEAD of a repository.
+func resolveHead(ctx context.Context, host, project string) (string, error) {
+	authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gitilesapi.OAuthScope}}).Client()
+	if err != nil {
+		return "", fmt.Errorf("could not initialize auth client: %v", err)
+	}
+	client, err := gitiles.NewClient(ctx, host, project, authClient)
+	if err != nil {
+		return "", fmt.Errorf("could not initialize gitiles client: %v", err)
+	}
+	return client.LatestCommit(ctx)
+}
+
+// ensureGitilesCommit ensures that the incoming build always has an
+// Input.GitilesCommit. This ensures that this build and any child builds
+// always use a consistent HEAD.
 //
-// If the build input has neither, set Build.Input.GitilesCommit to the
-// integration remote at HEAD. HEAD will be resolved during recipe resolution.
-//
-// Integration remote is either the default set in this file, or the override
-// set by the input property `recipe_integration_remote`.
-func ensureBuildInput(build *buildbucketpb.Build) error {
-	if len(build.Input.GerritChanges) > 0 || build.Input.GitilesCommit != nil {
+// The host and project for the GitilesCommit are determined by the
+// `ResolveRepo` strategy, with the fallback remote being either the default
+// integration remote set in this file, or the override set by the
+// `recipe_integration_remote` property.
+func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error {
+	if build.Input.GitilesCommit != nil {
 		return nil
 	}
-	remote, err := props.IntegrationRemote(build)
+	fallbackRemote, err := props.IntegrationRemote(build)
 	if err != nil {
 		return fmt.Errorf("failed to resolve recipe_integration_remote property: %v", err)
 	}
-	if remote == "" {
-		remote = defaultIntegrationRemote
+	if fallbackRemote == "" {
+		fallbackRemote = defaultIntegrationRemote
 	}
-	return rbc.SetGitilesCommit(build.Input, remote, defaultIntegrationRef)
+	host, project, err := rbc.ResolveRepo(build.Input, fallbackRemote)
+	if err != nil {
+		return fmt.Errorf("failed to resolve host and project: %v", err)
+	}
+	revision, err := resolveHead(ctx, host, project)
+	if err != nil {
+		return fmt.Errorf("failed to resolve HEAD: %v", err)
+	}
+	build.Input.GitilesCommit = &buildbucketpb.GitilesCommit{
+		Host:    host,
+		Project: project,
+		Id:      revision,
+	}
+	return nil
 }
 
-// resolveRecipeVersion resolves the recipe version to use, ensuring that it
-// is set in Build.Input.Properties.
+// resolveRecipeVersion resolves the recipe version to use.
 //
-// If the recipe version is not already set in Build.Input.Properties, and the
-// recipes repo is under test, this function sets the recipe version property
-// to the recipes patchset.
+// If Build.Input.GerritChanges indicates that the recipes repo is under test,
+// we short-circuit immediately.
 //
-// Otherwise, this function does a checkout and sets the recipe version property.
+// In all other cases, we ensure that the recipe version property is set in
+// Build.Input.Properties.
 func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error {
 	recipeVersion, err := props.RecipeVersion(build)
 	if err != nil {
@@ -87,14 +115,14 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	if recipeVersion != "" {
 		return nil
 	}
-	// If the recipes repo is under test, set the recipe version to the patchset.
-	if len(build.Input.GerritChanges) > 0 {
-		ok, err := rbc.IsRecipeChange(build.Input.GerritChanges[0], recipesRemote)
-		if err != nil {
-			return err
-		} else if ok {
-			return props.SetRecipeVersion(build, checkout.GitilesChangeRef(*build.Input.GerritChanges[0]))
-		}
+	// If the recipes repo is under test, we're done. checkoutRecipes will use
+	// the build input directly.
+	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
+	if err != nil {
+		return fmt.Errorf("could not determine whether build input has recipe change: %v", err)
+	}
+	if hasRecipeChange {
+		return nil
 	}
 	// Otherwise, resolve the recipe version from the checkout.
 	integrationURL, err := rbc.ResolveIntegrationURL(build.Input)
@@ -129,30 +157,43 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	return props.SetRecipeVersion(build, proj.Revision)
 }
 
-// checkoutRecipes checks out the recipes.git repo in dir at the revision
-// specified by Build.Input.Properties.
+// checkoutRecipes checks out the recipes.git repo in dir.
+//
+// If the build input has a recipe change, then checkout directly using the
+// build input.
+//
+// Otherwise, checkout at the revision specified by Build.Input.Properties.
 func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build) error {
-	recipeVersion, err := props.RecipeVersion(build)
-	if err != nil {
-		return err
-	}
-	if recipeVersion == "" {
-		return errors.New("recipe_version property is unexpectedly empty")
-	}
 	recipesURL, err := url.Parse(recipesRemote)
 	if err != nil {
 		return fmt.Errorf("could not parse URL %s", recipesRemote)
 	}
-	input := buildbucketpb.Build_Input{
-		GitilesCommit: &buildbucketpb.GitilesCommit{
-			Host:    recipesURL.Host,
-			Project: strings.TrimLeft(recipesURL.Path, "/"),
-			Id:      recipeVersion,
-		},
+	var input *buildbucketpb.Build_Input
+	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
+	if err != nil {
+		return fmt.Errorf("could not determine whether build input has recipe change: %v", err)
+	}
+	if hasRecipeChange {
+		input = build.Input
+	} else {
+		recipeVersion, err := props.RecipeVersion(build)
+		if err != nil {
+			return err
+		}
+		if recipeVersion == "" {
+			return errors.New("recipe_version property is unexpectedly empty")
+		}
+		input = &buildbucketpb.Build_Input{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    recipesURL.Host,
+				Project: strings.TrimLeft(recipesURL.Path, "/"),
+				Id:      recipeVersion,
+			},
+		}
 	}
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	if err := checkout.Checkout(tctx, input, *recipesURL, "", dir); err != nil {
+	if err := checkout.Checkout(tctx, *input, *recipesURL, "", dir); err != nil {
 		return fmt.Errorf("failed to checkout: %v", err)
 	}
 	return nil
@@ -188,8 +229,8 @@ func main() {
 	if err := proto.Unmarshal(data, build); err != nil {
 		fail(ctx, fmt.Sprintf("failed to unmarshal build.proto from stdin: %v", err))
 	}
-	if err := ensureBuildInput(build); err != nil {
-		fail(ctx, fmt.Sprintf("failed to ensure build has input: %v", err))
+	if err := ensureGitilesCommit(ctx, build); err != nil {
+		fail(ctx, fmt.Sprintf("failed to ensure that build has a gitiles commit: %v", err))
 	}
 	if err := resolveRecipeVersion(ctx, build); err != nil {
 		fail(ctx, fmt.Sprintf("failed to resolve recipe version: %v", err))
