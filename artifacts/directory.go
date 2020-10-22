@@ -8,11 +8,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"cloud.google.com/go/storage"
-	"go.fuchsia.dev/fuchsia/tools/lib/osmisc"
 	"google.golang.org/api/iterator"
 )
 
@@ -67,11 +68,16 @@ func (d *directory) CopyFile(ctx context.Context, src, dest string) error {
 	if err != nil {
 		return err
 	}
+	defer input.Close()
 
-	output, err := osmisc.CreateFile(dest)
+	if err := os.MkdirAll(filepath.Dir(dest), os.ModePerm); err != nil {
+		return err
+	}
+	output, err := os.Create(dest)
 	if err != nil {
 		return err
 	}
+	defer output.Close()
 
 	_, err = io.Copy(output, input)
 	return err

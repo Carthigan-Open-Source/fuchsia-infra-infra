@@ -45,8 +45,8 @@ func (c *Client) GetBuildDir(bucket, build string) Directory {
 		root = path.Join("builds", build)
 	}
 	return &BuildDirectory{&directory{
-		bucket: bkt,
+		bucket:     bkt,
 		bucketName: bucket,
-		root:   root,
+		root:       root,
 	}}
 }
