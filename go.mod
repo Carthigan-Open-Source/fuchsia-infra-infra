@@ -1,7 +1,6 @@
 module go.fuchsia.dev/infra
 
 require (
-	cloud.google.com/go v0.70.0 // indirect
 	cloud.google.com/go/logging v1.1.1
 	cloud.google.com/go/storage v1.12.0
 	github.com/Microsoft/go-winio v0.4.14 // indirect
@@ -24,8 +23,9 @@ require (
 	github.com/op/go-logging v0.0.0-20160315200505-970db520ece7 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.0.1 // indirect
-	go.chromium.org/gae v0.0.0-20190826183307-50a499513efa // indirect
-	go.chromium.org/luci v0.0.0-20200714225445-1392f6f70b6d
+	github.com/smartystreets/assertions v1.2.0 // indirect
+	github.com/smartystreets/goconvey v1.6.4 // indirect
+	go.chromium.org/luci v0.0.0-20201021225900-304e44771443
 	go.fuchsia.dev/fuchsia v0.0.0-20200722180045-6031f17a5df0
 	go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff
 	golang.org/x/crypto v0.0.0-20201016220609-9e8e0b390897 // indirect
@@ -40,6 +40,7 @@ require (
 	google.golang.org/appengine v1.6.7 // indirect
 	google.golang.org/genproto v0.0.0-20201021134325-0d71844de594
 	google.golang.org/grpc v1.33.1
+	google.golang.org/protobuf v1.25.0
 	gopkg.in/yaml.v2 v2.3.0 // indirect
 )
 

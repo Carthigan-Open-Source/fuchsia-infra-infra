@@ -13,6 +13,7 @@ import (
 	"github.com/golang/protobuf/ptypes/empty"
 	"github.com/google/go-cmp/cmp"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestGetChange(t *testing.T) {
@@ -62,7 +63,7 @@ func TestGetChange(t *testing.T) {
 		if err != nil {
 			t.Fatalf("got unexpected err: %v", err)
 		}
-		if diff := cmp.Diff(test.expected, changeInfo); diff != "" {
+		if diff := cmp.Diff(test.expected, changeInfo, cmp.Comparer(proto.Equal)); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
 		}
 	}
@@ -105,7 +106,7 @@ func TestCreateChange(t *testing.T) {
 		if err != nil {
 			t.Fatalf("got unexpected err: %v", err)
 		}
-		if diff := cmp.Diff(test.expected, changeInfo); diff != "" {
+		if diff := cmp.Diff(test.expected, changeInfo, cmp.Comparer(proto.Equal)); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
 		}
 	}

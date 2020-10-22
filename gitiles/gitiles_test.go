@@ -11,6 +11,7 @@ import (
 	"github.com/golang/mock/gomock"
 	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
+	"go.chromium.org/luci/common/proto/gitiles/mock_gitiles"
 )
 
 func TestGetLatestCommit(t *testing.T) {
@@ -27,7 +28,7 @@ func TestGetLatestCommit(t *testing.T) {
 	for _, test := range tests {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
-		mockGitilesClient := gitilespb.NewMockGitilesClient(ctrl)
+		mockGitilesClient := mock_gitiles.NewMockGitilesClient(ctrl)
 		req := gitilespb.LogRequest{
 			Project:    test.project,
 			Committish: "refs/heads/master",
