@@ -12,8 +12,10 @@ import (
 	"io"
 	"io/ioutil"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"sync"
@@ -23,9 +25,6 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"golang.org/x/time/rate"
-
-	"go.fuchsia.dev/fuchsia/tools/lib/retry"
-	"go.fuchsia.dev/fuchsia/tools/lib/runner"
 )
 
 const (
@@ -98,6 +97,26 @@ func main() {
 	}
 }
 
+func runSubcommand(ctx context.Context, subCmd []string) error {
+	cmd := exec.CommandContext(ctx, subCmd[0], subCmd[1:]...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	// Set a process group ID so we can kill the entire group,
+	// meaning the process and any of its children.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	log.Printf("starting: %v", subCmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	err := cmd.Wait()
+	if err != nil && ctx.Err() != nil {
+		// Negating the process ID means interpret it as a process group ID.
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return ctx.Err()
+	}
+	return err
+}
+
 // Execute starts the proxy server.
 func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []string) error {
 	if port == "" {
@@ -133,43 +152,55 @@ func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []str
 
 	mux := http.NewServeMux()
 	mux.Handle("/", redirect)
-	s := http.Server{
-		Addr:    fmt.Sprintf(":%s", port),
-		Handler: mux,
-	}
-
-	errs := make(chan error)
-	go func() {
-		log.Printf("starting a GCS proxy server at localhost:%s", port)
-		errs <- s.ListenAndServe()
-	}()
-
-	if len(subCmd) > 0 {
-		r := runner.SubprocessRunner{
-			Env: os.Environ(),
-		}
-		go func() {
-			errs <- r.Run(ctx, subCmd, os.Stdout, os.Stderr)
-		}()
-	}
-
-	shutdown := func() error {
-		log.Printf("Shutting down GCS proxy server at localhost:%s", port)
-		return s.Shutdown(ctx)
-	}
-
-	select {
-	case <-ctx.Done():
-		return shutdown()
-	case err := <-errs:
-		shutdown()
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
+	if err != nil {
 		return err
 	}
+	s := http.Server{Handler: mux}
+
+	wg := sync.WaitGroup{}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		log.Printf("starting a GCS proxy server at %s", ln.Addr().String())
+		if err := s.Serve(ln); err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+	defer wg.Wait()
+
+	defer func() {
+		log.Printf("Shutting down GCS proxy server at %s", ln.Addr().String())
+		if err := s.Shutdown(ctx); err != nil {
+			log.Fatal(err)
+		}
+	}()
+
+	if len(subCmd) == 0 {
+		log.Printf("Press Ctrl-C to abort")
+		<-ctx.Done()
+	}
+	return runSubcommand(ctx, subCmd)
 }
 
 func newLimiter() *rate.Limiter {
 	limit := rate.Every(tokenRefreshRate)
 	return rate.NewLimiter(limit, tokenBurstSize)
+}
+
+// sleep sleeps until the context is done or d time elapsed.
+//
+// Returns true if the context was done.
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 // RedirectHandler is a simple handler that redirects requests to GCS.
@@ -212,12 +243,16 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	req.RequestURI = ""
 
 	var resp *http.Response
-	backoff := retry.WithMaxAttempts(retry.NewConstantBackoff(retryBackoff), retryAttempts)
-	err := retry.Retry(ctx, backoff, func() error {
-		var err error
+	var err error
+	for attempt := 0; attempt < retryAttempts; attempt++ {
 		resp, err = h.client.Do(req)
-		return err
-	}, nil)
+		if err == nil || ctx.Err() != nil || attempt+1 == retryAttempts {
+			break
+		}
+		if sleep(ctx, retryBackoff) {
+			break
+		}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

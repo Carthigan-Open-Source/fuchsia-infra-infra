@@ -26,7 +26,6 @@ require (
 	github.com/smartystreets/assertions v1.2.0 // indirect
 	github.com/smartystreets/goconvey v1.6.4 // indirect
 	go.chromium.org/luci v0.0.0-20201021225900-304e44771443
-	go.fuchsia.dev/fuchsia v0.0.0-20200722180045-6031f17a5df0
 	go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff
 	golang.org/x/crypto v0.0.0-20201016220609-9e8e0b390897 // indirect
 	golang.org/x/mod v0.3.1-0.20200828183125-ce943fd02449 // indirect

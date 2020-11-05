@@ -219,8 +219,6 @@ github.com/yuin/goldmark v1.1.32/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9de
 github.com/yuin/goldmark v1.2.1/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9decYSb74=
 go.chromium.org/luci v0.0.0-20201021225900-304e44771443 h1:JY/WYbTdeexkI/feKosNSqbvFJWe7s9RXhPw4gQ7KHM=
 go.chromium.org/luci v0.0.0-20201021225900-304e44771443/go.mod h1:MIQewVTLvOvc0UioV0JNqTNO/RspKFS0XEeoKrOxsdM=
-go.fuchsia.dev/fuchsia v0.0.0-20200722180045-6031f17a5df0 h1:T3Mj+C5EnTze/8GZ5ROhn8rTBUPZeAhN4pZZUv+lRRM=
-go.fuchsia.dev/fuchsia v0.0.0-20200722180045-6031f17a5df0/go.mod h1:UW6wH97UX+1WpRyT15aaOnHLqC1nGmmxF1GGmHXP8kc=
 go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff h1:FKDLyKcMCfPoFxjcNp97H5t4T2Zr2pKt+e4e9PGW+2g=
 go.fuchsia.dev/tools v0.0.0-20190902223517-00b2baf53fff/go.mod h1:znzJJzHv56puY8HPB9lntj0U3v3VxTxqlkHXOaFCKlE=
 go.opencensus.io v0.21.0/go.mod h1:mSImk1erAIZhrmZN+AvHh14ztQfjbGwt4TtuofqLduU=
