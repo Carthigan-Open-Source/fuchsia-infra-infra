@@ -6,6 +6,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/ioutil"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +72,7 @@ func TestExecute(t *testing.T) {
 	artifactsBucket := []string{
 		"images/a",
 		"images/b/c",
+		"images/c",
 		"packages/a",
 		"packages/b/c",
 	}
@@ -99,10 +103,11 @@ func TestExecute(t *testing.T) {
 		},
 	}
 	tests := []struct {
-		name          string
-		source        string
-		dest          string
-		expectedFiles []string
+		name             string
+		source           string
+		dest             string
+		srcsFileContents []string
+		expectedFiles    []string
 	}{
 		{
 			name:          "copy directory from the artifacts bucket",
@@ -114,6 +119,12 @@ func TestExecute(t *testing.T) {
 			source:        "build-archive.tgz",
 			dest:          "output/build-archive.tgz",
 			expectedFiles: []string{"output/build-archive.tgz"},
+		}, {
+			name:             "copy from src-file",
+			source:           "images",
+			dest:             "output",
+			srcsFileContents: []string{"images/a", "images/c"},
+			expectedFiles:    []string{"output/a", "output/c"},
 		},
 	}
 
@@ -122,10 +133,24 @@ func TestExecute(t *testing.T) {
 			artifactsCli := &mockArtifactsClient{
 				files: storageContents,
 			}
+			srcsFile := ""
+			if tt.srcsFileContents != nil {
+				dir, err := ioutil.TempDir("", "artifacts")
+				if err != nil {
+					t.Errorf("failed to create src-file: %v", err)
+				}
+				defer os.RemoveAll(dir)
+				srcsFile = filepath.Join(dir, "srcfile")
+				if err := ioutil.WriteFile(srcsFile, []byte(strings.Join(tt.srcsFileContents, "\n")), os.ModePerm); err != nil {
+					t.Errorf("failed to write src-file contents: %v", err)
+				}
+			}
 			cmd := &CopyCommand{
-				build:  buildID,
-				source: tt.source,
-				dest:   tt.dest,
+				build:    buildID,
+				source:   tt.source,
+				dest:     tt.dest,
+				srcsFile: srcsFile,
+				j:        1,
 			}
 			err := cmd.execute(context.Background(), buildsCli, artifactsCli)
 			if err != nil {

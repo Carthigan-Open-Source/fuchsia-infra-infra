@@ -8,6 +8,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/ioutil"
 	"log"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,12 @@ type CopyCommand struct {
 	// Whether source should be relative to the Cloud Storage bucket's root directory.
 	// If false, source will be relative to the target build's Cloud Storage directory.
 	fromRoot bool
+
+	// The file containing the source paths to download.
+	srcsFile string
+
+	// The maximum number of concurrent downloading processes.
+	j int
 }
 
 func (*CopyCommand) Name() string {
@@ -58,6 +65,8 @@ func (cmd *CopyCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&cmd.dest, "dst", "", "The local path to write the artifact(s) to")
 	f.BoolVar(&cmd.fromRoot, "root", false, "Whether src is relative to the root directory of the Cloud Storage bucket."+
 		"If false, src will be taken as a relative path to the build-specific directory under the Cloud Storage bucket.")
+	f.StringVar(&cmd.srcsFile, "srcs-file", "", "The file containing the source paths of the artifacts to download. These should be listed one path per line.")
+	f.IntVar(&cmd.j, "j", 30, "The maximum number of concurrent downloading processes.")
 }
 
 func (cmd *CopyCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
@@ -95,6 +104,11 @@ func (cmd *CopyCommand) validateAndExecute(ctx context.Context) error {
 	return cmd.execute(ctx, buildsCli, artifactsCli)
 }
 
+type download struct {
+	src  string
+	dest string
+}
+
 func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli artifactsClient) error {
 	// If cmd.source is an archive, it will have an extension like .tgz or .tar.gz.
 	// Otherwise, we assume it to be a directory in the artifacts bucket.
@@ -111,30 +125,58 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 		build = ""
 	}
 	dir := artifactsCli.GetBuildDir(bucket, build)
-	objs, err := dir.List(ctx, cmd.source)
-	if err != nil {
-		return err
-	}
-	var eg errgroup.Group
-	for _, obj := range objs {
-		obj := obj
-		eg.Go(func() error {
-			var dest string
-			if obj == cmd.source {
-				// cmd.source is a single artifact. Copy it directly to cmd.dest.
-				dest = cmd.dest
-			} else {
-				// obj is a path relative to the dir with cmd.source as its prefix.
-				// We want to get the relative path to cmd.source so that we can write
-				// it to the same relative path to cmd.dest.
-				relPath := strings.TrimPrefix(obj, cmd.source+"/")
-				dest = filepath.Join(cmd.dest, relPath)
+
+	var sourceList []download
+	if cmd.srcsFile != "" {
+		sourceFiles, err := ioutil.ReadFile(cmd.srcsFile)
+		if err != nil {
+			return fmt.Errorf("failed to read src file %s: %w", cmd.srcsFile, err)
+		}
+		for _, src := range strings.Split(string(sourceFiles), "\n") {
+			if src == "" {
+				continue
 			}
-			if err := dir.CopyFile(ctx, obj, dest); err != nil {
+			sourceList = append(sourceList, cmd.constructDownloads(cmd.source, []string{src})...)
+		}
+	} else {
+		objs, err := dir.List(ctx, cmd.source)
+		if err != nil {
+			return err
+		}
+		sourceList = append(sourceList, cmd.constructDownloads(cmd.source, objs)...)
+	}
+
+	eg, ctx := errgroup.WithContext(ctx)
+	queueDownloads := make(chan download, cmd.j)
+	eg.Go(func() error {
+		defer func() {
+			close(queueDownloads)
+		}()
+		for _, s := range sourceList {
+			queueDownloads <- s
+		}
+		return nil
+	})
+	downloadFile := func() error {
+		for download := range queueDownloads {
+			if err := dir.CopyFile(ctx, download.src, download.dest); err != nil {
 				return err
 			}
-			return nil
-		})
+		}
+		return nil
+	}
+	for i := 0; i < cmd.j; i++ {
+		eg.Go(downloadFile)
 	}
 	return eg.Wait()
+}
+
+func (cmd *CopyCommand) constructDownloads(src string, list []string) []download {
+	var downloads []download
+	for _, obj := range list {
+		relPath := strings.TrimPrefix(obj, src)
+		dest := cmd.dest + relPath
+		downloads = append(downloads, download{obj, dest})
+	}
+	return downloads
 }
