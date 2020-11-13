@@ -79,7 +79,7 @@ func execute(ctx context.Context) error {
 		srv, err := NewServer(c.SerialPath, c.SerialSocketPath, &ServerOptions{})
 		if err != nil {
 			log.Printf("error initializing server: %v", err)
-			return err
+			continue
 		}
 		eg.Go(func() error {
 			return srv.Run(ctx)

@@ -14,6 +14,7 @@ import (
 	"os"
 	"syscall"
 	"time"
+	"errors"
 )
 
 const (
@@ -41,10 +42,22 @@ type ServerOptions struct {
 // NewServer instantiates a new serial server that multiplexes i/o
 // from the given serial path and socket path.
 func NewServer(serialPath, serialSocketPath string, opts *ServerOptions) (*Server, error) {
-	serialDevice, err := Open(serialPath)
-	if err != nil {
-		return nil, err
-	}
+	timeout := time.After(2 * time.Minute)
+	tick := time.Tick(500 * time.Millisecond)
+	var serialDevice *os.File
+	var err error
+	loop:
+		for {
+			select{
+			case <- tick:
+				serialDevice, err = Open(serialPath)
+				if err == nil {
+					break loop
+				}
+			case <- timeout:
+				return nil, errors.New("timeout")
+			}
+		}
 	if err := os.Remove(serialSocketPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
