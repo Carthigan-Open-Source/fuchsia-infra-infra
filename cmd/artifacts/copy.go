@@ -83,8 +83,8 @@ func (cmd *CopyCommand) validateAndExecute(ctx context.Context) error {
 		return err
 	}
 
-	if cmd.source == "" {
-		return fmt.Errorf("missing -src")
+	if cmd.source == "" && cmd.srcsFile == "" {
+		return fmt.Errorf("must provide at least one of -src or -srcs-file")
 	}
 
 	if cmd.dest == "" {
@@ -175,7 +175,7 @@ func (cmd *CopyCommand) constructDownloads(src string, list []string) []download
 	var downloads []download
 	for _, obj := range list {
 		relPath := strings.TrimPrefix(obj, src)
-		dest := cmd.dest + relPath
+		dest := filepath.Join(cmd.dest, relPath)
 		downloads = append(downloads, download{obj, dest})
 	}
 	return downloads

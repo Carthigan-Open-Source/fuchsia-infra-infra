@@ -125,6 +125,11 @@ func TestExecute(t *testing.T) {
 			dest:             "output",
 			srcsFileContents: []string{"images/a", "images/c"},
 			expectedFiles:    []string{"output/a", "output/c"},
+		}, {
+			name:             "copy from src-file with empty source",
+			dest:             "output",
+			srcsFileContents: []string{"images/a", "images/c"},
+			expectedFiles:    []string{"output/images/a", "output/images/c"},
 		},
 	}
 
