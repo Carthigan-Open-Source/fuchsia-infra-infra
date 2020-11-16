@@ -5,6 +5,7 @@
 package artifacts
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -60,11 +61,59 @@ func (d *directory) Object(objPath string) *storage.ObjectHandle {
 	return d.bucket.Object(objPath)
 }
 
+type gzipReader struct {
+	gReader io.ReadCloser
+	reader  io.ReadCloser
+}
+
+// newGzipReader takes a reader to a gzip-compressed file and returns a
+// gzipReader to read the uncompressed data.
+func newGzipReader(r io.ReadCloser) (*gzipReader, error) {
+	gr, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get gzip reader: %v", err)
+	}
+	return &gzipReader{gr, r}, nil
+}
+
+func (r *gzipReader) Read(p []byte) (int, error) {
+	return r.gReader.Read(p)
+}
+
+func (r *gzipReader) Close() error {
+	err := r.gReader.Close()
+	if err == nil {
+		err = r.reader.Close()
+	} else {
+		r.reader.Close()
+	}
+	return err
+}
+
+func getUncompressedReader(ctx context.Context, obj *storage.ObjectHandle) (io.ReadCloser, error) {
+	objAttrs, err := obj.Attrs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get attrs for %q from GCS: %v", obj.ObjectName(), err)
+	}
+	if objAttrs.ContentEncoding != "gzip" {
+		return obj.NewReader(ctx)
+	}
+	r, err := obj.ReadCompressed(true).NewReader(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %q from GCS: %v", obj.ObjectName(), err)
+	}
+	if r.Attrs.ContentEncoding != "gzip" {
+		return nil, fmt.Errorf("content-encoding expected: gzip, actual: %s", r.Attrs.ContentEncoding)
+	}
+
+	return newGzipReader(r)
+}
+
 // CopyFile copies the object from src to dst, creating all the parent directories
 // of dest if they don't exist.
 func (d *directory) CopyFile(ctx context.Context, src, dest string) error {
 	obj := d.Object(src)
-	input, err := obj.NewReader(ctx)
+	input, err := getUncompressedReader(ctx, obj)
 	if err != nil {
 		return err
 	}
