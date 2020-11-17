@@ -63,14 +63,19 @@ func (cmd *ListCommand) validateAndExecute(ctx context.Context) error {
 		return fmt.Errorf("failed to create artifacts client: %v", err)
 	}
 
-	return cmd.execute(ctx, buildsCli, artifactsCli)
-}
-
-func (cmd *ListCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli *artifacts.Client) error {
 	// This is currently only called to check that the build's artifacts were uploaded to GCS.
 	// All builders that upload archives will also have uploaded artifacts to the artifacts bucket,
 	// so we can just list the contents of the artifacts bucket here.
-	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build, false)
+	if err := cmd.execute(ctx, buildsCli, artifactsCli, false); err != nil {
+		// If the build is older than 60 days, the artifacts in the artifacts bucket
+		// may have expired. In that case, check the archive bucket.
+		return cmd.execute(ctx, buildsCli, artifactsCli, true)
+	}
+	return nil
+}
+
+func (cmd *ListCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli *artifacts.Client, fetchArchives bool) error {
+	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build, fetchArchives)
 	if err != nil {
 		return err
 	}
