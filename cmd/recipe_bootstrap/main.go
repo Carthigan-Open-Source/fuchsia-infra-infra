@@ -95,6 +95,9 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 		Host:    host,
 		Project: project,
 		Id:      revision,
+		// If GitilesCommit was not already set, the main branch should work
+		// as the fallback ref in most or all cases.
+		Ref: "refs/heads/master",
 	}
 	return nil
 }
