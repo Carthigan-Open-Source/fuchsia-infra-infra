@@ -247,7 +247,7 @@ func (s *Server) Run(ctx context.Context) error {
 					// this copy, as we don't want input from multiple clients interleaved when
 					// writing to the serial line.
 					if err := s.copyData(true, connBuffer, int(event.Fd), serialFd); err != nil {
-						return err
+						log.Printf("got error reading from client: %s", err)
 					}
 				}
 
