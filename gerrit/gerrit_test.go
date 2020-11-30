@@ -79,7 +79,7 @@ func TestCreateChange(t *testing.T) {
 	}{
 		{
 			project:  "test-project",
-			subject:  "dummy change",
+			subject:  "mock change",
 			commit:   "foobar",
 			expected: &gerritpb.ChangeInfo{Number: int64(123456)},
 		},
@@ -121,7 +121,7 @@ func TestFailedCreateChange(t *testing.T) {
 	}{
 		{
 			project: "test-project",
-			subject: "dummy change",
+			subject: "mock change",
 			commit:  "foobar",
 		},
 	}
@@ -164,7 +164,7 @@ func TestEditFile(t *testing.T) {
 			project:   "test-project",
 			changeNum: int64(123456),
 			filepath:  "path/to/file",
-			contents:  "dummy contents",
+			contents:  "mock contents",
 		},
 	}
 	for _, test := range tests {
@@ -203,7 +203,7 @@ func TestFailedEditFile(t *testing.T) {
 			project:   "test-project",
 			changeNum: int64(123456),
 			filepath:  "path/to/file",
-			contents:  "dummy contents",
+			contents:  "mock contents",
 		},
 	}
 	for _, test := range tests {
