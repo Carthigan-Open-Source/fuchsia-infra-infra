@@ -64,14 +64,14 @@ func TestConvert(t *testing.T) {
 	input := jiri.SourceManifest{
 		Directories: map[string]*jiri.SourceManifest_Directory{
 			// Ensure convert handles cwd.
-			".": &jiri.SourceManifest_Directory{
+			".": {
 				GitCheckout: &jiri.SourceManifest_GitCheckout{
 					FetchRef: "refs/heads/master",
 					RepoUrl:  "https://fuchsia.googlesource.com/fuchsia",
 					Revision: "fuchsia_revision",
 				},
 			},
-			"code": &jiri.SourceManifest_Directory{
+			"code": {
 				GitCheckout: &jiri.SourceManifest_GitCheckout{
 					FetchRef: "refs/heads/dev",
 					RepoUrl:  "https://code.googlesource.com/code",

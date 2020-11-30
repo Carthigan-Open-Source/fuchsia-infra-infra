@@ -4,17 +4,17 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"io/ioutil"
+	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 
-	"golang.org/x/sync/errgroup"
 	"cloud.google.com/go/logging"
-	"google.golang.org/api/option"
 	"github.com/fsnotify/fsnotify"
+	"golang.org/x/sync/errgroup"
+	"google.golang.org/api/option"
 )
 
 const (
@@ -23,8 +23,8 @@ const (
 
 var (
 	stackdriverCreds string
-	cloudProject string
-	controller string
+	cloudProject     string
+	controller       string
 )
 
 type logMsg struct {
@@ -80,15 +80,15 @@ func execute(ctx context.Context, logsToPersist []string) error {
 					if !ok {
 						return nil
 					}
-					if event.Op & fsnotify.Write == fsnotify.Write {
+					if event.Op&fsnotify.Write == fsnotify.Write {
 						data, err := ioutil.ReadAll(logFile)
 						if err != nil {
 							return err
 						}
 						logger.Log(logging.Entry{
 							Payload: logMsg{
-								Message: string(data),
-								LogName: logName,
+								Message:    string(data),
+								LogName:    logName,
 								Controller: controller,
 							},
 						})
@@ -132,4 +132,3 @@ func main() {
 		log.Fatalf("failed to run logd: %v", err)
 	}
 }
-

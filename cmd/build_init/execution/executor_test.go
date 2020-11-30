@@ -25,8 +25,8 @@ func TestExecAll(t *testing.T) {
 	byeCmd := command{cmd: []string{echo, "bye"}, expectedSuccess: true, expectedOutput: "bye"}
 	unknownCmd := command{cmd: []string{"unknownCmd"}, expectedSuccess: false, expectedOutput: "failed to exec cmd"}
 	tests := []struct {
-		name     string
-		cmds     []command
+		name string
+		cmds []command
 	}{
 		{"All pass", []command{helloCmd, byeCmd}},
 		{"Middle command fails", []command{helloCmd, unknownCmd, byeCmd}},

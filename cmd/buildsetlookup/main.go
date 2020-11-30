@@ -64,7 +64,7 @@ func getBuildIDForBuilderAndBuildSet(ctx context.Context, host, buildSetID strin
 			Builder: builderID,
 			Status:  buildbucketpb.Status(buildStatus),
 			Tags: []*buildbucketpb.StringPair{
-				&buildbucketpb.StringPair{
+				{
 					Key:   "buildset",
 					Value: buildSetID,
 				},

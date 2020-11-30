@@ -30,8 +30,8 @@ import (
 const (
 	// The default path under which /lib/udev/rules.d/60-serial.rules
 	// will create serial device files with full identifiers.
-	serialDir = "/dev/serial/by-id"
-	timeout = 30 * time.Second
+	serialDir     = "/dev/serial/by-id"
+	timeout       = 30 * time.Second
 	rebootTimeout = 25 * time.Second
 )
 

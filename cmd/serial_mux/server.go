@@ -8,13 +8,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"syscall"
 	"time"
-	"errors"
 )
 
 const (
@@ -46,18 +46,18 @@ func NewServer(serialPath, serialSocketPath string, opts *ServerOptions) (*Serve
 	tick := time.Tick(500 * time.Millisecond)
 	var serialDevice *os.File
 	var err error
-	loop:
-		for {
-			select{
-			case <- tick:
-				serialDevice, err = Open(serialPath)
-				if err == nil {
-					break loop
-				}
-			case <- timeout:
-				return nil, errors.New("timeout")
+loop:
+	for {
+		select {
+		case <-tick:
+			serialDevice, err = Open(serialPath)
+			if err == nil {
+				break loop
 			}
+		case <-timeout:
+			return nil, errors.New("timeout")
 		}
+	}
 	if err := os.Remove(serialSocketPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}

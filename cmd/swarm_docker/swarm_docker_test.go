@@ -110,7 +110,7 @@ func TestImage(t *testing.T) {
 
 	mockClient := mockedImageAPIClient{
 		images: map[string]types.ImageSummary{
-			registryDomain + "/foo/bar": types.ImageSummary{},
+			registryDomain + "/foo/bar": {},
 		},
 	}
 
@@ -134,7 +134,7 @@ func TestPool(t *testing.T) {
 	ctx := context.Background()
 
 	// TODO: test behavior with multiple containers
-	containers := []*Container{&Container{
+	containers := []*Container{{
 		Name:       "test",
 		hostname:   "test--test001",
 		domainname: "local",
