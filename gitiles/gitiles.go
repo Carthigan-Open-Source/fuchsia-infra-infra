@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"go.chromium.org/luci/common/api/gitiles"
+	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
 )
 
@@ -30,16 +31,25 @@ func NewClient(ctx context.Context, host, project string, httpClient *http.Clien
 
 // LatestCommit returns the revision at refs/heads/master HEAD.
 func (c *gitilesClientWrapper) LatestCommit(ctx context.Context) (string, error) {
+	log, err := c.Log(ctx, "refs/heads/master", 1)
+	if err != nil {
+		return "", err
+	}
+	return log[0].GetId(), nil
+}
+
+// Log returns a slice of commits of length `numCommits` starting from `committish`.
+func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCommits int32) ([]*git.Commit, error) {
 	resp, err := c.client.Log(ctx, &gitilespb.LogRequest{
 		Project:    c.project,
-		Committish: "refs/heads/master",
-		PageSize:   1,
+		Committish: committish,
+		PageSize:   numCommits,
 	})
 	if err != nil {
-		return "", fmt.Errorf("failed to get log for project %s: %v", c.project, err)
+		return nil, fmt.Errorf("failed to get log for project %s: %v", c.project, err)
 	}
 	if len(resp.Log) == 0 {
-		return "", fmt.Errorf("empty log for project %s", c.project)
+		return nil, fmt.Errorf("empty log for project %s", c.project)
 	}
-	return resp.Log[0].GetId(), nil
+	return resp.Log, nil
 }

@@ -12,9 +12,11 @@ import (
 	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
 	"go.chromium.org/luci/common/proto/gitiles/mock_gitiles"
+
+	"github.com/google/go-cmp/cmp"
 )
 
-func TestGetLatestCommit(t *testing.T) {
+func TestLatestCommit(t *testing.T) {
 	t.Parallel()
 	var tests = []struct {
 		project  string
@@ -34,7 +36,7 @@ func TestGetLatestCommit(t *testing.T) {
 			Committish: "refs/heads/master",
 			PageSize:   1,
 		}
-		// Client returns a successful ChangeInfo response.
+		// Client returns a successful Log response.
 		resp := gitilespb.LogResponse{
 			Log: []*git.Commit{{Id: "foobar"}},
 		}
@@ -50,6 +52,58 @@ func TestGetLatestCommit(t *testing.T) {
 		}
 		if test.expected != commit {
 			t.Errorf("expected: %s\nactual: %s\n", test.expected, commit)
+		}
+	}
+}
+
+func TestLog(t *testing.T) {
+	t.Parallel()
+	var tests = []struct {
+		project  string
+		expected []*git.Commit
+	}{
+		{
+			project: "test-project",
+			expected: []*git.Commit{
+				{
+					Id: "c",
+				},
+				{
+					Id: "b",
+				},
+				{
+					Id: "a",
+				},
+			},
+		},
+	}
+	for _, test := range tests {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockGitilesClient := mock_gitiles.NewMockGitilesClient(ctrl)
+		req := gitilespb.LogRequest{
+			Project:    test.project,
+			Committish: test.expected[0].Id,
+			PageSize:   int32(len(test.expected)),
+		}
+		// Client returns a successful Log response.
+		resp := gitilespb.LogResponse{
+			Log: test.expected,
+		}
+		mockGitilesClient.EXPECT().Log(gomock.Any(), &req).Return(&resp, nil)
+		mockGitilesClientWrapper := gitilesClientWrapper{
+			client:  mockGitilesClient,
+			project: test.project,
+		}
+		ctx := context.Background()
+		log, err := mockGitilesClientWrapper.Log(ctx, test.expected[0].Id, int32(len(test.expected)))
+		if err != nil {
+			t.Errorf("got unexpected err %v", err)
+		}
+		if diff := cmp.Diff(test.expected, log, cmp.Comparer(func(x, y *git.Commit) bool {
+			return x.Id == y.Id
+		})); diff != "" {
+			t.Fatalf("different (-want +got):\n%s", diff)
 		}
 	}
 }
