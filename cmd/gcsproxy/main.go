@@ -32,9 +32,6 @@ const (
 	// See https://cloud.google.com/storage/docs/authentication.
 	gcsReadOnlyScope = "https://www.googleapis.com/auth/devstorage.read_only"
 
-	// See https://cloud.google.com/storage/docs/request-endpoints.
-	gcsHost = "storage.googleapis.com"
-
 	// We want to allow at most `maxNumRequests` per IP to be serviced every
 	// `refreshWindowMs` milliseconds.
 	// In terms of the token bucket underlying rate.Limiter, this translates to a
@@ -58,6 +55,9 @@ var (
 	credentialsFile  string
 	port             string
 	allowedAddrsFile string
+	// Only a var for testability.
+	// See https://cloud.google.com/storage/docs/request-endpoints.
+	gcsHost = "storage.googleapis.com"
 )
 
 func usage() {
@@ -273,7 +273,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// GetLimiter returns the limiter associated with a given address and whether
+// getLimiter returns the limiter associated with a given address and whether
 // the address is allowed to make requests.
 func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
 	var limiter interface{}
@@ -290,7 +290,10 @@ func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
 			ok = true
 		}
 	}
-	return limiter.(*rate.Limiter), ok
+	if ok {
+		return limiter.(*rate.Limiter), ok
+	}
+	return nil, false
 }
 
 // Returns an HTTP client with the credentials to read from GCS. If no
