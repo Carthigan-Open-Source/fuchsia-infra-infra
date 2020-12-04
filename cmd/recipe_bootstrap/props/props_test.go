@@ -109,9 +109,9 @@ func TestIntegrationRemote(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		build           *buildbucketpb.Build
-		expectedVersion string
-		expectErr       bool
+		build     *buildbucketpb.Build
+		expected  string
+		expectErr bool
 	}{
 		{
 			&buildbucketpb.Build{
@@ -176,7 +176,7 @@ func TestIntegrationRemote(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		version, err := IntegrationRemote(test.build)
+		remote, err := IntegrationRemote(test.build)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -184,8 +184,93 @@ func TestIntegrationRemote(t *testing.T) {
 		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
-		if version != test.expectedVersion {
-			t.Fatalf("expected version %s, got %s", test.expectedVersion, version)
+		if remote != test.expected {
+			t.Fatalf("expected remote %s, got %s", test.expected, remote)
+		}
+	}
+}
+
+func TestRecipesHostOverride(t *testing.T) {
+	t.Parallel()
+
+	var tests = []struct {
+		build     *buildbucketpb.Build
+		expected  string
+		expectErr bool
+	}{
+		{
+			&buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"recipes_host_override": {
+								Kind: &structpb.Value_StringValue{
+									StringValue: "fuchsia.googlesource.com",
+								},
+							},
+						},
+					},
+				},
+			},
+			"fuchsia.googlesource.com",
+			false,
+		},
+		{
+			&buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"recipes_host_override": {
+								Kind: &structpb.Value_StringValue{
+									StringValue: "",
+								},
+							},
+						},
+					},
+				},
+			},
+			"",
+			false,
+		},
+		{
+			&buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{},
+				},
+			},
+			"",
+			false,
+		},
+		{
+			&buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"recipes_host_override": {
+								Kind: &structpb.Value_NumberValue{
+									NumberValue: 123,
+								},
+							},
+						},
+					},
+				},
+			},
+			"",
+			true,
+		},
+	}
+
+	for _, test := range tests {
+		host, err := RecipesHostOverride(test.build)
+		if err == nil {
+			if test.expectErr {
+				t.Fatalf("expected error, got nil")
+			}
+		} else if !test.expectErr {
+			t.Fatalf("got unexpected error %v", err)
+		}
+		if host != test.expected {
+			t.Fatalf("expected host %s, got %s", test.expected, host)
 		}
 	}
 }

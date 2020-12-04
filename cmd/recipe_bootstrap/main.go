@@ -128,7 +128,13 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		return nil
 	}
 	// Otherwise, resolve the recipe version from the checkout.
-	integrationURL, err := rbc.ResolveIntegrationURL(build.Input)
+	// Override the integration host if the `recipes_host_override` property is
+	// specified.
+	recipesHostOverride, err := props.RecipesHostOverride(build)
+	if err != nil {
+		return err
+	}
+	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride)
 	if err != nil {
 		return err
 	}

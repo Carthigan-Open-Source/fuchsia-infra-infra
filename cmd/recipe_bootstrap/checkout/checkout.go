@@ -40,9 +40,11 @@ func ResolveRepo(buildInput *buildbucketpb.Build_Input, fallbackRemote string) (
 }
 
 // Resolve a build input's integration URL.
-func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input) (*url.URL, error) {
+func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input, hostOverride string) (*url.URL, error) {
 	var host string
-	if changes := buildInput.GetGerritChanges(); changes != nil {
+	if hostOverride != "" {
+		host = hostOverride
+	} else if changes := buildInput.GetGerritChanges(); changes != nil {
 		host = checkout.RemoveCodeReviewSuffix(changes[0].GetHost())
 	} else if gitilesCommit := buildInput.GetGitilesCommit(); gitilesCommit != nil {
 		host = gitilesCommit.GetHost()

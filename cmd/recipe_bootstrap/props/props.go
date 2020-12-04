@@ -40,3 +40,15 @@ func IntegrationRemote(build *buildbucketpb.Build) (string, error) {
 	}
 	return remote, nil
 }
+
+// Gets recipe_host_override property from Build.Input.Properties.
+// If property was not set, returns empty string and a nil error.
+func RecipesHostOverride(build *buildbucketpb.Build) (string, error) {
+	var host string
+	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
+		"recipes_host_override": &host,
+	}); err != nil {
+		return "", err
+	}
+	return host, nil
+}
