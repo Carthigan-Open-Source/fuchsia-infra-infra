@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/ioutil"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -47,7 +48,6 @@ const (
 	tokenBurstSize        = 2 * maxNumRequests
 
 	// Constants for retrying communication with GCS.
-	retryBackoff  = 100 * time.Millisecond
 	retryAttempts = 10
 )
 
@@ -58,6 +58,8 @@ var (
 	// Only a var for testability.
 	// See https://cloud.google.com/storage/docs/request-endpoints.
 	gcsHost = "storage.googleapis.com"
+	// Only a var for testability.
+	retryBackoff = 100 * time.Millisecond
 )
 
 func usage() {
@@ -212,6 +214,14 @@ type redirectHandler struct {
 	limiters *sync.Map
 }
 
+func shouldRetry(statusCode int) bool {
+	// We suspect we're seeing flaky NotFound errors, so retry in that case. See fxbug.dev/65035.
+	return (statusCode == http.StatusNotFound ||
+		// Suggested by https://cloud.google.com/storage/docs/request-rate#ramp-up
+		statusCode == http.StatusTooManyRequests ||
+		statusCode >= http.StatusInternalServerError)
+}
+
 func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if req == nil {
 		http.Error(w, "cannot handle nil request", http.StatusInternalServerError) // = 501
@@ -246,10 +256,10 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var err error
 	for attempt := 0; attempt < retryAttempts; attempt++ {
 		resp, err = h.client.Do(req)
-		if err == nil || ctx.Err() != nil || attempt+1 == retryAttempts {
+		if err == nil && !shouldRetry(resp.StatusCode) || ctx.Err() != nil || attempt+1 == retryAttempts {
 			break
 		}
-		if sleep(ctx, retryBackoff) {
+		if sleep(ctx, retryBackoff*time.Duration(math.Pow(1.5, float64(attempt)))) {
 			break
 		}
 	}

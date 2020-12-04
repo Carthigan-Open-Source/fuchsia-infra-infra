@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestServeHTTP(t *testing.T) {
@@ -15,7 +16,13 @@ func TestServeHTTP(t *testing.T) {
 		headerVal = "v"
 	)
 
+	var errorsToReturn []int
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(errorsToReturn) > 0 {
+			http.Error(w, "oops", errorsToReturn[0])
+			errorsToReturn = errorsToReturn[1:]
+			return
+		}
 		w.Header().Add(headerKey, headerVal)
 		fmt.Fprintln(w, "hello there")
 	}))
@@ -26,14 +33,18 @@ func TestServeHTTP(t *testing.T) {
 	}
 
 	savedGCSHost := gcsHost
+	savedRetryBackoff := retryBackoff
 	defer func() {
 		gcsHost = savedGCSHost
+		retryBackoff = savedRetryBackoff
 	}()
 	gcsHost = serverURL.Host
+	retryBackoff = time.Nanosecond
 
 	tests := []struct {
 		name          string
 		restrictAddrs bool
+		serverErrors  []int
 		ignoreHeaders bool
 		wantStatus    int
 	}{
@@ -47,17 +58,25 @@ func TestServeHTTP(t *testing.T) {
 			ignoreHeaders: true,
 			wantStatus:    http.StatusForbidden,
 		},
+		{
+			name:         "retries on server error",
+			serverErrors: []int{http.StatusNotFound, http.StatusBadGateway, http.StatusTooManyRequests},
+			wantStatus:   http.StatusOK,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rh := redirectHandler{client: server.Client(), restrictAddrs: tt.restrictAddrs, limiters: new(sync.Map)}
-			req := httptest.NewRequest("", "http://gcsproxy", nil)
 			respWriter := httptest.NewRecorder()
-			rh.ServeHTTP(respWriter, req)
+			errorsToReturn = tt.serverErrors
+			rh.ServeHTTP(respWriter, httptest.NewRequest("", "http://gcsproxy", nil))
 			res := respWriter.Result()
 			if res.StatusCode != tt.wantStatus {
 				t.Errorf("rh.Serve() returned status %s, want %d", res.Status, tt.wantStatus)
+			}
+			if len(errorsToReturn) != 0 {
+				t.Errorf("rh.Serve() did not consume all errors. Remaining: %v", errorsToReturn)
 			}
 			if !tt.ignoreHeaders {
 				gotVals, ok := res.Header[headerKey]
