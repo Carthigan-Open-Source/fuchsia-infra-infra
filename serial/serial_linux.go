@@ -4,7 +4,7 @@
 
 // +build !darwin
 
-package main
+package serial
 
 import (
 	"fmt"

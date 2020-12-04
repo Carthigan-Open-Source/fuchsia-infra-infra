@@ -45,7 +45,6 @@ import (
 	"github.com/docker/docker/api/types/network"
 	docker "github.com/docker/docker/client"
 
-	"go.fuchsia.dev/tools/retry"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -183,6 +182,37 @@ func (p *Pool) Create(ctx context.Context, cfg *Config, containers []*Container)
 	return errc
 }
 
+// sleep sleeps until the context is done or d time elapsed.
+//
+// Returns true if the context was done.
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func (p *Pool) startContainer(ctx context.Context, id string, startOptions types.ContainerStartOptions) error {
+	var err error
+	retryAttempts := 12
+	retryBackoff := 10 * time.Second
+	for attempt := 0; attempt < retryAttempts; attempt++ {
+		err = p.client.ContainerStart(ctx, id, startOptions)
+		if err == nil || ctx.Err() != nil || attempt+1 == retryAttempts {
+			break
+		}
+		if sleep(ctx, retryBackoff) {
+			break
+		}
+	}
+	return err
+}
+
 // Serve runs the main loop responsible for managing containers, restarting
 // them as need and handling signals appropriately.
 func (p *Pool) Serve(ctx context.Context) <-chan error {
@@ -195,7 +225,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 		id := id
 		eg.Go(func() error {
 			log.Printf("starting container %s\n", id)
-			if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, id, types.ContainerStartOptions{}) }, nil); err != nil {
+			if err := p.startContainer(ctx, id, types.ContainerStartOptions{}); err != nil {
 				log.Printf("failed to start container %s: %v\n", id, err)
 				p.lock.Lock()
 				delete(p.containers, id)
@@ -236,7 +266,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 					}
 					go func() {
 						log.Printf("restart %s\n", name)
-						if err := retry.Retry(ctx, retry.WithMaxRetries(retry.NewConstantBackoff(10*time.Second), 12), func() error { return p.client.ContainerStart(ctx, msg.Actor.ID, types.ContainerStartOptions{}) }, nil); err != nil {
+						if err := p.startContainer(ctx, msg.Actor.ID, types.ContainerStartOptions{}); err != nil {
 							errc <- err
 						} else if err := p.pWriter.writePermissions(ctx, msg.Actor.ID); err != nil {
 							errc <- fmt.Errorf("failed to write permissions for container %s: %v", msg.Actor.ID, err)

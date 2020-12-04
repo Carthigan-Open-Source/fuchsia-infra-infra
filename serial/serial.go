@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 // Package serial provides support for serial connections.
-package main
+package serial
 
 import (
 	"os"

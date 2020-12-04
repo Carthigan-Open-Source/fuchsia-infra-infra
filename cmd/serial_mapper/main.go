@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"go.fuchsia.dev/tools/serial"
+	"go.fuchsia.dev/infra/serial"
 )
 
 const (

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.fuchsia.dev/infra/serial"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -76,7 +77,7 @@ func execute(ctx context.Context) error {
 	for _, c := range configs {
 		log.Printf("starting mux at %s for serial line %s", c.SerialSocketPath, c.SerialPath)
 
-		srv, err := NewServer(c.SerialPath, c.SerialSocketPath, &ServerOptions{})
+		srv, err := serial.NewServer(c.SerialPath, c.SerialSocketPath, &serial.ServerOptions{})
 		if err != nil {
 			log.Printf("error initializing server: %v", err)
 			continue
