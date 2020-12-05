@@ -22,19 +22,18 @@ func TestResolveRepo(t *testing.T) {
 		expectErr       bool
 	}{
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "project",
 				},
 			},
-			"https://fuchsia.googlesource.com/integration",
-			"fuchsia.googlesource.com",
-			"project",
-			false,
+			fallbackRemote:  "https://fuchsia.googlesource.com/integration",
+			expectedHost:    "fuchsia.googlesource.com",
+			expectedProject: "project",
 		},
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "project",
@@ -46,13 +45,12 @@ func TestResolveRepo(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/integration",
-			"fuchsia.googlesource.com",
-			"project",
-			false,
+			fallbackRemote:  "https://fuchsia.googlesource.com/integration",
+			expectedHost:    "fuchsia.googlesource.com",
+			expectedProject: "project",
 		},
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{
 					{
 						Host:    "fuchsia-review.googlesource.com",
@@ -60,17 +58,15 @@ func TestResolveRepo(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/integration",
-			"fuchsia.googlesource.com",
-			"project",
-			false,
+			fallbackRemote:  "https://fuchsia.googlesource.com/integration",
+			expectedHost:    "fuchsia.googlesource.com",
+			expectedProject: "project",
 		},
 		{
-			&buildbucketpb.Build_Input{},
-			"https://fuchsia.googlesource.com/integration",
-			"fuchsia.googlesource.com",
-			"integration",
-			false,
+			input:           &buildbucketpb.Build_Input{},
+			fallbackRemote:  "https://fuchsia.googlesource.com/integration",
+			expectedHost:    "fuchsia.googlesource.com",
+			expectedProject: "integration",
 		},
 	}
 
@@ -104,44 +100,28 @@ func TestResolveIntegrationURL(t *testing.T) {
 		expectErr    bool
 	}{
 		{
-			"fuchsia-review.googlesource.com",
-			"",
-			"integration",
-			"",
-			"https://fuchsia.googlesource.com/integration",
-			false,
+			gerritHost:  "fuchsia-review.googlesource.com",
+			project:     "integration",
+			expectedURL: "https://fuchsia.googlesource.com/integration",
 		},
 		{
-			"",
-			"fuchsia.googlesource.com",
-			"integration",
-			"",
-			"https://fuchsia.googlesource.com/integration",
-			false,
+			gitilesHost: "fuchsia.googlesource.com",
+			project:     "integration",
+			expectedURL: "https://fuchsia.googlesource.com/integration",
 		},
 		{
-			"",
-			"fuchsia.googlesource.com",
-			"fuchsia",
-			"",
-			"https://fuchsia.googlesource.com/integration",
-			false,
+			gitilesHost: "fuchsia.googlesource.com",
+			project:     "fuchsia",
+			expectedURL: "https://fuchsia.googlesource.com/integration",
 		},
 		{
-			"",
-			"foo.googlesource.com",
-			"bar",
-			"override.googlesource.com",
-			"https://override.googlesource.com/integration",
-			false,
+			gitilesHost:  "foo.googlesource.com",
+			project:      "bar",
+			hostOverride: "override.googlesource.com",
+			expectedURL:  "https://override.googlesource.com/integration",
 		},
 		{
-			"",
-			"",
-			"",
-			"",
-			"",
-			true,
+			expectErr: true,
 		},
 	}
 
@@ -179,7 +159,7 @@ func TestHasRepoChange(t *testing.T) {
 		expected bool
 	}{
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{
 					{
 						Host:    "fuchsia-review.googlesource.com",
@@ -187,11 +167,11 @@ func TestHasRepoChange(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/infra/recipes",
-			true,
+			remote:   "https://fuchsia.googlesource.com/infra/recipes",
+			expected: true,
 		},
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{
 					{
 						Host:    "foo-review.googlesource.com",
@@ -199,11 +179,10 @@ func TestHasRepoChange(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/infra/recipes",
-			false,
+			remote: "https://fuchsia.googlesource.com/infra/recipes",
 		},
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{
 					{
 						Host:    "fuchsia-review.googlesource.com",
@@ -211,11 +190,10 @@ func TestHasRepoChange(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/infra/recipes",
-			false,
+			remote: "https://fuchsia.googlesource.com/infra/recipes",
 		},
 		{
-			&buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{
 					{
 						Host:    "fuchsia-review.googlesource.com",
@@ -227,8 +205,8 @@ func TestHasRepoChange(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/fuchsia",
-			true,
+			remote:   "https://fuchsia.googlesource.com/fuchsia",
+			expected: true,
 		},
 	}
 

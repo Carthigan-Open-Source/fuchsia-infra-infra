@@ -19,7 +19,7 @@ func TestResolveRecipesProject(t *testing.T) {
 		expectErr        bool
 	}{
 		{
-			`
+			projectsXML: `
 			<manifest>
 				<projects>
 					<project remote="https://fuchsia.googlesource.com/infra/recipes"
@@ -28,12 +28,11 @@ func TestResolveRecipesProject(t *testing.T) {
 				</projects>
 			</manifest>
 			`,
-			"https://fuchsia.googlesource.com/infra/recipes",
-			"foo",
-			false,
+			expectedRemote:   "https://fuchsia.googlesource.com/infra/recipes",
+			expectedRevision: "foo",
 		},
 		{
-			`
+			projectsXML: `
 			<manifest>
 				<projects>
 					<project remote="https://fuchsia.googlesource.com/dunno"
@@ -48,12 +47,11 @@ func TestResolveRecipesProject(t *testing.T) {
 				</projects>
 			</manifest>
 			`,
-			"https://fuchsia.googlesource.com/infra/recipes",
-			"bar",
-			false,
+			expectedRemote:   "https://fuchsia.googlesource.com/infra/recipes",
+			expectedRevision: "bar",
 		},
 		{
-			`
+			projectsXML: `
 			<manifest>
 				<projects>
 					<project remote="https://fuchsia.googlesource.com/dunno"
@@ -62,9 +60,7 @@ func TestResolveRecipesProject(t *testing.T) {
 				</projects>
 			</manifest>
 			`,
-			"",
-			"",
-			true,
+			expectErr: true,
 		},
 	}
 

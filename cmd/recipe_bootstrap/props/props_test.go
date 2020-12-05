@@ -21,7 +21,7 @@ func TestRecipeVersion(t *testing.T) {
 		expectErr       bool
 	}{
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -34,11 +34,10 @@ func TestRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			"foo",
-			false,
+			expectedVersion: "foo",
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -51,11 +50,9 @@ func TestRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			"",
-			false,
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -68,11 +65,9 @@ func TestRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			"",
-			false,
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -85,8 +80,7 @@ func TestRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			"",
-			true,
+			expectErr: true,
 		},
 	}
 
@@ -114,7 +108,7 @@ func TestIntegrationRemote(t *testing.T) {
 		expectErr bool
 	}{
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -127,11 +121,10 @@ func TestIntegrationRemote(t *testing.T) {
 					},
 				},
 			},
-			"https://fuchsia.googlesource.com/integration",
-			false,
+			expected: "https://fuchsia.googlesource.com/integration",
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -144,20 +137,16 @@ func TestIntegrationRemote(t *testing.T) {
 					},
 				},
 			},
-			"",
-			false,
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{},
 				},
 			},
-			"",
-			false,
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -170,8 +159,7 @@ func TestIntegrationRemote(t *testing.T) {
 					},
 				},
 			},
-			"",
-			true,
+			expectErr: true,
 		},
 	}
 
@@ -199,7 +187,7 @@ func TestRecipesHostOverride(t *testing.T) {
 		expectErr bool
 	}{
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -212,11 +200,10 @@ func TestRecipesHostOverride(t *testing.T) {
 					},
 				},
 			},
-			"fuchsia.googlesource.com",
-			false,
+			expected: "fuchsia.googlesource.com",
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -229,20 +216,16 @@ func TestRecipesHostOverride(t *testing.T) {
 					},
 				},
 			},
-			"",
-			false,
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{},
 				},
 			},
-			"",
-			false,
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -255,8 +238,7 @@ func TestRecipesHostOverride(t *testing.T) {
 					},
 				},
 			},
-			"",
-			true,
+			expectErr: true,
 		},
 	}
 
@@ -284,16 +266,15 @@ func TestSetRecipeVersion(t *testing.T) {
 		expectErr bool
 	}{
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{},
 				},
 			},
-			"foo",
-			false,
+			version: "foo",
 		},
 		{
-			&buildbucketpb.Build{
+			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
@@ -312,8 +293,7 @@ func TestSetRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			"foo",
-			false,
+			version: "foo",
 		},
 	}
 
