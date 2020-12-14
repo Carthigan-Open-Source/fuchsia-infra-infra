@@ -5,10 +5,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/ioutil"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -39,7 +39,7 @@ func (d *mockDirectory) CopyFile(ctx context.Context, src, dest string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("source doesn't exist")
+	return os.ErrNotExist
 }
 
 func (d *mockDirectory) List(ctx context.Context, prefix string) ([]string, error) {
@@ -47,6 +47,12 @@ func (d *mockDirectory) List(ctx context.Context, prefix string) ([]string, erro
 	for _, file := range d.files {
 		if strings.HasPrefix(file, prefix) {
 			result = append(result, file)
+		}
+	}
+	if len(result) == 0 {
+		return nil, &artifacts.ErrNothingMatchedPrefix{
+			BucketName: "bucket",
+			Prefix:     prefix,
 		}
 	}
 	return result, nil
@@ -64,6 +70,22 @@ func (a *mockArtifactsClient) GetBuildDir(bucket, buildID string) artifacts.Dire
 	return a.dir
 }
 
+func createSrcsFile(srcsFileContents []string) (*os.File, error) {
+	f, err := ioutil.TempFile("", "src-file")
+	if err != nil {
+		return nil, err
+	}
+
+	for _, src := range srcsFileContents {
+		if _, err := fmt.Fprintf(f, "%s\n", src); err != nil {
+			os.Remove(f.Name())
+			return nil, err
+		}
+	}
+
+	return f, nil
+}
+
 func TestExecute(t *testing.T) {
 	archiveBucket := []string{
 		"build-archive.tgz",
@@ -79,6 +101,9 @@ func TestExecute(t *testing.T) {
 	storageContents := map[string][]string{
 		"gcs_bucket":       archiveBucket,
 		"artifacts_bucket": artifactsBucket,
+	}
+	artifactsCli := &mockArtifactsClient{
+		files: storageContents,
 	}
 	buildID := "123"
 	buildsCli := &mockBuildsClient{
@@ -108,6 +133,7 @@ func TestExecute(t *testing.T) {
 		dest             string
 		srcsFileContents []string
 		expectedFiles    []string
+		checkErr         func(t *testing.T, err error)
 	}{
 		{
 			name:          "copy directory from the artifacts bucket",
@@ -131,24 +157,48 @@ func TestExecute(t *testing.T) {
 			srcsFileContents: []string{"images/a", "images/c"},
 			expectedFiles:    []string{"output/images/a", "output/images/c"},
 		},
+		{
+			name:   "copy src returns an error",
+			source: "does-not-exist",
+			dest:   "output/packages",
+			checkErr: func(t *testing.T, err error) {
+				var e *artifacts.ErrNothingMatchedPrefix
+				if ok := errors.As(err, &e); !ok {
+					t.Errorf("error should be ErrNothingMatchedPrefix, not %T", err)
+				}
+
+				if e.BucketName != "bucket" {
+					t.Errorf("expected error bucket to be 'bucket', not %v", e.BucketName)
+				}
+
+				if e.Prefix != "does-not-exist" {
+					t.Errorf("expected error bucket to be 'does-not-exist', not %v", e.Prefix)
+				}
+			},
+		},
+		{
+			name:             "copy src-files returns an error",
+			dest:             "output",
+			srcsFileContents: []string{"does-not-exist", "images/a", "images/c"},
+			checkErr: func(t *testing.T, err error) {
+				if !os.IsNotExist(err) {
+					t.Errorf("expected error to be not found, not %v", err)
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			artifactsCli := &mockArtifactsClient{
-				files: storageContents,
-			}
 			srcsFile := ""
 			if tt.srcsFileContents != nil {
-				dir, err := ioutil.TempDir("", "artifacts")
+				f, err := createSrcsFile(tt.srcsFileContents)
 				if err != nil {
-					t.Errorf("failed to create src-file: %v", err)
-				}
-				defer os.RemoveAll(dir)
-				srcsFile = filepath.Join(dir, "srcfile")
-				if err := ioutil.WriteFile(srcsFile, []byte(strings.Join(tt.srcsFileContents, "\n")), os.ModePerm); err != nil {
 					t.Errorf("failed to write src-file contents: %v", err)
 				}
+				defer os.Remove(f.Name())
+
+				srcsFile = f.Name()
 			}
 			cmd := &CopyCommand{
 				build:    buildID,
@@ -158,7 +208,10 @@ func TestExecute(t *testing.T) {
 				j:        1,
 			}
 			err := cmd.execute(context.Background(), buildsCli, artifactsCli)
-			if err != nil {
+			if tt.checkErr != nil {
+				tt.checkErr(t, err)
+				return
+			} else if err != nil {
 				t.Errorf("unxpected error: %v", err)
 			}
 

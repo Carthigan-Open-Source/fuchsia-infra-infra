@@ -147,7 +147,7 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 	}
 
 	eg, ctx := errgroup.WithContext(ctx)
-	queueDownloads := make(chan download, cmd.j)
+	queueDownloads := make(chan download, len(sourceList))
 	eg.Go(func() error {
 		defer func() {
 			close(queueDownloads)

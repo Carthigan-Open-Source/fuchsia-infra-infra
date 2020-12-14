@@ -22,6 +22,17 @@ import (
 // test's combined stdout and stderr streams today.  This will change in the future.
 const DefaultTestOutputName = "stdout-stderr.txt"
 
+// ErrNothingMatchedPrefix is returned when `List()` fails to find any objects
+// in a bucket that match the given prefix.
+type ErrNothingMatchedPrefix struct {
+	BucketName string
+	Prefix     string
+}
+
+func (e *ErrNothingMatchedPrefix) Error() string {
+	return fmt.Sprintf("nothing matched prefix gs://%s/%s", e.BucketName, e.Prefix)
+}
+
 // Directory is an interface for interacting with a Cloud Storage "directory".
 type Directory interface {
 	Object(string) *storage.ObjectHandle
@@ -153,7 +164,10 @@ func (d *directory) List(ctx context.Context, prefix string) ([]string, error) {
 	}
 
 	if len(items) == 0 {
-		return nil, fmt.Errorf("nothing matched prefix gs://%s/%s", d.bucketName, prefix)
+		return nil, &ErrNothingMatchedPrefix{
+			BucketName: d.bucketName,
+			Prefix:     prefix,
+		}
 	}
 	return items, nil
 }
