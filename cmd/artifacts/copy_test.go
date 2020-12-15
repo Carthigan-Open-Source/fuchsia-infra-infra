@@ -212,7 +212,7 @@ func TestExecute(t *testing.T) {
 				tt.checkErr(t, err)
 				return
 			} else if err != nil {
-				t.Errorf("unxpected error: %v", err)
+				t.Errorf("unexpected error: %v", err)
 			}
 
 			compare := func(expected []string, actual []string) {

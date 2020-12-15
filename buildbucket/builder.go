@@ -14,28 +14,36 @@ import (
 
 // builderIDFlag identifies a Builder. This is a convenience type for reading a builder id
 // from command line flags.
-type builderIDFlag buildbucketpb.BuilderID
+type builderIDFlag struct {
+	project string
+	bucket  string
+	builder string
+}
 
-func (b builderIDFlag) String() string {
-	return fmt.Sprintf("%s/%s/%s", b.Project, b.Bucket, b.Builder)
+func (b *builderIDFlag) String() string {
+	return fmt.Sprintf("%s/%s/%s", b.project, b.bucket, b.builder)
 }
 
 // Set implements flag.Value
 func (b *builderIDFlag) Set(input string) error {
 	parts := strings.SplitN(input, "/", 3)
 	if len(parts) != 3 {
-		return fmt.Errorf("invalid builder: %s must have form 'project/bucket/builder'", input)
+		return fmt.Errorf("invalid builder: %q must have form 'project/bucket/builder'", input)
 	}
 
-	b.Project = parts[0]
-	b.Bucket = parts[1]
-	b.Builder = parts[2]
+	b.project = parts[0]
+	b.bucket = parts[1]
+	b.builder = parts[2]
 	return nil
 }
 
 // Get returns the parsed flag value. The output can be cast as a buildbucketpb.BuilderID.
 func (b builderIDFlag) Get() interface{} {
-	return buildbucketpb.BuilderID(b)
+	return &buildbucketpb.BuilderID{
+		Project: b.project,
+		Bucket:  b.bucket,
+		Builder: b.builder,
+	}
 }
 
 // BuilderID returns a flag.Value for reading a builder ID from a string.  The format of

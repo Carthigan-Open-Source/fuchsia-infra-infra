@@ -21,7 +21,7 @@ func TestBuilderIDGetter(t *testing.T) {
 		input string
 
 		// The expected result.
-		output buildbucketpb.BuilderID
+		output *buildbucketpb.BuilderID
 
 		// Whether to expect an error
 		expectErr bool
@@ -29,7 +29,7 @@ func TestBuilderIDGetter(t *testing.T) {
 		{
 			name:  "should parse an input string into a BuilderID",
 			input: "project/bucket/builder",
-			output: buildbucketpb.BuilderID{
+			output: &buildbucketpb.BuilderID{
 				Project: "project",
 				Bucket:  "bucket",
 				Builder: "builder",
@@ -37,11 +37,11 @@ func TestBuilderIDGetter(t *testing.T) {
 		}, {
 			name:      "should err when the input contains < 2 fields",
 			expectErr: true,
-			output:    buildbucketpb.BuilderID{},
+			output:    &buildbucketpb.BuilderID{},
 		}, {
 			name:      "should err when the input is empty",
 			expectErr: true,
-			output:    buildbucketpb.BuilderID{},
+			output:    &buildbucketpb.BuilderID{},
 		},
 	}
 
@@ -59,7 +59,7 @@ func TestBuilderIDGetter(t *testing.T) {
 
 			// Compare flag values directly rather than using reflect.DeepEqual to prove
 			// that `Get` returns a valid object.
-			builderID := value.Get().(buildbucketpb.BuilderID)
+			builderID := value.Get().(*buildbucketpb.BuilderID)
 			if !reflect.DeepEqual(builderID, tt.output) {
 				t.Errorf("got\n%v\nbut wanted:\n%v", builderID, tt.output)
 			}
@@ -84,41 +84,41 @@ func TestBuilderIDString(t *testing.T) {
 		{
 			name: "should format the ID as a string",
 			input: &builderIDFlag{
-				Project: "project",
-				Bucket:  "bucket",
-				Builder: "builder",
+				project: "project",
+				bucket:  "bucket",
+				builder: "builder",
 			},
 			output: "project/bucket/builder",
 		}, {
 			name: "when the ID is empty",
 			input: &builderIDFlag{
-				Project: "",
-				Bucket:  "",
-				Builder: "",
+				project: "",
+				bucket:  "",
+				builder: "",
 			},
 			output: "//",
 		}, {
 			name: "when Project is empty",
 			input: &builderIDFlag{
-				Project: "",
-				Bucket:  "bucket",
-				Builder: "builder",
+				project: "",
+				bucket:  "bucket",
+				builder: "builder",
 			},
 			output: "/bucket/builder",
 		}, {
 			name: "when Bucket is empty",
 			input: &builderIDFlag{
-				Project: "project",
-				Bucket:  "",
-				Builder: "builder",
+				project: "project",
+				bucket:  "",
+				builder: "builder",
 			},
 			output: "project//builder",
 		}, {
 			name: "when Builder is empty",
 			input: &builderIDFlag{
-				Project: "project",
-				Bucket:  "bucket",
-				Builder: "",
+				project: "project",
+				bucket:  "bucket",
+				builder: "",
 			},
 			output: "project/bucket/",
 		},

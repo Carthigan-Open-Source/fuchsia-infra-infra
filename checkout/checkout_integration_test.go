@@ -37,7 +37,7 @@ func TestCheckoutChange(t *testing.T) {
 		Host:   "fuchsia.googlesource.com",
 		Path:   "infra/testproject",
 	}
-	input := buildbucketpb.Build_Input{
+	input := &buildbucketpb.Build_Input{
 		GitilesCommit: &buildbucketpb.GitilesCommit{
 			Host:    "fuchsia.googlesource.com",
 			Project: "infra/testproject",
@@ -82,7 +82,7 @@ func TestCheckoutCommit(t *testing.T) {
 		Host:   "fuchsia.googlesource.com",
 		Path:   "infra/testproject",
 	}
-	input := buildbucketpb.Build_Input{
+	input := &buildbucketpb.Build_Input{
 		GitilesCommit: &buildbucketpb.GitilesCommit{
 			Host:    "fuchsia.googlesource.com",
 			Project: "infra/testproject",
@@ -119,7 +119,7 @@ func TestCheckoutHead(t *testing.T) {
 		Host:   "fuchsia.googlesource.com",
 		Path:   "infra/testproject",
 	}
-	input := buildbucketpb.Build_Input{
+	input := &buildbucketpb.Build_Input{
 		// Empty commit to force a checkout at HEAD.
 		GitilesCommit: &buildbucketpb.GitilesCommit{},
 	}
@@ -128,7 +128,7 @@ func TestCheckoutHead(t *testing.T) {
 	}
 }
 
-func doCheckout(ctx context.Context, input buildbucketpb.Build_Input, repoURL url.URL) error {
+func doCheckout(ctx context.Context, input *buildbucketpb.Build_Input, repoURL url.URL) error {
 	// Verify the cwd is not a git checkout, but ends up being one after Checkout()
 	// completes.
 	if isInGitCheckout(ctx) {

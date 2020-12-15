@@ -151,7 +151,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	defer os.RemoveAll(dir)
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	if err := checkout.Checkout(tctx, *build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
+	if err := checkout.Checkout(tctx, build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
 		return fmt.Errorf("failed to checkout: %v", err)
 	}
 	manifestXML, err := os.Open(filepath.Join(dir, recipesManifest))
@@ -202,7 +202,7 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 	}
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	if err := checkout.Checkout(tctx, *input, *recipesURL, "", dir); err != nil {
+	if err := checkout.Checkout(tctx, input, *recipesURL, "", dir); err != nil {
 		return fmt.Errorf("failed to checkout: %v", err)
 	}
 	return nil

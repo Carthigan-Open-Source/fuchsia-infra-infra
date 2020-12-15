@@ -14,7 +14,7 @@ import (
 )
 
 // Checkout checks out the git repo at repoURL according to the given build input.
-func Checkout(ctx context.Context, input buildbucketpb.Build_Input, repoURL url.URL, specRef, dir string) error {
+func Checkout(ctx context.Context, input *buildbucketpb.Build_Input, repoURL url.URL, specRef, dir string) error {
 	strat, err := newStrategy(input, repoURL, specRef)
 	if err != nil {
 		return err
@@ -22,8 +22,5 @@ func Checkout(ctx context.Context, input buildbucketpb.Build_Input, repoURL url.
 	// Write everything to stderr. Recipes expect the stdout of the build_init tool
 	// to be a proto.
 	executor := execution.NewExecutor(os.Stderr, os.Stderr, dir)
-	if err := strat.Checkout(ctx, executor); err != nil {
-		return err
-	}
-	return nil
+	return strat.Checkout(ctx, executor)
 }

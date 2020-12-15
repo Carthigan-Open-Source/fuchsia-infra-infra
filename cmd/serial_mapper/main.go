@@ -178,8 +178,9 @@ func execute(ctx context.Context) error {
 	if getFastbootSernums {
 		for k, v := range mapping {
 			log.Printf("Getting fastboot serial number for %s", v.nodename)
-			timeoutCtx, _ := context.WithTimeout(ctx, timeout)
+			timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 			serial, err := getSerialNumber(timeoutCtx, k)
+			cancel()
 			if err != nil {
 				log.Printf("failed to get fastboot serial number for %s: %v", v.nodename, err)
 			} else {

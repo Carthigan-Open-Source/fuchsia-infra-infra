@@ -36,7 +36,7 @@ type strategy interface {
 //     * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
 //       that there is no build input (nothing to test).
 //     * otherwise checkout from specRef.
-func newStrategy(input buildbucketpb.Build_Input, repoURL url.URL, specRef string) (strategy, error) {
+func newStrategy(input *buildbucketpb.Build_Input, repoURL url.URL, specRef string) (strategy, error) {
 	if len(input.GerritChanges) == 0 && input.GitilesCommit == nil {
 		return nil, errors.New("build input has no changes")
 	}
@@ -93,7 +93,7 @@ func (c checkoutChange) String() string {
 func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Executor) error {
 	host := RemoveCodeReviewSuffix(c.change.Host)
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
-	ref := GitilesChangeRef(*c.change)
+	ref := GitilesChangeRef(c.change)
 
 	// If rebase is not necessary, we only need to fetch depth 1.
 	var fetchOpt string
@@ -155,7 +155,7 @@ func RemoveCodeReviewSuffix(host string) string {
 
 // Returns the Gitiles ref for a gerrit changeNumber. The ref has the form xx/yyyy/zz
 // where xx is `yyyy modulo 100` (always 2 digits), and zz is the patchset number.
-func GitilesChangeRef(change buildbucketpb.GerritChange) string {
+func GitilesChangeRef(change *buildbucketpb.GerritChange) string {
 	changeno := change.Change
 	return fmt.Sprintf("refs/changes/%02d/%d/%d", changeno%100, changeno, change.Patchset)
 }

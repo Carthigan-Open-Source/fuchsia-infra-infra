@@ -14,7 +14,7 @@
 // When the daemon is sent the SIGTERM signal, it'll start draining the pool;
 // it'll send a SIGTERM signal to every container which causes the swarming_bot
 // to exit at the next opportunity (i.e. when not running task). When all the
-// containers have succefully exited, the daemon itself will terminate.
+// containers have successfully exited, the daemon itself will terminate.
 //
 // When the daemon is sent the SIGINT signal, it'll immediately terminate all
 // containers without any grace period.
@@ -88,7 +88,7 @@ type Container struct {
 		Target   string `json:"target"`
 		ReadOnly bool   `json:"readonly,omitempty"`
 	} `json:"mounts,omitempty"`
-	EnvVars    map[string]interface{} `json:"env_vars, omitempty"`
+	EnvVars    map[string]interface{} `json:"env_vars,omitempty"`
 	CapAdd     []string               `json:"capadd,omitempty"`
 	hostname   string
 	domainname string
@@ -350,7 +350,7 @@ func (p *Pool) Remove(ctx context.Context) <-chan error {
 	return errc
 }
 
-// create creates a new swarming container with the appropraite configuration.
+// create creates a new swarming container with the appropriate configuration.
 func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, error) {
 	config := container.Config{
 		Hostname:   c.hostname,

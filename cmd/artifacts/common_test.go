@@ -127,7 +127,7 @@ func TestGetStorageBucket(t *testing.T) {
 				if err == nil {
 					t.Error("wanted an error but got nil")
 				} else {
-					t.Errorf("unxpected error: %v", err)
+					t.Errorf("unexpected error: %v", err)
 				}
 			}
 

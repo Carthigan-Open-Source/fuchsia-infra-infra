@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"go.fuchsia.dev/infra/buildbucket"
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/grpc"
 
@@ -53,11 +52,10 @@ func getStorageBucket(ctx context.Context, client buildsClient, build string, wi
 	if withArchives {
 		propertyName = archiveBucketPropertyName
 	}
-	wrapper := buildbucket.Build(*response)
-	property, ok := wrapper.OutputProperty(propertyName)
+	prop, ok := response.Output.Properties.Fields[propertyName]
 	if !ok {
 		return "", fmt.Errorf("no output property %q found for build %q", propertyName, build)
 	}
 
-	return property.StringValue(), nil
+	return prop.GetStringValue(), nil
 }

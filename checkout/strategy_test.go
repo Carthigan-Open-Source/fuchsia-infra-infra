@@ -16,11 +16,11 @@ func TestNewCheckoutStrategy(t *testing.T) {
 		// A name for this test case.
 		name string
 
-		// The integratoin repo URL.
+		// The integration repo URL.
 		specRepoURL url.URL
 
 		// The Buildbucket build input.
-		input buildbucketpb.Build_Input
+		input *buildbucketpb.Build_Input
 
 		// The spec ref.
 		specRef string
@@ -38,7 +38,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/repo",
 			},
-			input: buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{{
 					Host:    "fuchsia-review.googlesource.com",
 					Project: "different",
@@ -60,7 +60,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/repo",
 			},
-			input: buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "repo",
@@ -90,7 +90,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/repo",
 			},
-			input: buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GerritChanges: []*buildbucketpb.GerritChange{{
 					Host:    "fuchsia-review.googlesource.com",
 					Project: "repo",
@@ -110,7 +110,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/repo",
 			},
-			input: buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "different",
@@ -132,7 +132,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/repo",
 			},
-			input: buildbucketpb.Build_Input{
+			input: &buildbucketpb.Build_Input{
 				GitilesCommit: &buildbucketpb.GitilesCommit{
 					Host:    "fuchsia.googlesource.com",
 					Project: "repo",
@@ -157,7 +157,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host:   "fuchsia.googlesource.com",
 				Path:   "/repo",
 			},
-			input:     buildbucketpb.Build_Input{},
+			input:     &buildbucketpb.Build_Input{},
 			expectErr: true,
 		},
 		{
@@ -166,7 +166,7 @@ func TestNewCheckoutStrategy(t *testing.T) {
 				Host: "fuchsia.googlesource.com",
 				Path: "/repo",
 			},
-			input:     buildbucketpb.Build_Input{},
+			input:     &buildbucketpb.Build_Input{},
 			expectErr: true,
 		},
 	}
@@ -200,12 +200,12 @@ func TestNewCheckoutStrategy(t *testing.T) {
 func TestGitilesChangeRef(t *testing.T) {
 	test := []struct {
 		name     string
-		change   buildbucketpb.GerritChange
+		change   *buildbucketpb.GerritChange
 		expected string
 	}{
 		{
 			name: "change no. < 10",
-			change: buildbucketpb.GerritChange{
+			change: &buildbucketpb.GerritChange{
 				Change:   9,
 				Patchset: 6,
 			},
@@ -213,7 +213,7 @@ func TestGitilesChangeRef(t *testing.T) {
 		},
 		{
 			name: "change no. >= 10",
-			change: buildbucketpb.GerritChange{
+			change: &buildbucketpb.GerritChange{
 				Change:   56,
 				Patchset: 6,
 			},
@@ -221,7 +221,7 @@ func TestGitilesChangeRef(t *testing.T) {
 		},
 		{
 			name: "change no. >= 100",
-			change: buildbucketpb.GerritChange{
+			change: &buildbucketpb.GerritChange{
 				Change:   754,
 				Patchset: 6,
 			},
@@ -229,7 +229,7 @@ func TestGitilesChangeRef(t *testing.T) {
 		},
 		{
 			name: "change no. >= 1000",
-			change: buildbucketpb.GerritChange{
+			change: &buildbucketpb.GerritChange{
 				Change:   97643,
 				Patchset: 6,
 			},
