@@ -22,7 +22,6 @@ import (
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.fuchsia.dev/infra/execution"
-	"go.fuchsia.dev/infra/testbed"
 )
 
 // Verifies that a repository is checked out via rebasing a patchset onto a commit when
@@ -30,9 +29,7 @@ import (
 // We always fail if there's a merge conflict when attempting to rebase, so this test only
 // verifies the case where there is no conflict.
 func TestCheckoutChange(t *testing.T) {
-	tb := testbed.New(t)
-	tb.Setup()
-	defer tb.Teardown()
+	os.Chdir(t.TempDir())
 
 	ctx := context.Background()
 	repo := url.URL{
@@ -77,9 +74,7 @@ func TestCheckoutChange(t *testing.T) {
 // Verifies that a repository is checked out from a commit when the build input contains a
 // Gitiles commit for the input repository.
 func TestCheckoutCommit(t *testing.T) {
-	tb := testbed.New(t)
-	tb.Setup()
-	defer tb.Teardown()
+	os.Chdir(t.TempDir())
 
 	ctx := context.Background()
 	repo := url.URL{
@@ -116,9 +111,7 @@ func TestCheckoutCommit(t *testing.T) {
 }
 
 func TestCheckoutHead(t *testing.T) {
-	tb := testbed.New(t)
-	tb.Setup()
-	defer tb.Teardown()
+	os.Chdir(t.TempDir())
 
 	ctx := context.Background()
 	repo := url.URL{
