@@ -14,7 +14,7 @@ import (
 	"github.com/golang/protobuf/proto"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.fuchsia.dev/infra/cmd/build_init/execution"
+	"go.fuchsia.dev/infra/execution"
 )
 
 // strategy checks out a git repository according to a Buildbucket build input.

@@ -21,8 +21,8 @@ import (
 	"testing"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.fuchsia.dev/infra/cmd/build_init/execution"
-	"go.fuchsia.dev/infra/cmd/build_init/testbed"
+	"go.fuchsia.dev/infra/execution"
+	"go.fuchsia.dev/infra/testbed"
 )
 
 // Verifies that a repository is checked out via rebasing a patchset onto a commit when

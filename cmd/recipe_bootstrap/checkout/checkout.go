@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"go.fuchsia.dev/infra/cmd/build_init/checkout"
+	"go.fuchsia.dev/infra/checkout"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )

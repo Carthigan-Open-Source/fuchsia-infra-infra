@@ -10,7 +10,7 @@ import (
 	"os"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.fuchsia.dev/infra/cmd/build_init/execution"
+	"go.fuchsia.dev/infra/execution"
 )
 
 // Checkout checks out the git repo at repoURL according to the given build input.

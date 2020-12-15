@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/golang/protobuf/proto"
-	"go.fuchsia.dev/infra/cmd/build_init/checkout"
+	"go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
