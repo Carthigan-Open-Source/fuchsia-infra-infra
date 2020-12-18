@@ -221,45 +221,47 @@ func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build) 
 	return cmd.Run()
 }
 
-// fail logs an error and returns exit code 1.
-func fail(ctx context.Context, reason string) {
-	logging.Errorf(ctx, reason)
-	os.Exit(1)
-}
-
-func main() {
-	ctx := context.Background()
-	ctx = gologger.StdConfig.Use(ctx)
+func execute(ctx context.Context) error {
 	data, err := ioutil.ReadAll(os.Stdin)
 	if err != nil {
-		fail(ctx, fmt.Sprintf("failed to read build.proto from stdin: %v", err))
+		return fmt.Errorf("failed to read build.proto from stdin: %v", err)
 	}
 	build := &buildbucketpb.Build{}
 	if err := proto.Unmarshal(data, build); err != nil {
-		fail(ctx, fmt.Sprintf("failed to unmarshal build.proto from stdin: %v", err))
+		return fmt.Errorf("failed to unmarshal build.proto from stdin: %v", err)
 	}
 	if err := ensureGitilesCommit(ctx, build); err != nil {
-		fail(ctx, fmt.Sprintf("failed to ensure that build has a gitiles commit: %v", err))
+		return fmt.Errorf("failed to ensure that build has a gitiles commit: %v", err)
 	}
 	if err := resolveRecipeVersion(ctx, build); err != nil {
-		fail(ctx, fmt.Sprintf("failed to resolve recipe version: %v", err))
+		return fmt.Errorf("failed to resolve recipe version: %v", err)
 	}
 	// Do recipes checkout in a temporary directory to avoid checkout conflicts
 	// with the recipe's working directory.
 	cwd, err := os.Getwd()
 	if err != nil {
-		fail(ctx, fmt.Sprintf("failed to get working directory: %v", err))
+		return fmt.Errorf("failed to get working directory: %v", err)
 	}
 	dir, err := ioutil.TempDir(cwd, "recipes-checkout")
 	if err != nil {
-		fail(ctx, fmt.Sprintf("failed to get create tempdir: %v", err))
+		return fmt.Errorf("failed to get create tempdir: %v", err)
 	}
 	defer os.RemoveAll(dir)
 	if err := checkoutRecipes(ctx, dir, build); err != nil {
-		fail(ctx, fmt.Sprintf("failed to download recipe bundle: %v", err))
+		return fmt.Errorf("failed to download recipe bundle: %v", err)
 	}
 	os.Stderr.Sync()
 	if err := executeRecipe(ctx, dir, build); err != nil {
-		fail(ctx, fmt.Sprintf("failed to execute recipe: %v", err))
+		return fmt.Errorf("failed to execute recipe: %v", err)
+	}
+	return nil
+}
+
+func main() {
+	ctx := context.Background()
+	ctx = gologger.StdConfig.Use(ctx)
+	if err := execute(ctx); err != nil {
+		logging.Errorf(ctx, err.Error())
+		os.Exit(1)
 	}
 }
