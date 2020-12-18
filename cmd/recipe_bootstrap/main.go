@@ -29,6 +29,9 @@ import (
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
+	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
+	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
+	"go.chromium.org/luci/luciexe"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
@@ -221,36 +224,84 @@ func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build) 
 	return cmd.Run()
 }
 
-func execute(ctx context.Context) error {
-	data, err := ioutil.ReadAll(os.Stdin)
+// outputBuildSummary outputs error details to the current build's
+// summary_markdown in case of failure.
+func outputBuildSummary(ctx context.Context, summary string) error {
+	bootstrap, err := bootstrap.Get()
 	if err != nil {
-		return fmt.Errorf("failed to read build.proto from stdin: %v", err)
+		return err
+	}
+	stream, err := bootstrap.Client.NewDatagramStream(
+		ctx,
+		luciexe.BuildProtoStreamSuffix,
+		streamclient.WithContentType(luciexe.BuildProtoContentType),
+	)
+	if err != nil {
+		return err
 	}
 	build := &buildbucketpb.Build{}
-	if err := proto.Unmarshal(data, build); err != nil {
-		return fmt.Errorf("failed to unmarshal build.proto from stdin: %v", err)
+	build.SummaryMarkdown = summary
+	build.Status = buildbucketpb.Status_INFRA_FAILURE
+	outputData, err := proto.Marshal(build)
+	if err != nil {
+		return fmt.Errorf("failed to marshal output build.proto: %v", err)
 	}
-	if err := ensureGitilesCommit(ctx, build); err != nil {
-		return fmt.Errorf("failed to ensure that build has a gitiles commit: %v", err)
+	return stream.WriteDatagram(outputData)
+}
+
+// setUpRecipes processes the build input to determine which revision of recipes
+// to checkout, then checks out the recipes repo at that revision. It returns
+// the deserialized input build.proto along with the path to the recipes
+// checkout.
+func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, err error) {
+	data, err := ioutil.ReadAll(os.Stdin)
+	if err != nil {
+		err = fmt.Errorf("failed to read build.proto from stdin: %v", err)
+		return
 	}
-	if err := resolveRecipeVersion(ctx, build); err != nil {
-		return fmt.Errorf("failed to resolve recipe version: %v", err)
+	build = &buildbucketpb.Build{}
+	if err = proto.Unmarshal(data, build); err != nil {
+		err = fmt.Errorf("failed to unmarshal build.proto from stdin: %v", err)
+		return
+	}
+	if err = ensureGitilesCommit(ctx, build); err != nil {
+		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %v", err)
+		return
+	}
+	if err = resolveRecipeVersion(ctx, build); err != nil {
+		err = fmt.Errorf("failed to resolve recipe version: %v", err)
+		return
 	}
 	// Do recipes checkout in a temporary directory to avoid checkout conflicts
 	// with the recipe's working directory.
 	cwd, err := os.Getwd()
 	if err != nil {
-		return fmt.Errorf("failed to get working directory: %v", err)
+		err = fmt.Errorf("failed to get working directory: %v", err)
+		return
 	}
-	dir, err := ioutil.TempDir(cwd, "recipes-checkout")
+	dir, err = ioutil.TempDir(cwd, "recipes-checkout")
 	if err != nil {
-		return fmt.Errorf("failed to get create tempdir: %v", err)
+		err = fmt.Errorf("failed to get create tempdir: %v", err)
+		return
 	}
+	if err = checkoutRecipes(ctx, dir, build); err != nil {
+		err = fmt.Errorf("failed to download recipe bundle: %v", err)
+		return
+	}
+	return build, dir, nil
+}
+
+func execute(ctx context.Context) error {
+	build, dir, err := setUpRecipes(ctx)
+	// `dir` might not exist depending on the setup failure mode, so ignore any
+	// error when removing it.
 	defer os.RemoveAll(dir)
-	if err := checkoutRecipes(ctx, dir, build); err != nil {
-		return fmt.Errorf("failed to download recipe bundle: %v", err)
+	if err != nil {
+		if outputErr := outputBuildSummary(ctx, err.Error()); outputErr != nil {
+			logging.Errorf(ctx, "Failed to output build summary after recipe setup failed: %v", outputErr)
+		}
+		return err
 	}
-	os.Stderr.Sync()
 	if err := executeRecipe(ctx, dir, build); err != nil {
 		return fmt.Errorf("failed to execute recipe: %v", err)
 	}
