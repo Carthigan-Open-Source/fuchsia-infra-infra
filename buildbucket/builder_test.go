@@ -83,7 +83,7 @@ func TestBuilderIDString(t *testing.T) {
 	}{
 		{
 			name: "should format the ID as a string",
-			input: &builderIDFlag{
+			input: &BuilderIDFlag{
 				project: "project",
 				bucket:  "bucket",
 				builder: "builder",
@@ -91,7 +91,7 @@ func TestBuilderIDString(t *testing.T) {
 			output: "project/bucket/builder",
 		}, {
 			name: "when the ID is empty",
-			input: &builderIDFlag{
+			input: &BuilderIDFlag{
 				project: "",
 				bucket:  "",
 				builder: "",
@@ -99,7 +99,7 @@ func TestBuilderIDString(t *testing.T) {
 			output: "//",
 		}, {
 			name: "when Project is empty",
-			input: &builderIDFlag{
+			input: &BuilderIDFlag{
 				project: "",
 				bucket:  "bucket",
 				builder: "builder",
@@ -107,7 +107,7 @@ func TestBuilderIDString(t *testing.T) {
 			output: "/bucket/builder",
 		}, {
 			name: "when Bucket is empty",
-			input: &builderIDFlag{
+			input: &BuilderIDFlag{
 				project: "project",
 				bucket:  "",
 				builder: "builder",
@@ -115,7 +115,7 @@ func TestBuilderIDString(t *testing.T) {
 			output: "project//builder",
 		}, {
 			name: "when Builder is empty",
-			input: &builderIDFlag{
+			input: &BuilderIDFlag{
 				project: "project",
 				bucket:  "bucket",
 				builder: "",

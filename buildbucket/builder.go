@@ -12,20 +12,20 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
-// builderIDFlag identifies a Builder. This is a convenience type for reading a builder id
+// BuilderIDFlag identifies a Builder. This is a convenience type for reading a builder id
 // from command line flags.
-type builderIDFlag struct {
+type BuilderIDFlag struct {
 	project string
 	bucket  string
 	builder string
 }
 
-func (b *builderIDFlag) String() string {
+func (b *BuilderIDFlag) String() string {
 	return fmt.Sprintf("%s/%s/%s", b.project, b.bucket, b.builder)
 }
 
 // Set implements flag.Value
-func (b *builderIDFlag) Set(input string) error {
+func (b *BuilderIDFlag) Set(input string) error {
 	parts := strings.SplitN(input, "/", 3)
 	if len(parts) != 3 {
 		return fmt.Errorf("invalid builder: %q must have form 'project/bucket/builder'", input)
@@ -38,7 +38,7 @@ func (b *builderIDFlag) Set(input string) error {
 }
 
 // Get returns the parsed flag value. The output can be cast as a buildbucketpb.BuilderID.
-func (b builderIDFlag) Get() interface{} {
+func (b BuilderIDFlag) Get() interface{} {
 	return &buildbucketpb.BuilderID{
 		Project: b.project,
 		Bucket:  b.bucket,
@@ -49,5 +49,5 @@ func (b builderIDFlag) Get() interface{} {
 // BuilderID returns a flag.Value for reading a builder ID from a string.  The format of
 // the input is project/bucket/build.
 func BuilderID() flag.Getter {
-	return &builderIDFlag{}
+	return &BuilderIDFlag{}
 }
