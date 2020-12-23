@@ -16,17 +16,17 @@ a test line
 a line with foo and more
 another line
 `
-	expectedRemovedLines = `
+	wantRemovedLines = `
 a test line
 another line
 `
 )
 
 func TestFlattenString(t *testing.T) {
-	var tests = []struct {
-		source   string
-		length   int
-		expected string
+	tests := []struct {
+		source string
+		length int
+		want   string
 	}{
 		{"", 0, ""},
 		{"", -1, ""},
@@ -57,18 +57,18 @@ func TestFlattenString(t *testing.T) {
 	for i, tt := range tests {
 		testname := fmt.Sprintf("(%q, %d)[%d]", tt.source, tt.length, i)
 		t.Run(testname, func(t *testing.T) {
-			actual := flattenString(tt.source, tt.length)
-			if actual != tt.expected {
-				t.Errorf("Flatten(%q, %d): expected %q, actual %q", tt.source, tt.length, tt.expected, actual)
+			got := flattenString(tt.source, tt.length)
+			if got != tt.want {
+				t.Errorf("Flatten(%q, %d): want %q, got %q", tt.source, tt.length, tt.want, got)
 			}
 		})
 	}
 }
 
 func TestAddIfNeeded(t *testing.T) {
-	var tests = []struct {
+	tests := []struct {
 		source, key, loc, text string
-		expected               string
+		want                   string
 	}{
 		{"", "", "", "", ""},
 		{"a imp b f1", "f2", "imp", "new", "a imp b f1"},
@@ -87,16 +87,16 @@ func TestAddIfNeeded(t *testing.T) {
 	for i, tt := range tests {
 		testname := fmt.Sprintf("(%q, %q, %q, %q)[%d]", tt.source, tt.key, tt.loc, tt.text, i)
 		t.Run(testname, func(t *testing.T) {
-			actual, _ := addIfNeeded(tt.source, tt.key, tt.loc, tt.text)
-			if actual != tt.expected {
-				t.Errorf("expected %q, actual %q", tt.expected, actual)
+			got, _ := addIfNeeded(tt.source, tt.key, tt.loc, tt.text)
+			if got != tt.want {
+				t.Errorf("want %q, got %q", tt.want, got)
 			}
 		})
 	}
 }
 
 func TestAddIfNeededErrors(t *testing.T) {
-	var tests = []struct {
+	tests := []struct {
 		source, key, loc, text string
 		expError               string
 	}{
@@ -120,16 +120,16 @@ func TestAddIfNeededErrors(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			_, err := addIfNeeded(tt.source, tt.key, tt.loc, tt.text)
 			if (err == nil && tt.expError != "") || (err != nil && (tt.expError == "" || !strings.Contains(err.Error(), tt.expError))) {
-				t.Errorf("expected error like %q, actual %v", tt.expError, err)
+				t.Errorf("want error like %q, got %w", tt.expError, err)
 			}
 		})
 	}
 }
 
 func TestRemoveIfNotNeeded(t *testing.T) {
-	var tests = []struct {
+	tests := []struct {
 		source, key, text string
-		expected          string
+		want              string
 	}{
 		{"", "", "", ""},
 		{"a imp b f1", "f1", "imp", "a imp b f1"},
@@ -142,16 +142,16 @@ func TestRemoveIfNotNeeded(t *testing.T) {
 	for i, tt := range tests {
 		testname := fmt.Sprintf("(%q, %q, %q)[%d]", tt.source, tt.key, tt.text, i)
 		t.Run(testname, func(t *testing.T) {
-			actual, _ := removeIfNotNeeded(tt.source, tt.key, tt.text)
-			if actual != tt.expected {
-				t.Errorf("expected %q, actual %q", tt.expected, actual)
+			got, _ := removeIfNotNeeded(tt.source, tt.key, tt.text)
+			if got != tt.want {
+				t.Errorf("want %q, got %q", tt.want, got)
 			}
 		})
 	}
 }
 
 func TestRemoveIfNotNeededErrors(t *testing.T) {
-	var tests = []struct {
+	tests := []struct {
 		source, key, text string
 		expError          string
 	}{
@@ -169,16 +169,16 @@ func TestRemoveIfNotNeededErrors(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			_, err := removeIfNotNeeded(tt.source, tt.key, tt.text)
 			if (err == nil && tt.expError != "") || (err != nil && (tt.expError == "" || !strings.Contains(err.Error(), tt.expError))) {
-				t.Errorf("expected error like %q, actual %v", tt.expError, err)
+				t.Errorf("want error like %q, got %w", tt.expError, err)
 			}
 		})
 	}
 }
 
 func TestRemoveLineWith(t *testing.T) {
-	var tests = []struct {
+	tests := []struct {
 		source, key string
-		expected    string
+		want        string
 	}{
 		{"", "", ""},
 		{"a b c", "b", ""},
@@ -186,15 +186,15 @@ func TestRemoveLineWith(t *testing.T) {
 		{"a\nb\nb\nc", "b", "a\nb\nb\nc"},
 		{"abc \n def\n  ghi", "de", "abc \n  ghi"}, // Match is not on word boundary.
 		{"\nfoo line \n", "foo", "\n"},
-		{testRemoveLines, "foo", expectedRemovedLines},
+		{testRemoveLines, "foo", wantRemovedLines},
 	}
 
 	for i, tt := range tests {
 		testname := fmt.Sprintf("(%q, %q)[%d]", tt.source, tt.key, i)
 		t.Run(testname, func(t *testing.T) {
-			actual := removeLineWith(tt.source, tt.key)
-			if actual != tt.expected {
-				t.Errorf("expected %q, actual %q", tt.expected, actual)
+			got := removeLineWith(tt.source, tt.key)
+			if got != tt.want {
+				t.Errorf("want %q, got %q", tt.want, got)
 			}
 		})
 	}
