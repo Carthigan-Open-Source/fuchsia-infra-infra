@@ -66,9 +66,7 @@ func orderedStringsLoad(r io.Reader) (orderedStrings, error) {
 // orderedStringsFromFile reads the lines into a string slice, stripping comment lines
 // starting with '#' and text after '#' on lines.
 func orderedStringsFromFile(filename string) (orderedStrings, error) {
-	// TODO(gboone@): Correct the following line, which is just needed until the
-	// resolvePath function is added in an upcoming CL.
-	filePath, err := "", (error)(nil) // Should be: resolvePath("", filename)
+	filePath, err := resolveGnPath("", filename)
 	if err != nil {
 		return nil, fmt.Errorf("can't resolve path for filename %q: %w", filename, err)
 	}
@@ -79,6 +77,22 @@ func orderedStringsFromFile(filename string) (orderedStrings, error) {
 	defer f.Close()
 
 	return orderedStringsLoad(f)
+}
+
+// findMissing returns the first candidate that isn't present in the named file.
+// Return the index and the picked value, a boolean indicating whether one was
+// found, and any error.
+func findMissing(candidates []string, fileName string) (int, string, bool, error) {
+	skiplist, err := orderedStringsFromFile(fileName)
+	if err != nil {
+		return 0, "", false, err
+	}
+	for i, candidate := range candidates {
+		if !skiplist.contains(candidate) {
+			return i, candidate, true, nil
+		}
+	}
+	return 0, "", false, nil
 }
 
 // GoString serializes the string. Use like `fmt.Printf("%#v", o)`.
