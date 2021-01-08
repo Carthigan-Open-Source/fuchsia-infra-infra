@@ -36,11 +36,11 @@ func TestFindMatchingDelimiters(t *testing.T) {
 	}
 
 	for i, tt := range testList {
-		testname := fmt.Sprintf("(test #%d) findMatchingDelimiters(%q, %q, %q)", i, tt.source, tt.od, tt.cd)
+		testname := fmt.Sprintf("(%q, %q, %q)[%d]", i, tt.source, tt.od, tt.cd)
 		t.Run(testname, func(t *testing.T) {
 			got := findMatchingDelimiters(tt.source, tt.od, tt.cd)
 			if got != tt.want {
-				t.Errorf("findMatchingDelimiters(%q): want %q, got %q", tt.source, tt.want, got)
+				t.Errorf("want %q, got %q", tt.want, got)
 			}
 		})
 	}
@@ -77,7 +77,7 @@ func TestFindIndicesForAll(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := findIndicesForAll(tt.source, tt.atype, tt.name, tt.delimiter)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("findIndicesForAll() mismatch (-want +got):\n%s", diff)
@@ -132,7 +132,7 @@ func TestFindIndicesForAllSectionsOfType(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := findIndicesForAllSectionsOfType(tt.source, tt.atype, tt.delimiter)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("findIndicesForAllSectionsOfType() mismatch (-want +got):\n%s", diff)
@@ -181,7 +181,7 @@ func TestFindIndicesForAllSectionsNamed(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := findIndicesForAllSectionsNamed(tt.source, tt.name, tt.delimiter)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("findIndicesForAllSectionsNamed() mismatch (-want +got):\n%s", diff)
@@ -193,7 +193,7 @@ func TestFindIndicesForAllSectionsNamed(t *testing.T) {
 func TestSectionsWithTypeAndName(t *testing.T) {
 
 	if got, _ := sectionsWithTypeAndName("", "", "", rune(0), rune(0)); got != nil {
-		t.Errorf("SectionsWithTypeAndName('','','', rune(0), rune(0)) not nil, but %v", got)
+		t.Errorf("('','','', rune(0), rune(0)) not nil, but %v", got)
 	}
 
 	var sectionTests = []struct {
@@ -221,7 +221,7 @@ func TestSectionsWithTypeAndName(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := sectionsWithTypeAndName(tt.source, tt.kind, tt.name, tt.od, tt.cd)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("sectionsWithTypeAndName() mismatch (-want +got):\n%s", diff)
@@ -264,7 +264,7 @@ func TestSectionsOfType(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := sectionsOfType(tt.source, tt.kind, tt.open, tt.close)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("sectionsOfType() mismatch (-want +got):\n%s", diff)
@@ -307,7 +307,7 @@ func TestSectionsNamed(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := sectionsNamed(tt.source, tt.kind, tt.open, tt.close)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("sectionsNamed() mismatch (-want +got):\n%s", diff)
@@ -367,7 +367,7 @@ func TestExtractList(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := extractList(tt.source, tt.name)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("extractList() mismatch (-want +got):\n%s", diff)
@@ -476,7 +476,7 @@ func TestExtractNamedList(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got, err := extractNamedList(tt.source, tt.name)
 			if err == nil && tt.wantErr != "" || err != nil && tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("got err %v; want err: %q", err, tt.wantErr)
+				t.Errorf("want err like %v; got err: %q", tt.wantErr, err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("extractNamedList() mismatch (-want +got):\n%s", diff)

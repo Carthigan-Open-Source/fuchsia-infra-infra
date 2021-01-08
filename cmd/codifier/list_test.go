@@ -67,7 +67,7 @@ func TestListAddItem(t *testing.T) {
 				t.Errorf("listAdd() mismatch (-want +got):\n%s", diff)
 			}
 			if got != tt.wantRes {
-				t.Errorf("listAdd() result want %v, got %v\n", tt.wantRes, got)
+				t.Errorf("want %v, got %v\n", tt.wantRes, got)
 			}
 		})
 	}
@@ -100,7 +100,7 @@ func TestListOrderedStringsLoad(t *testing.T) {
 				t.Errorf("orderedStringsLoad() mismatch (-want +got):\n%s", diff)
 			}
 			if (err != nil && tt.wantErr == "") || (tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Errorf("orderedStringsLoad() result want %v, got %v\n", tt.wantErr, err)
+				t.Errorf("want %v, got %v\n", tt.wantErr, err)
 			}
 		})
 	}

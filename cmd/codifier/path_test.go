@@ -26,12 +26,11 @@ func TestResolve(t *testing.T) {
 	}
 
 	for i, tt := range tests {
-		testname := fmt.Sprintf("(test #%d) resolve(%q, %q, %q, %q)", i, tt.base, tt.home, tt.cwd, tt.path)
+		testname := fmt.Sprintf("(%q, %q, %q, %q)[%d]", tt.base, tt.home, tt.cwd, tt.path, i)
 		t.Run(testname, func(t *testing.T) {
 			got := resolve(tt.base, tt.home, tt.cwd, tt.path)
 			if got != tt.want {
-				t.Errorf("resolve(%q, %q, %q, %q): want %q, got %q",
-					tt.base, tt.home, tt.cwd, tt.path, tt.want, got)
+				t.Errorf("want %q, got %q", tt.want, got)
 			}
 		})
 	}

@@ -59,7 +59,7 @@ func TestFlattenString(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			got := flattenString(tt.source, tt.length)
 			if got != tt.want {
-				t.Errorf("Flatten(%q, %d): want %q, got %q", tt.source, tt.length, tt.want, got)
+				t.Errorf("want %q, got %q", tt.want, got)
 			}
 		})
 	}
