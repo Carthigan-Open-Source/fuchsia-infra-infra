@@ -13,7 +13,7 @@ import (
 func TestBuildQueryLink(t *testing.T) {
 	testCases := []struct {
 		name                string
-		baseUrl             string
+		baseURL             string
 		issueQuery          IssueQuery
 		optionalQueryParams OptionalQueryParams
 	}{
@@ -58,12 +58,12 @@ func TestBuildQueryLink(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := buildQueryLink(tc.baseUrl, tc.issueQuery, tc.optionalQueryParams)
-			if wantedPrefix := tc.baseUrl; !strings.HasPrefix(got, wantedPrefix) {
-				t.Errorf("buildQueryLink(%s, %v, %v): got %s, but wanted to have prefix %s", tc.baseUrl, tc.issueQuery, tc.optionalQueryParams, got, wantedPrefix)
+			got := buildQueryLink(tc.baseURL, tc.issueQuery, tc.optionalQueryParams)
+			if wantedPrefix := tc.baseURL; !strings.HasPrefix(got, wantedPrefix) {
+				t.Errorf("buildQueryLink(%s, %v, %v): got %s, but wanted to have prefix %s", tc.baseURL, tc.issueQuery, tc.optionalQueryParams, got, wantedPrefix)
 			}
 			if wantedSuffix := url.QueryEscape(tc.issueQuery.SearchString); !strings.HasSuffix(got, wantedSuffix) {
-				t.Errorf("buildQueryLink(%s, %v, %v): got %s, but wanted to have suffix %s", tc.baseUrl, tc.issueQuery, tc.optionalQueryParams, got, wantedSuffix)
+				t.Errorf("buildQueryLink(%s, %v, %v): got %s, but wanted to have suffix %s", tc.baseURL, tc.issueQuery, tc.optionalQueryParams, got, wantedSuffix)
 			}
 
 		})

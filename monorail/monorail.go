@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// monorailBaseUrlTemplate is the template for building the Monorail url.
-	monorailBaseUrlTemplate = "https://monorail-prod.appspot.com/_ah/api/monorail/v1/projects/%s/issues"
+	// monorailBaseURLTemplate is the template for building the Monorail url.
+	monorailBaseURLTemplate = "https://monorail-prod.appspot.com/_ah/api/monorail/v1/projects/%s/issues"
 	// monorailIssueReferenceTemplate is the template for the user-facing Monorail instance url.
 	// For testing, use the staging server at https://bugs-staging.fuchsia.dev.
 	monorailIssueReferenceTemplate = "https://bugs.fuchsia.dev/p/fuchsia/issues/detail?id=%v"
@@ -65,7 +65,7 @@ type IssueRequest struct {
 type NewIssueResponse struct {
 	Author     IssuePerson `json:"author"`
 	Components []string    `json:"components"`
-	Id         int64       `json:"id"`
+	ID         int64       `json:"id"`
 	Labels     []string    `json:"labels"`
 	Published  string      `json:"published"`
 	Status     string      `json:"status"`
@@ -98,7 +98,7 @@ type IssueQuery struct {
 
 type NewCommentResponse struct {
 	Content string `json:"content"`
-	Id      int64  `json:"id"`
+	ID      int64  `json:"id"`
 }
 
 type UTCTime time.Time
@@ -188,7 +188,7 @@ func NewIssueTracker(client *http.Client, project string) *IssueTracker {
 	return &IssueTracker{
 		client:  client,
 		project: project,
-		url:     fmt.Sprintf(monorailBaseUrlTemplate, project),
+		url:     fmt.Sprintf(monorailBaseURLTemplate, project),
 	}
 }
 
@@ -202,14 +202,12 @@ func NewIssueTrackerFromLUCIContext(project string) (*IssueTracker, error) {
 }
 
 // FromQuery returns Monorail issues matching a given search string.
-// TODO(kylecameron): Update this with proper pagination.
 func (m *IssueTracker) FromQuery(issueQuery IssueQuery, optionalQueryParams OptionalQueryParams) ([]Issue, error) {
 	queryLink := buildQueryLink(m.url, issueQuery, optionalQueryParams)
 	return getIssues(m.client, queryLink)
 }
 
 // IssueComments returns comments on a Monorail issue.
-// TODO(kylecameron): Update this with proper pagination.
 func (m *IssueTracker) IssueComments(id int64) ([]IssueComment, error) {
 	u := fmt.Sprintf("%s/%d/comments?maxResults=10000", m.url, id)
 	return getComments(m.client, u)
@@ -226,7 +224,7 @@ func (m *IssueTracker) AddComment(id int64, comment CommentRequest) error {
 
 // buildQueryLink combines default and optional query parameters into a usable url
 // for Monorail's RESTful API.
-func buildQueryLink(baseUrl string, issueQuery IssueQuery, optionalQueryParams OptionalQueryParams) string {
+func buildQueryLink(baseURL string, issueQuery IssueQuery, optionalQueryParams OptionalQueryParams) string {
 	query := url.Values{}
 
 	// add required params
@@ -244,7 +242,7 @@ func buildQueryLink(baseUrl string, issueQuery IssueQuery, optionalQueryParams O
 		query.Add(k, v)
 	}
 
-	return fmt.Sprintf("%s?%s", baseUrl, query.Encode())
+	return fmt.Sprintf("%s?%s", baseURL, query.Encode())
 }
 
 func getComments(client *http.Client, u string) ([]IssueComment, error) {
@@ -284,7 +282,7 @@ func (m *IssueTracker) AddIssue(issue IssueRequest) (NewIssueResponse, error) {
 		if err := json.Unmarshal(resp, &newIssueResponse); err != nil {
 			return errors.Wrap(err, "unable to unmarshal new Monorail issue response")
 		}
-		issueURL := fmt.Sprintf(monorailIssueReferenceTemplate, newIssueResponse.Id)
+		issueURL := fmt.Sprintf(monorailIssueReferenceTemplate, newIssueResponse.ID)
 		log.Printf("Issue filed!\nSummary:\n%s\nReference: %s\n", newIssueResponse.Summary, issueURL)
 		return nil
 	}
