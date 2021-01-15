@@ -18,6 +18,7 @@ func TestCheckTry(t *testing.T) {
 
 	var tests = []struct {
 		builds          []*buildbucketpb.Build
+		changeNum       int64
 		status          buildbucketpb.Status
 		summaryMarkdown string
 		expected        []*findings.SummarySimilarity
@@ -28,11 +29,38 @@ func TestCheckTry(t *testing.T) {
 					Id:              int64(999999),
 					Status:          buildbucketpb.Status_SUCCESS,
 					SummaryMarkdown: "",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(111111),
+							},
+						},
+					},
 				},
 				{
 					Id:              int64(999998),
 					Status:          buildbucketpb.Status_FAILURE,
 					SummaryMarkdown: "ERROR",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(222222),
+							},
+						},
+					},
+				},
+				// This matches the input change number, and should be ignored.
+				{
+					Id:              int64(999998),
+					Status:          buildbucketpb.Status_FAILURE,
+					SummaryMarkdown: "ERROR",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(123456),
+							},
+						},
+					},
 				},
 				// This does not match the input status of FAILURE, and should
 				// be ignored.
@@ -40,9 +68,17 @@ func TestCheckTry(t *testing.T) {
 					Id:              int64(999997),
 					Status:          buildbucketpb.Status_INFRA_FAILURE,
 					SummaryMarkdown: "ERROR: checkout failed",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(333333),
+							},
+						},
+					},
 				},
 			},
 			status:          buildbucketpb.Status_FAILURE,
+			changeNum:       int64(123456),
 			summaryMarkdown: "ERROR",
 			expected: []*findings.SummarySimilarity{
 				{
@@ -61,7 +97,7 @@ func TestCheckTry(t *testing.T) {
 
 	for _, test := range tests {
 		comparator := mockComparator{}
-		ss := checkTry(test.builds, test.status, test.summaryMarkdown, comparator)
+		ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator)
 		if diff := cmp.Diff(test.expected, ss); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
 		}

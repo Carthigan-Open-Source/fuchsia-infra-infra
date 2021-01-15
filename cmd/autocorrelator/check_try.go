@@ -27,7 +27,7 @@ import (
 
 func cmdCheckTry(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "check-try -builder <project/bucket/builder> -build-status <build-status-code> -search-range <search-range> -summary-markdown-path <path/to/summary/markdown> -json-output <json-output>",
+		UsageLine: "check-try -builder <project/bucket/builder> -change-num <change-num> -build-status <build-status-code> -search-range <search-range> -summary-markdown-path <path/to/summary/markdown> -json-output <json-output>",
 		ShortDesc: "Compare text similarity between a summary markdown and recent try builds' summary markdowns.",
 		LongDesc:  "Compare text similarity between the provided -summary-markdown and the summary markdown of -search-range recent builds of a try -builder.",
 		CommandRun: func() subcommands.CommandRun {
@@ -43,6 +43,7 @@ type checkTryRun struct {
 	// TODO(atyfto): Fix the buildbucket library to return a BuilderID instead
 	// of a flag.
 	builder             buildbucket.BuilderIDFlag
+	changeNum           int64
 	buildStatus         int
 	searchRange         int
 	summaryMarkdownPath string
@@ -56,6 +57,7 @@ func (c *checkTryRun) Init(defaultAuthOpts auth.Options) {
 	// otherwise we can falsely imply systemic failure when a single CL is
 	// responsible for many failures.
 	c.Flags.Var(&c.builder, "builder", "Fully-qualified Buildbucket try builder name to inspect.")
+	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Change number to filter out.")
 	c.Flags.IntVar(&c.buildStatus, "build-status", 20, "Build status to filter on. Defaults to FAILURE.")
 	c.Flags.IntVar(&c.searchRange, "search-range", 10, "Inspect up to this many recent builds.")
 	c.Flags.StringVar(&c.summaryMarkdownPath, "summary-markdown-path", "", "Path to summary markdown input file.")
@@ -68,6 +70,9 @@ func (c *checkTryRun) Parse() error {
 	}
 	if &c.builder == nil {
 		return errors.New("-builder is required")
+	}
+	if c.changeNum == 0 {
+		return errors.New("-change-num is required")
 	}
 	if c.summaryMarkdownPath == "" {
 		return errors.New("-summary-markdown-path is required")
@@ -89,9 +94,13 @@ func (c *checkTryRun) Parse() error {
 // The `comparator` argument is a text-based comparator that returns a
 // similarity score between the input summary markdown and a build's summary
 // markdown.
-func checkTry(builds []*buildbucketpb.Build, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator) []*findings.SummarySimilarity {
+func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
+		// If we find a build with an identical change number, skip it.
+		if changeNum == build.Input.GerritChanges[0].Change {
+			continue
+		}
 		// If we encounter a green build, add the finding: the existence of a
 		// green build should reduce the confidence we have in "try" being
 		// systemically busted.
@@ -138,6 +147,7 @@ func (c *checkTryRun) main() error {
 		},
 		Fields: &field_mask.FieldMask{Paths: []string{
 			"builds.*.id",
+			"builds.*.input.gerrit_changes",
 			"builds.*.status",
 			"builds.*.summary_markdown",
 		}},
@@ -156,7 +166,7 @@ func (c *checkTryRun) main() error {
 	if err != nil {
 		return fmt.Errorf("could not read summary markdown input: %v", err)
 	}
-	fs := checkTry(builds, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions})
+	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions})
 
 	// Emit summary similarity findings to -json-output.
 	out := os.Stdout
