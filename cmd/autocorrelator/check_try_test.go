@@ -7,6 +7,7 @@ package main
 import (
 	"testing"
 
+	structpb "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.fuchsia.dev/infra/cmd/autocorrelator/findings"
 
@@ -17,11 +18,13 @@ func TestCheckTry(t *testing.T) {
 	t.Parallel()
 
 	var tests = []struct {
-		builds          []*buildbucketpb.Build
-		changeNum       int64
-		status          buildbucketpb.Status
-		summaryMarkdown string
-		expected        []*findings.SummarySimilarity
+		builds             []*buildbucketpb.Build
+		changeNum          int64
+		status             buildbucketpb.Status
+		summaryMarkdown    string
+		ignoreSkippedBuild bool
+		ignoreSkippedTests bool
+		expected           []*findings.SummarySimilarity
 	}{
 		{
 			builds: []*buildbucketpb.Build{
@@ -36,6 +39,11 @@ func TestCheckTry(t *testing.T) {
 							},
 						},
 					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
+						},
+					},
 				},
 				{
 					Id:              int64(999998),
@@ -48,10 +56,63 @@ func TestCheckTry(t *testing.T) {
 							},
 						},
 					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
+						},
+					},
+				},
+				// This has an unaffected build graph, and should be ignored.
+				{
+					Id:              int64(999997),
+					Status:          buildbucketpb.Status_SUCCESS,
+					SummaryMarkdown: "",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(222222),
+							},
+						},
+					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"skipped_because_unaffected": {
+									Kind: &structpb.Value_BoolValue{
+										BoolValue: true,
+									},
+								},
+							},
+						},
+					},
+				},
+				// This has no affected tests, and should be ignored.
+				{
+					Id:              int64(999996),
+					Status:          buildbucketpb.Status_SUCCESS,
+					SummaryMarkdown: "",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(222222),
+							},
+						},
+					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"affected_tests_no_work": {
+									Kind: &structpb.Value_BoolValue{
+										BoolValue: true,
+									},
+								},
+							},
+						},
+					},
 				},
 				// This matches the input change number, and should be ignored.
 				{
-					Id:              int64(999998),
+					Id:              int64(999995),
 					Status:          buildbucketpb.Status_FAILURE,
 					SummaryMarkdown: "ERROR",
 					Input: &buildbucketpb.Build_Input{
@@ -61,11 +122,16 @@ func TestCheckTry(t *testing.T) {
 							},
 						},
 					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
+						},
+					},
 				},
 				// This does not match the input status of FAILURE, and should
 				// be ignored.
 				{
-					Id:              int64(999997),
+					Id:              int64(999994),
 					Status:          buildbucketpb.Status_INFRA_FAILURE,
 					SummaryMarkdown: "ERROR: checkout failed",
 					Input: &buildbucketpb.Build_Input{
@@ -75,11 +141,18 @@ func TestCheckTry(t *testing.T) {
 							},
 						},
 					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
+						},
+					},
 				},
 			},
-			status:          buildbucketpb.Status_FAILURE,
-			changeNum:       int64(123456),
-			summaryMarkdown: "ERROR",
+			status:             buildbucketpb.Status_FAILURE,
+			changeNum:          int64(123456),
+			summaryMarkdown:    "ERROR",
+			ignoreSkippedBuild: true,
+			ignoreSkippedTests: true,
 			expected: []*findings.SummarySimilarity{
 				{
 					Score:   0.0,
@@ -97,7 +170,7 @@ func TestCheckTry(t *testing.T) {
 
 	for _, test := range tests {
 		comparator := mockComparator{}
-		ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator)
+		ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator, test.ignoreSkippedBuild, test.ignoreSkippedTests)
 		if diff := cmp.Diff(test.expected, ss); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
 		}

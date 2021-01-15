@@ -18,6 +18,7 @@ import (
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/grpc/prpc"
+	"go.chromium.org/luci/luciexe/exe"
 	"google.golang.org/genproto/protobuf/field_mask"
 
 	"go.fuchsia.dev/infra/buildbucket"
@@ -47,20 +48,20 @@ type checkTryRun struct {
 	buildStatus         int
 	searchRange         int
 	summaryMarkdownPath string
+	ignoreSkippedBuild  bool
+	ignoreSkippedTests  bool
 	jsonOutput          string
 }
 
 func (c *checkTryRun) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
-	// TODO(atyfto): Add a ChangeId input and filter out tryjobs which match
-	// the ChangeId. Failures caused by the same change should be ignored,
-	// otherwise we can falsely imply systemic failure when a single CL is
-	// responsible for many failures.
 	c.Flags.Var(&c.builder, "builder", "Fully-qualified Buildbucket try builder name to inspect.")
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Change number to filter out.")
 	c.Flags.IntVar(&c.buildStatus, "build-status", 20, "Build status to filter on. Defaults to FAILURE.")
 	c.Flags.IntVar(&c.searchRange, "search-range", 10, "Inspect up to this many recent builds.")
 	c.Flags.StringVar(&c.summaryMarkdownPath, "summary-markdown-path", "", "Path to summary markdown input file.")
+	c.Flags.BoolVar(&c.ignoreSkippedBuild, "ignore-skipped-build", false, "Whether to ignore builds with unaffected build graphs.")
+	c.Flags.BoolVar(&c.ignoreSkippedTests, "ignore-skipped-tests", false, "Whether to ignore builds which skipped testing.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "-", "Path to output finding to.")
 }
 
@@ -94,12 +95,34 @@ func (c *checkTryRun) Parse() error {
 // The `comparator` argument is a text-based comparator that returns a
 // similarity score between the input summary markdown and a build's summary
 // markdown.
-func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator) []*findings.SummarySimilarity {
+func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests bool) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
 		// If we find a build with an identical change number, skip it.
 		if changeNum == build.Input.GerritChanges[0].Change {
 			continue
+		}
+		// Conditionally ignore builds with unaffected build graph, e.g. when
+		// checking for build failures.
+		if ignoreSkippedBuild {
+			var skipped bool
+			exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+				"skipped_because_unaffected": &skipped,
+			})
+			if skipped {
+				continue
+			}
+		}
+		// Conditionally ignore builds which skipped testing, e.g. when checking
+		// for test failures.
+		if ignoreSkippedTests {
+			var noWork bool
+			exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+				"affected_tests_no_work": &noWork,
+			})
+			if noWork {
+				continue
+			}
 		}
 		// If we encounter a green build, add the finding: the existence of a
 		// green build should reduce the confidence we have in "try" being
@@ -148,6 +171,7 @@ func (c *checkTryRun) main() error {
 		Fields: &field_mask.FieldMask{Paths: []string{
 			"builds.*.id",
 			"builds.*.input.gerrit_changes",
+			"builds.*.output.properties",
 			"builds.*.status",
 			"builds.*.summary_markdown",
 		}},
@@ -166,7 +190,7 @@ func (c *checkTryRun) main() error {
 	if err != nil {
 		return fmt.Errorf("could not read summary markdown input: %v", err)
 	}
-	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions})
+	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests)
 
 	// Emit summary similarity findings to -json-output.
 	out := os.Stdout
