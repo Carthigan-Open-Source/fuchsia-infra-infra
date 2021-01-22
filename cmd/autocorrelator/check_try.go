@@ -24,6 +24,7 @@ import (
 	"go.fuchsia.dev/infra/buildbucket"
 	"go.fuchsia.dev/infra/cmd/autocorrelator/compare"
 	"go.fuchsia.dev/infra/cmd/autocorrelator/findings"
+	"go.fuchsia.dev/infra/cmd/autocorrelator/scrub"
 )
 
 func cmdCheckTry(authOpts auth.Options) *subcommands.Command {
@@ -50,6 +51,8 @@ type checkTryRun struct {
 	summaryMarkdownPath string
 	ignoreSkippedBuild  bool
 	ignoreSkippedTests  bool
+	scrubHeader         string
+	scrubFooter         string
 	jsonOutput          string
 }
 
@@ -62,6 +65,8 @@ func (c *checkTryRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.summaryMarkdownPath, "summary-markdown-path", "", "Path to summary markdown input file.")
 	c.Flags.BoolVar(&c.ignoreSkippedBuild, "ignore-skipped-build", false, "Whether to ignore builds with unaffected build graphs.")
 	c.Flags.BoolVar(&c.ignoreSkippedTests, "ignore-skipped-tests", false, "Whether to ignore builds which skipped testing.")
+	c.Flags.StringVar(&c.scrubHeader, "scrub-header", "", "Header of section(s) to scrub out.")
+	c.Flags.StringVar(&c.scrubFooter, "scrub-footer", "", "Footer of section(s) to scrub out.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "-", "Path to output finding to.")
 }
 
@@ -77,6 +82,12 @@ func (c *checkTryRun) Parse() error {
 	}
 	if c.summaryMarkdownPath == "" {
 		return errors.New("-summary-markdown-path is required")
+	}
+	if c.scrubHeader == "" {
+		return errors.New("-scrub-header is required")
+	}
+	if c.scrubFooter == "" {
+		return errors.New("-scrub-footer is required")
 	}
 	if c.jsonOutput == "" {
 		return errors.New("-json-output is required")
@@ -95,7 +106,7 @@ func (c *checkTryRun) Parse() error {
 // The `comparator` argument is a text-based comparator that returns a
 // similarity score between the input summary markdown and a build's summary
 // markdown.
-func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests bool) []*findings.SummarySimilarity {
+func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests bool, scrubHeader, scrubFooter string) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
 		// If we find a build with an identical change number, skip it.
@@ -138,7 +149,7 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 		} else if build.Status == status {
 			fs = append(fs, &findings.SummarySimilarity{
 				BuildId: strconv.FormatInt(build.Id, 10),
-				Score:   comparator.Compare(build.SummaryMarkdown, summaryMarkdown),
+				Score:   comparator.Compare(scrub.ScrubSection(build.SummaryMarkdown, scrubHeader, scrubFooter), summaryMarkdown),
 			})
 		}
 	}
@@ -190,7 +201,7 @@ func (c *checkTryRun) main() error {
 	if err != nil {
 		return fmt.Errorf("could not read summary markdown input: %v", err)
 	}
-	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests)
+	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests, c.scrubHeader, c.scrubFooter)
 
 	// Emit summary similarity findings to -json-output.
 	out := os.Stdout
