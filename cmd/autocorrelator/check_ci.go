@@ -192,7 +192,7 @@ func (c *checkCIRun) main() error {
 	// Emit summary similarity finding to -json-output.
 	out := os.Stdout
 	if c.jsonOutput != "-" {
-		out, err := os.Create(c.jsonOutput)
+		out, err = os.Create(c.jsonOutput)
 		if err != nil {
 			return err
 		}

@@ -195,7 +195,7 @@ func (c *checkTryRun) main() error {
 	// Emit summary similarity findings to -json-output.
 	out := os.Stdout
 	if c.jsonOutput != "-" {
-		out, err := os.Create(c.jsonOutput)
+		out, err = os.Create(c.jsonOutput)
 		if err != nil {
 			return err
 		}
