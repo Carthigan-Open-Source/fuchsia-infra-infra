@@ -12,3 +12,6 @@ import (
 
 // Ensure all child processes are terminated when the parent exits.
 func terminateChildProcessesAutomatically(cmd *exec.Cmd) {}
+
+// Terminate the parent and all child processes.
+func terminateProcessesGroup(cmd *exec.Cmd) error { return nil }

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"log"
 	"os/exec"
@@ -32,23 +33,22 @@ const (
 // returned, unless it is of the form [\d+/\d+], a status line that is printed
 // on the same line repeatedly, but not returned.
 // TODO(gboone@): Update to use context.
-func runLoggedCommand(dir, command string) ([]string, error) {
+func runLoggedCommand(ctx context.Context, dir, cmdStr string, args ...string) ([]string, error) {
 	dirPath, err := resolveGnPath("~", dir)
 	if err != nil {
-		return nil, fmt.Errorf("runLoggedCommand(%s, ...) path err: %w", dir, err)
+		return nil, fmt.Errorf("runLoggedCommand path err for dir %s: %w", dir, err)
 	}
-
-	args := strings.Fields(command)
-	cmd := exec.Command(args[0], args[1:]...)
+	command := cmdStr + " " + strings.Join(args, " ")
+	cmd := exec.CommandContext(ctx, cmdStr, args...)
 	cmd.Dir = dirPath
 	terminateChildProcessesAutomatically(cmd)
 	cmdStdoutReader, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("runLoggedCommand() error creating StdoutPipe: %w", err)
+		return nil, fmt.Errorf("runLoggedCommand() error creating StdoutPipe for command %q: %w", command, err)
 	}
 	cmdStderrReader, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, fmt.Errorf("runLoggedCommand() error creating StdoutPipe: %w", err)
+		return nil, fmt.Errorf("runLoggedCommand() error creating StdoutPipe for command %q: %w", command, err)
 	}
 
 	var wg sync.WaitGroup
@@ -94,38 +94,38 @@ func runLoggedCommand(dir, command string) ([]string, error) {
 
 	log.Printf("executing command: %q in directory %q", command, dirPath)
 	if err = cmd.Start(); err != nil {
-		return nil, fmt.Errorf("runLoggedCommand() error while starting command: %w", err)
+		return nil, fmt.Errorf("runLoggedCommand() error while starting command %q: %w", command, err)
 	}
 
 	if err = cmd.Wait(); err != nil {
-		return nil, fmt.Errorf("runLoggedCommand() error while waiting for command: %w", err)
+		return nil, fmt.Errorf("runLoggedCommand() error while waiting for command %q: %w", command, err)
 	}
 	return lines, nil
 }
 
-// startCommand starts a command in the given directory. It returns a set of
-// channels or an error if there is a problem with the start. The channels are:
-// • ->finishC, a channel that the caller can send into to terminate the command
+// startCommand starts a command in the given directory. It returns the started
+// exec.Cmd, two channels, and an error if there is a problem with the start.
+// The channels are:
 // • <-signalC, a channel that sends a nil each time the given keyString is seen
 // or any errors while running
 // • <-resultC, a channel that sends the final command output status (nil=exit
 // code 0) or error
-func startCommand(dir, keyString string, command string) (chan bool, chan error, chan error, error) {
+func startCommand(ctx context.Context, dir, keyString string, cmdStr string, args ...string) (*exec.Cmd, chan error, chan error, error) {
 	dirPath, err := resolveGnPath("~", dir)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("startCommand(%s, ...) path err: %w", dir, err)
+		return nil, nil, nil, fmt.Errorf("startCommand path err for dir %s: %w", dir, err)
 	}
-	args := strings.Fields(command)
-	cmd := exec.Command(args[0], args[1:]...)
+	command := cmdStr + " " + strings.Join(args, " ")
+	cmd := exec.CommandContext(ctx, cmdStr, args...)
 	cmd.Dir = dirPath
 	terminateChildProcessesAutomatically(cmd)
 	cmdStdoutReader, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("startCommand() error creating StdoutPipe: %w", err)
+		return nil, nil, nil, fmt.Errorf("startCommand() error creating StdoutPipe for command %q: %w", command, err)
 	}
 	cmdStderrReader, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("startCommand() error creating StdoutPipe: %w", err)
+		return nil, nil, nil, fmt.Errorf("startCommand() error creating StdoutPipe for command %q: %w", command, err)
 	}
 
 	stdoutScanner := bufio.NewScanner(cmdStdoutReader)
@@ -150,19 +150,7 @@ func startCommand(dir, keyString string, command string) (chan bool, chan error,
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("startCommand() error while starting command: %w", err)
 	}
-	log.Printf("startCommand() done starting %s", command)
-
-	// Create a channel to receive requests to terminate the function.
-	finishC := make(chan bool, 1)
-	go func() {
-		<-finishC
-		log.Printf("startCommand() %s shutting down due to finish signal", command)
-		if err := cmd.Process.Kill(); err != nil {
-			log.Printf("startCommand() %s stop process error: %v", command, err)
-		}
-		cmd.Wait()
-		return
-	}()
+	log.Printf("startCommand() started %q", command)
 
 	// When the command completes, send the result via the result channel.
 	resultC := make(chan error, 1)
@@ -170,5 +158,5 @@ func startCommand(dir, keyString string, command string) (chan bool, chan error,
 		resultC <- cmd.Wait()
 	}()
 
-	return finishC, signalC, resultC, nil
+	return cmd, signalC, resultC, nil
 }
