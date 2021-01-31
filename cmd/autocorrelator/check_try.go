@@ -51,6 +51,7 @@ type checkTryRun struct {
 	summaryMarkdownPath string
 	ignoreSkippedBuild  bool
 	ignoreSkippedTests  bool
+	ignoreFailedBuild   bool
 	scrubHeader         string
 	scrubFooter         string
 	jsonOutput          string
@@ -65,6 +66,7 @@ func (c *checkTryRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.summaryMarkdownPath, "summary-markdown-path", "", "Path to summary markdown input file.")
 	c.Flags.BoolVar(&c.ignoreSkippedBuild, "ignore-skipped-build", false, "Whether to ignore builds with unaffected build graphs.")
 	c.Flags.BoolVar(&c.ignoreSkippedTests, "ignore-skipped-tests", false, "Whether to ignore builds which skipped testing.")
+	c.Flags.BoolVar(&c.ignoreFailedBuild, "ignore-failed-build", false, "Whether to ignore builds which failed to build.")
 	c.Flags.StringVar(&c.scrubHeader, "scrub-header", "", "Header of section(s) to scrub out.")
 	c.Flags.StringVar(&c.scrubFooter, "scrub-footer", "", "Footer of section(s) to scrub out.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "-", "Path to output finding to.")
@@ -106,7 +108,7 @@ func (c *checkTryRun) Parse() error {
 // The `comparator` argument is a text-based comparator that returns a
 // similarity score between the input summary markdown and a build's summary
 // markdown.
-func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests bool, scrubHeader, scrubFooter string) []*findings.SummarySimilarity {
+func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests, ignoreFailedBuild bool, scrubHeader, scrubFooter string) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
 		// If we find a build with an identical change number, skip it.
@@ -132,6 +134,17 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 				"affected_tests_no_work": &noWork,
 			})
 			if noWork {
+				continue
+			}
+		}
+		// Conditionally ignore builds which failed to build, e.g. when checking
+		// for test failures.
+		if ignoreFailedBuild {
+			var buildFailed bool
+			exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+				"failed_to_build": &buildFailed,
+			})
+			if buildFailed {
 				continue
 			}
 		}
@@ -201,7 +214,7 @@ func (c *checkTryRun) main() error {
 	if err != nil {
 		return fmt.Errorf("could not read summary markdown input: %v", err)
 	}
-	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests, c.scrubHeader, c.scrubFooter)
+	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests, c.ignoreFailedBuild, c.scrubHeader, c.scrubFooter)
 
 	// Emit summary similarity findings to -json-output.
 	out := os.Stdout

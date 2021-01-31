@@ -24,6 +24,7 @@ func TestCheckTry(t *testing.T) {
 		summaryMarkdown    string
 		ignoreSkippedBuild bool
 		ignoreSkippedTests bool
+		ignoreFailedBuild  bool
 		expected           []*findings.SummarySimilarity
 	}{
 		{
@@ -110,9 +111,33 @@ func TestCheckTry(t *testing.T) {
 						},
 					},
 				},
-				// This matches the input change number, and should be ignored.
+				// This failed to build, and should be ignored.
 				{
 					Id:              int64(999995),
+					Status:          buildbucketpb.Status_SUCCESS,
+					SummaryMarkdown: "",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(222222),
+							},
+						},
+					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
+								"failed_to_build": {
+									Kind: &structpb.Value_BoolValue{
+										BoolValue: true,
+									},
+								},
+							},
+						},
+					},
+				},
+				// This matches the input change number, and should be ignored.
+				{
+					Id:              int64(999994),
 					Status:          buildbucketpb.Status_FAILURE,
 					SummaryMarkdown: "ERROR",
 					Input: &buildbucketpb.Build_Input{
@@ -131,7 +156,7 @@ func TestCheckTry(t *testing.T) {
 				// This does not match the input status of FAILURE, and should
 				// be ignored.
 				{
-					Id:              int64(999994),
+					Id:              int64(999993),
 					Status:          buildbucketpb.Status_INFRA_FAILURE,
 					SummaryMarkdown: "ERROR: checkout failed",
 					Input: &buildbucketpb.Build_Input{
@@ -153,6 +178,7 @@ func TestCheckTry(t *testing.T) {
 			summaryMarkdown:    "ERROR",
 			ignoreSkippedBuild: true,
 			ignoreSkippedTests: true,
+			ignoreFailedBuild:  true,
 			expected: []*findings.SummarySimilarity{
 				{
 					Score:   0.0,
@@ -170,7 +196,7 @@ func TestCheckTry(t *testing.T) {
 
 	for _, test := range tests {
 		comparator := mockComparator{}
-		ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator, test.ignoreSkippedBuild, test.ignoreSkippedTests, "", "")
+		ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator, test.ignoreSkippedBuild, test.ignoreSkippedTests, test.ignoreFailedBuild, "", "")
 		if diff := cmp.Diff(test.expected, ss); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
 		}
