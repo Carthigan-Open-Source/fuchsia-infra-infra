@@ -2,6 +2,7 @@ module go.fuchsia.dev/infra
 
 require (
 	cloud.google.com/go v0.73.0 // indirect
+	cloud.google.com/go/bigquery v1.8.0
 	cloud.google.com/go/logging v1.1.2
 	cloud.google.com/go/storage v1.12.0
 	github.com/Microsoft/go-winio v0.4.15 // indirect
