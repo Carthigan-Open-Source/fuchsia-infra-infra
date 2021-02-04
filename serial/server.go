@@ -66,7 +66,7 @@ loop:
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(serialSocketPath, 0777); err != nil {
+	if err := os.Chmod(serialSocketPath, 0o777); err != nil {
 		return nil, err
 	}
 	return &Server{

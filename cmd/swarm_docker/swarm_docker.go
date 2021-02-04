@@ -121,13 +121,13 @@ type dockerPermissionWriter struct {
 func (d *dockerPermissionWriter) writePermissions(ctx context.Context, id string) error {
 	path := fmt.Sprintf("%s/%s/devices.allow", d.dockerPermissionsFolder, id)
 	log.Printf("Attempting to write serial permissions to %s", path)
-	if err := ioutil.WriteFile(path, []byte("c 180:* rwm"), 0666); err != nil {
+	if err := ioutil.WriteFile(path, []byte("c 180:* rwm"), 0o666); err != nil {
 		return err
 	}
-	if err := ioutil.WriteFile(path, []byte("c 188:* rwm"), 0666); err != nil {
+	if err := ioutil.WriteFile(path, []byte("c 188:* rwm"), 0o666); err != nil {
 		return err
 	}
-	if err := ioutil.WriteFile(path, []byte("c 189:* rwm"), 0666); err != nil {
+	if err := ioutil.WriteFile(path, []byte("c 189:* rwm"), 0o666); err != nil {
 		return err
 	}
 	return nil

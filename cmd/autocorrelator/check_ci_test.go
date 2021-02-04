@@ -17,7 +17,7 @@ import (
 func TestCheckCI(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		log             []*git.Commit
 		builds          []*buildbucketpb.Build
 		status          buildbucketpb.Status

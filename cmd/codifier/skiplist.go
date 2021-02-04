@@ -12,7 +12,7 @@ import (
 
 // appendToFile adds the given contents to the given filepath.
 func appendToFile(filePath, contents string) error {
-	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_APPEND, 0644)
+	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("error opening file for append: %w", err)
 	}

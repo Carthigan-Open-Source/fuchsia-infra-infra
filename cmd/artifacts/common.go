@@ -39,7 +39,6 @@ func getStorageBucket(ctx context.Context, client buildsClient, build string, wi
 			Paths: []string{"output"},
 		},
 	})
-
 	if err != nil {
 		return "", err
 	}

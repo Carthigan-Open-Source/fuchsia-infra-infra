@@ -13,7 +13,7 @@ import (
 func TestScrubSection(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		src      string
 		header   string
 		footer   string

@@ -26,7 +26,7 @@ func revisionAccessor(build *buildbucketpb.Build) interface{} {
 
 func TestGetLastKnownGoodRevision(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		builds      [][]*buildbucketpb.Build
 		gitilesRef  string
 		f           accessorFunc

@@ -18,7 +18,7 @@ import (
 
 func TestGetChange(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 		expected  *gerritpb.ChangeInfo
@@ -71,7 +71,7 @@ func TestGetChange(t *testing.T) {
 
 func TestCreateChange(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project  string
 		subject  string
 		commit   string
@@ -114,7 +114,7 @@ func TestCreateChange(t *testing.T) {
 
 func TestFailedCreateChange(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project string
 		subject string
 		commit  string
@@ -154,7 +154,7 @@ func TestFailedCreateChange(t *testing.T) {
 
 func TestEditFile(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 		filepath  string
@@ -193,7 +193,7 @@ func TestEditFile(t *testing.T) {
 
 func TestFailedEditFile(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 		filepath  string
@@ -232,7 +232,7 @@ func TestFailedEditFile(t *testing.T) {
 
 func TestPublishEdits(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{
@@ -265,7 +265,7 @@ func TestPublishEdits(t *testing.T) {
 
 func TestSetCQLabel(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{
@@ -307,7 +307,7 @@ func TestSetCQLabel(t *testing.T) {
 
 func TestRejectedSetCQLabel(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{
@@ -349,7 +349,7 @@ func TestRejectedSetCQLabel(t *testing.T) {
 
 func TestInvalidSetCQLabel(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{
@@ -391,7 +391,7 @@ func TestInvalidSetCQLabel(t *testing.T) {
 
 func TestCheckCQCompletion(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{
@@ -429,7 +429,7 @@ func TestCheckCQCompletion(t *testing.T) {
 
 func TestUnfinishedCheckCQCompletion(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{
@@ -467,7 +467,7 @@ func TestUnfinishedCheckCQCompletion(t *testing.T) {
 
 func TestAbandonChange(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project   string
 		changeNum int64
 	}{

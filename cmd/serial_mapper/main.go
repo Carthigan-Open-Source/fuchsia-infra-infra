@@ -35,9 +35,7 @@ const (
 	rebootTimeout = 25 * time.Second
 )
 
-var (
-	getFastbootSernums bool
-)
+var getFastbootSernums bool
 
 type DeviceInfo struct {
 	mac      string

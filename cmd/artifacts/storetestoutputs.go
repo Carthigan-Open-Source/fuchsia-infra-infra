@@ -36,6 +36,7 @@ const (
 // compatibility. We should migrate away from using a single output file for stdout and
 // stderr and prefer uploading separate files.
 type TestOutputsManifest = []TestOutputs
+
 type TestOutputs struct {
 	Name       string `json:"name"`
 	OutputFile string `json:"output_file"`

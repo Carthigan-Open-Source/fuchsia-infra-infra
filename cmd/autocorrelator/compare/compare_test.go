@@ -13,7 +13,7 @@ import (
 func TestLevenshteinComparator(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		s1            string
 		s2            string
 		expectedScore float64

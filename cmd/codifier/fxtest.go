@@ -105,7 +105,7 @@ func (f *fxTest) waitForServerStarts(ctx context.Context, readyC chan int) error
 	serversReady := 2
 	ticker := time.NewTicker(2 * time.Second)
 	timeouter := time.After(fxServersStartTimeout)
-	var startTime = time.Now()
+	startTime := time.Now()
 	for {
 		select {
 		case <-readyC:

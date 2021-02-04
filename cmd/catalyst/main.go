@@ -151,7 +151,6 @@ func main() {
 	// Get the path to the botfile, if one exists.
 	botfilePath := os.Getenv("SWARMING_BOT_FILE")
 	exitCode, err := execute(ctx, subcmdArgs, botfilePath)
-
 	if err != nil {
 		log.Printf("Exit code: %d, Err: %s\n", exitCode, err)
 	}

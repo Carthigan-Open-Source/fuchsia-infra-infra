@@ -140,18 +140,21 @@ func TestExecute(t *testing.T) {
 			source:        "packages",
 			dest:          "output/packages",
 			expectedFiles: []string{"output/packages/a", "output/packages/b/c"},
-		}, {
+		},
+		{
 			name:          "copy archive",
 			source:        "build-archive.tgz",
 			dest:          "output/build-archive.tgz",
 			expectedFiles: []string{"output/build-archive.tgz"},
-		}, {
+		},
+		{
 			name:             "copy from src-file",
 			source:           "images",
 			dest:             "output",
 			srcsFileContents: []string{"images/a", "images/c"},
 			expectedFiles:    []string{"output/a", "output/c"},
-		}, {
+		},
+		{
 			name:             "copy from src-file with empty source",
 			dest:             "output",
 			srcsFileContents: []string{"images/a", "images/c"},

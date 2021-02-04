@@ -12,7 +12,7 @@ import (
 
 func TestNewFileEdit(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		input       string
 		expected    *fileEdit
 		expectedErr bool

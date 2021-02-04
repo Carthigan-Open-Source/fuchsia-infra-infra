@@ -59,8 +59,8 @@ func TestFindIndicesForAll(t *testing.T) {
 		{`xx  group("tests")  {xx`, "gro", "[[[", '{', nil, "could not compile regex"},
 		{`xx  group("tests")  {xx`, "gro", "test", '{', nil, ""},
 		{`xx  group("tests")  {xx`, "group", "test", '{', nil, ""},
-		//00000000001111111111222
-		//01234567890123456789012
+		// 00000000001111111111222
+		// 01234567890123456789012
 		{`group("tests")  [xx`, "group", "tests", '[', [][]int{{0, 17}}, ""},
 		{`xx  group("tests")  [xx`, "group", "tests", '[', [][]int{{2, 21}}, ""},
 		{`xx  group("tests")  {xx`, "group", "tests", '{', [][]int{{2, 21}}, ""},
@@ -98,8 +98,8 @@ func TestFindIndicesForAllSectionsOfType(t *testing.T) {
 		{`group("test"){`, "[]((", '{', nil, "could not compile regex"},
 		{`xx  group("tests")  {xx`, "gro", '{', nil, ""},
 		{`xx  group("tests")  {xx`, "tests", '{', nil, ""},
-		//00000000001111111111222
-		//01234567890123456789012
+		// 00000000001111111111222
+		// 01234567890123456789012
 		{`test("foo")  [xx`, "test", '[', [][]int{{0, 14, 6, 9}}, ""},
 		{`foo-test("foo")  [xx`, "test", '[', nil, ""},
 		{`foo_test("foo")  [xx`, "test", '[', nil, ""},
@@ -107,8 +107,8 @@ func TestFindIndicesForAllSectionsOfType(t *testing.T) {
 		{`foo=test("foo")  [xx`, "test", '[', nil, ""},
 		{`foo&test("foo")  [xx`, "test", '[', nil, ""},
 		{`fooдtest("foo")  [xx`, "test", '[', nil, ""},
-		//00000000001111111111222
-		//01234567890123456789012
+		// 00000000001111111111222
+		// 01234567890123456789012
 		{`group("tests")  [xx`, "group", '[', [][]int{{0, 17, 7, 12}}, ""},
 		{`xx  group("tests")  [xx`, "group", '[', [][]int{{4, 21, 11, 16}}, ""},
 		{`xx  group("tests")  {xx`, "group", '{', [][]int{{4, 21, 11, 16}}, ""},
@@ -117,14 +117,20 @@ func TestFindIndicesForAllSectionsOfType(t *testing.T) {
 		{`xx  group("tests")  {{x{x`, "tests", '{', nil, ""},
 		{`xx  group("tests")  [xx`, "", '[', nil, "blank sectionType"},
 		{`xx  group("tests")  [xx`, "group", rune(0), nil, ""},
-		//000000000011111111112222222222333333333344444
-		//012345678901234567890123456789012345678901234
-		{`xx  group("tests")  {xx}\n group("foo")  {xx}`, "group", '{',
-			[][]int{{4, 21, 11, 16}, {27, 42, 34, 37}}, ""},
-		//000000000011111111112222222222333333333344444444445
-		//012345678901234567890123456789012345678901234567890
-		{`x("bb")z("bb")g("b"){abbc}g("c"){abbc}g("d"){abbc}`, "g", '{',
-			[][]int{{14, 21, 17, 18}, {26, 33, 29, 30}, {38, 45, 41, 42}}, ""},
+		// 000000000011111111112222222222333333333344444
+		// 012345678901234567890123456789012345678901234
+		{
+			`xx  group("tests")  {xx}\n group("foo")  {xx}`, "group", '{',
+			[][]int{{4, 21, 11, 16}, {27, 42, 34, 37}},
+			"",
+		},
+		// 000000000011111111112222222222333333333344444444445
+		// 012345678901234567890123456789012345678901234567890
+		{
+			`x("bb")z("bb")g("b"){abbc}g("c"){abbc}g("d"){abbc}`, "g", '{',
+			[][]int{{14, 21, 17, 18}, {26, 33, 29, 30}, {38, 45, 41, 42}},
+			"",
+		},
 	}
 
 	for i, tt := range testList {
@@ -153,8 +159,8 @@ func TestFindIndicesForAllSectionsNamed(t *testing.T) {
 		{`group("test"){`, "[([", '{', nil, "could not compile"},
 		{`xx  group("tests")  {xx`, "test", '{', nil, ""},
 		{`xx  group("tests")  {xx`, "test", '{', nil, ""},
-		//00000000001111111111222
-		//01234567890123456789012
+		// 00000000001111111111222
+		// 01234567890123456789012
 		{`test("foo")  [xx`, "foo", '[', [][]int{{0, 14, 0, 4}}, ""},
 		{`-test("foo")  [xx`, "foo", '[', nil, ""},
 		{"\n\ntest(\"foo\")  [xx", "foo", '[', [][]int{{2, 16, 2, 6}}, ""},
@@ -166,14 +172,20 @@ func TestFindIndicesForAllSectionsNamed(t *testing.T) {
 		{`xx  group("tests")  [xx`, "tests", '{', nil, ""},
 		{`xx  group("tests")  [xx`, "", '[', nil, "blank sectionName"},
 		{`xx  group("tests")  [xx`, "tests", rune(0), nil, ""},
-		//000000000011111111112222222222333333333344444
-		//012345678901234567890123456789012345678901234
-		{`xx  group("tests")  {xx}\n foo("tests")  {xx}`, "tests", '{',
-			[][]int{{4, 21, 4, 9}, {27, 42, 27, 30}}, ""},
-		//0000000000111111111122222222223333333333444
-		//0123456789012345678901234567890123456789012
-		{`}group("tests")  {xx}\n}foo("tests")  {xx}`, "tests", '{',
-			[][]int{{0, 18, 1, 6}, {24, 39, 24, 27}}, ""},
+		// 000000000011111111112222222222333333333344444
+		// 012345678901234567890123456789012345678901234
+		{
+			`xx  group("tests")  {xx}\n foo("tests")  {xx}`, "tests", '{',
+			[][]int{{4, 21, 4, 9}, {27, 42, 27, 30}},
+			"",
+		},
+		// 0000000000111111111122222222223333333333444
+		// 0123456789012345678901234567890123456789012
+		{
+			`}group("tests")  {xx}\n}foo("tests")  {xx}`, "tests", '{',
+			[][]int{{0, 18, 1, 6}, {24, 39, 24, 27}},
+			"",
+		},
 	}
 
 	for i, tt := range testList {
@@ -191,12 +203,11 @@ func TestFindIndicesForAllSectionsNamed(t *testing.T) {
 }
 
 func TestSectionsWithTypeAndName(t *testing.T) {
-
 	if got, _ := sectionsWithTypeAndName("", "", "", rune(0), rune(0)); got != nil {
 		t.Errorf("('','','', rune(0), rune(0)) not nil, but %v", got)
 	}
 
-	var sectionTests = []struct {
+	sectionTests := []struct {
 		source     string
 		kind, name string
 		od, cd     rune
@@ -255,8 +266,11 @@ func TestSectionsOfType(t *testing.T) {
 		{`xx  group("tests")  [xx`, "", '[', ']', nil, "blank section"},
 		{`xx  group("tests")  [xx`, "group", rune(0), rune(0), nil, "not found"},
 		// Example of grabbing multiple sections with the same type.
-		{`xx group("tests")  {xx}\n group("foo")  {yy}`, "group", '{', '}',
-			[]SectionType{{"tests", "group", `group("tests")  {xx}`}, {"foo", "group", `group("foo")  {yy}`}}, ""},
+		{
+			`xx group("tests")  {xx}\n group("foo")  {yy}`, "group", '{', '}',
+			[]SectionType{{"tests", "group", `group("tests")  {xx}`}, {"foo", "group", `group("foo")  {yy}`}},
+			"",
+		},
 	}
 
 	for i, tt := range testList {
@@ -298,8 +312,11 @@ func TestSectionsNamed(t *testing.T) {
 		{`xx  group("tests")  [xx`, "", '[', ']', nil, "blank sectionName"},
 		{`xx  group("tests")  [xx`, "tests", rune(0), rune(0), nil, "not found"},
 		// Example of grabbing multiple sections with the same name.
-		{`xx thing("foo")  {xx}\n group("foo")  {yy}`, "foo", '{', '}',
-			[]SectionType{{"foo", "thing", `thing("foo")  {xx}`}, {"foo", "group", `group("foo")  {yy}`}}, ""},
+		{
+			`xx thing("foo")  {xx}\n group("foo")  {yy}`, "foo", '{', '}',
+			[]SectionType{{"foo", "thing", `thing("foo")  {xx}`}, {"foo", "group", `group("foo")  {yy}`}},
+			"",
+		},
 	}
 
 	for i, tt := range testList {

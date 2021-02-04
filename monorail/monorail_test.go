@@ -65,7 +65,6 @@ func TestBuildQueryLink(t *testing.T) {
 			if wantedSuffix := url.QueryEscape(tc.issueQuery.SearchString); !strings.HasSuffix(got, wantedSuffix) {
 				t.Errorf("buildQueryLink(%s, %v, %v): got %s, but wanted to have suffix %s", tc.baseURL, tc.issueQuery, tc.optionalQueryParams, got, wantedSuffix)
 			}
-
 		})
 	}
 }

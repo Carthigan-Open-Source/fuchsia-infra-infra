@@ -18,7 +18,7 @@ import (
 
 func TestLatestCommit(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project  string
 		expected string
 	}{
@@ -58,7 +58,7 @@ func TestLatestCommit(t *testing.T) {
 
 func TestLog(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		project  string
 		expected []*git.Commit
 	}{

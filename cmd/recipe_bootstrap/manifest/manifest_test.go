@@ -12,7 +12,7 @@ import (
 func TestResolveRecipesProject(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		projectsXML      string
 		expectedRemote   string
 		expectedRevision string

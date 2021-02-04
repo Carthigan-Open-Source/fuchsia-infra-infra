@@ -14,7 +14,7 @@ import (
 func TestResolveRepo(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		input           *buildbucketpb.Build_Input
 		fallbackRemote  string
 		expectedHost    string
@@ -91,7 +91,7 @@ func TestResolveRepo(t *testing.T) {
 func TestResolveIntegrationURL(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		gerritHost   string
 		gitilesHost  string
 		project      string
@@ -153,7 +153,7 @@ func TestResolveIntegrationURL(t *testing.T) {
 func TestHasRepoChange(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		input    *buildbucketpb.Build_Input
 		remote   string
 		expected bool

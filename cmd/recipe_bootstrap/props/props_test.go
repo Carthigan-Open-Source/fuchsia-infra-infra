@@ -15,7 +15,7 @@ import (
 func TestRecipeVersion(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		build           *buildbucketpb.Build
 		expectedVersion string
 		expectErr       bool
@@ -102,7 +102,7 @@ func TestRecipeVersion(t *testing.T) {
 func TestIntegrationRemote(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		build     *buildbucketpb.Build
 		expected  string
 		expectErr bool
@@ -181,7 +181,7 @@ func TestIntegrationRemote(t *testing.T) {
 func TestRecipesHostOverride(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		build     *buildbucketpb.Build
 		expected  string
 		expectErr bool
@@ -260,7 +260,7 @@ func TestRecipesHostOverride(t *testing.T) {
 func TestSetRecipeVersion(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		build     *buildbucketpb.Build
 		version   string
 		expectErr bool

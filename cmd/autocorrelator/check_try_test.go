@@ -17,7 +17,7 @@ import (
 func TestCheckTry(t *testing.T) {
 	t.Parallel()
 
-	var tests = []struct {
+	tests := []struct {
 		builds             []*buildbucketpb.Build
 		changeNum          int64
 		status             buildbucketpb.Status

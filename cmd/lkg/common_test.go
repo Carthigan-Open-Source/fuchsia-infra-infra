@@ -13,7 +13,7 @@ import (
 
 func TestNewBuilderID(t *testing.T) {
 	t.Parallel()
-	var tests = []struct {
+	tests := []struct {
 		input       string
 		expected    *buildbucketpb.BuilderID
 		expectedErr bool

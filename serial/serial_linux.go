@@ -55,7 +55,7 @@ func open(name string, baudRate int, timeoutSecs int) (*os.File, error) {
 	if timeoutSecs < 0 || (timeoutSecs*10) > (1<<8) {
 		return nil, fmt.Errorf("timeout must be between 0 and 25, got: %d", timeoutSecs)
 	}
-	f, err := os.OpenFile(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0666)
+	f, err := os.OpenFile(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0o666)
 	if err != nil {
 		return nil, err
 	}
