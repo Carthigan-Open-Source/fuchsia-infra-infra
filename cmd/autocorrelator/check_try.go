@@ -205,10 +205,6 @@ func (c *checkTryRun) main() error {
 		return fmt.Errorf("failed to query builds for %s: %v", c.builder.String(), err)
 	}
 	builds := resp.Builds
-	if len(builds) == 0 {
-		return fmt.Errorf("no builds found for %s", c.builder.String())
-	}
-
 	// Run the main algorithm.
 	summaryMarkdown, err := ioutil.ReadFile(c.summaryMarkdownPath)
 	if err != nil {
