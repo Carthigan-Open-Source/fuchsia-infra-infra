@@ -17,6 +17,14 @@ paths:
       https://fuchsia.googlesource.com/infra/infra/+/master{/dir}
       https://fuchsia.googlesource.com/infra/infra/+/master{/dir}/{file}#{line}
 
+  /jiri:
+    repo: https://fuchsia.googlesource.com/jiri
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/jiri
+      https://fuchsia.googlesource.com/jiri/+/master{/dir}
+      https://fuchsia.googlesource.com/jiri/+/master{/dir}/{file}#{line}
+
   /tools:
     repo: https://fuchsia.googlesource.com/tools
     vcs: git
