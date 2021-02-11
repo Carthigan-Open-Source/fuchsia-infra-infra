@@ -29,6 +29,13 @@ func SetRecipeVersion(build *buildbucketpb.Build, version string) error {
 	})
 }
 
+// Sets input properties property on Build.Output.Properties.
+func SetInputToOutput(build *buildbucketpb.Build) error {
+	return exe.WriteProperties(build.Output.Properties, map[string]interface{}{
+		"input_properties": build.Input.Properties,
+	})
+}
+
 // Gets recipe_integration_remote property from Build.Input.Properties.
 // If property was not set, returns empty string and a nil error.
 func IntegrationRemote(build *buildbucketpb.Build) (string, error) {

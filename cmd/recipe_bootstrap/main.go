@@ -288,6 +288,10 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 		err = fmt.Errorf("failed to download recipe bundle: %v", err)
 		return
 	}
+	if err = props.SetInputToOutput(build); err != nil {
+		err = fmt.Errorf("failed to set the input_properties outptut property: %v", err)
+		return
+	}
 	return build, dir, nil
 }
 
