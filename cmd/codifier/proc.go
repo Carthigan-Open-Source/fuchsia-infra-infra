@@ -282,3 +282,44 @@ func (p *Proc) print(lineLength int) *Proc {
 	}
 	return p
 }
+
+// copy returns a ~copy of p. The new changedFiles is nil.
+func (p *Proc) copy() *Proc {
+	if p == nil {
+		log.Println("  copy() error: nil receiver")
+		return nil
+	}
+	q := *p
+	q.changedFiles = nil
+	q.store = make(map[string]interface{}, len(p.store))
+	return q.copyStore(p)
+}
+
+// copyStore copies the given Proc's store into it's store. If a key already
+// exists in p's store, return nil.
+func (p *Proc) copyStore(q *Proc) *Proc {
+	if p == nil {
+		log.Println("  copyStore() error: nil receiver")
+		return nil
+	}
+	for k, v := range q.store {
+		_, ok := p.store[k]
+		if ok {
+			log.Printf("  copyStore() error: key %q exists in destination store", k)
+			return nil
+		}
+		p.store[k] = v
+	}
+	return p
+}
+
+// clearStore copies the given Proc's store into it's store. If a key already
+// exists in p's store, return nil.
+func (p *Proc) clearStore() *Proc {
+	if p == nil {
+		log.Println("  clearStore() error: nil receiver")
+		return nil
+	}
+	p.store = make(map[string]interface{})
+	return p
+}
