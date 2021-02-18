@@ -14,6 +14,39 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
+func TestInitOutputProperties(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		build *buildbucketpb.Build
+	}{
+		{
+			build: &buildbucketpb.Build{},
+		},
+		{
+			build: &buildbucketpb.Build{
+				Output: &buildbucketpb.Build_Output{
+					GitilesCommit: &buildbucketpb.GitilesCommit{},
+				},
+			},
+		},
+		{
+			build: &buildbucketpb.Build{
+				Output: &buildbucketpb.Build_Output{
+					Properties: &structpb.Struct{},
+				},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		InitOutputProperties(test.build)
+		if test.build.Output.Properties == nil {
+			t.Fatalf("expected output properties to be not nil but got nil, build.Output: %s", test.build.Output)
+		}
+	}
+}
+
 func TestRecipeVersion(t *testing.T) {
 	t.Parallel()
 
@@ -323,6 +356,7 @@ func TestSetRecipeVersion(t *testing.T) {
 }
 
 func TestSetInputToOutput(t *testing.T) {
+
 	t.Parallel()
 
 	tests := []struct {

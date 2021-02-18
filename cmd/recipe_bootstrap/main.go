@@ -264,6 +264,7 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 		err = fmt.Errorf("failed to unmarshal build.proto from stdin: %v", err)
 		return
 	}
+	props.InitOutputProperties(build)
 	if err = ensureGitilesCommit(ctx, build); err != nil {
 		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %v", err)
 		return
@@ -289,7 +290,7 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 		return
 	}
 	if err = props.SetInputToOutput(build); err != nil {
-		err = fmt.Errorf("failed to set the input_properties outptut property: %v", err)
+		err = fmt.Errorf("failed to set the input_properties output property: %v", err)
 		return
 	}
 	return build, dir, nil

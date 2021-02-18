@@ -5,10 +5,20 @@
 package props
 
 import (
-	"go.chromium.org/luci/luciexe/exe"
-
+	structpb "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"go.chromium.org/luci/luciexe/exe"
 )
+
+// Initialize the build output properties struct if nil.
+func InitOutputProperties(build *buildbucketpb.Build) {
+	if build.Output == nil {
+		build.Output = &buildbucketpb.Build_Output{}
+	}
+	if build.Output.Properties == nil {
+		build.Output.Properties = &structpb.Struct{}
+	}
+}
 
 // Gets recipe version from Build.Input.Properties.
 // If property was not set, returns empty string and a nil error.
