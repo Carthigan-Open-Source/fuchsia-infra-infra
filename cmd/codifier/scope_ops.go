@@ -180,8 +180,8 @@ func (p *Proc) applyChange() *Proc {
 		// Copying up the store allows data to be passed back to the parent and
 		// allows the appearance of a single store along a chain of operators. But
 		// it can cause collisions. For example, a sequence like
-		//   p.scopeNamed("a").ExtractList("deps").applyChanges().
-		//     scopeNamed("b").ExtractList("deps").applyChanges()
+		//   p.scopeNamed("a").extractList("deps").applyChanges().
+		//     scopeNamed("b").extractList("deps").applyChanges()
 		// would fail on the second applyChanges() because p would already have a
 		// "deps" entry from the copyStore in the first applyChanges(). Use
 		// clearStore() to clear the store prior to collisions.

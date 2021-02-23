@@ -12,7 +12,7 @@ import (
 func TestChange(t *testing.T) {
 	var p *Proc
 	if p.change("foo", "bar") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -37,7 +37,7 @@ func TestChange(t *testing.T) {
 func TestDelete(t *testing.T) {
 	var p *Proc
 	if p.delete() != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 	p = newProcFromString("foo")
 	if p.replacement != "foo" {
@@ -52,7 +52,7 @@ func TestDelete(t *testing.T) {
 func TestAppend(t *testing.T) {
 	var p *Proc
 	if p.append("bar") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 	p = newProcFromString("foo")
 	if p.replacement != "foo" {
@@ -67,7 +67,7 @@ func TestAppend(t *testing.T) {
 func TestAddIfNeededOperator(t *testing.T) {
 	var p *Proc
 	if p.addIfNeeded("bar", "bim", "baz") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -104,7 +104,7 @@ func TestAddIfNeededOperator(t *testing.T) {
 func TestRemoveIfNotNeededOperator(t *testing.T) {
 	var p *Proc
 	if p.removeIfNotNeeded("bar", "bim") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -141,7 +141,7 @@ func TestRemoveIfNotNeededOperator(t *testing.T) {
 func TestReplace(t *testing.T) {
 	var p *Proc
 	if p.replace("bar") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 	p = newProcFromString("foo")
 	if p.replacement != "foo" {

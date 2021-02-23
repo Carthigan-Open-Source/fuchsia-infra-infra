@@ -14,7 +14,7 @@ import (
 func TestScope(t *testing.T) {
 	var p *Proc
 	if p.scope("foo", "bar") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -50,7 +50,7 @@ func TestScope(t *testing.T) {
 func TestScopeNamed(t *testing.T) {
 	var p *Proc
 	if p.scopeNamed("foo") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -83,7 +83,7 @@ func TestScopeNamed(t *testing.T) {
 func TestScopeOfType(t *testing.T) {
 	var p *Proc
 	if p.scopeOfType("foo") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -116,7 +116,7 @@ func TestScopeOfType(t *testing.T) {
 func TestAddaddChildScope(t *testing.T) {
 	var p *Proc
 	if p.addChildScope([]SectionType{{Name: "foo"}}, errors.New("foo"), "foo()", "foo", "bar") != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -181,13 +181,13 @@ func TestForEachScopeOfType(t *testing.T) {
 	if p.forEachScopeOfType(`g{"a"}`, func(i int, r *Proc) *Proc {
 		return r
 	}) != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	if newProcFromString("foo").forEachScopeOfType(`g{"a"}`, func(i int, r *Proc) *Proc {
 		return r
 	}) != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {
@@ -246,20 +246,20 @@ func (p *Proc) addChildWithStrings(o, r string) *Proc {
 func TestApplyChange(t *testing.T) {
 	var p *Proc
 	if p.applyChange() != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 	p = newProcFromString("foo") // Parent is nil.
 	p.replacement = "bar"
 	// So p returned without change.
 	if p.applyChange() == nil || p.original == "bar" {
-		t.Errorf("expected no change")
+		t.Error("expected no change")
 	}
 }
 
 func TestApplyChanges(t *testing.T) {
 	var p *Proc
 	if p.applyChanges() != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	tests := []struct {

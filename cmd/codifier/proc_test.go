@@ -15,10 +15,10 @@ import (
 func TestNewProc(t *testing.T) {
 	p := newProc()
 	if p.store == nil {
-		t.Errorf("no store in NewProc")
+		t.Error("no store in NewProc")
 	}
 	if len(p.store) != 0 {
-		t.Errorf("store not size 0 in NewProc")
+		t.Error("store not size 0 in NewProc")
 	}
 }
 
@@ -28,23 +28,23 @@ func TestRead(t *testing.T) {
 	var p *Proc
 	p = p.read(r)
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	p = newProc().read(r)
 	if p == nil {
-		t.Errorf("read error")
+		t.Error("read error")
 	}
 	if p.original != "foo" {
-		t.Errorf("read into contents error")
+		t.Error("read into contents error")
 	}
 	if p.replacement != "foo" {
-		t.Errorf("read into contents error")
+		t.Error("read into contents error")
 	}
 
 	p = p.read(nil)
 	if p != nil {
-		t.Errorf("nil reader")
+		t.Error("nil reader")
 	}
 }
 
@@ -52,15 +52,15 @@ func TestSetFuchsiaDir(t *testing.T) {
 	var p *Proc
 	p = p.setFuchsiaDir("foo")
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	p = newProc().setFuchsiaDir("foo")
 	if p == nil {
-		t.Errorf("nil proc")
+		t.Error("nil proc")
 	}
 	if p.fuchsiaDir != "foo" {
-		t.Errorf("setFuchsiaDir error")
+		t.Error("setFuchsiaDir error")
 	}
 }
 
@@ -68,15 +68,15 @@ func TestSetFilename(t *testing.T) {
 	var p *Proc
 	p = p.setFilename("foo")
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	p = newProc().setFilename("foo")
 	if p == nil {
-		t.Errorf("nil proc")
+		t.Error("nil proc")
 	}
 	if p.filename != "foo" {
-		t.Errorf("setFilename error")
+		t.Error("setFilename error")
 	}
 }
 
@@ -85,20 +85,20 @@ func TestSetTester(t *testing.T) {
 	var p *Proc
 	p = p.setTester(tester)
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	p = newProc().setTester(nil)
 	if p != nil {
-		t.Errorf("expected nil Proc after nil tester")
+		t.Error("expected nil Proc after nil tester")
 	}
 
 	p = newProc().setTester(tester)
 	if p == nil {
-		t.Errorf("nil proc")
+		t.Error("nil proc")
 	}
 	if p.tester != tester {
-		t.Errorf("setTester error")
+		t.Error("setTester error")
 	}
 }
 
@@ -106,17 +106,42 @@ func TestOriginalContents(t *testing.T) {
 	var p *Proc
 	p.originalContents()
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	p = newProc().read(strings.NewReader("foo"))
 
 	s := p.originalContents()
 	if p == nil {
-		t.Errorf("nil proc")
+		t.Error("nil proc")
 	}
 	if s != "foo" {
-		t.Errorf("originalContents error")
+		t.Error("originalContents error")
+	}
+}
+
+func TestChangedFilesList(t *testing.T) {
+	var p *Proc
+	_, err := p.changedFilesList()
+	if err == nil {
+		t.Error("expected error due to nil Proc")
+	}
+
+	p = newProcFromString("foo")
+	s, err := p.changedFilesList()
+	if err != nil {
+		t.Error("expected nil error")
+	}
+	if len(s) != 0 {
+		t.Error("changedFilesList non-empty")
+	}
+	p.changedFiles = []string{"foo"}
+	s, err = p.changedFilesList()
+	if err != nil {
+		t.Error("expected nil error")
+	}
+	if len(s) != 1 {
+		t.Error("changedFilesList not length 1")
 	}
 }
 
@@ -125,18 +150,18 @@ func TestWrite(t *testing.T) {
 	b := new(bytes.Buffer)
 	p = p.write(b)
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	p = newProcFromString("foo").write(nil)
 	if p != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 
 	b = new(bytes.Buffer)
 	p = newProcFromString("foo").setFilename("bar").write(b)
 	if p == nil {
-		t.Errorf("write error")
+		t.Error("write error")
 	}
 	got := b.String()
 	if got != "foo" {
@@ -196,7 +221,7 @@ func TestPrintItem(t *testing.T) {
 func TestCopy(t *testing.T) {
 	var p *Proc
 	if p.copy() != nil {
-		t.Errorf("expected nil Proc")
+		t.Error("expected nil Proc")
 	}
 	p = newProcFromString("foo")
 	r := newProcFromString("ffo")
@@ -214,81 +239,33 @@ func TestCopy(t *testing.T) {
 	q := p.copy()
 
 	if q.original != "foo" {
-		t.Errorf("copy failed on original")
+		t.Error("copy failed on original")
 	}
 	if q.replacement != "foo" {
-		t.Errorf("copy failed on replacement")
+		t.Error("copy failed on replacement")
 	}
 	if q.parent != r {
-		t.Errorf("copy failed on original")
+		t.Error("copy failed on original")
 	}
 	if q.fuchsiaDir != "baz" {
-		t.Errorf("copy failed on filename")
+		t.Error("copy failed on filename")
 	}
 	if q.filename != "bar" {
-		t.Errorf("copy failed on filename")
+		t.Error("copy failed on filename")
 	}
 	// The copied changed files is set to nil.
 	if len(q.changedFiles) != 0 {
-		t.Errorf("copy failed on changedFiles length")
+		t.Error("copy failed on changedFiles length")
 	}
 	if q.tester != tester {
-		t.Errorf("copy failed on tester")
+		t.Error("copy failed on tester")
 	}
 	if len(q.store) != 2 {
-		t.Errorf("copy failed on store length")
+		t.Error("copy failed on store length")
 	}
 	for k, v := range p.store {
 		if q.store[k] != v {
-			t.Errorf("copy failed on store")
+			t.Error("copy failed on store")
 		}
-	}
-}
-
-func TestCopyStore(t *testing.T) {
-	var p *Proc
-	if p.copyStore(newProc()) != nil {
-		t.Errorf("expected nil Proc")
-	}
-	p = newProc()
-	q := newProc()
-	if len(p.store) != 0 { // Initially empty.
-		t.Errorf("copyStore failed on initial store length")
-	}
-	p = p.copyStore(q)
-	if len(p.store) != 0 { // Copied empty.
-		t.Errorf("copyStore failed on initial store length")
-	}
-	q.store["k1"] = "v1"
-	q.store["k2"] = "v2"
-	p = p.copyStore(q)
-	if len(p.store) != 2 {
-		t.Errorf("copyStore failed on store length")
-	}
-	for k, v := range p.store {
-		if q.store[k] != v {
-			t.Errorf("copyStore failed on store")
-		}
-	}
-}
-
-func TestClearStore(t *testing.T) {
-	var p *Proc
-	if p.clearStore() != nil {
-		t.Errorf("expected nil Proc")
-	}
-	p = newProc()
-	p = p.clearStore()
-	if len(p.store) != 0 {
-		t.Errorf("clearStore failed on initial store length")
-	}
-	p.store["k1"] = "v1"
-	p.store["k2"] = "v2"
-	if len(p.store) != 2 {
-		t.Errorf("copy failed on store d")
-	}
-	p = p.clearStore()
-	if len(p.store) != 0 {
-		t.Errorf("clearStore failed on store length")
 	}
 }

@@ -70,7 +70,7 @@ func (p *Proc) removeIfNotNeeded(key, removeStr string) *Proc {
 	return p
 }
 
-// replace updates p.replacement.
+// replace sets p.replacement to the given string.
 func (p *Proc) replace(replacement string) *Proc {
 	if p == nil {
 		log.Println("  replace() error: nil receiver")

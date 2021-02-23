@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -178,6 +179,14 @@ func (p *Proc) originalContents() string {
 	return p.original
 }
 
+// changedFilesList returns the list of changed files in this processor.
+func (p *Proc) changedFilesList() (orderedStrings, error) {
+	if p == nil {
+		return nil, errors.New("  changedFilesList() error: nil receiver")
+	}
+	return p.changedFiles, nil
+}
+
 // writeFile is an operator that writes the current p.replacement to the file
 // named in p.filename.
 func (p *Proc) writeFile() *Proc {
@@ -293,33 +302,4 @@ func (p *Proc) copy() *Proc {
 	q.changedFiles = nil
 	q.store = make(map[string]interface{}, len(p.store))
 	return q.copyStore(p)
-}
-
-// copyStore copies the given Proc's store into it's store. If a key already
-// exists in p's store, return nil.
-func (p *Proc) copyStore(q *Proc) *Proc {
-	if p == nil {
-		log.Println("  copyStore() error: nil receiver")
-		return nil
-	}
-	for k, v := range q.store {
-		_, ok := p.store[k]
-		if ok {
-			log.Printf("  copyStore() error: key %q exists in destination store", k)
-			return nil
-		}
-		p.store[k] = v
-	}
-	return p
-}
-
-// clearStore copies the given Proc's store into it's store. If a key already
-// exists in p's store, return nil.
-func (p *Proc) clearStore() *Proc {
-	if p == nil {
-		log.Println("  clearStore() error: nil receiver")
-		return nil
-	}
-	p.store = make(map[string]interface{})
-	return p
 }

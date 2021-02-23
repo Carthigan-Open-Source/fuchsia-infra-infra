@@ -300,10 +300,10 @@ func extractList(source, name string) ([]string, error) {
 }
 
 // getValue returns the value of a given key in the string. The key/value pairs
-// are in the form "key = value". If there are multiple key/value pairs, the
-// first is returned. If there is no key/value pair, an empty string is
-// returned. The key may include regular expression syntax, allowing for more
-// flexible matching.
+// are in the form `key = "value"` where the quotes may be single or double. If
+// there are multiple key/value pairs, the first is returned. If there is no
+// key/value pair, an empty string is returned. The key may include regular
+// expression syntax, allowing for more flexible matching.
 func getValue(source, key string) (string, error) {
 	// Regex: Over multiple lines, match some space, the key, some space, then =,
 	// some space, then the value as within quotes. The value defined in the
