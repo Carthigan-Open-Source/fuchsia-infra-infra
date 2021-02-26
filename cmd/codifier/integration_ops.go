@@ -156,17 +156,13 @@ func (p *Proc) test(key string, chatty bool) *Proc {
 		log.Println("  test() error: nil receiver")
 		return nil
 	}
-	if p.tester == nil {
-		log.Println("  test() error: nil tester")
-		return nil
-	}
 	p.testSuccess = false
 	test, ok := p.store[key].(string)
 	if !ok {
 		log.Printf("  test() error: test named %q not present in store", key)
 		return nil
 	}
-	if err := p.tester.runTest(test, chatty); err != nil {
+	if err := newFxTest(p.fuchsiaDir).runTest(test, chatty); err != nil {
 		log.Printf("  test(): error running test %q: %v", test, err)
 		return p
 	}
@@ -194,7 +190,8 @@ func (p *Proc) success() (bool, error) {
 }
 
 // assertNoBootTest ensures that the test name stored under the given key is
-// present in the build output.
+// present in the build output. It is not an error if the key is present but
+// the corresponding value is blank. In this case, no check is performed.
 func (p *Proc) assertNoBootTest(key string) *Proc {
 	if p == nil {
 		log.Println("  assertNoBootTest() error: nil receiver")
@@ -202,8 +199,12 @@ func (p *Proc) assertNoBootTest(key string) *Proc {
 	}
 	test, ok := p.store[key].(string)
 	if !ok {
-		log.Printf("  assertNoBootTest() error: test named %q not present in store", key)
+		log.Printf("  assertNoBootTest() error: no key %q in store", key)
 		return nil
+	}
+	if test == "" {
+		log.Printf("  assertNoBootTest(): test stored under %q is blank", key)
+		return p // Not an error.
 	}
 	fxTestCmd := fmt.Sprintf("cd %s && fx test ?", p.fuchsiaDir)
 	out, err := exec.Command("bash", "-c", fxTestCmd).Output()

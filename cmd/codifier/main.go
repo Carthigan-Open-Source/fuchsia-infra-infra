@@ -1,16 +1,123 @@
-// Copyright 2020 The Fuchsia Authors. All rights reserved.
+// Copyright 2021 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
+
+// Codifier
+//
+// This main is a demo of the Codifier operators applied to a real bulk
+// modification task. The task is to convert bootfs_tests to
+// fuchsia_unittest_package tests and add the new tests to the core product.
+//
+// The bulk update steps:
+//   - Find a list of targets in //bundles/bringup/BUILD.gn.
+//   - For each target, find its BUILD file and
+//     - Remove the target bootfs_test() test.
+//     - Add a fuchsia_unittest_package() with the correct information.
+//     - Add the new package test to a `group("tests")` clause, or
+//       add a new one if needed.
+//   - Traverse up the BUILD file's path, adding the correct child to each new
+//     BUILD file's `group("tests")` clause so that the new test is included in
+//     core tests.
+//
+// For this task, we need a core product with both bringup and core tests. So
+// configure like:
+//   $ fx set core.qemu-x64 --with-base bundles/buildbot:bringup --with bundles:tests
+//
+// Run like:
+//   $ go run . --stop_after=15     # stop after 15 successful target updates.
+//   $ go run . --amend             # use if restarting to continue a CL.
+//
+// The demo will check the changes for each successful target into git. The end
+// result is a CL ready to submit for review. As it runs, it also writes the
+// results of all modified targets to skiplist.txt, which means that each
+// subsequent run of Codifier picks up where the last one left off. In this
+// case, run with the --amend flag so that the same commit is updated.
+//
+// To reset between runs of Codifier, use git commands to reset/restore the
+// repo. Also, manually delete lines added to the skiplist. Tip: use `git diff`
+// to see the exact modifications made by Codifier.
 
 package main
 
 import (
-	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"strings"
-	"time"
+)
+
+const (
+	fuchsiaHome = "~/fuchsia"
+
+	// The new package template to fill out and add to BUILD files.
+	fuchsiaUnittestPackageTemplate = `
+
+fuchsia_unittest_package("%s") {
+	package_name = "%s"
+  deps = [ ":%s" ]
+}
+
+`
+	// The commit message used as successful changes are committed to git.
+	commitMsg = `
+[core] Move bootfs_test() to core.
+
+Updates many boot tests by moving them from bootfs_test() to core tests.
+Specifically, for each bootfs_test target in //bundles/bringup:tests,
+• The bootfs_test() is deleted from bringup
+• A fuchsia_unittest_package is added
+• A group("tests") clause is update or added to refer to the packaged
+  test
+• For each parent build file of the target, group("tests") clauses are
+  added or modified to ensure that the new test package will be included
+  in the core tests
+
+Some bootfs_tests were not deleted, per request of engineers. These are
+the tests marked "both" in go/bringup-test-survey. As a result, these
+tests are now in both bootfs and core.
+
+Context: go/bringup-test-modernization
+
+Tested:
+• Confirmed that the bootfs_tests tests are no longer present in bringup
+• Confirmed packaged tests are present in 'fx list-packages'
+• Confirmed that the packaged tests run successfully in core
+
+All changes, builds, tests, and the creation of this CL were performed
+automatically by Codifier (go/codifier).
+
+Bug: 60096
+`
+
+	// These are the import lines to add or delete. The linefeeds are not included.
+	fuchsiaUnittestPackageImport = `import("//src/sys/build/fuchsia_unittest_package.gni")`
+	bootfsTestImport             = `import("//build/testing/bootfs_test.gni")`
+
+	// The keys used to store the names of the old and news tests.
+	newPackageKey = "newPackageKey"
+	oldTestKey    = "oldTestKey"
+
+	// The main file used as the source of build targets to convert.
+	bringupFilename = "//bundles/bringup/BUILD.gn"
+
+	// A list of build targets to skip, either because they're done already in
+	// this or another pending CL, or because they don't convert correctly.
+	skiplistfilename = "skiplist.txt"
+
+	// Control:
+	// TODO(gboone@): Make these command line flags? They were used only rarely,
+	// primarily for debugging.
+	// Stop after a given number of attempts, if non-zero.
+	stopAfterAttempts = 0
+	// Stop if there is an error instead of marking it as "build failed" and continuing.
+	stopOnBuildError = true
+	// Stop if there is an error instead of marking it as "build failed" and continuing.
+	stopOnTestError = false
+	// Stop after doing just one build target, before committing the changes.
+	stopBeforeCommitOrRestore = false
+	// Stop after doing just one build target, after committing/restoring the changes.
+	stopAfterCommitOrRestore = false
 )
 
 type cmdLineFlags struct {
@@ -32,7 +139,7 @@ func setupFlags() cmdLineFlags {
 	} else {
 		log.Printf(" [stop_after = %d] Stopping after %d successful updates", f.stopAfter, f.stopAfter)
 	}
-	if f.amend {
+	if f.amend == true {
 		log.Println(" [amend = true] Will amend changes to previous commit")
 	} else {
 		log.Println(" [amend = false] Will create new commit message")
@@ -40,218 +147,284 @@ func setupFlags() cmdLineFlags {
 	return f
 }
 
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func startCommandWithStartError() {
-	fmt.Println("startCommand() with start error")
-	_, _, _, err := startCommand(
-		context.Background(),
-		"~",
-		"a key string",
-		"nosuchexecutable", "nosucharg")
-	if err != nil {
-		log.Printf("  PASS: received expected error on start: %v\n", err)
-		return
+// Step 1: Find the target bootfs_test target and its dependencies. To do that,
+// read the file, find the clause with the target name, and read the deps. While
+// a build file could have many bootfs_test()'s, there is only one with the
+// given target name. Return a Proc with the deps extracted and stored, the
+// name of the test used in the bootfs_test(), and an error condition.
+func bootfsTargetAndDeps(buildFile, bootfsTestName string, targetBuildFileProc *Proc) (*Proc, string, error) {
+	log.Printf("=== 1 ==> Looking for bootfs_test target %s...", bootfsTestName)
+	bootfsScope := targetBuildFileProc.scopeNamed(bootfsTestName).extractList("deps")
+
+	if bootfsScope == nil {
+		return nil, "", errors.New("  bootfsTargetAndDeps(): couldn't find bootfs scope")
 	}
-	log.Println("  FAIL: Did not receive expected error on start")
+
+	bootFsTestDeps := bootfsScope.listValue("deps")
+	// There should be only one dependency in the bootfs_test, the test.
+	if len(bootFsTestDeps) != 1 {
+		return nil, "", fmt.Errorf("  bootfsTargetAndDeps(): expected only 1 dep for bootfs_test, but found: %v", bootFsTestDeps)
+	}
+	// The test() name is the dependency in bootfs_test().
+	testName := bootFsTestDeps[0]
+
+	// Assumes dependency defined in same file. TODO(gboone@): Generalize.
+	if testName[0] != ':' {
+		return nil, "", fmt.Errorf("  bootfsTargetAndDeps(): non-local dependency: %s", testName)
+	}
+	testName = testName[1:] // drop the leading ':'.
+
+	return bootfsScope, testName, nil
 }
 
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func startCommandWithSuccess() {
-	fmt.Println("startCommand() with success")
-	_, sigC, resC, err := startCommand(
-		context.Background(),
-		"~",
-		"a key string",
-		"sleep", "1")
-	if err != nil {
-		log.Printf("  FAIL: received unexpected error on start: %v\n", err)
-		return
-	}
-	for {
-		select {
-		case err := <-sigC:
-			log.Printf("  FAIL: received unexpected signal: %v\n", err)
-			return
-		case err := <-resC:
-			if err == nil {
-				log.Println("  PASS: received exit code 0")
-			} else {
-				log.Printf("  FAIL: received status: %v\n", err)
+// Step 2 and some of the others are in-lined in convertBootfsTests().
+
+// Step 3: Check if this file already has a fuchsia_unittest_package for this
+// test. We don't know the package name, so we look at all of the
+// fuchsia_unittest_package clauses for one that depends on the known test.
+func checkForExistingPackage(fileContents, testName string) string {
+	log.Println("=== 3 ==> Checking for target fuchsia_unittest_package...")
+	// Note that, actually, we look for "unittest_package" which will cover both
+	// the fuchsia_unittest_package and the older unittest_package.
+	var packageName string
+	newProcFromString(fileContents).forEachScopeOfType("unittest_package",
+		func(i int, c *Proc) *Proc {
+			c = c.extractList("deps")
+			if c != nil && c.listContains("deps", testName) {
+				name := c.store["unittest_package"]
+				if packageName != "" && name != nil {
+					packageName = name.(string)
+				}
 			}
-			return
+			return c
+		})
+	return packageName
+}
+
+// Step 4: Look in the test() in the same file for the output_name. If the test
+// clause has an output_name, use that. Else it's the test name.
+func disambiguateOutputName(testName, fileContents string) string {
+	log.Printf(`=== 4 ==> Looking for test("%s") {...}`, testName)
+	t := newProcFromString(fileContents).scopeNamed(testName).
+		extractValue("output_name")
+
+	outputName := t.value("output_name")
+	if outputName == "" {
+		outputName = testName
+	}
+	log.Printf("test name = %s, output_name = %s", testName, outputName)
+	return outputName
+}
+
+// Step 5: Create the fuchsia_unittest_package clause.
+func newUnittestPackage(testName, outputName, fileContents string) (string, string) {
+	// First, create a name for the new fuchsia_unittest_package.
+	newFUTPkgName := fmt.Sprintf("%s-test-pkg", testName)
+	newFUTPkgName = strings.ReplaceAll(newFUTPkgName, "test-test-", "test-")
+	newFUTPkgName = strings.ReplaceAll(newFUTPkgName, "--", "-")
+	// Package names can't have underscores.
+	newFUTPkgName = strings.ReplaceAll(newFUTPkgName, "_", "-")
+	log.Printf(`=== 5 ==> Creating fuchsia_unittest_package("%s") {...}`, newFUTPkgName)
+	// The template needs: package name, output package name, test output name, test name
+	newClause := fmt.Sprintf(fuchsiaUnittestPackageTemplate, newFUTPkgName, outputName, testName)
+
+	return newFUTPkgName, newClause
+}
+
+// Given the //bundles/bringup:tests scope and a target bootfs_test from within
+// its deps, attempt to rewrite the target from a bootfs_test to a
+// fuchsia_unittest_package. If successful, remove the target from the given
+// scope and returning it.
+//
+// convertBootfsTests is called by DoFnWith, so it should return the replacement
+// of the input scope string, or return it unchanged if the target isn't updated
+// successfully.
+//
+// Return the updated string, a list of any files that were changed, and a map
+// of new key/value pairs that should be added to the caller's store.
+func convertBootfsTests(targetPath, scope string) (string, []string, map[string]interface{}, error) {
+	log.Printf("=== === ==> Converting %s...  <== === ===", targetPath)
+	storeAdditions := make(map[string]interface{})
+
+	// Step 0: Find the BUILD.gn file and the target within it.
+	buildFile, bootfsTestName, err := splitGNBuildTarget(fuchsiaHome, targetPath)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	targetBuildFileProc := newProcFromFile(buildFile)
+	if targetBuildFileProc == nil {
+		return "", nil, nil, fmt.Errorf("  convertBootfsTests() error: couldn't read build file %q: %v", buildFile, err)
+	}
+
+	// Because we'll focus on multiple scopes, we'll want to start from the whole
+	// scope multiple times. But we won't want to reread the file each time.
+	// Remember, after a scopeNamed() is applied, a Proc contains _only_ the
+	// extraced scope. To use the whole file scope again without rereading it, we
+	// can extract it with OriginalContents(), then later create new Procs from it
+	// using NewProcFromString(). So create proc to reuse and a copy of its
+	// contents.
+	fileContents := targetBuildFileProc.originalContents()
+
+	// We can't check for an existing fuchsia_unittest_package named like the
+	// target because we don't know if it actually corresponds to the named
+	// bootfs_test that brought us here. We have to look at the given bootfs_test,
+	// read which test it points to, then see if there's a
+	// fuchsia_unittest_package for that test.
+
+	// Step 1. Extract the target test dependencies and the test name in the
+	// bootfs_test target.
+	bootfsScope, testName, err := bootfsTargetAndDeps(buildFile, bootfsTestName, targetBuildFileProc)
+	if err != nil {
+		return "", nil, nil, err
+	}
+
+	// Step 2: Remove the existing bootfs_test. StopIfInList() sets
+	// targetBuildFileProc to nil if targetBuildFileProc.store["bothList"]
+	// contains targetpath.
+	log.Printf(`=== 2 ==> Deleting bootfs_test("%s") {...}`, testName)
+	targetBuildFileProc = bootfsScope.ReadFileIntoList("bothlist.txt", "bothlist").
+		StopIfInList(targetPath, "bothlist").delete().clearStore().applyChanges()
+
+	if targetBuildFileProc == nil {
+		return "", nil, nil, errors.New("  updateDeps() error: failed to delete bootfs_test")
+	}
+
+	// Step 3. The testName may already be wrapped in a fuchsia_unittest*.
+	packageName := checkForExistingPackage(fileContents, testName)
+
+	var outputName string
+	if packageName != "" {
+		log.Println("found an existing fuchsia_unittest_package; won't modify")
+	} else {
+		log.Println("did not find an existing fuchsia_unittest_package; will add")
+
+		outputName = disambiguateOutputName(testName, fileContents) // Step 4.
+		var newClause string
+		packageName, newClause = newUnittestPackage(testName, outputName, fileContents) // Step 5.
+		targetBuildFileProc = targetBuildFileProc.append(newClause)
+		if targetBuildFileProc == nil {
+			return "", nil, nil, errors.New("  updateDeps() error: problem adding fuchsia_unittest_package")
 		}
 	}
+
+	// We'll need the new package name for testing later.
+	storeAdditions[newPackageKey] = packageName
+	storeAdditions[oldTestKey] = outputName // Blank if a package already exists.
+
+	// Step 6: Update the imports.
+	log.Println(`=== 6 ==> Updating imports`)
+	targetBuildFileProc = targetBuildFileProc.removeIfNotNeeded("bootfs_test\\(", bootfsTestImport)
+	// This addition is put at the end of the imports, which means they may be out
+	// of alphabetical order. The `gn format` command will fix that later.
+	// To match imports that occur at the start of the line, use "(?m)^import".
+	targetBuildFileProc = targetBuildFileProc.addIfNeeded("fuchsia_unittest_package", "(?m)^import\\(", fuchsiaUnittestPackageImport)
+
+	// Step 7: Add test package to core test.
+	// To add to the core tests, update the test group and check the parents test
+	// groups.
+	log.Println(`=== 7 ==> Adding test to core tests`)
+	targetBuildFileProc = targetBuildFileProc.addTestsGroup(":" + packageName).addParentTests(buildFile)
+
+	// Step 8: Write the changes.
+	log.Println(`=== 8 ==> Writing files`)
+	targetBuildFileProc = targetBuildFileProc.writeFile()
+	if targetBuildFileProc == nil {
+		return scope, nil, nil, errors.New("  updateDeps() error: nil proc")
+	}
+
+	// Step 9: Finally, delete the buildfile/target line in the original file.
+	log.Println(`=== 9 ==> Updating bringup bundle build file`)
+	scope = removeLineWith(scope, targetPath)
+	changedFiles, _ := targetBuildFileProc.changedFilesList()
+	changedFiles.add(buildFile)
+
+	// Done. Return the changed scope, the changed files, and the changed store
+	// to the calling Proc.
+	return scope, changedFiles, storeAdditions, nil
 }
 
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func startCommandWithKeystring() {
-	fmt.Println("startCommand() with key string received")
-	_, sigC, resC, err := startCommand(
-		context.Background(),
-		".",
-		"startCommandWithKeystring",
-		"cat", "main.go")
-	if err != nil {
-		log.Printf("  FAIL: received unexpected error on start: %v\n", err)
-		return
-	}
-	for {
-		select {
-		case err := <-sigC:
-			if err == nil {
-				log.Println("  PASS: spotted keystring")
-			} else {
-				log.Printf("  FAIL: received unexpected signal: %v\n", err)
-			}
-			return
-		case err := <-resC:
-			log.Printf("  FAIL: received status: %v", err)
-			return
-		}
-	}
-}
-
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func startCommandWithError() {
-	fmt.Println("startCommand() with error")
-	_, sigC, resC, err := startCommand(
-		context.Background(),
-		".",
-		"a key string",
-		"awk", "main.go")
-	if err != nil {
-		log.Printf("  FAIL: received unexpected error on start: %v\n", err)
-		return
-	}
-	for {
-		select {
-		case err := <-sigC:
-			if err == nil {
-				log.Println("  FAIL: spotted keystring")
-			} else {
-				log.Printf("  PASS: received expected error: %v\n", err)
-			}
-			return
-		case err := <-resC:
-			log.Printf("  FAIL: received status: %v", err)
-			return
-		}
+// listLog logs the given message, then each item in the list, with numbering.
+func listLog(msg string, items []string) {
+	log.Printf("%s", msg)
+	for i, item := range items {
+		log.Printf("  %d: %q", i, item)
 	}
 }
 
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func startCommandWithContextTimeout() {
-	fmt.Println("startCommand() with context timeout")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	_, sigC, resC, err := startCommand(
-		ctx,
-		".",
-		"a key string",
-		"sleep", "20")
-	if err != nil {
-		log.Printf("  FAIL: received unexpected error on start: %v\n", err)
-		return
-	}
-	for {
-		select {
-		case err := <-sigC:
-			if err == nil {
-				log.Println("  FAIL: spotted keystring")
-			} else {
-				log.Printf("  FAIL: received expected error: %v\n", err)
-			}
-			return
-		case err := <-resC:
-			if err == nil {
-				log.Println("  FAIL: received unexpected exit status 0")
-			} else {
-				log.Printf("  FAIL: received unexpected signal: %v\n", err)
-			}
-			return
-		case <-ctx.Done():
-			if strings.Contains(ctx.Err().Error(), "context deadline exceeded") {
-				log.Println("  PASS: received expected error: context deadline exceeded")
-			} else {
-				log.Printf("  FAIL: context done() with error: %v", ctx.Err().Error())
-			}
-			return
-		}
-	}
-}
-
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func startCommandWithContextCancel() {
-	fmt.Println("startCommand() with context cancel")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	_, sigC, resC, err := startCommand(
-		ctx,
-		".",
-		"a key string",
-		"sleep", "20")
-	if err != nil {
-		log.Printf("  FAIL: received unexpected error on start: %v\n", err)
-		return
-	}
-	for {
-		select {
-		case <-time.After(2 * time.Second):
-			cancel()
-		case err := <-sigC:
-			if err == nil {
-				log.Println("  FAIL: spotted keystring")
-			} else {
-				log.Printf("  FAIL: received expected error: %v\n", err)
-			}
-			return
-		case err := <-resC:
-			if err == nil {
-				log.Println("  FAIL: received unexpected exit status 0")
-			} else {
-				log.Printf("  FAIL: received unexpected signal: %v\n", err)
-			}
-			return
-		case <-ctx.Done():
-			if strings.Contains(ctx.Err().Error(), "context canceled") {
-				log.Println("  PASS: received expected error: context canceled")
-			} else {
-				log.Printf("  FAIL: context done() with error: %v", ctx.Err().Error())
-			}
-			return
-		}
-	}
-}
-
-// TODO(gboone@): Remove this function when the actual main functions are
-// submitted for review.
-func demoFxTest2Runs() {
-	tester := newFxTest("~/fuchsia")
-	tester.runTest("host_x64/cmdline-test", true)     // Will pass.
-	tester.runTest("/boot/test/intel-hda-test", true) // Will fail b/c hardware required.
-}
-
-// TODO(gboone@): During the code review process, main() will be updated to show
-// increasing demos of the partially submitted code.
 func main() {
-	setupFlags() // Later, we'll use the returned flags.
+	log.Print("=== === === Codifier started === === ===")
 
-	startCommandWithStartError()
-	startCommandWithSuccess()
-	startCommandWithKeystring()
-	startCommandWithError()
-	startCommandWithContextTimeout()
-	startCommandWithContextCancel()
+	flags := setupFlags()
+	amend := flags.amend // Will always amend after the first commit.
 
-	demoFxTest2Runs()
+	var successes, attempts int
+	for i := 0; ; i++ {
+
+		// Read the bringup file, look in its tests clause, and find a target in the
+		// deps that isn't in the skiplist. Store the target under "target".
+		p := newProcFromFile(bringupFilename).scopeNamed("tests").extractList("deps").
+			pickUnskiplisted("deps", skiplistfilename, "target")
+
+		if p == nil { // Ie, error or all files are skipped.
+			break
+		}
+
+		// Apply our update function to the target, apply the changes made to the
+		// "tests" scope in the bringup file, then write it, format it, and build.
+		// Note that the storage key "target" persists across applyChanges().
+		p = p.DoFnWith("target", convertBootfsTests).applyChanges().
+			writeFile().GNFormat().build()
+
+		if changedFiles, err := p.changedFilesList(); err == nil {
+			listLog("=== Codifier changed the following files:", changedFiles)
+			log.Printf("%s\n%#v", "=== Codifier changed the following files:", changedFiles)
+		}
+
+		built, err := p.buildSucceeded()
+		if stopOnBuildError && (err != nil || !built) { // Stop on error.
+			log.Println(" === === Stopping on build failure === ===")
+			return
+		}
+		if built {
+			// Check that the test was actually removed, then run the test in the
+			// successful build.
+			p = p.assertNoBootTest(oldTestKey).test(newPackageKey, false)
+			if tested, err := p.testSucceeded(); stopOnTestError && (err != nil || !tested) { // Stop on error.
+				log.Println(" === === Stopping on test failure === ===")
+				return
+			}
+		}
+
+		if stopAfterAttempts != 0 && i+1 == stopAfterAttempts {
+			log.Printf(" === === Stopping after %d attempts === ===", stopAfterAttempts)
+			return
+		}
+
+		if stopBeforeCommitOrRestore {
+			log.Println(" === === Stopping before commit or restore === ===")
+			return
+		}
+
+		// Update git and write the target to the skiplist file.
+		p = p.commitOrRestore(commitMsg, amend).addToSkiplist("target", skiplistfilename)
+
+		if success, err := p.success(); success && err == nil {
+			successes++
+			amend = true // Always amend after the first one.
+		}
+		attempts++
+		prc := 100.0 * float32(successes) / float32(attempts) // attempts just incremented, so not == 0.
+		log.Printf("=== === === %d successes of %d attempts (%.2f%%) === === ===", successes, attempts, prc)
+
+		if flags.stopAfter != 0 && successes == flags.stopAfter {
+			log.Printf(" === === Stopping after %d successes === ===", successes)
+			return
+		}
+
+		if stopAfterCommitOrRestore {
+			log.Println(" === === Stopping after commit or restore === ===")
+			return
+		}
+	}
+	log.Print("=== === === Codifier completed === === ===")
 }

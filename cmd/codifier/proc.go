@@ -59,9 +59,6 @@ type Proc struct {
 
 	// The list of files changed by this processor.
 	changedFiles orderedStrings
-
-	// The tester that runs `fx emu`, `fx serve`, and `fx test`.
-	tester *fxTest
 }
 
 // newProc creates a new, empty Proc.
@@ -152,21 +149,6 @@ func (p *Proc) setFilename(filename string) *Proc {
 		return nil
 	}
 	p.filename = filename
-	return p
-}
-
-// setTester is an operator that sets the tester used to test changes that
-// successfully build.
-func (p *Proc) setTester(t *fxTest) *Proc {
-	if p == nil {
-		log.Println("  setTester() error: nil receiver")
-		return nil
-	}
-	if t == nil {
-		log.Println("  setTester() error: nil tester")
-		return nil
-	}
-	p.tester = t
 	return p
 }
 

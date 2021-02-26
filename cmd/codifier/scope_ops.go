@@ -149,6 +149,8 @@ func (p *Proc) forEachScopeOfType(t string, fn func(i int, c *Proc) *Proc) *Proc
 	}
 	for i, scope := range scopes {
 		c := newProcFromString(scope.Contents)
+		c.store[scope.Name] = scope.Kind
+		c.store[scope.Kind] = scope.Name
 		c = fn(i, c)
 		if c != nil {
 			c = c.applyChanges()

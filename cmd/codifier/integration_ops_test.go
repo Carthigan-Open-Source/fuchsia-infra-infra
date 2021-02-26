@@ -110,7 +110,6 @@ func TestTest(t *testing.T) {
 	if x == nil {
 		t.Error("expected non-nil tester")
 	}
-	p.setTester(x).test("bar", true)
 	if p != nil {
 		t.Error("expected nil Proc") // Because test "bar" isn't present in store.
 	}
