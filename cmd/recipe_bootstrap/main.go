@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io/ioutil"
 	"net/url"
@@ -212,8 +213,12 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 }
 
 // executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
-func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build) error {
-	cmd := exec.CommandContext(ctx, path.Join(dir, "recipes.py"), "luciexe")
+func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build, outputPath string) error {
+	args := []string{"luciexe"}
+	if outputPath != "" {
+		args = append(args, "--output", outputPath)
+	}
+	cmd := exec.CommandContext(ctx, path.Join(dir, "recipes.py"), args...)
 	inputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %v", err)
@@ -297,6 +302,9 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 }
 
 func execute(ctx context.Context) error {
+	outputPath := flag.String("output", "", "Path to write the final build.proto state to.")
+	flag.Parse()
+
 	build, dir, err := setUpRecipes(ctx)
 	// `dir` might not exist depending on the setup failure mode, so ignore any
 	// error when removing it.
@@ -307,7 +315,7 @@ func execute(ctx context.Context) error {
 		}
 		return err
 	}
-	if err := executeRecipe(ctx, dir, build); err != nil {
+	if err := executeRecipe(ctx, dir, build, *outputPath); err != nil {
 		return fmt.Errorf("failed to execute recipe: %v", err)
 	}
 	return nil
