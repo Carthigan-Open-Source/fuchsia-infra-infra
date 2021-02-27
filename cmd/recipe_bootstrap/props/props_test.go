@@ -47,20 +47,20 @@ func TestInitOutputProperties(t *testing.T) {
 	}
 }
 
-func TestRecipeVersion(t *testing.T) {
+func TestGetStringInputProperty(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		build           *buildbucketpb.Build
-		expectedVersion string
-		expectErr       bool
+		build         *buildbucketpb.Build
+		expectedValue string
+		expectErr     bool
 	}{
 		{
 			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
-							"recipe_version": {
+							"key": {
 								Kind: &structpb.Value_StringValue{
 									StringValue: "foo",
 								},
@@ -69,29 +69,14 @@ func TestRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			expectedVersion: "foo",
+			expectedValue: "foo",
 		},
 		{
 			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
-							"recipe_version": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "",
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"other": {
+							"no_key": {
 								Kind: &structpb.Value_StringValue{
 									StringValue: "foo",
 								},
@@ -100,13 +85,14 @@ func TestRecipeVersion(t *testing.T) {
 					},
 				},
 			},
+			expectedValue: "",
 		},
 		{
 			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
-							"recipe_version": {
+							"key": {
 								Kind: &structpb.Value_NumberValue{
 									NumberValue: 123,
 								},
@@ -120,7 +106,7 @@ func TestRecipeVersion(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		version, err := RecipeVersion(test.build)
+		value, err := GetStringInputProperty(test.build, "key")
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -128,176 +114,19 @@ func TestRecipeVersion(t *testing.T) {
 		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
-		if version != test.expectedVersion {
-			t.Fatalf("expected version %s, got %s", test.expectedVersion, version)
+		if value != test.expectedValue {
+			t.Fatalf("expected value %s, got %s", test.expectedValue, value)
 		}
 	}
 }
 
-func TestIntegrationRemote(t *testing.T) {
+func TestSetInputProperty(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		build     *buildbucketpb.Build
-		expected  string
-		expectErr bool
-	}{
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"recipe_integration_remote": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "https://fuchsia.googlesource.com/integration",
-								},
-							},
-						},
-					},
-				},
-			},
-			expected: "https://fuchsia.googlesource.com/integration",
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"recipe_integration_remote": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "",
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"recipe_integration_remote": {
-								Kind: &structpb.Value_NumberValue{
-									NumberValue: 123,
-								},
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-	}
-
-	for _, test := range tests {
-		remote, err := IntegrationRemote(test.build)
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
-			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		if remote != test.expected {
-			t.Fatalf("expected remote %s, got %s", test.expected, remote)
-		}
-	}
-}
-
-func TestRecipesHostOverride(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		build     *buildbucketpb.Build
-		expected  string
-		expectErr bool
-	}{
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"recipes_host_override": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "fuchsia.googlesource.com",
-								},
-							},
-						},
-					},
-				},
-			},
-			expected: "fuchsia.googlesource.com",
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"recipes_host_override": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "",
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"recipes_host_override": {
-								Kind: &structpb.Value_NumberValue{
-									NumberValue: 123,
-								},
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-	}
-
-	for _, test := range tests {
-		host, err := RecipesHostOverride(test.build)
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
-			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		if host != test.expected {
-			t.Fatalf("expected host %s, got %s", test.expected, host)
-		}
-	}
-}
-
-func TestSetRecipeVersion(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		build     *buildbucketpb.Build
-		version   string
+		key       string
+		value     interface{}
 		expectErr bool
 	}{
 		{
@@ -306,18 +135,19 @@ func TestSetRecipeVersion(t *testing.T) {
 					Properties: &structpb.Struct{},
 				},
 			},
-			version: "foo",
+			key:   "foo",
+			value: "bar",
 		},
 		{
 			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
-							"recipe_version": {
+							"foo": {
 								Kind: &structpb.Value_StructValue{
 									StructValue: &structpb.Struct{
 										Fields: map[string]*structpb.Value{
-											"recipe_version": {Kind: &structpb.Value_StringValue{
+											"foo": {Kind: &structpb.Value_StringValue{
 												StringValue: "",
 											}},
 										},
@@ -328,12 +158,13 @@ func TestSetRecipeVersion(t *testing.T) {
 					},
 				},
 			},
-			version: "foo",
+			key:   "foo",
+			value: "bar",
 		},
 	}
 
 	for _, test := range tests {
-		err := SetRecipeVersion(test.build, test.version)
+		err := SetInputProperty(test.build, test.key, test.value)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -341,7 +172,7 @@ func TestSetRecipeVersion(t *testing.T) {
 		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
-		gotVersion, err := RecipeVersion(test.build)
+		gotValue, err := GetStringInputProperty(test.build, test.key)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -349,8 +180,8 @@ func TestSetRecipeVersion(t *testing.T) {
 		} else if !test.expectErr {
 			t.Fatalf("got unexpected error %v", err)
 		}
-		if test.version != gotVersion {
-			t.Fatalf("expected version %s, got %s", test.version, gotVersion)
+		if test.value != gotValue {
+			t.Fatalf("expected value %s, got %s", test.value, gotValue)
 		}
 	}
 }

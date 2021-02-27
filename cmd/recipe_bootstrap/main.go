@@ -80,9 +80,9 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	if build.Input.GitilesCommit != nil {
 		return nil
 	}
-	fallbackRemote, err := props.IntegrationRemote(build)
+	fallbackRemote, err := props.GetStringInputProperty(build, "recipe_integration_remote")
 	if err != nil {
-		return fmt.Errorf("failed to resolve recipe_integration_remote property: %v", err)
+		return err
 	}
 	if fallbackRemote == "" {
 		fallbackRemote = defaultIntegrationRemote
@@ -114,7 +114,7 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 // In all other cases, we ensure that the recipe version property is set in
 // Build.Input.Properties.
 func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error {
-	recipeVersion, err := props.RecipeVersion(build)
+	recipeVersion, err := props.GetStringInputProperty(build, "recipe_version")
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	// Otherwise, resolve the recipe version from the checkout.
 	// Override the integration host if the `recipes_host_override` property is
 	// specified.
-	recipesHostOverride, err := props.RecipesHostOverride(build)
+	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	if err != nil {
 		return err
 	}
-	return props.SetRecipeVersion(build, proj.Revision)
+	return props.SetInputProperty(build, "recipe_version", proj.Revision)
 }
 
 // checkoutRecipes checks out the recipes.git repo in dir.
@@ -189,7 +189,7 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 	if hasRecipeChange {
 		input = build.Input
 	} else {
-		recipeVersion, err := props.RecipeVersion(build)
+		recipeVersion, err := props.GetStringInputProperty(build, "recipe_version")
 		if err != nil {
 			return err
 		}

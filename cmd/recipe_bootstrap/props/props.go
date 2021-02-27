@@ -5,6 +5,8 @@
 package props
 
 import (
+	"fmt"
+
 	structpb "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/luciexe/exe"
@@ -20,23 +22,23 @@ func InitOutputProperties(build *buildbucketpb.Build) {
 	}
 }
 
-// Gets recipe version from Build.Input.Properties.
-// If property was not set, returns empty string and a nil error.
-func RecipeVersion(build *buildbucketpb.Build) (string, error) {
-	var rv string
-	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
-		"recipe_version": &rv,
-	}); err != nil {
-		return "", err
-	}
-	return rv, nil
+// Set input property on Build.Input.Properties.
+func SetInputProperty(build *buildbucketpb.Build, key string, value interface{}) error {
+	return exe.WriteProperties(build.Input.Properties, map[string]interface{}{
+		key: value,
+	})
 }
 
-// Sets recipe version property on Build.Input.Properties.
-func SetRecipeVersion(build *buildbucketpb.Build, version string) error {
-	return exe.WriteProperties(build.Input.Properties, map[string]interface{}{
-		"recipe_version": version,
-	})
+// Gets input property from Build.Input.Properties.
+// If property was not set, returns empty string and a nil error.
+func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, error) {
+	var val string
+	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
+		key: &val,
+	}); err != nil {
+		return "", fmt.Errorf("failed to read %s property: %v", key, err)
+	}
+	return val, nil
 }
 
 // Sets input properties property on Build.Output.Properties.
@@ -44,28 +46,4 @@ func SetInputToOutput(build *buildbucketpb.Build) error {
 	return exe.WriteProperties(build.Output.Properties, map[string]interface{}{
 		"input_properties": build.Input.Properties,
 	})
-}
-
-// Gets recipe_integration_remote property from Build.Input.Properties.
-// If property was not set, returns empty string and a nil error.
-func IntegrationRemote(build *buildbucketpb.Build) (string, error) {
-	var remote string
-	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
-		"recipe_integration_remote": &remote,
-	}); err != nil {
-		return "", err
-	}
-	return remote, nil
-}
-
-// Gets recipe_host_override property from Build.Input.Properties.
-// If property was not set, returns empty string and a nil error.
-func RecipesHostOverride(build *buildbucketpb.Build) (string, error) {
-	var host string
-	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
-		"recipes_host_override": &host,
-	}); err != nil {
-		return "", err
-	}
-	return host, nil
 }
