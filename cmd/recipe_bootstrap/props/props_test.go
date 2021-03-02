@@ -60,7 +60,7 @@ func TestGetStringInputProperty(t *testing.T) {
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
-							"key": {
+							"string": {
 								Kind: &structpb.Value_StringValue{
 									StringValue: "foo",
 								},
@@ -74,15 +74,7 @@ func TestGetStringInputProperty(t *testing.T) {
 		{
 			build: &buildbucketpb.Build{
 				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"no_key": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "foo",
-								},
-							},
-						},
-					},
+					Properties: &structpb.Struct{},
 				},
 			},
 			expectedValue: "",
@@ -92,7 +84,7 @@ func TestGetStringInputProperty(t *testing.T) {
 				Input: &buildbucketpb.Build_Input{
 					Properties: &structpb.Struct{
 						Fields: map[string]*structpb.Value{
-							"key": {
+							"string": {
 								Kind: &structpb.Value_NumberValue{
 									NumberValue: 123,
 								},
@@ -106,7 +98,7 @@ func TestGetStringInputProperty(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		value, err := GetStringInputProperty(test.build, "key")
+		value, err := GetStringInputProperty(test.build, "string")
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")
@@ -115,7 +107,72 @@ func TestGetStringInputProperty(t *testing.T) {
 			t.Fatalf("got unexpected error %v", err)
 		}
 		if value != test.expectedValue {
-			t.Fatalf("expected value %s, got %s", test.expectedValue, value)
+			t.Fatalf("expected string value %s, got %s", test.expectedValue, value)
+		}
+	}
+}
+
+func TestGetBoolInputProperty(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		build       *buildbucketpb.Build
+		expectValue bool
+		expectErr   bool
+	}{
+		{
+			build: &buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"bool": {
+								Kind: &structpb.Value_BoolValue{
+									BoolValue: true,
+								},
+							},
+						},
+					},
+				},
+			},
+			expectValue: true,
+		},
+		{
+			build: &buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{},
+				},
+			},
+			expectValue: false,
+		},
+		{
+			build: &buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{
+						Fields: map[string]*structpb.Value{
+							"bool": {
+								Kind: &structpb.Value_NumberValue{
+									NumberValue: 123,
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		value, err := GetBoolInputProperty(test.build, "bool")
+		if err == nil {
+			if test.expectErr {
+				t.Fatalf("expected error, got nil")
+			}
+		} else if !test.expectErr {
+			t.Fatalf("got unexpected error %v", err)
+		}
+		if value != test.expectValue {
+			t.Fatalf("expected bool value %v, got %v", test.expectValue, value)
 		}
 	}
 }

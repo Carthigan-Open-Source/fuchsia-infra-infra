@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,16 +26,17 @@ import (
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
 	"go.fuchsia.dev/infra/gitiles"
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.chromium.org/luci/auth"
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
-
-	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
 
 const (
@@ -106,6 +108,61 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	return nil
 }
 
+// resolveRecipeVersionAndProperties resolves the recipe version and build properties to use.
+func resolveRecipeVersionAndProperties(ctx context.Context, build *buildbucketpb.Build) error {
+	// Do a checkout in a temporary directory to avoid checkout conflicts with
+	// the recipe's working directory.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	dir, err := ioutil.TempDir(cwd, "checkout")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := checkoutIntegration(ctx, dir, build); err != nil {
+		return fmt.Errorf("failed to checkout integration bundle: %v", err)
+	}
+	if err := resolveRecipeVersion(ctx, dir, build); err != nil {
+		return fmt.Errorf("failed to resolve recipe version: %v", err)
+	}
+	// Open builder-specific file.
+	// TODO(fxbug.dev//71232): switch to "builders" directory once all maintained release branches are newer.
+	builderFilePath := filepath.Join(
+		dir, "infra", "config", "generated", build.Builder.Project,
+		"for_review_only", "buildbucket", build.Builder.Bucket,
+		fmt.Sprintf("%s.textproto", build.Builder.Builder),
+	)
+	if err := resolveBuildProperties(ctx, builderFilePath, build); err != nil {
+		return fmt.Errorf("failed to resolve build properties: %v", err)
+	}
+	return nil
+}
+
+// checkoutIntegration checks out the integration.git repo in dir.
+//
+// if the `recipes_host_override` property is specified, then override the
+// integration host and checkout.
+//
+// Otherwise, checkout at the revision specified by Build.Input.Properties.
+func checkoutIntegration(ctx context.Context, dir string, build *buildbucketpb.Build) error {
+	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
+	if err != nil {
+		return err
+	}
+	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride)
+	if err != nil {
+		return err
+	}
+	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
+	defer cancel()
+	if err := checkout.Checkout(tctx, build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
+		return err
+	}
+	return nil
+}
+
 // resolveRecipeVersion resolves the recipe version to use.
 //
 // If Build.Input.GerritChanges indicates that the recipes repo is under test,
@@ -113,7 +170,7 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 //
 // In all other cases, we ensure that the recipe version property is set in
 // Build.Input.Properties.
-func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error {
+func resolveRecipeVersion(ctx context.Context, dir string, build *buildbucketpb.Build) error {
 	recipeVersion, err := props.GetStringInputProperty(build, "recipe_version")
 	if err != nil {
 		return err
@@ -131,36 +188,10 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 	if hasRecipeChange {
 		return nil
 	}
-	// Otherwise, resolve the recipe version from the checkout.
-	// Override the integration host if the `recipes_host_override` property is
-	// specified.
-	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
-	if err != nil {
-		return err
-	}
-	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride)
-	if err != nil {
-		return err
-	}
-	// Do a checkout in a temporary directory to avoid checkout conflicts with
-	// the recipe's working directory.
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	dir, err := ioutil.TempDir(cwd, "checkout")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
-	defer cancel()
-	if err := checkout.Checkout(tctx, build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
-		return fmt.Errorf("failed to checkout: %v", err)
-	}
+	// Otherwise, resolve the recipe version from the checkout dir.
 	manifestXML, err := os.Open(filepath.Join(dir, recipesManifest))
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to read recipes manifest file: %s: %v", filepath.Join(dir, recipesManifest), err)
 	}
 	defer manifestXML.Close()
 	proj, err := manifest.ResolveRecipesProject(manifestXML, recipesRemote)
@@ -168,6 +199,57 @@ func resolveRecipeVersion(ctx context.Context, build *buildbucketpb.Build) error
 		return err
 	}
 	return props.SetInputProperty(build, "recipe_version", proj.Revision)
+}
+
+// resolveBuildProperties resolves the build input properties to use.
+//
+// If enable_property_versioning is set, we merge the build input properties
+// with intergration properties.
+func resolveBuildProperties(ctx context.Context, builderFilePath string, build *buildbucketpb.Build) error {
+	enablePropertyVersion, err := props.GetBoolInputProperty(build, "enable_property_versioning")
+	if err != nil {
+		return err
+	}
+	// If the enable_property_versioning is not set, we'll use the original input properties.
+	if !enablePropertyVersion {
+		return nil
+	}
+	// Make a copy of the original input properties.
+	originalProperties := build.Input.Properties.AsMap()
+	builderBytes, err := ioutil.ReadFile(builderFilePath)
+	if err != nil {
+		return fmt.Errorf("failed to read builder file %s: %v", builderFilePath, err)
+	}
+	// Replace the input properties with the resolved integration.git properties.
+	build.Input.Properties, err = builderProperties(builderBytes)
+	if err != nil {
+		return fmt.Errorf("failed to read builder properties from integration repo: %v", err)
+	}
+	// Merge the original input properties, which should contain only request properties, into integration.git properties.
+	for property, value := range originalProperties {
+		if err := props.SetInputProperty(build, property, value); err != nil {
+			return fmt.Errorf("failed to set the property %s: %v", property, err)
+		}
+	}
+	return nil
+}
+
+// Gets builder properties from buildbucketpb.Bucket bytes data.
+func builderProperties(manifestBytes []byte) (*structpb.Struct, error) {
+	builderProto := &buildbucketpb.Bucket{}
+	if err := prototext.Unmarshal(manifestBytes, builderProto); err != nil {
+		return nil, err
+	}
+	builders := builderProto.GetSwarming().GetBuilders()
+	if len(builders) != 1 {
+		return nil, fmt.Errorf("expected 1 builder, got %d", len(builders))
+	}
+	properties := builders[0].GetProperties()
+	data := &structpb.Struct{}
+	if err := json.Unmarshal([]byte(properties), data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // checkoutRecipes checks out the recipes.git repo in dir.
@@ -274,8 +356,7 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %v", err)
 		return
 	}
-	if err = resolveRecipeVersion(ctx, build); err != nil {
-		err = fmt.Errorf("failed to resolve recipe version: %v", err)
+	if err = resolveRecipeVersionAndProperties(ctx, build); err != nil {
 		return
 	}
 	// Do recipes checkout in a temporary directory to avoid checkout conflicts
