@@ -24,7 +24,7 @@ require (
 	github.com/pkg/errors v0.9.1
 	github.com/smartystreets/assertions v1.2.0 // indirect
 	github.com/texttheater/golang-levenshtein v1.0.1
-	go.chromium.org/luci v0.0.0-20201209024849-be3ae853f26d
+	go.chromium.org/luci v0.0.0-20210304141742-e3b50e235648
 	go.skia.org/infra v0.0.0-20200204214721-0bc5d2ad132b
 	golang.org/x/crypto v0.0.0-20201208171446-5f87f3452ae9 // indirect
 	golang.org/x/lint v0.0.0-20201208152925-83fdc39ff7b5 // indirect
