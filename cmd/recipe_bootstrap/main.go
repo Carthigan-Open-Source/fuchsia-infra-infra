@@ -124,7 +124,7 @@ func resolveRecipeVersionAndProperties(ctx context.Context, build *buildbucketpb
 	if err := checkoutIntegration(ctx, dir, build); err != nil {
 		return fmt.Errorf("failed to checkout integration bundle: %v", err)
 	}
-	if err := resolveRecipeVersion(ctx, dir, build); err != nil {
+	if err := resolveRecipeVersion(dir, build); err != nil {
 		return fmt.Errorf("failed to resolve recipe version: %v", err)
 	}
 	// Open builder-specific file.
@@ -134,7 +134,7 @@ func resolveRecipeVersionAndProperties(ctx context.Context, build *buildbucketpb
 		"for_review_only", "buildbucket", build.Builder.Bucket,
 		fmt.Sprintf("%s.textproto", build.Builder.Builder),
 	)
-	if err := resolveBuildProperties(ctx, builderFilePath, build); err != nil {
+	if err := resolveBuildProperties(builderFilePath, build); err != nil {
 		return fmt.Errorf("failed to resolve build properties: %v", err)
 	}
 	return nil
@@ -157,10 +157,7 @@ func checkoutIntegration(ctx context.Context, dir string, build *buildbucketpb.B
 	}
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	if err := checkout.Checkout(tctx, build.Input, *integrationURL, defaultIntegrationRef, dir); err != nil {
-		return err
-	}
-	return nil
+	return checkout.Checkout(tctx, build.Input, *integrationURL, defaultIntegrationRef, dir)
 }
 
 // resolveRecipeVersion resolves the recipe version to use.
@@ -170,7 +167,7 @@ func checkoutIntegration(ctx context.Context, dir string, build *buildbucketpb.B
 //
 // In all other cases, we ensure that the recipe version property is set in
 // Build.Input.Properties.
-func resolveRecipeVersion(ctx context.Context, dir string, build *buildbucketpb.Build) error {
+func resolveRecipeVersion(dir string, build *buildbucketpb.Build) error {
 	recipeVersion, err := props.GetStringInputProperty(build, "recipe_version")
 	if err != nil {
 		return err
@@ -205,7 +202,7 @@ func resolveRecipeVersion(ctx context.Context, dir string, build *buildbucketpb.
 //
 // If enable_property_versioning is set, we merge the build input properties
 // with intergration properties.
-func resolveBuildProperties(ctx context.Context, builderFilePath string, build *buildbucketpb.Build) error {
+func resolveBuildProperties(builderFilePath string, build *buildbucketpb.Build) error {
 	enablePropertyVersion, err := props.GetBoolInputProperty(build, "enable_property_versioning")
 	if err != nil {
 		return err

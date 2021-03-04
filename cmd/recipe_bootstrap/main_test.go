@@ -5,7 +5,6 @@
 package main
 
 import (
-	"context"
 	"io/ioutil"
 	"os"
 	"testing"
@@ -85,7 +84,6 @@ func TestResolveBuildProperties(t *testing.T) {
 		},
 	}
 
-	ctx := context.Background()
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			tmpFile, err := ioutil.TempFile(t.TempDir(), "builder.textproto")
@@ -102,7 +100,7 @@ func TestResolveBuildProperties(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = resolveBuildProperties(ctx, tmpFile.Name(), build)
+			err = resolveBuildProperties(tmpFile.Name(), build)
 			if err != nil {
 				if !test.expectErr {
 					t.Fatalf("got unexpected error: %v", err)
