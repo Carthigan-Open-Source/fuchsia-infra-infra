@@ -31,18 +31,17 @@ import (
 
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	gerritapi "go.chromium.org/luci/common/api/gerrit"
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
+	"go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
 )
 
 const (
-	// Default integration ref to fetch, if not passed through build properties.
-	defaultIntegrationRef = "HEAD"
-
 	// Default integration.git remote, for when build has no input, e.g. when
 	// the build is manually triggered with LUCI scheduler.
 	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
@@ -57,8 +56,8 @@ const (
 	defaultCheckoutTimeout = 5 * time.Minute
 )
 
-// resolveHead returns a resolved sha1 from the HEAD of a repository.
-func resolveHead(ctx context.Context, host, project string) (string, error) {
+// resolveRef returns a resolved sha1 from a ref e.g. refs/heads/main.
+func resolveRef(ctx context.Context, host, project, ref string) (string, error) {
 	authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gitilesapi.OAuthScope}}).Client()
 	if err != nil {
 		return "", fmt.Errorf("could not initialize auth client: %v", err)
@@ -67,7 +66,39 @@ func resolveHead(ctx context.Context, host, project string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("could not initialize gitiles client: %v", err)
 	}
-	return client.LatestCommit(ctx)
+	return client.LatestCommit(ctx, ref)
+}
+
+// resolveGitilesRef returns the ref associated with the build's input.
+//
+// If the build input has a GitilesCommit, return GitilesCommit.Ref.
+//
+// If the build input only has a GerritChange, query change info from Gerrit and
+// return the ref.
+// Note that this is the ref that the change targets i.e. refs/heads/*, not the
+// magic change ref, e.g. refs/changes/*.
+//
+// If the build input has neither, return the fallbackRef.
+func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Input, fallbackRef string) (string, error) {
+	if buildInput.GitilesCommit != nil {
+		return buildInput.GitilesCommit.Ref, nil
+	}
+	if len(buildInput.GerritChanges) > 0 {
+		authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gerritapi.OAuthScope}}).Client()
+		if err != nil {
+			return "", fmt.Errorf("could not initialize auth client: %v", err)
+		}
+		client, err := gerritapi.NewRESTClient(authClient, buildInput.GerritChanges[0].Host, true)
+		if err != nil {
+			return "", fmt.Errorf("failed to initialize gerrit client: %v", err)
+		}
+		resp, err := client.GetChange(ctx, &gerrit.GetChangeRequest{Number: buildInput.GerritChanges[0].Change})
+		if err != nil {
+			return "", fmt.Errorf("failed to get change info: %v", err)
+		}
+		return resp.Ref, nil
+	}
+	return fallbackRef, nil
 }
 
 // ensureGitilesCommit ensures that the incoming build always has an
@@ -93,17 +124,19 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	if err != nil {
 		return fmt.Errorf("failed to resolve host and project: %v", err)
 	}
-	revision, err := resolveHead(ctx, host, project)
+	ref, err := resolveGitilesRef(ctx, build.Input, "refs/heads/master")
 	if err != nil {
-		return fmt.Errorf("failed to resolve HEAD: %v", err)
+		return fmt.Errorf("failed to resolve gitiles ref: %v", err)
+	}
+	revision, err := resolveRef(ctx, host, project, ref)
+	if err != nil {
+		return fmt.Errorf("failed to resolve %s HEAD: %v", ref, err)
 	}
 	build.Input.GitilesCommit = &buildbucketpb.GitilesCommit{
 		Host:    host,
 		Project: project,
 		Id:      revision,
-		// If GitilesCommit was not already set, the main branch should work
-		// as the fallback ref in most or all cases.
-		Ref: "refs/heads/master",
+		Ref:     ref,
 	}
 	return nil
 }
@@ -157,7 +190,7 @@ func checkoutIntegration(ctx context.Context, dir string, build *buildbucketpb.B
 	}
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	return checkout.Checkout(tctx, build.Input, *integrationURL, defaultIntegrationRef, dir)
+	return checkout.Checkout(tctx, build.Input, *integrationURL, build.Input.GitilesCommit.Ref, dir)
 }
 
 // resolveRecipeVersion resolves the recipe version to use.

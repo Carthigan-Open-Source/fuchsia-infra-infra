@@ -33,7 +33,7 @@ func TestLatestCommit(t *testing.T) {
 		mockGitilesClient := mock_gitiles.NewMockGitilesClient(ctrl)
 		req := gitilespb.LogRequest{
 			Project:    test.project,
-			Committish: "refs/heads/master",
+			Committish: "refs/heads/main",
 			PageSize:   1,
 		}
 		// Client returns a successful Log response.
@@ -46,7 +46,7 @@ func TestLatestCommit(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		commit, err := mockGitilesClientWrapper.LatestCommit(ctx)
+		commit, err := mockGitilesClientWrapper.LatestCommit(ctx, "refs/heads/main")
 		if err != nil {
 			t.Errorf("got unexpected err %v", err)
 		}

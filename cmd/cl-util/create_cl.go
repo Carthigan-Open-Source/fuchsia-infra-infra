@@ -127,7 +127,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 		return err
 	}
 	// Create the change at refs/heads/master HEAD.
-	commit, err := gitilesClient.LatestCommit(ctx)
+	commit, err := gitilesClient.LatestCommit(ctx, "refs/heads/master")
 	if err != nil {
 		return err
 	}

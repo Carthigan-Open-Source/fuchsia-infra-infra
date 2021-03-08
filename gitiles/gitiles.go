@@ -30,8 +30,8 @@ func NewClient(ctx context.Context, host, project string, httpClient *http.Clien
 }
 
 // LatestCommit returns the revision at refs/heads/master HEAD.
-func (c *gitilesClientWrapper) LatestCommit(ctx context.Context) (string, error) {
-	log, err := c.Log(ctx, "refs/heads/master", 1)
+func (c *gitilesClientWrapper) LatestCommit(ctx context.Context, ref string) (string, error) {
+	log, err := c.Log(ctx, ref, 1)
 	if err != nil {
 		return "", err
 	}
