@@ -35,8 +35,9 @@ type strategy interface {
 //   If the build input indicates otherwise:
 //     * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
 //       that there is no build input (nothing to test).
-//     * otherwise checkout from specRef.
-func newStrategy(input *buildbucketpb.Build_Input, repoURL url.URL, specRef string) (strategy, error) {
+//     * otherwise checkout at defaultRevision, which can be either a ref (e.g.
+//       refs/heads/main) or a commit hash.
+func newStrategy(input *buildbucketpb.Build_Input, repoURL url.URL, defaultRevision string) (strategy, error) {
 	if len(input.GerritChanges) == 0 && input.GitilesCommit == nil {
 		return nil, errors.New("build input has no changes")
 	}
@@ -63,10 +64,12 @@ func newStrategy(input *buildbucketpb.Build_Input, repoURL url.URL, specRef stri
 		}
 	}
 
+	// The current build was not triggered by a change to the specified
+	// repository, so we'll checkout at the default revision.
 	commit := &buildbucketpb.GitilesCommit{
 		Host:    repoURL.Host,
 		Project: strings.TrimLeft(repoURL.Path, "/"),
-		Id:      specRef,
+		Id:      defaultRevision,
 	}
 	return checkoutCommit{commit}, nil
 }
