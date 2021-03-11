@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/golang/protobuf/proto"
+	"go.chromium.org/luci/common/retry"
+	"go.chromium.org/luci/common/retry/transient"
 	"go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
@@ -36,6 +38,7 @@ import (
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
@@ -92,8 +95,22 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 		if err != nil {
 			return "", fmt.Errorf("failed to initialize gerrit client: %v", err)
 		}
-		resp, err := client.GetChange(ctx, buildInput.GerritChanges[0].Change)
-		if err != nil {
+		// GetChange may sometimes encounter transient failures which should be
+		// retried.
+		retryPolicy := transient.Only(func() retry.Iterator {
+			return &retry.ExponentialBackoff{
+				Limited: retry.Limited{
+					Delay:   5 * time.Second,
+					Retries: 3,
+				},
+				Multiplier: 1.5,
+			}
+		})
+		var resp *gerritpb.ChangeInfo
+		if err := retry.Retry(ctx, retryPolicy, func() error {
+			resp, err = client.GetChange(ctx, buildInput.GerritChanges[0].Change)
+			return err
+		}, nil); err != nil {
 			return "", fmt.Errorf("failed to get change info: %v", err)
 		}
 		return resp.Ref, nil
