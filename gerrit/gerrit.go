@@ -18,6 +18,10 @@ import (
 
 const commitQueueLabel = "Commit-Queue"
 
+// NotFound, 404, or 409 errors may be transient when a change is not yet
+// visible. 500 is a catch-all error from Gerrit which may be transient as well.
+var transientErrorSubstrs = []string{"NotFound", "404", "409", "500"}
+
 // gerritClientWrapper provides utilities for interacting with a Gerrit project.
 type gerritClientWrapper struct {
 	client  gerritpb.GerritClient
@@ -40,7 +44,13 @@ func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64, op
 		Options: opts,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get change: %v", err)
+		errorMsg := fmt.Sprintf("failed to get change: %v", err)
+		for _, errSubstr := range transientErrorSubstrs {
+			if strings.Contains(err.Error(), errSubstr) {
+				return nil, errors.New(errorMsg, transient.Tag)
+			}
+		}
+		return nil, errors.New(errorMsg)
 	}
 	return resp, nil
 }
@@ -68,9 +78,7 @@ func (c *gerritClientWrapper) EditFile(ctx context.Context, changeNum int64, fil
 		Content:  []byte(content),
 	}); err != nil {
 		errorMsg := fmt.Sprintf("failed to edit %s: %v", filepath, err)
-		for _, errSubstr := range []string{"NotFound", "404", "409", "500"} {
-			// NotFound, 404, or 409 errors may be transient, as the change may not yet be visible.
-			// 500 errors is a catch-all error from Gerrit which may be transient as well.
+		for _, errSubstr := range transientErrorSubstrs {
 			if strings.Contains(err.Error(), errSubstr) {
 				return errors.New(errorMsg, transient.Tag)
 			}
@@ -112,8 +120,7 @@ func (c *gerritClientWrapper) SetCQLabel(ctx context.Context, changeNum int64, d
 	})
 	if err != nil {
 		errorMsg := fmt.Sprintf("failed to set CQ label: %v", err)
-		for _, errSubstr := range []string{"NotFound", "409", "500"} {
-			// NotFound, 409, or 500 errors are all possibly transient when setting a label.
+		for _, errSubstr := range transientErrorSubstrs {
 			if strings.Contains(err.Error(), errSubstr) {
 				return errors.New(errorMsg, transient.Tag)
 			}
