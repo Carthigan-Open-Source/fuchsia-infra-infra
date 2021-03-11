@@ -34,10 +34,10 @@ func NewClient(ctx context.Context, host, project string, httpClient *http.Clien
 }
 
 // GetChange gets info for a Gerrit change.
-func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64) (*gerritpb.ChangeInfo, error) {
+func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64, opts ...gerritpb.QueryOption) (*gerritpb.ChangeInfo, error) {
 	resp, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
 		Number:  changeNum,
-		Options: []gerritpb.QueryOption{gerritpb.QueryOption_ALL_REVISIONS},
+		Options: opts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get change: %v", err)

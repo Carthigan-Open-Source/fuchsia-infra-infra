@@ -18,6 +18,7 @@ import (
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
 
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 )
@@ -156,7 +157,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 		return err
 	}
 	// Grab post-edit ChangeInfo prior to dumping to JSON.
-	changeInfo, err = gerritClient.GetChange(ctx, changeInfo.Number)
+	changeInfo, err = gerritClient.GetChange(ctx, changeInfo.Number, gerritpb.QueryOption_ALL_REVISIONS)
 	if err != nil {
 		return err
 	}

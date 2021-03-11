@@ -59,7 +59,7 @@ func TestGetChange(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		changeInfo, err := mockGerritClientWrapper.GetChange(ctx, test.changeNum)
+		changeInfo, err := mockGerritClientWrapper.GetChange(ctx, test.changeNum, gerritpb.QueryOption_ALL_REVISIONS)
 		if err != nil {
 			t.Fatalf("got unexpected err: %v", err)
 		}
