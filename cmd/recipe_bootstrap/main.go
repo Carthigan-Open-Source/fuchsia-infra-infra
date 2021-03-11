@@ -25,6 +25,7 @@ import (
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
+	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -35,7 +36,6 @@ import (
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	"go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
@@ -88,11 +88,11 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 		if err != nil {
 			return "", fmt.Errorf("could not initialize auth client: %v", err)
 		}
-		client, err := gerritapi.NewRESTClient(authClient, buildInput.GerritChanges[0].Host, true)
+		client, err := gerrit.NewClient(ctx, buildInput.GerritChanges[0].Host, buildInput.GerritChanges[0].Project, authClient)
 		if err != nil {
 			return "", fmt.Errorf("failed to initialize gerrit client: %v", err)
 		}
-		resp, err := client.GetChange(ctx, &gerrit.GetChangeRequest{Number: buildInput.GerritChanges[0].Change})
+		resp, err := client.GetChange(ctx, buildInput.GerritChanges[0].Change)
 		if err != nil {
 			return "", fmt.Errorf("failed to get change info: %v", err)
 		}
