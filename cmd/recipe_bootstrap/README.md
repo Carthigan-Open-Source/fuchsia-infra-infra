@@ -50,9 +50,12 @@ Example: "fuchsia.googlesource.com"
 Some builders are triggered by commits in Git-on-Borg repositories that are
 not on one of the Fuchsia-owned Git-on-Borg hosts. Only Fuchsia-owned hosts
 have integration repositories, so for these builds it's not valid to try to
-checkout the integration repository that's on the same host as the triggering
-commit.
+checkout the integration repository that's on the same host and ref as the
+triggering commit.
 
 To avoid that, a builder that's triggered by a non-Fuchsia-owned repo can
-set `recipe_host_override` to hostname of the Fuchsia-owned Git-on-Borg
-instance that holds the desired integration repository.
+set `recipes_host_override` to hostname of the Fuchsia-owned Git-on-Borg
+instance that holds the desired integration repository. If `recipes_host_override`
+is set, we use the `refs/heads/master` ref for checkout because there's no
+guarantee for non-Fuchsia-owned repositories that the triggering ref will
+correspond to a ref of the integration repository.

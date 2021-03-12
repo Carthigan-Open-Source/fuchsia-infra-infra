@@ -45,6 +45,10 @@ import (
 )
 
 const (
+	// Fallback ref to fetch, when build has no input, e.g. when the build is manually
+	// triggered with LUCI scheduler, or when the recipes_host_override property is set.
+	fallbackRef = "refs/heads/master"
+
 	// Default integration.git remote, for when build has no input, e.g. when
 	// the build is manually triggered with LUCI scheduler.
 	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
@@ -141,7 +145,7 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	if err != nil {
 		return fmt.Errorf("failed to resolve host and project: %v", err)
 	}
-	ref, err := resolveGitilesRef(ctx, build.Input, "refs/heads/master")
+	ref, err := resolveGitilesRef(ctx, build.Input, fallbackRef)
 	if err != nil {
 		return fmt.Errorf("failed to resolve gitiles ref: %v", err)
 	}
@@ -191,23 +195,60 @@ func resolveRecipeVersionAndProperties(ctx context.Context, build *buildbucketpb
 }
 
 // checkoutIntegration checks out the integration.git repo in dir.
-//
-// if the `recipes_host_override` property is specified, then override the
-// integration host and checkout.
-//
-// Otherwise, checkout at the revision specified by Build.Input.Properties.
 func checkoutIntegration(ctx context.Context, dir string, build *buildbucketpb.Build) error {
-	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
+	integrationURL, integrationBaseRevision, err := resolveIntegration(ctx, build)
 	if err != nil {
 		return err
 	}
-	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride)
-	if err != nil {
+	if err := props.SetInputProperty(build, "integration_base_revision", integrationBaseRevision); err != nil {
 		return err
 	}
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	return checkout.Checkout(tctx, build.Input, *integrationURL, build.Input.GitilesCommit.Ref, dir)
+	return checkout.Checkout(tctx, build.Input, *integrationURL, integrationBaseRevision, dir)
+}
+
+// resolveIntegration resolves the integration URL and revision to checkout.
+//
+// If the `recipes_host_override` property is specified, then override the
+// integration host.
+//
+// If the `integration_base_revision` property is set, use this revision.
+func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.URL, string, error) {
+	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
+	if err != nil {
+		return nil, "", err
+	}
+	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride)
+	if err != nil {
+		return nil, "", err
+	}
+	revision, err := props.GetStringInputProperty(build, "integration_base_revision")
+	if err != nil {
+		return nil, "", err
+	}
+	if revision == "" {
+		commit := build.Input.GitilesCommit
+		if integrationURL.Host == commit.Host && integrationURL.Path == commit.Project {
+			revision = build.Input.GitilesCommit.Id
+		} else {
+			var ref string
+			// This assumes that for every ref `refs/heads/foo` of every repository
+			// pinned in integration that we care about submitting changes to, there
+			// exists a corresponding ref `refs/heads/foo` in the integration repository.
+			if recipesHostOverride == "" {
+				ref = build.Input.GitilesCommit.Ref
+			} else {
+				ref = fallbackRef
+			}
+			revision, err = resolveRef(ctx, integrationURL.Host, integrationURL.Path, ref)
+			if err != nil {
+				return nil, "", fmt.Errorf("failed to resolve integration HEAD: %v", err)
+			}
+		}
+
+	}
+	return integrationURL, revision, nil
 }
 
 // resolveRecipeVersion resolves the recipe version to use.
