@@ -384,11 +384,15 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 
 // executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
 func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build, outputPath string) error {
-	args := []string{"luciexe"}
+	args := []string{path.Join(dir, "recipes.py"), "luciexe"}
 	if outputPath != "" {
 		args = append(args, "--output", outputPath)
 	}
-	cmd := exec.CommandContext(ctx, path.Join(dir, "recipes.py"), args...)
+	python, err := exec.LookPath("python")
+	if err != nil {
+		return fmt.Errorf("could not find python on PATH: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, python, args...)
 	inputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %v", err)
