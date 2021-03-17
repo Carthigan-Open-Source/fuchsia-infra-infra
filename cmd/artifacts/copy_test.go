@@ -4,11 +4,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/ioutil"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -30,16 +32,16 @@ func (d *mockDirectory) Object(path string) *storage.ObjectHandle {
 	return nil
 }
 
-func (d *mockDirectory) CopyFile(ctx context.Context, src, dest string) error {
+func (d *mockDirectory) CopyFile(ctx context.Context, src, dest string) (int64, error) {
 	for _, file := range d.files {
 		if file == src {
 			d.lock.Lock()
 			d.copiedFiles = append(d.copiedFiles, dest)
 			d.lock.Unlock()
-			return nil
+			return 1, nil
 		}
 	}
-	return os.ErrNotExist
+	return 0, os.ErrNotExist
 }
 
 func (d *mockDirectory) List(ctx context.Context, prefix string) ([]string, error) {
@@ -133,7 +135,7 @@ func TestExecute(t *testing.T) {
 		dest             string
 		srcsFileContents []string
 		expectedFiles    []string
-		checkErr         func(t *testing.T, err error)
+		checkErr         func(t *testing.T, err error, stdout string)
 	}{
 		{
 			name:          "copy directory from the artifacts bucket",
@@ -164,7 +166,7 @@ func TestExecute(t *testing.T) {
 			name:   "copy src returns an error",
 			source: "does-not-exist",
 			dest:   "output/packages",
-			checkErr: func(t *testing.T, err error) {
+			checkErr: func(t *testing.T, err error, _ string) {
 				var e *artifacts.ErrNothingMatchedPrefix
 				if ok := errors.As(err, &e); !ok {
 					t.Errorf("error should be ErrNothingMatchedPrefix, not %T", err)
@@ -183,9 +185,12 @@ func TestExecute(t *testing.T) {
 			name:             "copy src-files returns an error",
 			dest:             "output",
 			srcsFileContents: []string{"does-not-exist", "images/a", "images/c"},
-			checkErr: func(t *testing.T, err error) {
+			checkErr: func(t *testing.T, err error, stdout string) {
 				if !os.IsNotExist(err) {
 					t.Errorf("expected error to be not found, not %v", err)
+				}
+				if !strings.Contains(stdout, "failed to download") {
+					t.Errorf("expected log:\nfailed to download\nbut got:\n%+v", stdout)
 				}
 			},
 		},
@@ -210,9 +215,12 @@ func TestExecute(t *testing.T) {
 				srcsFile: srcsFile,
 				j:        1,
 			}
+			testStdout := &bytes.Buffer{}
+			stdout = testStdout
 			err := cmd.execute(context.Background(), buildsCli, artifactsCli)
+			actualStdout := string(testStdout.Bytes())
 			if tt.checkErr != nil {
-				tt.checkErr(t, err)
+				tt.checkErr(t, err, actualStdout)
 				return
 			} else if err != nil {
 				t.Errorf("unexpected error: %v", err)
@@ -234,6 +242,23 @@ func TestExecute(t *testing.T) {
 			}
 
 			compare(tt.expectedFiles, artifactsCli.dir.copiedFiles)
+
+			var expectedLogs []string
+			for _, file := range tt.expectedFiles {
+				relpath, err := filepath.Rel(tt.dest, file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source := filepath.Join(tt.source, relpath)
+				expectedLogs = append(expectedLogs, fmt.Sprintf("%s (1 bytes) to %s", source, tt.dest))
+			}
+			numFiles := len(tt.expectedFiles)
+			expectedLogs = append(expectedLogs, fmt.Sprintf("Num files: %d\nTotal bytes: %d", numFiles, numFiles))
+			for _, log := range expectedLogs {
+				if !strings.Contains(actualStdout, log) {
+					t.Errorf("expected log:\n%+v\nbut got:\n%+v", log, actualStdout)
+				}
+			}
 		})
 	}
 }

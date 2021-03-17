@@ -36,7 +36,7 @@ func (e *ErrNothingMatchedPrefix) Error() string {
 // Directory is an interface for interacting with a Cloud Storage "directory".
 type Directory interface {
 	Object(string) *storage.ObjectHandle
-	CopyFile(ctx context.Context, src, dest string) error
+	CopyFile(ctx context.Context, src, dest string) (int64, error)
 	List(context.Context, string) ([]string, error)
 }
 
@@ -101,17 +101,13 @@ func (r *gzipReader) Close() error {
 	return err
 }
 
-func getUncompressedReader(ctx context.Context, obj *storage.ObjectHandle) (io.ReadCloser, error) {
-	objAttrs, err := obj.Attrs(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get attrs for %q from GCS: %v", obj.ObjectName(), err)
-	}
+func getUncompressedReader(ctx context.Context, obj *storage.ObjectHandle, objAttrs *storage.ObjectAttrs) (io.ReadCloser, error) {
 	if objAttrs.ContentEncoding != "gzip" {
 		return obj.NewReader(ctx)
 	}
 	r, err := obj.ReadCompressed(true).NewReader(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read %q from GCS: %v", obj.ObjectName(), err)
+		return nil, fmt.Errorf("failed to read %q from GCS: %w", obj.ObjectName(), err)
 	}
 	if r.Attrs.ContentEncoding != "gzip" {
 		return nil, fmt.Errorf("content-encoding expected: gzip, actual: %s", r.Attrs.ContentEncoding)
@@ -121,26 +117,32 @@ func getUncompressedReader(ctx context.Context, obj *storage.ObjectHandle) (io.R
 }
 
 // CopyFile copies the object from src to dst, creating all the parent directories
-// of dest if they don't exist.
-func (d *directory) CopyFile(ctx context.Context, src, dest string) error {
+// of dest if they don't exist. It returns the (compressed, if applicable) size of
+// the object even if it fails to download it.
+func (d *directory) CopyFile(ctx context.Context, src, dest string) (int64, error) {
 	obj := d.Object(src)
-	input, err := getUncompressedReader(ctx, obj)
+	objAttrs, err := obj.Attrs(ctx)
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("failed to get attrs for %q from GCS: %w", obj.ObjectName(), err)
+	}
+	size := objAttrs.Size
+	input, err := getUncompressedReader(ctx, obj, objAttrs)
+	if err != nil {
+		return size, err
 	}
 	defer input.Close()
 
 	if err := os.MkdirAll(filepath.Dir(dest), os.ModePerm); err != nil {
-		return err
+		return size, err
 	}
 	output, err := os.Create(dest)
 	if err != nil {
-		return err
+		return size, err
 	}
 	defer output.Close()
 
 	_, err = io.Copy(output, input)
-	return err
+	return size, err
 }
 
 // List lists all of the objects in this directory with the given prefix. If prefix == "",

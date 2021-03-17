@@ -8,10 +8,14 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/subcommands"
 	"go.chromium.org/luci/auth/client/authcli"
@@ -20,6 +24,8 @@ import (
 	"go.fuchsia.dev/infra/buildbucket"
 	"golang.org/x/sync/errgroup"
 )
+
+var stdout io.Writer = os.Stdout
 
 type artifactsClient interface {
 	GetBuildDir(bucket, build string) artifacts.Directory
@@ -157,18 +163,41 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 		}
 		return nil
 	})
+
+	var mu sync.Mutex
+	var downloadedFileSizes []int64
 	downloadFile := func() error {
 		for download := range queueDownloads {
-			if err := dir.CopyFile(ctx, download.src, download.dest); err != nil {
+			startTime := time.Now()
+			size, err := dir.CopyFile(ctx, download.src, download.dest)
+			duration := time.Now().Sub(startTime)
+			logStr := fmt.Sprintf("%s (%d bytes) to %s in %v", download.src, size, download.dest, duration)
+			if err != nil {
+				logStr = fmt.Sprintf("failed to download %s: %v", logStr, err)
+			}
+			mu.Lock()
+			fmt.Fprintln(stdout, logStr)
+			downloadedFileSizes = append(downloadedFileSizes, size)
+			mu.Unlock()
+			if err != nil {
 				return err
 			}
 		}
 		return nil
 	}
+	startTime := time.Now()
 	for i := 0; i < cmd.j; i++ {
 		eg.Go(downloadFile)
 	}
-	return eg.Wait()
+	err = eg.Wait()
+	totalDuration := time.Now().Sub(startTime)
+	var totalSize int64
+	for _, size := range downloadedFileSizes {
+		totalSize += size
+	}
+	fmt.Fprintf(stdout, "Num files: %d\nTotal bytes: %d\nDuration: %v\nSpeed: %.03fMB/s\n",
+		len(downloadedFileSizes), totalSize, totalDuration, float64(totalSize)/(1000000*totalDuration.Seconds()))
+	return err
 }
 
 func (cmd *CopyCommand) constructDownloads(src string, list []string) []download {
@@ -176,7 +205,7 @@ func (cmd *CopyCommand) constructDownloads(src string, list []string) []download
 	for _, obj := range list {
 		relPath := strings.TrimPrefix(obj, src)
 		dest := filepath.Join(cmd.dest, relPath)
-		downloads = append(downloads, download{obj, dest})
+		downloads = append(downloads, download{src: obj, dest: dest})
 	}
 	return downloads
 }
