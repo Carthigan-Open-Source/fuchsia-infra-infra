@@ -214,6 +214,7 @@ func TestExecute(t *testing.T) {
 				dest:     tt.dest,
 				srcsFile: srcsFile,
 				j:        1,
+				verbose:  true,
 			}
 			testStdout := &bytes.Buffer{}
 			stdout = testStdout

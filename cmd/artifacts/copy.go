@@ -50,6 +50,9 @@ type CopyCommand struct {
 
 	// The maximum number of concurrent downloading processes.
 	j int
+
+	// Whether to print verbose logs.
+	verbose bool
 }
 
 func (*CopyCommand) Name() string {
@@ -73,6 +76,7 @@ func (cmd *CopyCommand) SetFlags(f *flag.FlagSet) {
 		"If false, src will be taken as a relative path to the build-specific directory under the Cloud Storage bucket.")
 	f.StringVar(&cmd.srcsFile, "srcs-file", "", "The file containing the source paths of the artifacts to download. These should be listed one path per line.")
 	f.IntVar(&cmd.j, "j", 30, "The maximum number of concurrent downloading processes.")
+	f.BoolVar(&cmd.verbose, "v", false, "Whether to print verbose logs.")
 }
 
 func (cmd *CopyCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
@@ -176,7 +180,9 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 				logStr = fmt.Sprintf("failed to download %s: %v", logStr, err)
 			}
 			mu.Lock()
-			fmt.Fprintln(stdout, logStr)
+			if cmd.verbose || err != nil {
+				fmt.Fprintln(stdout, logStr)
+			}
 			downloadedFileSizes = append(downloadedFileSizes, size)
 			mu.Unlock()
 			if err != nil {
