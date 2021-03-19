@@ -36,7 +36,7 @@ func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, err
 	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
 		key: &val,
 	}); err != nil {
-		return "", fmt.Errorf("failed to read %s property: %v", key, err)
+		return "", fmt.Errorf("failed to read %s property: %w", key, err)
 	}
 	return val, nil
 }
@@ -48,7 +48,7 @@ func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) 
 	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
 		key: &val,
 	}); err != nil {
-		return false, fmt.Errorf("failed to read %s property: %v", key, err)
+		return false, fmt.Errorf("failed to read %s property: %w", key, err)
 	}
 	return val, nil
 }

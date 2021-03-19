@@ -31,7 +31,7 @@ func ResolveRepo(buildInput *buildbucketpb.Build_Input, fallbackRemote string) (
 	} else {
 		remoteURL, err := url.Parse(fallbackRemote)
 		if err != nil {
-			return "", "", fmt.Errorf("could not parse remote %s as URL: %v", fallbackRemote, err)
+			return "", "", fmt.Errorf("could not parse remote %s as URL: %w", fallbackRemote, err)
 		}
 		host = remoteURL.Host
 		project = strings.TrimLeft(remoteURL.Path, "/")

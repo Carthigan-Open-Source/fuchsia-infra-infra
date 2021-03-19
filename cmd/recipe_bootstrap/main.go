@@ -66,11 +66,11 @@ const (
 func resolveRef(ctx context.Context, host, project, ref string) (string, error) {
 	authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gitilesapi.OAuthScope}}).Client()
 	if err != nil {
-		return "", fmt.Errorf("could not initialize auth client: %v", err)
+		return "", fmt.Errorf("could not initialize auth client: %w", err)
 	}
 	client, err := gitiles.NewClient(ctx, host, project, authClient)
 	if err != nil {
-		return "", fmt.Errorf("could not initialize gitiles client: %v", err)
+		return "", fmt.Errorf("could not initialize gitiles client: %w", err)
 	}
 	return client.LatestCommit(ctx, ref)
 }
@@ -92,11 +92,11 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 	if len(buildInput.GerritChanges) > 0 {
 		authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gerritapi.OAuthScope}}).Client()
 		if err != nil {
-			return "", fmt.Errorf("could not initialize auth client: %v", err)
+			return "", fmt.Errorf("could not initialize auth client: %w", err)
 		}
 		client, err := gerrit.NewClient(ctx, buildInput.GerritChanges[0].Host, buildInput.GerritChanges[0].Project, authClient)
 		if err != nil {
-			return "", fmt.Errorf("failed to initialize gerrit client: %v", err)
+			return "", fmt.Errorf("failed to initialize gerrit client: %w", err)
 		}
 		// GetChange may sometimes encounter transient failures which should be
 		// retried.
@@ -114,7 +114,7 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 			resp, err = client.GetChange(ctx, buildInput.GerritChanges[0].Change)
 			return err
 		}, nil); err != nil {
-			return "", fmt.Errorf("failed to get change info: %v", err)
+			return "", fmt.Errorf("failed to get change info: %w", err)
 		}
 		return resp.Ref, nil
 	}
@@ -142,11 +142,11 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	}
 	host, project, err := rbc.ResolveRepo(build.Input, fallbackRemote)
 	if err != nil {
-		return fmt.Errorf("failed to resolve host and project: %v", err)
+		return fmt.Errorf("failed to resolve host and project: %w", err)
 	}
 	ref, err := resolveGitilesRef(ctx, build.Input, fallbackRef)
 	if err != nil {
-		return fmt.Errorf("failed to resolve gitiles ref: %v", err)
+		return fmt.Errorf("failed to resolve gitiles ref: %w", err)
 	}
 	revision, err := resolveRef(ctx, host, project, ref)
 	if err != nil {
@@ -175,10 +175,10 @@ func resolveRecipeVersionAndProperties(ctx context.Context, build *buildbucketpb
 	}
 	defer os.RemoveAll(dir)
 	if err := checkoutIntegration(ctx, dir, build); err != nil {
-		return fmt.Errorf("failed to checkout integration bundle: %v", err)
+		return fmt.Errorf("failed to checkout integration bundle: %w", err)
 	}
 	if err := resolveRecipeVersion(dir, build); err != nil {
-		return fmt.Errorf("failed to resolve recipe version: %v", err)
+		return fmt.Errorf("failed to resolve recipe version: %w", err)
 	}
 	// Open builder-specific file.
 	// TODO(fxbug.dev//71232): switch to "builders" directory once all maintained release branches are newer.
@@ -188,7 +188,7 @@ func resolveRecipeVersionAndProperties(ctx context.Context, build *buildbucketpb
 		fmt.Sprintf("%s.textproto", build.Builder.Builder),
 	)
 	if err := resolveBuildProperties(builderFilePath, build); err != nil {
-		return fmt.Errorf("failed to resolve build properties: %v", err)
+		return fmt.Errorf("failed to resolve build properties: %w", err)
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 			}
 			revision, err = resolveRef(ctx, integrationURL.Host, integrationURL.Path, ref)
 			if err != nil {
-				return nil, "", fmt.Errorf("failed to resolve integration HEAD: %v", err)
+				return nil, "", fmt.Errorf("failed to resolve integration HEAD: %w", err)
 			}
 		}
 
@@ -270,7 +270,7 @@ func resolveRecipeVersion(dir string, build *buildbucketpb.Build) error {
 	// the build input directly.
 	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
 	if err != nil {
-		return fmt.Errorf("could not determine whether build input has recipe change: %v", err)
+		return fmt.Errorf("could not determine whether build input has recipe change: %w", err)
 	}
 	if hasRecipeChange {
 		return nil
@@ -310,7 +310,7 @@ func resolveBuildProperties(builderFilePath string, build *buildbucketpb.Build) 
 	// Replace the input properties with the resolved integration.git properties.
 	build.Input.Properties, err = builderProperties(builderBytes)
 	if err != nil {
-		return fmt.Errorf("failed to read builder properties from integration repo: %v", err)
+		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
 	}
 	// Merge the original input properties, which should contain only request properties, into integration.git properties.
 	for property, value := range originalProperties {
@@ -353,7 +353,7 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 	var input *buildbucketpb.Build_Input
 	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
 	if err != nil {
-		return fmt.Errorf("could not determine whether build input has recipe change: %v", err)
+		return fmt.Errorf("could not determine whether build input has recipe change: %w", err)
 	}
 	if hasRecipeChange {
 		input = build.Input
@@ -376,7 +376,7 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
 	if err := checkout.Checkout(tctx, input, *recipesURL, "", dir); err != nil {
-		return fmt.Errorf("failed to checkout: %v", err)
+		return fmt.Errorf("failed to checkout: %w", err)
 	}
 	return nil
 }
@@ -393,7 +393,7 @@ func fetchRecipeDeps(ctx context.Context, dir string) error {
 		return err
 	}
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to fetch recipe deps: %v", err)
+		return fmt.Errorf("failed to fetch recipe deps: %w", err)
 	}
 	return nil
 }
@@ -410,7 +410,7 @@ func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build, 
 	}
 	inputData, err := proto.Marshal(build)
 	if err != nil {
-		return fmt.Errorf("could not marshal input build: %v", err)
+		return fmt.Errorf("could not marshal input build: %w", err)
 	}
 	cmd.Stdin = bytes.NewBuffer(inputData)
 	return cmd.Run()
@@ -423,7 +423,7 @@ func recipeCommand(ctx context.Context, dir string, recipesPyArgs ...string) (*e
 	args = append(args, recipesPyArgs...)
 	python, err := exec.LookPath("python")
 	if err != nil {
-		return nil, fmt.Errorf("could not find python on PATH: %v", err)
+		return nil, fmt.Errorf("could not find python on PATH: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, python, args...)
 	cmd.Stdout = os.Stdout
@@ -451,7 +451,7 @@ func outputBuildSummary(ctx context.Context, summary string) error {
 	build.Status = buildbucketpb.Status_INFRA_FAILURE
 	outputData, err := proto.Marshal(build)
 	if err != nil {
-		return fmt.Errorf("failed to marshal output build.proto: %v", err)
+		return fmt.Errorf("failed to marshal output build.proto: %w", err)
 	}
 	return stream.WriteDatagram(outputData)
 }
@@ -463,17 +463,17 @@ func outputBuildSummary(ctx context.Context, summary string) error {
 func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, err error) {
 	data, err := ioutil.ReadAll(os.Stdin)
 	if err != nil {
-		err = fmt.Errorf("failed to read build.proto from stdin: %v", err)
+		err = fmt.Errorf("failed to read build.proto from stdin: %w", err)
 		return
 	}
 	build = &buildbucketpb.Build{}
 	if err = proto.Unmarshal(data, build); err != nil {
-		err = fmt.Errorf("failed to unmarshal build.proto from stdin: %v", err)
+		err = fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
 		return
 	}
 	props.InitOutputProperties(build)
 	if err = ensureGitilesCommit(ctx, build); err != nil {
-		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %v", err)
+		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
 		return
 	}
 	if err = resolveRecipeVersionAndProperties(ctx, build); err != nil {
@@ -483,23 +483,23 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 	// with the recipe's working directory.
 	cwd, err := os.Getwd()
 	if err != nil {
-		err = fmt.Errorf("failed to get working directory: %v", err)
+		err = fmt.Errorf("failed to get working directory: %w", err)
 		return
 	}
 	dir, err = ioutil.TempDir(cwd, "recipes-checkout")
 	if err != nil {
-		err = fmt.Errorf("failed to get create tempdir: %v", err)
+		err = fmt.Errorf("failed to get create tempdir: %w", err)
 		return
 	}
 	if err = checkoutRecipes(ctx, dir, build); err != nil {
-		err = fmt.Errorf("failed to download recipe bundle: %v", err)
+		err = fmt.Errorf("failed to download recipe bundle: %w", err)
 		return
 	}
 	if err = fetchRecipeDeps(ctx, dir); err != nil {
 		return
 	}
 	if err = props.SetInputToOutput(build); err != nil {
-		err = fmt.Errorf("failed to set the input_properties output property: %v", err)
+		err = fmt.Errorf("failed to set the input_properties output property: %w", err)
 		return
 	}
 	return build, dir, nil
@@ -520,7 +520,7 @@ func execute(ctx context.Context) error {
 		return err
 	}
 	if err := executeRecipe(ctx, dir, build, *outputPath); err != nil {
-		return fmt.Errorf("failed to execute recipe: %v", err)
+		return fmt.Errorf("failed to execute recipe: %w", err)
 	}
 	return nil
 }
