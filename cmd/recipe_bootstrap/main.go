@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -382,25 +381,54 @@ func checkoutRecipes(ctx context.Context, dir string, build *buildbucketpb.Build
 	return nil
 }
 
+// fetchRecipeDeps runs `recipes.py fetch`, which checks out all recipe git
+// repos that the current recipes repo repends on. `recipes.py luciexe` would
+// handle fetching deps even if we didn't run `recipes.py fetch` separately
+// beforehand, but running `recipes.py fetch` separately makes it easier to
+// distinguish between fetch errors (which are generally caused by transient Git
+// server issues) and true build errors within the executed recipe.
+func fetchRecipeDeps(ctx context.Context, dir string) error {
+	cmd, err := recipeCommand(ctx, dir, "fetch")
+	if err != nil {
+		return err
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to fetch recipe deps: %v", err)
+	}
+	return nil
+}
+
 // executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
 func executeRecipe(ctx context.Context, dir string, build *buildbucketpb.Build, outputPath string) error {
-	args := []string{path.Join(dir, "recipes.py"), "luciexe"}
+	args := []string{"luciexe"}
 	if outputPath != "" {
 		args = append(args, "--output", outputPath)
 	}
-	python, err := exec.LookPath("python")
+	cmd, err := recipeCommand(ctx, dir, args...)
 	if err != nil {
-		return fmt.Errorf("could not find python on PATH: %v", err)
+		return err
 	}
-	cmd := exec.CommandContext(ctx, python, args...)
 	inputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %v", err)
 	}
 	cmd.Stdin = bytes.NewBuffer(inputData)
+	return cmd.Run()
+}
+
+// recipeCommand constructs an exec.Cmd that will run the `recipes.py` script
+// found in `dir` with the specified arguments.
+func recipeCommand(ctx context.Context, dir string, recipesPyArgs ...string) (*exec.Cmd, error) {
+	args := []string{filepath.Join(dir, "recipes.py")}
+	args = append(args, recipesPyArgs...)
+	python, err := exec.LookPath("python")
+	if err != nil {
+		return nil, fmt.Errorf("could not find python on PATH: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, python, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return cmd, nil
 }
 
 // outputBuildSummary outputs error details to the current build's
@@ -465,6 +493,9 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 	}
 	if err = checkoutRecipes(ctx, dir, build); err != nil {
 		err = fmt.Errorf("failed to download recipe bundle: %v", err)
+		return
+	}
+	if err = fetchRecipeDeps(ctx, dir); err != nil {
 		return
 	}
 	if err = props.SetInputToOutput(build); err != nil {
