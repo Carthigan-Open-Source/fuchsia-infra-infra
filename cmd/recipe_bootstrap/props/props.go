@@ -7,20 +7,9 @@ package props
 import (
 	"fmt"
 
-	structpb "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/luciexe/exe"
 )
-
-// Initialize the build output properties struct if nil.
-func InitOutputProperties(build *buildbucketpb.Build) {
-	if build.Output == nil {
-		build.Output = &buildbucketpb.Build_Output{}
-	}
-	if build.Output.Properties == nil {
-		build.Output.Properties = &structpb.Struct{}
-	}
-}
 
 // Set input property on Build.Input.Properties.
 func SetInputProperty(build *buildbucketpb.Build, key string, value interface{}) error {
@@ -51,11 +40,4 @@ func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) 
 		return false, fmt.Errorf("failed to read %s property: %w", key, err)
 	}
 	return val, nil
-}
-
-// Sets input properties property on Build.Output.Properties.
-func SetInputToOutput(build *buildbucketpb.Build) error {
-	return exe.WriteProperties(build.Output.Properties, map[string]interface{}{
-		"input_properties": build.Input.Properties,
-	})
 }

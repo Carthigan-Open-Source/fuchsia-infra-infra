@@ -471,7 +471,6 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 		err = fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
 		return
 	}
-	props.InitOutputProperties(build)
 	if err = ensureGitilesCommit(ctx, build); err != nil {
 		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
 		return
@@ -498,10 +497,15 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, dir string, 
 	if err = fetchRecipeDeps(ctx, dir); err != nil {
 		return
 	}
-	if err = props.SetInputToOutput(build); err != nil {
-		err = fmt.Errorf("failed to set the input_properties output property: %w", err)
+	b, err := json.MarshalIndent(build.Input.Properties, "", "  ")
+	if err != nil {
+		err = fmt.Errorf("failed to marshal build input properties: %w", err)
 		return
 	}
+	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log once
+	// it's possible for recipe_bootstrap to emit build.proto to the same Logdog stream
+	// as the recipe engine.
+	logging.Infof(ctx, "resolved input properties: %s", string(b))
 	return build, dir, nil
 }
 

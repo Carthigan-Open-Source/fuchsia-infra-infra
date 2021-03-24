@@ -8,44 +8,8 @@ import (
 	"testing"
 
 	structpb "github.com/golang/protobuf/ptypes/struct"
-	"github.com/google/go-cmp/cmp"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	"go.chromium.org/luci/luciexe/exe"
-	"google.golang.org/protobuf/testing/protocmp"
 )
-
-func TestInitOutputProperties(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		build *buildbucketpb.Build
-	}{
-		{
-			build: &buildbucketpb.Build{},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Output: &buildbucketpb.Build_Output{
-					GitilesCommit: &buildbucketpb.GitilesCommit{},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Output: &buildbucketpb.Build_Output{
-					Properties: &structpb.Struct{},
-				},
-			},
-		},
-	}
-
-	for _, test := range tests {
-		InitOutputProperties(test.build)
-		if test.build.Output.Properties == nil {
-			t.Fatalf("expected output properties to be not nil but got nil, build.Output: %s", test.build.Output)
-		}
-	}
-}
 
 func TestGetStringInputProperty(t *testing.T) {
 	t.Parallel()
@@ -239,71 +203,6 @@ func TestSetInputProperty(t *testing.T) {
 		}
 		if test.value != gotValue {
 			t.Fatalf("expected value %s, got %s", test.value, gotValue)
-		}
-	}
-}
-
-func TestSetInputToOutput(t *testing.T) {
-
-	t.Parallel()
-
-	tests := []struct {
-		build     *buildbucketpb.Build
-		expectErr bool
-	}{
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{},
-				},
-				Output: &buildbucketpb.Build_Output{
-					Properties: &structpb.Struct{},
-				},
-			},
-		},
-		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"foo": {
-								Kind: &structpb.Value_StructValue{
-									StructValue: &structpb.Struct{
-										Fields: map[string]*structpb.Value{
-											"foo": {Kind: &structpb.Value_StringValue{
-												StringValue: "",
-											}},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-				Output: &buildbucketpb.Build_Output{
-					Properties: &structpb.Struct{},
-				},
-			},
-		},
-	}
-
-	for _, test := range tests {
-		err := SetInputToOutput(test.build)
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
-			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		var got *structpb.Struct
-		if err := exe.ParseProperties(test.build.Output.Properties, map[string]interface{}{
-			"input_properties": &got,
-		}); err != nil {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		if diff := cmp.Diff(test.build.Input.Properties, got, protocmp.Transform()); diff != "" {
-			t.Errorf("SetInputToOutput() sets unexpected difference in output properties (-want +got):\n%s", diff)
 		}
 	}
 }
