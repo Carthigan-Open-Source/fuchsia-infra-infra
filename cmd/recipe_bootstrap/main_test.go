@@ -110,7 +110,7 @@ func TestResolveBuildProperties(t *testing.T) {
 				t.Fatalf("expected error, got nil")
 			}
 			if diff := cmp.Diff(test.expectProperties, build.Input.Properties.AsMap()); diff != "" {
-				t.Errorf("resolveBuildProperties(): output differs (-want, +got):\n%s", diff)
+				t.Errorf("mergeProperties(): output differs (-want, +got):\n%s", diff)
 			}
 		})
 	}
