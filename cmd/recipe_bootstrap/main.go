@@ -210,42 +210,54 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	if err != nil {
 		return nil, "", err
 	}
-	// If `integration_base_revision` is set then we're probably running as a
-	// subbuild and `integration_base_revision` is the revision resolved by the
-	// parent build, so we should use the same revision.
-	revision, err := props.GetStringInputProperty(build, "integration_base_revision")
+
+	baseRevisionProperty, err := props.GetStringInputProperty(build, "integration_base_revision")
 	if err != nil {
 		return nil, "", err
 	}
-	if revision == "" {
-		commit := build.Input.GitilesCommit
-		if integrationURL.Host == commit.Host && integrationURL.Path == commit.Project {
-			revision = commit.Id
-		} else {
-			overrideRef, err := props.GetStringInputProperty(build, "recipes_integration_ref_override")
-			if err != nil {
-				return nil, "", err
-			}
-
-			var ref string
-			if overrideRef != "" {
-				ref = overrideRef
-			} else if commit.Ref != "" {
-				// This assumes that for every ref `refs/heads/foo` of every
-				// repository pinned in integration that we care about
-				// submitting changes to, there exists a corresponding ref
-				// `refs/heads/foo` in the integration repository.
-				ref = commit.Ref
-			} else {
-				ref = fallbackRef
-			}
-
-			revision, err = resolveRef(ctx, integrationURL.Host, integrationURL.Path, ref)
-			if err != nil {
-				return nil, "", fmt.Errorf("failed to resolve integration HEAD: %w", err)
-			}
-		}
+	if baseRevisionProperty != "" {
+		// If `integration_base_revision` is set then we're probably running as
+		// a subbuild and `integration_base_revision` is the revision resolved
+		// by the parent build, so we should use the same revision.
+		return integrationURL, baseRevisionProperty, nil
 	}
+
+	commit := build.Input.GitilesCommit
+	if integrationURL.Host == commit.Host && integrationURL.Path == commit.Project {
+		// Either the build was triggered on an integration change and we
+		// already resolved a base revision with `ensureGitilesCommit`, or the
+		// build was triggered by a specific integration commit.  In either case
+		// we want to use that resolved revision to ensure we check out the same
+		// version of integration as the recipe.
+		return integrationURL, commit.Id, nil
+	}
+
+	// Otherwise we haven't yet resolved an integration base revision, so we
+	// need to choose the correct integration ref to resolve and then resolve
+	// that ref to a revision.
+
+	overrideRef, err := props.GetStringInputProperty(build, "recipes_integration_ref_override")
+	if err != nil {
+		return nil, "", err
+	}
+	var ref string
+	if overrideRef != "" {
+		ref = overrideRef
+	} else if commit.Ref != "" {
+		// This assumes that for every ref `refs/heads/foo` of every repository
+		// pinned in integration that we care about submitting changes to, there
+		// exists a corresponding ref `refs/heads/foo` in the integration
+		// repository.
+		ref = commit.Ref
+	} else {
+		ref = fallbackRef
+	}
+
+	revision, err := resolveRef(ctx, integrationURL.Host, integrationURL.Path, ref)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to resolve integration HEAD: %w", err)
+	}
+
 	return integrationURL, revision, nil
 }
 
