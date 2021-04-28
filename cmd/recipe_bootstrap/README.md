@@ -59,3 +59,15 @@ instance that holds the desired integration repository. If `recipes_host_overrid
 is set, we use the `refs/heads/master` ref for checkout because there's no
 guarantee for non-Fuchsia-owned repositories that the triggering ref will
 correspond to a ref of the integration repository.
+
+### `recipes_integration_ref_override`
+
+Example: "refs/heads/main"
+
+This property overrides the integration.git ref that recipe_bootstrap resolves
+in the case where a resolved integration base revision isn't already specified
+in the build input.
+
+Similar to `recipes_host_override`, this is useful for builders that are
+triggered by non-Fuchsia-owned repositories, for which we can't assume that the
+triggering ref will correspond to a valid integration.git ref.
