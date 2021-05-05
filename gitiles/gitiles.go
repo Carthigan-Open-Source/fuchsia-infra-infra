@@ -29,7 +29,7 @@ func NewClient(ctx context.Context, host, project string, httpClient *http.Clien
 	return &gitilesClientWrapper{client: client, project: project}, nil
 }
 
-// LatestCommit returns the revision at refs/heads/master HEAD.
+// LatestCommit resolves a ref to a revision.
 func (c *gitilesClientWrapper) LatestCommit(ctx context.Context, ref string) (string, error) {
 	log, err := c.Log(ctx, ref, 1)
 	if err != nil {
@@ -52,4 +52,18 @@ func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCo
 		return nil, fmt.Errorf("empty log for project %s", c.project)
 	}
 	return resp.Log, nil
+}
+
+// DownloadFile returns the contents of the file at `path` and `ref`.
+func (c *gitilesClientWrapper) DownloadFile(ctx context.Context, path, ref string) (string, error) {
+	resp, err := c.client.DownloadFile(ctx, &gitilespb.DownloadFileRequest{
+		Project:    c.project,
+		Committish: ref,
+		Path:       path,
+		Format:     gitilespb.DownloadFileRequest_TEXT,
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to download %s: %v", path, err)
+	}
+	return resp.Contents, nil
 }

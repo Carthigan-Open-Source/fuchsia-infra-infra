@@ -48,10 +48,10 @@ func TestLatestCommit(t *testing.T) {
 		ctx := context.Background()
 		commit, err := mockGitilesClientWrapper.LatestCommit(ctx, "refs/heads/main")
 		if err != nil {
-			t.Errorf("got unexpected err %v", err)
+			t.Fatal(err)
 		}
 		if test.expected != commit {
-			t.Errorf("expected: %s\nactual: %s\n", test.expected, commit)
+			t.Fatalf("expected: %s\nactual: %s\n", test.expected, commit)
 		}
 	}
 }
@@ -98,12 +98,57 @@ func TestLog(t *testing.T) {
 		ctx := context.Background()
 		log, err := mockGitilesClientWrapper.Log(ctx, test.expected[0].Id, int32(len(test.expected)))
 		if err != nil {
-			t.Errorf("got unexpected err %v", err)
+			t.Fatal(err)
 		}
 		if diff := cmp.Diff(test.expected, log, cmp.Comparer(func(x, y *git.Commit) bool {
 			return x.Id == y.Id
 		})); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
+		}
+	}
+}
+
+func TestDownloadFile(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		project  string
+		path     string
+		ref      string
+		expected string
+	}{
+		{
+			project:  "test-project",
+			path:     "a/b/c.txt",
+			ref:      "foo",
+			expected: "file contents",
+		},
+	}
+	for _, test := range tests {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockGitilesClient := mock_gitiles.NewMockGitilesClient(ctrl)
+		req := gitilespb.DownloadFileRequest{
+			Project:    test.project,
+			Committish: test.ref,
+			Path:       test.path,
+			Format:     gitilespb.DownloadFileRequest_TEXT,
+		}
+		// Client returns a successful DownloadFile response.
+		resp := gitilespb.DownloadFileResponse{
+			Contents: test.expected,
+		}
+		mockGitilesClient.EXPECT().DownloadFile(gomock.Any(), &req).Return(&resp, nil)
+		mockGitilesClientWrapper := gitilesClientWrapper{
+			client:  mockGitilesClient,
+			project: test.project,
+		}
+		ctx := context.Background()
+		contents, err := mockGitilesClientWrapper.DownloadFile(ctx, test.path, test.ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contents != test.expected {
+			t.Fatalf("expected: %s\nactual: %s\n", test.expected, contents)
 		}
 	}
 }
