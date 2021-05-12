@@ -45,7 +45,7 @@ import (
 const (
 	// Fallback ref to fetch, when build has no input, e.g. when the build is manually
 	// triggered with LUCI scheduler, or when the recipes_host_override property is set.
-	fallbackRef = "refs/heads/master"
+	fallbackRef = "refs/heads/main"
 
 	// Default integration.git remote, for when build has no input, e.g. when
 	// the build is manually triggered with LUCI scheduler.

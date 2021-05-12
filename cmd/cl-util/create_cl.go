@@ -128,11 +128,13 @@ func (c *createCLRun) main(a subcommands.Application) error {
 		return err
 	}
 	// Create the change at refs/heads/master HEAD.
+	// TODO(fxbug.dev/53982): Switch to main once all repositories this tool
+	// interacts with have a main branch.
 	commit, err := gitilesClient.LatestCommit(ctx, "refs/heads/master")
 	if err != nil {
 		return err
 	}
-	changeInfo, err := gerritClient.CreateChange(ctx, c.subject, commit)
+	changeInfo, err := gerritClient.CreateChange(ctx, c.subject, commit, "refs/heads/master")
 	if err != nil {
 		return err
 	}

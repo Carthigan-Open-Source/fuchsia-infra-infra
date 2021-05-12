@@ -56,10 +56,10 @@ func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64, op
 }
 
 // CreateChange creates an empty Gerrit change.
-func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCommit string) (*gerritpb.ChangeInfo, error) {
+func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCommit, ref string) (*gerritpb.ChangeInfo, error) {
 	resp, err := c.client.CreateChange(ctx, &gerritpb.CreateChangeRequest{
 		Project:    c.project,
-		Ref:        "refs/heads/master",
+		Ref:        ref,
 		Subject:    subject,
 		BaseCommit: baseCommit,
 	})

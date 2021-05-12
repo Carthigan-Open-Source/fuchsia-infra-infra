@@ -75,12 +75,14 @@ func TestCreateChange(t *testing.T) {
 		project  string
 		subject  string
 		commit   string
+		ref      string
 		expected *gerritpb.ChangeInfo
 	}{
 		{
 			project:  "test-project",
 			subject:  "mock change",
 			commit:   "foobar",
+			ref:      "refs/heads/main",
 			expected: &gerritpb.ChangeInfo{Number: int64(123456)},
 		},
 	}
@@ -90,7 +92,7 @@ func TestCreateChange(t *testing.T) {
 		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
 		req := gerritpb.CreateChangeRequest{
 			Project:    test.project,
-			Ref:        "refs/heads/master",
+			Ref:        test.ref,
 			Subject:    test.subject,
 			BaseCommit: test.commit,
 		}
@@ -102,7 +104,7 @@ func TestCreateChange(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		changeInfo, err := mockGerritClientWrapper.CreateChange(ctx, test.subject, test.commit)
+		changeInfo, err := mockGerritClientWrapper.CreateChange(ctx, test.subject, test.commit, test.ref)
 		if err != nil {
 			t.Fatalf("got unexpected err: %v", err)
 		}
@@ -118,11 +120,13 @@ func TestFailedCreateChange(t *testing.T) {
 		project string
 		subject string
 		commit  string
+		ref     string
 	}{
 		{
 			project: "test-project",
 			subject: "mock change",
 			commit:  "foobar",
+			ref:     "refs/heads/main",
 		},
 	}
 	for _, test := range tests {
@@ -131,7 +135,7 @@ func TestFailedCreateChange(t *testing.T) {
 		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
 		req := gerritpb.CreateChangeRequest{
 			Project:    test.project,
-			Ref:        "refs/heads/master",
+			Ref:        test.ref,
 			Subject:    test.subject,
 			BaseCommit: test.commit,
 		}
@@ -142,7 +146,7 @@ func TestFailedCreateChange(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		changeInfo, err := mockGerritClientWrapper.CreateChange(ctx, test.subject, test.commit)
+		changeInfo, err := mockGerritClientWrapper.CreateChange(ctx, test.subject, test.commit, test.ref)
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}

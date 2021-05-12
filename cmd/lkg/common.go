@@ -29,7 +29,7 @@ func (c *commonFlags) Init(authOpts auth.Options) {
 	c.authFlags = authcli.Flags{}
 	c.authFlags.Register(&c.Flags, authOpts)
 	c.Flags.StringVar(&c.buildbucketHost, "host", "cr-buildbucket.appspot.com", "Buildbucket hostname")
-	c.Flags.StringVar(&c.gitilesRef, "gitiles-ref", "", "Optionally filter for matching gitiles ref e.g. refs/heads/master")
+	c.Flags.StringVar(&c.gitilesRef, "gitiles-ref", "", "Optionally filter for matching gitiles ref e.g. refs/heads/main")
 	c.Flags.IntVar(&c.searchRange, "search-range", 25, "Number of builds to search")
 }
 
