@@ -467,7 +467,7 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, recipesDir s
 	integrationDir, err := checkoutIntegration(ctx, build)
 	defer os.RemoveAll(integrationDir)
 	if err != nil {
-		err = fmt.Errorf("failed to checkout integration bundle: %w", err)
+		err = fmt.Errorf("failed to checkout integration repo: %w", err)
 		return
 	}
 	if err = resolveBuildProperties(getBuilderFilePath(integrationDir, build), build); err != nil {
@@ -476,7 +476,7 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, recipesDir s
 	}
 	recipesDir, err = checkoutRecipes(ctx, integrationDir, build)
 	if err != nil {
-		err = fmt.Errorf("failed to download recipe bundle: %w", err)
+		err = fmt.Errorf("failed to checkout recipes repo: %w", err)
 		return
 	}
 	if err = fetchRecipeDeps(ctx, recipesDir); err != nil {
