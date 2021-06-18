@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"strings"
 	"sync"
 	"syscall"
@@ -146,10 +147,18 @@ func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []str
 		limiters.Store(addr, newLimiter())
 	}
 
+	outdir := os.Getenv("ISOLATED_OUTDIR")
+	if outdir == "" {
+		outdir = os.TempDir()
+	}
+	metricsFile := path.Join(outdir, "gcsproxy_metrics")
+	log.Printf("GCS Proxy will log metrics to %s", metricsFile)
+
 	redirect := &redirectHandler{
 		client:        client,
 		restrictAddrs: allowedAddrs != nil,
 		limiters:      limiters,
+		metricsFile:   metricsFile,
 	}
 
 	mux := http.NewServeMux()
@@ -212,6 +221,8 @@ type redirectHandler struct {
 	restrictAddrs bool
 	// limiters is a map of string: *rate.Limiter.
 	limiters *sync.Map
+	// metricsFile is a path to a file to write metrics to.
+	metricsFile string
 }
 
 func shouldRetry(statusCode int) bool {
@@ -228,6 +239,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ctx := context.Background()
+	reqReceived := time.Now()
 
 	limiter, ok := h.getLimiter(req.RemoteAddr)
 	if !ok {
@@ -239,11 +251,13 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	startedLimiterWait := time.Now()
 	if !limiter.Allow() {
 		if err := limiter.Wait(ctx); err != nil {
 			http.Error(w, fmt.Sprintf("rate-limiting error: %v", err), http.StatusInternalServerError)
 		}
 	}
+	limiterLatency := time.Since(startedLimiterWait).Milliseconds()
 
 	req.Host = gcsHost
 	req.URL.Host = gcsHost
@@ -255,8 +269,15 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var resp *http.Response
 	var err error
 	loggedReq := false
-	for attempt := 0; attempt < retryAttempts; attempt++ {
+	var gcsLatency int64
+	var attempt int
+	var backoffLatency int64
+	for attempt = 0; attempt < retryAttempts; attempt++ {
+		startedGCSReq := time.Now()
 		resp, err = h.client.Do(req)
+		if err == nil {
+			gcsLatency += time.Since(startedGCSReq).Milliseconds()
+		}
 		if err == nil && !shouldRetry(resp.StatusCode) || ctx.Err() != nil || attempt+1 == retryAttempts {
 			break
 		}
@@ -264,7 +285,9 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			log.Printf("unexpected response: %s. Retrying request. URL: %s Header: %v", resp.Status, req.URL.String(), req.Header)
 			loggedReq = true
 		}
-		if sleep(ctx, retryBackoff*time.Duration(math.Pow(1.5, float64(attempt)))) {
+		backoff := retryBackoff * time.Duration(math.Pow(1.5, float64(attempt)))
+		backoffLatency += backoff.Milliseconds()
+		if sleep(ctx, backoff) {
 			break
 		}
 	}
@@ -275,6 +298,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "received a nil response", http.StatusInternalServerError)
 	}
 
+	startResponseTime := time.Now()
 	for k, v := range resp.Header {
 		for _, s := range v {
 			w.Header().Add(k, s)
@@ -282,10 +306,29 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 
-	if _, err := io.Copy(w, resp.Body); err != nil {
+	blobSize, err := io.Copy(w, resp.Body)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	metrics := fmt.Sprintf(
+		"%s, %d, %d, %d, %d, %d, %d, %d\n",
+		req.URL.String(),
+		blobSize,
+		time.Since(reqReceived).Milliseconds(),
+		limiterLatency,
+		gcsLatency,
+		backoffLatency,
+		time.Since(startResponseTime).Milliseconds(),
+		attempt+1,
+	)
+	f, err := os.OpenFile(h.metricsFile, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0755)
+	if err != nil {
+		log.Printf("failed to open metrics file: %s", err)
+		return
+	}
+	defer f.Close()
+	f.WriteString(metrics)
 }
 
 // getLimiter returns the limiter associated with a given address and whether
