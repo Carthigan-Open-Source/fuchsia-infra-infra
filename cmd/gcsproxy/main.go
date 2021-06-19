@@ -147,8 +147,9 @@ func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []str
 		limiters.Store(addr, newLimiter())
 	}
 
-	outdir := os.Getenv("ISOLATED_OUTDIR")
+	outdir := os.Getenv("FUCHSIA_TEST_OUTDIR")
 	if outdir == "" {
+		log.Printf("GCS Proxy could not find FUCHSIA_TEST_OUTDIR, using %s instead", os.TempDir())
 		outdir = os.TempDir()
 	}
 	metricsFile := path.Join(outdir, "gcsproxy_metrics")
