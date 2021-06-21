@@ -313,7 +313,8 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	metrics := fmt.Sprintf(
-		"%s, %d, %d, %d, %d, %d, %d, %d\n",
+		"%s, %s, %d, %d, %d, %d, %d, %d, %d\n",
+		reqReceived.String(),
 		req.URL.String(),
 		blobSize,
 		time.Since(reqReceived).Milliseconds(),
