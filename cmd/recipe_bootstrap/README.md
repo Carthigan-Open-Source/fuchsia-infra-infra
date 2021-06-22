@@ -15,11 +15,31 @@ for more information.
 The "recipe version" is a recipes.git revision, which is resolved through a
 decision tree on build.proto. See [main file](main.go).
 
+## Builder properties resolution
+
+If the input build.proto has the `enable_property_versioning` property set to
+`true`, recipe_bootstrap will read properties from a file in integration.git, at
+the same integration revision as was used to obtain the recipe version.
+
+The path to this file is calculated based on the builder information in the
+input build.proto, specifically
+`infra/config/generated/<project>/for_review_only/buildbucket/<bucket>/<builder>.textproto`,
+where `<project>`, `<bucket>`, and `<builder>` each come from the corresponding
+field of the input build.proto under the top-level `builder` field.
+
+This makes it possible to "version" builder properties – i.e. property changes
+can be tested in CQ, and properties don't need to be kept backwards compatible
+with old versions of code on release branches.
+
+However, some properties cannot be versioned because they're needed by
+recipe_bootstrap to resolve the integration repository and revision to checkout.
+See the "Properties" section for a full listing.
+
 ## Recipe checkout & execution
 
-Once the recipe version is resolved, a checkout of recipes.git is performed.
-Within the checkout, `recipes.py luciexe` is exec'd to advance into build
-execution.
+After recipe_bootstrap has resolved a recipe version, is checks out recipes.git
+at the resolved revision and execs `recipes.py luciexe` within the recipes
+checkout to take over the remainder of the build execution.
 
 ## Properties
 
