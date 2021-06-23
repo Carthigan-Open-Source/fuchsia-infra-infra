@@ -192,7 +192,10 @@ func checkoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 	}
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
-	return integrationDir, checkout.Checkout(tctx, build.Input, *integrationURL, integrationBaseRevision, integrationDir)
+	if err := checkout.Checkout(tctx, build.Input, *integrationURL, integrationBaseRevision, integrationDir); err != nil {
+		return integrationDir, fmt.Errorf("failed to checkout integration repo: %w", err)
+	}
+	return integrationDir, nil
 }
 
 // resolveIntegration resolves the integration URL and revision to checkout.
@@ -365,7 +368,7 @@ func checkoutRecipes(ctx context.Context, integrationDir string, build *buildbuc
 	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
 	defer cancel()
 	if err := checkout.Checkout(tctx, input, *recipesURL, "", recipesDir); err != nil {
-		return recipesDir, fmt.Errorf("failed to checkout: %w", err)
+		return recipesDir, fmt.Errorf("failed to checkout recipes repo: %w", err)
 	}
 	return recipesDir, nil
 }
@@ -467,7 +470,6 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, recipesDir s
 	integrationDir, err := checkoutIntegration(ctx, build)
 	defer os.RemoveAll(integrationDir)
 	if err != nil {
-		err = fmt.Errorf("failed to checkout integration repo: %w", err)
 		return
 	}
 	if err = resolveBuildProperties(getBuilderFilePath(integrationDir, build), build); err != nil {
@@ -476,7 +478,6 @@ func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, recipesDir s
 	}
 	recipesDir, err = checkoutRecipes(ctx, integrationDir, build)
 	if err != nil {
-		err = fmt.Errorf("failed to checkout recipes repo: %w", err)
 		return
 	}
 	if err = fetchRecipeDeps(ctx, recipesDir); err != nil {

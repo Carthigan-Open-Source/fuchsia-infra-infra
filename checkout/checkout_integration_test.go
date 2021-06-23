@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -131,29 +130,36 @@ func TestCheckoutHead(t *testing.T) {
 func doCheckout(ctx context.Context, input *buildbucketpb.Build_Input, repoURL url.URL) error {
 	// Verify the cwd is not a git checkout, but ends up being one after Checkout()
 	// completes.
-	if isInGitCheckout(ctx) {
+	inGitCheckout, err := isInGitCheckout(ctx)
+	if err != nil {
+		return err
+	}
+	if inGitCheckout {
 		return errors.New("failed test precondition: already in a git checkout")
 	}
+
 	if err := Checkout(ctx, input, repoURL, "HEAD", ""); err != nil {
 		return fmt.Errorf("checkout failed: %v", err)
 	}
-	if !isInGitCheckout(ctx) {
+
+	inGitCheckout, err = isInGitCheckout(ctx)
+	if err != nil {
+		return err
+	}
+	if !inGitCheckout {
 		return errors.New("expected to be in a git checkout after Checkout()")
 	}
 	return nil
 }
 
-func isInGitCheckout(ctx context.Context) bool {
+func isInGitCheckout(ctx context.Context) (bool, error) {
 	executor := execution.NewExecutor(os.Stderr, os.Stderr, "")
-	err := executor.Exec(ctx, git, "status")
-	if err == nil {
-		log.Println(err)
-		return true
+	if err := executor.Exec(ctx, git, "status"); err != nil {
+		var errExit *exec.ExitError
+		if errors.As(err, &errExit) && errExit.ExitCode() != 0 {
+			return false, nil
+		}
+		return false, err
 	}
-	exit, ok := err.(*exec.ExitError)
-	if !ok || exit.ExitCode() == 0 {
-		log.Println(err)
-		return true
-	}
-	return false
+	return true, nil
 }

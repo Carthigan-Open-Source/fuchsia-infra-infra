@@ -32,7 +32,20 @@ func (e Executor) Exec(ctx context.Context, path string, args ...string) error {
 	cmd.Stdout = e.stdout
 	cmd.Stderr = e.stderr
 	cmd.Dir = e.dir
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		cmdString := strings.Join(append([]string{path}, args...), " ")
+		// Unfortunately, exec.CommandContext doesn't return a context error
+		// when the context is canceled – instead it returns the error resulting
+		// from the subprocess being killed (e.g. "signal: killed" on Unix). So
+		// we assume that if the command failed and the context happens to be
+		// canceled, that the subprocess was killed due to a context
+		// cancelation.
+		if ctx.Err() != nil {
+			return fmt.Errorf("command was canceled (%s): %w", cmdString, ctx.Err())
+		}
+		return fmt.Errorf("command failed (%s): %w", cmdString, err)
+	}
+	return nil
 }
 
 // ExecAll runs all given commands. Upon encountering an error after execution
@@ -44,7 +57,7 @@ func (e Executor) ExecAll(ctx context.Context, cmds [][]string) error {
 			return fmt.Errorf("forbidden empty list in cmds at position %d", i)
 		}
 		if err := e.Exec(ctx, cmd[0], cmd[1:]...); err != nil {
-			return fmt.Errorf("failed to exec cmd: %s; %v", strings.Join(cmd, " "), err)
+			return err
 		}
 	}
 	return nil
