@@ -7,6 +7,8 @@ package execution
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os/exec"
 	"testing"
 )
@@ -28,9 +30,9 @@ func TestExecAll(t *testing.T) {
 		name string
 		cmds []command
 	}{
-		{"All pass", []command{helloCmd, byeCmd}},
-		{"Middle command fails", []command{helloCmd, unknownCmd, byeCmd}},
-		{"Last command fails", []command{helloCmd, byeCmd, unknownCmd}},
+		{"all pass", []command{helloCmd, byeCmd}},
+		{"middle command fails", []command{helloCmd, unknownCmd, byeCmd}},
+		{"last command fails", []command{helloCmd, byeCmd, unknownCmd}},
 	}
 
 	for _, test := range tests {
@@ -55,4 +57,13 @@ func TestExecAll(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("context canceled", func(t *testing.T) {
+		executor := NewExecutor(io.Discard, io.Discard, t.TempDir())
+		ctx, cancel := context.WithCancel(context.Background())
+		go cancel()
+		if err := executor.Exec(ctx, "sleep", "2"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Expected Exec to return context.Canceled after context cancelation but got: %s", err)
+		}
+	})
 }
