@@ -83,7 +83,7 @@ func main() {
 	flag.Parse()
 
 	log.SetPrefix("gcsproxy: ")
-	log.SetFlags(log.Ltime | log.Lmicroseconds | log.Lshortfile)
+	log.SetFlags(log.Lmsgprefix | log.Ltime | log.Lmicroseconds | log.Lshortfile)
 
 	// For a graceful teardown in the event of a canceling signal.
 	ctx, cancel := context.WithCancel(context.Background())
