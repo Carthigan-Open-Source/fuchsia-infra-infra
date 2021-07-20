@@ -299,17 +299,8 @@ func extractList(source, name string) ([]string, error) {
 	return list, nil
 }
 
-// getValue returns the value of a given key in the string. The key/value pairs
-// are in the form `key = "value"` where the quotes may be single or double. If
-// there are multiple key/value pairs, the first is returned. If there is no
-// key/value pair, an empty string is returned. The key may include regular
-// expression syntax, allowing for more flexible matching.
-func getValue(source, key string) (string, error) {
-	// Regex: Over multiple lines, match some space, the key, some space, then =,
-	// some space, then the value as within quotes. The value defined in the
-	// subgroup is everything between one double or single quotes and may include
-	// underscores, dashes, letters, numbers, or symbols.
-	reStr := fmt.Sprintf(`(?s)\s*%s\s*=\s*[\"\']{1}([_\-\p{L}\p{N}\p{S}]+)[\"\']{1}`, key)
+func checkRegex(regex, key, source string) (string, error) {
+	reStr := fmt.Sprintf(regex, key)
 	r, err := regexp.Compile(reStr)
 	if err != nil {
 		return "", fmt.Errorf("getValue(): could not compile regex (%q): %w", reStr, err)
@@ -319,9 +310,32 @@ func getValue(source, key string) (string, error) {
 		return "", nil
 	}
 	if len(matches) != 2 {
-		return "", fmt.Errorf("found more than one match in Get(%q, %q)", source, key)
+		return "", fmt.Errorf("found more than one match in checkRegex(%q, %q)", source, key)
 	}
 	return matches[1], nil
+}
+
+// getValue returns the value of a given key in the string. The key/value pairs
+// are in the form `key = "value"` where the quotes may be single, double, or
+// none, but must match. If there are multiple key/value pairs, the first is
+// returned. If there is no key/value pair, an empty string is returned. The key
+// may include regular expression syntax, allowing for more flexible matching.
+func getValue(source, key string) (string, error) {
+	// First, try double quotes. Regex: Over multiple lines, match some space,
+	// the key, some space, then =, some space, then the value as within double
+	// quotes. The value defined in the subgroup is everything between the
+	// quotes and may include underscores, dashes, letters, numbers, or symbols.
+	value, err := checkRegex(`(?s)\s*%s\s*=\s*\"([_\-\p{L}\p{N}\p{S}]+)\"`, key, source)
+	if value != "" || err != nil {
+		return value, err
+	}
+	// Try single quotes. Same regex as above, but requiring single quotes.
+	value, err = checkRegex(`(?s)\s*%s\s*=\s*\'([_\-\p{L}\p{N}\p{S}]+)\'`, key, source)
+	if value != "" || err != nil {
+		return value, err
+	}
+	// Try no quotes. Same regex as above, but for optional space around the value.
+	return checkRegex(`(?s)\s*%s\s*=\s*([_\-\p{L}\p{N}\p{S}]+)\s*`, key, source)
 }
 
 // extractNamedList returns all of the items with the given name in a source

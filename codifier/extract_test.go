@@ -397,43 +397,47 @@ func TestGetValue(t *testing.T) {
 	testList := []struct {
 		source, key, want string
 	}{
-		{"", "", ""},
-		{"a=b", "a", ""},
+		{"", "", ""},      // Test #0.
+		{"a=b", "a", "b"}, // No quotes ok.
+		{"a= b ", "a", "b"},
 		{`a="b"`, "a", "b"},
 		{` a="b"`, "a", "b"},
 		{`a ="b"`, "a", "b"},
 		{`a= "b"`, "a", "b"},
 		{`a="b" `, "a", "b"},
 		{`xyz a="b" abc`, "a", "b"},
-		{`a="b "`, "a", ""},             // Malformed. No spaces allowed in variables.
-		{`a="b""`, "a", "b"},            // There's no check for extra trailing quotes.
-		{`a=""b""`, "a", ""},            // Malformed. Two opening quotes.
-		{`a="'b'"`, "a", ""},            // Malformed. Two opening quotes.
-		{`a='b'`, "a", "b"},             // Single quotes ok.
-		{`a="b'`, "a", "b"},             // Quotes not checked for match.
-		{"a=\n\"b\"", "a", "b"},         // Linefeed ok.
-		{"♬=\n\"b\"", "♬", "b"},         // Unicode ok.
-		{`a="♬"`, "a", "♬"},             // Symbols ok.
-		{`a="b@"`, "a", ""},             // @ not ok.
-		{`a="@b"`, "a", ""},             // @ not ok.
-		{`a="ě"`, "a", "ě"},             // Unicode ok.
-		{`a="дěसæ"`, "a", "дěसæ"},       // Unicode ok.
-		{`a="д_ě"`, "a", "д_ě"},         // Underscores ok.
-		{`a="__foo__"`, "a", "__foo__"}, // Underscores ok.
-		{`a="--b--"`, "a", "--b--"},     // Dashes ok.
-		{`a="!b!"`, "a", ""},            // Punctuation not ok.
-		{`a="b!"`, "a", ""},             // Punctuation not ok.
-		{`a="%!b"`, "a", ""},            // Punctuation not ok.
-		{`a="%b"`, "a", ""},             // Punctuation not ok.
-		{` a = "b "`, "a", ""},          // No spaces in value.
-		{` a = "b "`, "b", ""},          // No spaces in value.
-		{`a="b5"`, "a", "b5"},
-		{`foo="b5"`, "foo", "b5"},
-		{`a="b"`, "=", ""},
-		{` a = "b" = "c"`, "a", "b"},    // Doesn't check correctness of the source.
-		{` a = b = "c"`, "b", "c"},      // Doesn't check correctness of the source.
-		{` a = "b", a = "c"`, "a", "b"}, // Returns first match.
-		{` a = "b", a = "c"`, "b", ""},
+		{`xyz a="b" #a comment`, "a", "b"}, // Double quote with comment.
+		{`xyz a="b" #a comment`, "a", "b"}, // #10. Single quote with comment.
+		{"a=b   # comment", "a", "b"},      // No quotes with comment.
+		{`a="b "`, "a", ""},                // Malformed. No spaces allowed between quotes.
+		{`a="b""`, "a", "b"},               // There's no check for extra trailing quotes.
+		{`a=""b""`, "a", ""},               // Malformed. Two opening quotes.
+		{`a="'b'"`, "a", ""},               // Malformed. Two different opening quotes.
+		{`a='b'`, "a", "b"},                // Single quotes ok.
+		{`a="b'`, "a", ""},                 // Quotes don't match.
+		{"a=\n\"b\"", "a", "b"},            // Linefeed ok.
+		{"♬=\n\"b\"", "♬", "b"},            // Unicode ok.
+		{`a="♬"`, "a", "♬"},                // #20. Symbols ok.
+		{`a="b@"`, "a", ""},                // @ not ok.
+		{`a="@b"`, "a", ""},                // @ not ok.
+		{`a="ě"`, "a", "ě"},                // Unicode ok.
+		{`a="дěसæ"`, "a", "дěसæ"},          // Unicode ok.
+		{`a="д_ě"`, "a", "д_ě"},            // Underscores ok.
+		{`a="__foo__"`, "a", "__foo__"},    // Underscores ok.
+		{`a="--b--"`, "a", "--b--"},        // Dashes ok.
+		{`a="!b!"`, "a", ""},               // Punctuation not ok.
+		{`a="b!"`, "a", ""},                // Punctuation not ok.
+		{`a="%!b"`, "a", ""},               // #30. Punctuation not ok.
+		{`a="%b"`, "a", ""},                // Punctuation not ok.
+		{` a = "b "`, "a", ""},             // No spaces in value.
+		{` a = "b "`, "b", ""},             // No spaces in value.
+		{`a="b5"`, "a", "b5"},              // Letters and numbers ok.
+		{`foo="b5"`, "foo", "b5"},          // More than 1 character name.
+		{`a="b"`, "=", ""},                 // Missing both sides.
+		{` a = "b" = "c"`, "a", "b"},       // Doesn't check correctness of the source.
+		{` a = b = "c"`, "b", "c"},         // Doesn't check correctness of the source.
+		{` a = "b", a = "c"`, "a", "b"},    // Returns first match.
+		{` a = "b", a = "c"`, "b", ""},     // #40. Right side not mistaken for left.
 	}
 
 	for i, tt := range testList {
