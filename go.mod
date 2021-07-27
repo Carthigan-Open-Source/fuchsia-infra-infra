@@ -1,45 +1,35 @@
 module go.fuchsia.dev/infra
 
 require (
-	cloud.google.com/go v0.73.0 // indirect
-	cloud.google.com/go/bigquery v1.8.0
-	cloud.google.com/go/logging v1.1.2
-	cloud.google.com/go/storage v1.12.0
-	github.com/Microsoft/go-winio v0.4.15 // indirect
+	cloud.google.com/go/bigquery v1.19.0
+	cloud.google.com/go/logging v1.4.2
+	cloud.google.com/go/storage v1.16.0
 	github.com/docker/distribution v2.7.1+incompatible // indirect
 	github.com/docker/docker v0.0.0-20171228233519-daded8da9178
 	github.com/docker/go-connections v0.4.0 // indirect
 	github.com/docker/go-units v0.4.0 // indirect
 	github.com/fsnotify/fsnotify v1.4.9
 	github.com/golang-collections/collections v0.0.0-20130729185459-604e922904d3
-	github.com/golang/mock v1.4.4
-	github.com/golang/protobuf v1.4.3
-	github.com/google/go-cmp v0.5.4
+	github.com/golang/mock v1.6.0
+	github.com/golang/protobuf v1.5.2
+	github.com/google/go-cmp v0.5.6
 	github.com/google/subcommands v1.2.0
 	github.com/gorilla/mux v1.8.0 // indirect
-	github.com/klauspost/compress v1.11.3 // indirect
-	github.com/maruel/subcommands v1.0.0
+	github.com/maruel/subcommands v1.1.0
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.0.1 // indirect
 	github.com/pkg/errors v0.9.1
-	github.com/smartystreets/assertions v1.2.0 // indirect
 	github.com/texttheater/golang-levenshtein v1.0.1
-	go.chromium.org/luci v0.0.0-20210304141742-e3b50e235648
+	go.chromium.org/luci v0.0.0-20210727191738-77c0ebd075d2
 	go.skia.org/infra v0.0.0-20200204214721-0bc5d2ad132b
-	golang.org/x/crypto v0.0.0-20201208171446-5f87f3452ae9 // indirect
-	golang.org/x/lint v0.0.0-20201208152925-83fdc39ff7b5 // indirect
-	golang.org/x/net v0.0.0-20201209123823-ac852fbbde11 // indirect
-	golang.org/x/oauth2 v0.0.0-20201208152858-08078c50e5b5
-	golang.org/x/sync v0.0.0-20201207232520-09787c993a3a
-	golang.org/x/sys v0.0.0-20201207223542-d4d67f95c62d
-	golang.org/x/term v0.0.0-20201207232118-ee85cb95a76b // indirect
-	golang.org/x/time v0.0.0-20201208040808-7e3f01d25324
-	golang.org/x/tools v0.0.0-20201208233053-a543418bbed2 // indirect
-	google.golang.org/api v0.36.0
-	google.golang.org/genproto v0.0.0-20201207150747-9ee31aac76e7
-	google.golang.org/grpc v1.34.0
-	google.golang.org/protobuf v1.25.0
-	gopkg.in/yaml.v2 v2.4.0 // indirect
+	golang.org/x/oauth2 v0.0.0-20210628180205-a41e5a781914
+	golang.org/x/sync v0.0.0-20210220032951-036812b2e83c
+	golang.org/x/sys v0.0.0-20210630005230-0f9fa26af87c
+	golang.org/x/time v0.0.0-20210611083556-38a9dc6acbc6
+	google.golang.org/api v0.50.0
+	google.golang.org/genproto v0.0.0-20210721163202-f1cecdd8b78a
+	google.golang.org/grpc v1.39.0
+	google.golang.org/protobuf v1.27.1
 )
 
 go 1.15

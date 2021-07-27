@@ -131,7 +131,6 @@ func TestDownloadFile(t *testing.T) {
 			Project:    test.project,
 			Committish: test.ref,
 			Path:       test.path,
-			Format:     gitilespb.DownloadFileRequest_TEXT,
 		}
 		// Client returns a successful DownloadFile response.
 		resp := gitilespb.DownloadFileResponse{

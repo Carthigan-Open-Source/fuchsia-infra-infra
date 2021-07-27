@@ -60,7 +60,6 @@ func (c *gitilesClientWrapper) DownloadFile(ctx context.Context, path, ref strin
 		Project:    c.project,
 		Committish: ref,
 		Path:       path,
-		Format:     gitilespb.DownloadFileRequest_TEXT,
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to download %s: %v", path, err)
