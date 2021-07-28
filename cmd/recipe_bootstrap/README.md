@@ -106,35 +106,10 @@ jobs run `recipes.py` directly instead of using `recipe_bootstrap`.
 
 To circumvent this behavior, you need to build recipe_bootstrap locally and
 upload the resulting executable to a file with the special name `luciexe` in the
-led job's isolated input.
+led job's isolated input. This work is handled by
+`scripts/led-edit-recipe-bootstrap.py`, which can be pipelined with other led
+commands. For example:
 
-1. Choose the ID of a Buildbucket build that you want to re-run with the new
-   version of `recipe_bootstrap`.
-   - Make sure not to choose a builder that has side effects like uploading
-     official images.
-   - Also note that if the led job launches any subbuilds, those subbuilds will
-     not use the custom version of `recipe_bootstrap`.
-   - For these two reasons, build-only CQ builders are ideal for testing
-     `recipe_bootstrap` changes.
-1. `led get-build <build-id> > led.json` to download the build's
-   specification locally.
-1. Open `led.json` and delete the `cipd_package` and `cipd_version` fields under
-   `exe`. Those fields pin the build to the currently live version of
-   recipe_bootstrap, which the led job will use unless you clear those fields.
-   field.
-1. Run `cat led.json | led edit-isolated | led launch`. That will create and
-   print the path to a temporary local directory that you can add files to for
-   them to be included in the led job's isolated input, and block until you're
-   done assembling the inputs.
-1. In another terminal, run
-   `go build -o $ISOLATED_INPUT_DIR/kitchen-checkout/luciexe ./cmd/recipe_bootstrap`
-   where `$ISOLATED_INPUT_DIR` is the temporary directory created by
-   `edit-isolated`. If the OS and/or CPU of the machine that will run the led
-   job differ from your local machine, make sure to set the `GOOS` and `GOARCH`
-   environment variables appropriately for the `go build` step. Otherwise the
-   resulting executable may not be able to run in the led job. (Most builds run
-   on Linux machines, so if you're building recipe_bootstrap on a Linux
-   machine you probably don't need to worry about this.)
-1. Hit Enter in the terminal running the pipeline of led commands. `led` will
-   upload the recipe_bootstrap executable to Isolated, and then start a task
-   that uses that recipe_bootstrap executable.
+```sh
+led get-build 8841535313446777120 | ./scripts/led-edit-recipe-bootstrap.py | led launch
+```
