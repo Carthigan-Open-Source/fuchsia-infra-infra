@@ -8,10 +8,15 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"go.fuchsia.dev/infra/checkout"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+)
+
+const (
+	DefaultCheckoutTimeout = 5 * time.Minute
 )
 
 // ResolveRepo returns the host and project associated with the build's input.

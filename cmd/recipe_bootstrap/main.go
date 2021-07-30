@@ -8,28 +8,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io/ioutil"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/golang/protobuf/proto"
-	"go.chromium.org/luci/common/retry"
-	"go.chromium.org/luci/common/retry/transient"
-	"go.fuchsia.dev/infra/checkout"
-	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
-	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
-	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
-	"go.fuchsia.dev/infra/gerrit"
-	"go.fuchsia.dev/infra/gitiles"
-	"google.golang.org/protobuf/encoding/prototext"
-	"google.golang.org/protobuf/types/known/structpb"
-
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	gerritapi "go.chromium.org/luci/common/api/gerrit"
@@ -37,9 +24,20 @@ import (
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
+	"go.chromium.org/luci/common/retry"
+	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	"go.fuchsia.dev/infra/checkout"
+	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
+	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/recipes"
+	"go.fuchsia.dev/infra/gerrit"
+	"go.fuchsia.dev/infra/gitiles"
 )
 
 const (
@@ -315,81 +313,6 @@ func builderProperties(manifestBytes []byte) (*structpb.Struct, error) {
 	return data, nil
 }
 
-// checkoutRecipes resolves the recipe version to check out, checks out the recipes
-// repo, and returns the path to the checked-out repository.
-//
-// If the build input has a recipe change, then checkout directly using the
-// build input.
-//
-// Otherwise, checkout at the revision specified by Build.Input.Properties.
-func checkoutRecipes(ctx context.Context, integrationDir string, build *buildbucketpb.Build) (string, error) {
-	// Do recipes checkout in a temporary directory to avoid checkout conflicts
-	// with the recipe's working directory.
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("failed to get working directory: %w", err)
-
-	}
-	recipesDir, err := ioutil.TempDir(cwd, "recipes-checkout")
-	if err != nil {
-		return recipesDir, fmt.Errorf("failed to get create tempdir: %w", err)
-
-	}
-	recipesURL, err := url.Parse(recipesRemote)
-	if err != nil {
-		return recipesDir, fmt.Errorf("could not parse URL %s", recipesRemote)
-	}
-	var input *buildbucketpb.Build_Input
-	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
-	if err != nil {
-		return recipesDir, fmt.Errorf("could not determine whether build input has recipe change: %w", err)
-	}
-	if hasRecipeChange {
-		input = build.Input
-	} else {
-		// Use the recipe version from the checkout integrationDir.
-		manifestXML, err := os.Open(filepath.Join(integrationDir, recipesManifest))
-		if err != nil {
-			return recipesDir, fmt.Errorf("failed to read recipes manifest file: %s: %v", filepath.Join(integrationDir, recipesManifest), err)
-		}
-		defer manifestXML.Close()
-		proj, err := manifest.ResolveRecipesProject(manifestXML, recipesRemote)
-		if err != nil {
-			return recipesDir, err
-		}
-		input = &buildbucketpb.Build_Input{
-			GitilesCommit: &buildbucketpb.GitilesCommit{
-				Host:    recipesURL.Host,
-				Project: strings.TrimLeft(recipesURL.Path, "/"),
-				Id:      proj.Revision,
-			},
-		}
-	}
-	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
-	defer cancel()
-	if err := checkout.Checkout(tctx, input, *recipesURL, "", recipesDir); err != nil {
-		return recipesDir, fmt.Errorf("failed to checkout recipes repo: %w", err)
-	}
-	return recipesDir, nil
-}
-
-// fetchRecipeDeps runs `recipes.py fetch`, which checks out all recipe git
-// repos that the current recipes repo repends on. `recipes.py luciexe` would
-// handle fetching deps even if we didn't run `recipes.py fetch` separately
-// beforehand, but running `recipes.py fetch` separately makes it easier to
-// distinguish between fetch errors (which are generally caused by transient Git
-// server issues) and true build errors within the executed recipe.
-func fetchRecipeDeps(ctx context.Context, recipesDir string) error {
-	cmd, err := recipeCommand(ctx, recipesDir, "fetch")
-	if err != nil {
-		return err
-	}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to fetch recipe deps: %w", err)
-	}
-	return nil
-}
-
 // executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
 func executeRecipe(ctx context.Context, recipesDir string, build *buildbucketpb.Build, outputPath string) error {
 	args := []string{"luciexe"}
@@ -448,68 +371,82 @@ func outputBuildSummary(ctx context.Context, summary string) error {
 	return stream.WriteDatagram(outputData)
 }
 
-// setUpRecipes processes the build input to determine which revision of recipes
-// to checkout, then checks out the recipes repo at that revision. It returns
-// the deserialized input build.proto along with the path to the recipes
-// checkout.
-func setUpRecipes(ctx context.Context) (build *buildbucketpb.Build, recipesDir string, err error) {
+// setUpRecipes processes the build input to determine which version of recipes
+// to use (possibly from CAS rather than from Git if run by a led job) and
+// downloads that version of the recipes. It returns the
+// as a luciexe, along with the deserialized build.proto.
+func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *buildbucketpb.Build, error) {
 	data, err := ioutil.ReadAll(os.Stdin)
 	if err != nil {
-		err = fmt.Errorf("failed to read build.proto from stdin: %w", err)
-		return
+		return nil, nil, fmt.Errorf("failed to read build.proto from stdin: %w", err)
 	}
-	build = &buildbucketpb.Build{}
-	if err = proto.Unmarshal(data, build); err != nil {
-		err = fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
-		return
+	build := &buildbucketpb.Build{}
+	if err := proto.Unmarshal(data, build); err != nil {
+		return nil, nil, fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
 	}
 	if err = ensureGitilesCommit(ctx, build); err != nil {
-		err = fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
-		return
+		return nil, nil, fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
 	}
 	integrationDir, err := checkoutIntegration(ctx, build)
 	defer os.RemoveAll(integrationDir)
 	if err != nil {
-		return
+		return nil, nil, err
 	}
 	if err = resolveBuildProperties(getBuilderFilePath(integrationDir, build), build); err != nil {
-		err = fmt.Errorf("failed to resolve the build properties: %w", err)
-		return
+		return nil, nil, fmt.Errorf("failed to resolve the build properties: %w", err)
 	}
-	recipesDir, err = checkoutRecipes(ctx, integrationDir, build)
+	exe, err := recipes.DownloadRecipes(ctx, build, integrationDir, recipesDir)
 	if err != nil {
-		return
-	}
-	if err = fetchRecipeDeps(ctx, recipesDir); err != nil {
-		return
+		return nil, nil, err
 	}
 	b, err := json.MarshalIndent(build.Input.Properties, "", "  ")
 	if err != nil {
 		err = fmt.Errorf("failed to marshal build input properties: %w", err)
-		return
+		return nil, nil, err
 	}
-	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log once
-	// it's possible for recipe_bootstrap to emit build.proto to the same Logdog stream
-	// as the recipe engine.
-	logging.Infof(ctx, "resolved input properties: %s", string(b))
-	return build, recipesDir, nil
+	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log
+	// once it's possible for recipe_bootstrap to emit build.proto to the same
+	// Logdog stream as the recipe engine.
+	logging.Infof(ctx, "Resolved input properties: %s", string(b))
+	return exe, build, nil
 }
 
 func execute(ctx context.Context) error {
-	outputPath := flag.String("output", "", "Path to write the final build.proto state to.")
-	flag.Parse()
-
-	build, recipesDir, err := setUpRecipes(ctx)
-	// `recipesDir` might not exist depending on the setup failure mode, so ignore any
-	// error when removing it.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	recipesDir, err := ioutil.TempDir(cwd, "recipes")
+	if err != nil {
+		return err
+	}
 	defer os.RemoveAll(recipesDir)
+
+	exe, build, err := setUpRecipes(ctx, recipesDir)
 	if err != nil {
 		if outputErr := outputBuildSummary(ctx, err.Error()); outputErr != nil {
-			logging.Errorf(ctx, "Failed to output build summary after recipe setup failed: %v", outputErr)
+			logging.Errorf(ctx, "Failed to output build summary after recipe setup failed: %s", outputErr)
 		}
 		return err
 	}
-	if err := executeRecipe(ctx, recipesDir, build, *outputPath); err != nil {
+
+	commandLine, err := exe.LuciexeCommand()
+	if err != nil {
+		return err
+	}
+	// Forward any flags such as --output to the recipe.
+	commandLine = append(commandLine, os.Args[1:]...)
+
+	cmd := exec.CommandContext(ctx, commandLine[0], commandLine[1:]...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	inputData, err := proto.Marshal(build)
+	if err != nil {
+		return fmt.Errorf("could not marshal input build: %w", err)
+	}
+	cmd.Stdin = bytes.NewBuffer(inputData)
+	logging.Infof(ctx, "Running luciexe command: %s", cmd)
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to execute recipe: %w", err)
 	}
 	return nil

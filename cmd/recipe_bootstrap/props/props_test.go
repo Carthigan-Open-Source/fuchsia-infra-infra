@@ -7,8 +7,11 @@ package props
 import (
 	"testing"
 
-	structpb "github.com/golang/protobuf/ptypes/struct"
+	"github.com/google/go-cmp/cmp"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	apipb "go.chromium.org/luci/swarming/proto/api"
+	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func TestGetStringInputProperty(t *testing.T) {
@@ -204,5 +207,67 @@ func TestSetInputProperty(t *testing.T) {
 		if test.value != gotValue {
 			t.Fatalf("expected value %s, got %s", test.value, gotValue)
 		}
+	}
+}
+
+func TestGetProtoInputProperty(t *testing.T) {
+	testCases := []struct {
+		name       string
+		key        string
+		properties map[string]interface{}
+		// We somewhat arbitrarily choose CASReference as the proto message for
+		// testing this general-purpose function because it contains a good mix
+		// of field types, and it's a type that we actually care about reading
+		// from a property.
+		expected *apipb.CASReference
+	}{
+		{
+			name: "property missing",
+			key:  "prop",
+			properties: map[string]interface{}{
+				"foo": "bar",
+			},
+			expected: &apipb.CASReference{},
+		},
+		{
+			name: "property set",
+			key:  "prop",
+			properties: map[string]interface{}{
+				"prop": map[string]interface{}{
+					"cas_instance": "cas_instance_name",
+					"digest": map[string]interface{}{
+						"hash": "abc123",
+						// jsonpb serializes int64 to string.
+						"size_bytes": "587",
+					},
+				},
+				"foo": "bar",
+			},
+			expected: &apipb.CASReference{
+				CasInstance: "cas_instance_name",
+				Digest: &apipb.Digest{
+					Hash:      "abc123",
+					SizeBytes: 587,
+				},
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			properties, err := structpb.NewStruct(tc.properties)
+			if err != nil {
+				t.Fatal(err)
+			}
+			build := &buildbucketpb.Build{
+				Input: &buildbucketpb.Build_Input{Properties: properties},
+			}
+			casRef := &apipb.CASReference{}
+			if err := GetProtoInputProperty(build, tc.key, casRef); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.expected, casRef, protocmp.Transform()); diff != "" {
+				t.Errorf("Unexpected CAS reference diff (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

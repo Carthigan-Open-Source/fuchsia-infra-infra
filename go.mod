@@ -4,6 +4,7 @@ require (
 	cloud.google.com/go/bigquery v1.19.0
 	cloud.google.com/go/logging v1.4.2
 	cloud.google.com/go/storage v1.16.0
+	github.com/bazelbuild/remote-apis-sdks v0.0.0-20210726115642-e96eb06339fb
 	github.com/docker/distribution v2.7.1+incompatible // indirect
 	github.com/docker/docker v0.0.0-20171228233519-daded8da9178
 	github.com/docker/go-connections v0.4.0 // indirect

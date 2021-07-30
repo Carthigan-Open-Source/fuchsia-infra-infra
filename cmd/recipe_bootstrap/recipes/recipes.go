@@ -1,0 +1,190 @@
+// Copyright 2021 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package recipes
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
+	"github.com/bazelbuild/remote-apis-sdks/go/pkg/filemetadata"
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"go.chromium.org/luci/client/casclient"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/hardcoded/chromeinfra"
+	apipb "go.chromium.org/luci/swarming/proto/api"
+
+	"go.fuchsia.dev/infra/checkout"
+	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
+	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
+)
+
+const (
+	// `led edit-recipe-bundle -property-only` sets this property. If set, its
+	// value will be a jsonpb representation of a CASReference pointing to the
+	// uploaded recipe bundle in CAS.
+	ledCASRecipeBundleProp = "led_cas_recipe_bundle"
+
+	// Recipe manifest filename relative to root of an integration checkout.
+	recipesManifest = "infra/recipes"
+
+	// Recipes.git remote.
+	recipesRemote = "https://fuchsia.googlesource.com/infra/recipes"
+)
+
+// RecipesExe represents a directory containing recipe code capable of being run
+// as a luciexe.
+type RecipesExe interface {
+	// LuciexeCommand returns a command that will run the recipes as a LUCI
+	// executable.
+	LuciexeCommand() ([]string, error)
+}
+
+// recipeBundle represents a recipe bundle directory downloaded from CAS and
+// originally produced using `recipes.py bundle`.
+type recipeBundle struct {
+	dir string
+}
+
+func (r *recipeBundle) LuciexeCommand() ([]string, error) {
+	return []string{filepath.Join(r.dir, "luciexe")}, nil
+}
+
+// recipeRepo represents a recipe repository downloaded from Git.
+type recipeRepo struct {
+	dir string
+}
+
+func (r *recipeRepo) LuciexeCommand() ([]string, error) {
+	return recipesPyCommand(r.dir, "luciexe")
+}
+
+// DownloadRecipes downloads recipes from Git or CAS depending on the build
+// input.
+func DownloadRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) (RecipesExe, error) {
+	casRef := &apipb.CASReference{}
+	if err := props.GetProtoInputProperty(build, ledCASRecipeBundleProp, casRef); err != nil {
+		return nil, err
+	}
+	if casRef.CasInstance != "" {
+		// We're running as a led job that was launched using `led
+		// edit-recipe-bundle -property-only`. So download the referenced recipe
+		// bundle from CAS and execute that, rather than checking out recipes
+		// from Git.
+		logging.Infof(ctx, "Downloading recipe bundle from CAS: %+v", casRef)
+		if err := downloadRecipeBundle(ctx, casRef, recipesDir); err != nil {
+			return nil, err
+		}
+		return &recipeBundle{dir: recipesDir}, nil
+	}
+
+	if err := checkoutRecipes(ctx, build, integrationDir, recipesDir); err != nil {
+		return nil, err
+	}
+	if err := fetchRecipeDeps(ctx, recipesDir); err != nil {
+		return nil, err
+	}
+	return &recipeRepo{dir: recipesDir}, nil
+}
+
+// checkoutRecipes resolves the recipe version to check out, then checks out the
+// recipes repo at the specified recipesDir.
+//
+// If the build input has a recipe change, then checkout directly using the
+// build input.
+//
+// Otherwise, checkout at the revision specified by Build.Input.Properties.
+func checkoutRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) error {
+	recipesURL, err := url.Parse(recipesRemote)
+	if err != nil {
+		return fmt.Errorf("could not parse URL %s", recipesRemote)
+	}
+	var input *buildbucketpb.Build_Input
+	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
+	if err != nil {
+		return fmt.Errorf("could not determine whether build input has recipe change: %w", err)
+	}
+	if hasRecipeChange {
+		input = build.Input
+	} else {
+		// Use the recipe version from the checkout integrationDir.
+		manifestXML, err := os.Open(filepath.Join(integrationDir, recipesManifest))
+		if err != nil {
+			return fmt.Errorf("failed to read recipes manifest file: %s: %w", filepath.Join(integrationDir, recipesManifest), err)
+		}
+		defer manifestXML.Close()
+		proj, err := manifest.ResolveRecipesProject(manifestXML, recipesRemote)
+		if err != nil {
+			return err
+		}
+		input = &buildbucketpb.Build_Input{
+			GitilesCommit: &buildbucketpb.GitilesCommit{
+				Host:    recipesURL.Host,
+				Project: strings.TrimLeft(recipesURL.Path, "/"),
+				Id:      proj.Revision,
+			},
+		}
+	}
+	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
+	defer cancel()
+	if err := checkout.Checkout(tctx, input, *recipesURL, "", recipesDir); err != nil {
+		return fmt.Errorf("failed to checkout recipes repo: %w", err)
+	}
+	return nil
+}
+
+// fetchRecipeDeps runs `recipes.py fetch`, which checks out all recipe git
+// repos that the current recipes repo repends on. `recipes.py luciexe` would
+// handle fetching deps even if we didn't run `recipes.py fetch` separately
+// beforehand, but running `recipes.py fetch` separately makes it easier to
+// distinguish between fetch errors (which are generally caused by transient Git
+// server issues) and true build errors within the executed recipe.
+func fetchRecipeDeps(ctx context.Context, recipesDir string) error {
+	cmd, err := recipesPyCommand(recipesDir, "fetch")
+	if err != nil {
+		return err
+	}
+	if err := exec.CommandContext(ctx, cmd[0], cmd[1:]...).Run(); err != nil {
+		return fmt.Errorf("failed to fetch recipe deps: %w", err)
+	}
+	return nil
+}
+
+// recipesPyCommand constructs inputs to an exec.Cmd for running the `recipes.py`
+// script found in `recipesDir` with the specified arguments.
+func recipesPyCommand(recipesDir string, recipesPyArgs ...string) ([]string, error) {
+	python, err := exec.LookPath("python")
+	if err != nil {
+		return nil, fmt.Errorf("could not find python on PATH: %w", err)
+	}
+	cmd := []string{python, filepath.Join(recipesDir, "recipes.py")}
+	cmd = append(cmd, recipesPyArgs...)
+	return cmd, nil
+}
+
+// downloadRecipeBundle downloads the CAS archive identified by casRef to
+// recipesDir.
+func downloadRecipeBundle(ctx context.Context, casRef *apipb.CASReference, recipesDir string) error {
+	client, err := casclient.NewLegacy(ctx, casRef.CasInstance, chromeinfra.DefaultAuthOptions(), true)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	d := digest.Digest{
+		Hash: casRef.Digest.Hash,
+		Size: casRef.Digest.SizeBytes,
+	}
+	if _, _, err := client.DownloadDirectory(ctx, d, recipesDir, filemetadata.NewNoopCache()); err != nil {
+		return fmt.Errorf("failed to download recipe bundle from CAS: %w", err)
+	}
+	return nil
+}
