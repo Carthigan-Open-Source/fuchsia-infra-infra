@@ -18,64 +18,47 @@ func TestGetStringInputProperty(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		build         *buildbucketpb.Build
+		name          string
+		props         map[string]interface{}
 		expectedValue string
 		expectErr     bool
 	}{
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"string": {
-								Kind: &structpb.Value_StringValue{
-									StringValue: "foo",
-								},
-							},
-						},
-					},
-				},
+			name: "valid string",
+			props: map[string]interface{}{
+				"string": "foo",
 			},
 			expectedValue: "foo",
 		},
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{},
-				},
-			},
+			name:          "unset",
+			props:         map[string]interface{}{},
 			expectedValue: "",
 		},
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"string": {
-								Kind: &structpb.Value_NumberValue{
-									NumberValue: 123,
-								},
-							},
-						},
-					},
-				},
+			name: "invalid value",
+			props: map[string]interface{}{
+				"string": 123,
 			},
 			expectErr: true,
 		},
 	}
 
 	for _, test := range tests {
-		value, err := GetStringInputProperty(test.build, "string")
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
+		t.Run(test.name, func(t *testing.T) {
+			build := buildWithProperties(t, test.props)
+			value, err := GetStringInputProperty(build, "string")
+			if err == nil {
+				if test.expectErr {
+					t.Fatalf("expected error, got nil")
+				}
+			} else if !test.expectErr {
+				t.Fatalf("got unexpected error %v", err)
 			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		if value != test.expectedValue {
-			t.Fatalf("expected string value %s, got %s", test.expectedValue, value)
-		}
+			if value != test.expectedValue {
+				t.Fatalf("expected string value %s, got %s", test.expectedValue, value)
+			}
+		})
 	}
 }
 
@@ -83,64 +66,47 @@ func TestGetBoolInputProperty(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		build       *buildbucketpb.Build
-		expectValue bool
-		expectErr   bool
+		name          string
+		props         map[string]interface{}
+		expectedValue bool
+		expectErr     bool
 	}{
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"bool": {
-								Kind: &structpb.Value_BoolValue{
-									BoolValue: true,
-								},
-							},
-						},
-					},
-				},
+			name: "valid bool",
+			props: map[string]interface{}{
+				"bool": true,
 			},
-			expectValue: true,
+			expectedValue: true,
 		},
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{},
-				},
-			},
-			expectValue: false,
+			name:          "unset",
+			props:         map[string]interface{}{},
+			expectedValue: false,
 		},
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"bool": {
-								Kind: &structpb.Value_NumberValue{
-									NumberValue: 123,
-								},
-							},
-						},
-					},
-				},
+			name: "invalid value",
+			props: map[string]interface{}{
+				"bool": 123,
 			},
 			expectErr: true,
 		},
 	}
 
 	for _, test := range tests {
-		value, err := GetBoolInputProperty(test.build, "bool")
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
+		t.Run(test.name, func(t *testing.T) {
+			build := buildWithProperties(t, test.props)
+			value, err := GetBoolInputProperty(build, "bool")
+			if err == nil {
+				if test.expectErr {
+					t.Fatalf("expected error, got nil")
+				}
+			} else if !test.expectErr {
+				t.Fatalf("got unexpected error %v", err)
 			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		if value != test.expectValue {
-			t.Fatalf("expected bool value %v, got %v", test.expectValue, value)
-		}
+			if value != test.expectedValue {
+				t.Fatalf("expected bool value %v, got %v", test.expectedValue, value)
+			}
+		})
 	}
 }
 
@@ -148,38 +114,23 @@ func TestSetInputProperty(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		build     *buildbucketpb.Build
+		name      string
+		props     map[string]interface{}
 		key       string
 		value     interface{}
 		expectErr bool
 	}{
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{},
-				},
-			},
+			name:  "string value",
+			props: map[string]interface{}{},
 			key:   "foo",
 			value: "bar",
 		},
 		{
-			build: &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{
-					Properties: &structpb.Struct{
-						Fields: map[string]*structpb.Value{
-							"foo": {
-								Kind: &structpb.Value_StructValue{
-									StructValue: &structpb.Struct{
-										Fields: map[string]*structpb.Value{
-											"foo": {Kind: &structpb.Value_StringValue{
-												StringValue: "",
-											}},
-										},
-									},
-								},
-							},
-						},
-					},
+			name: "overwrite nested value",
+			props: map[string]interface{}{
+				"foo": map[string]interface{}{
+					"foo": "",
 				},
 			},
 			key:   "foo",
@@ -188,33 +139,38 @@ func TestSetInputProperty(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		err := SetInputProperty(test.build, test.key, test.value)
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
+		t.Run(test.name, func(t *testing.T) {
+			build := buildWithProperties(t, test.props)
+			err := SetInputProperty(build, test.key, test.value)
+			if err == nil {
+				if test.expectErr {
+					t.Fatalf("expected error, got nil")
+				}
+			} else if !test.expectErr {
+				t.Fatalf("got unexpected error %v", err)
 			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		gotValue, err := GetStringInputProperty(test.build, test.key)
-		if err == nil {
-			if test.expectErr {
-				t.Fatalf("expected error, got nil")
+			gotValue, err := GetStringInputProperty(build, test.key)
+			if err == nil {
+				if test.expectErr {
+					t.Fatalf("expected error, got nil")
+				}
+			} else if !test.expectErr {
+				t.Fatalf("got unexpected error %v", err)
 			}
-		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
-		}
-		if test.value != gotValue {
-			t.Fatalf("expected value %s, got %s", test.value, gotValue)
-		}
+			if test.value != gotValue {
+				t.Fatalf("expected value %s, got %s", test.value, gotValue)
+			}
+		})
 	}
 }
 
 func TestGetProtoInputProperty(t *testing.T) {
-	testCases := []struct {
-		name       string
-		key        string
-		properties map[string]interface{}
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		key   string
+		props map[string]interface{}
 		// We somewhat arbitrarily choose CASReference as the proto message for
 		// testing this general-purpose function because it contains a good mix
 		// of field types, and it's a type that we actually care about reading
@@ -224,7 +180,7 @@ func TestGetProtoInputProperty(t *testing.T) {
 		{
 			name: "property missing",
 			key:  "prop",
-			properties: map[string]interface{}{
+			props: map[string]interface{}{
 				"foo": "bar",
 			},
 			expected: &apipb.CASReference{},
@@ -232,7 +188,7 @@ func TestGetProtoInputProperty(t *testing.T) {
 		{
 			name: "property set",
 			key:  "prop",
-			properties: map[string]interface{}{
+			props: map[string]interface{}{
 				"prop": map[string]interface{}{
 					"cas_instance": "cas_instance_name",
 					"digest": map[string]interface{}{
@@ -252,22 +208,31 @@ func TestGetProtoInputProperty(t *testing.T) {
 			},
 		},
 	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			properties, err := structpb.NewStruct(tc.properties)
-			if err != nil {
-				t.Fatal(err)
-			}
-			build := &buildbucketpb.Build{
-				Input: &buildbucketpb.Build_Input{Properties: properties},
-			}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			build := buildWithProperties(t, test.props)
 			casRef := &apipb.CASReference{}
-			if err := GetProtoInputProperty(build, tc.key, casRef); err != nil {
+			if err := GetProtoInputProperty(build, test.key, casRef); err != nil {
 				t.Fatal(err)
 			}
-			if diff := cmp.Diff(tc.expected, casRef, protocmp.Transform()); diff != "" {
+			if diff := cmp.Diff(test.expected, casRef, protocmp.Transform()); diff != "" {
 				t.Errorf("Unexpected CAS reference diff (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// buildWithProperties returns a Build proto object with the given input
+// properties.
+func buildWithProperties(t *testing.T, props map[string]interface{}) *buildbucketpb.Build {
+	t.Helper()
+	structProps, err := structpb.NewStruct(props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &buildbucketpb.Build{
+		Input: &buildbucketpb.Build_Input{
+			Properties: structProps,
+		},
 	}
 }
