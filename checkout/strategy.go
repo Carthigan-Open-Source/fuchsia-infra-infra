@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/golang/protobuf/proto"
-
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+
 	"go.fuchsia.dev/infra/execution"
 )
 
@@ -108,7 +108,7 @@ func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Execut
 
 	cmds := [][]string{
 		// Checkout the patch.
-		{git, "init"},
+		{git, "init", "--quiet"},
 		{git, "remote", "add", "origin", url},
 		{git, "fetch", fetchOpt, "origin", ref},
 		{git, "checkout", "--force", "FETCH_HEAD"},
@@ -144,7 +144,7 @@ func (c checkoutCommit) Equal(o strategy) bool {
 func (c checkoutCommit) Checkout(ctx context.Context, executor *execution.Executor) error {
 	url := fmt.Sprintf("https://%s/%s", c.commit.Host, c.commit.Project)
 	return executor.ExecAll(ctx, [][]string{
-		{git, "init"},
+		{git, "init", "--quiet"},
 		{git, "remote", "add", "origin", url},
 		{git, "fetch", "--depth=1", "origin", c.commit.Id},
 		{git, "checkout", "FETCH_HEAD"},
