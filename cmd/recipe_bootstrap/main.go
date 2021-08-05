@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -29,6 +30,7 @@ import (
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
+	"go.chromium.org/luci/luciexe/exe"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -147,7 +149,7 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	}
 	revision, err := resolveRef(ctx, host, project, ref)
 	if err != nil {
-		return fmt.Errorf("failed to resolve %s HEAD: %v", ref, err)
+		return fmt.Errorf("failed to resolve %s HEAD: %w", ref, err)
 	}
 	build.Input.GitilesCommit = &buildbucketpb.GitilesCommit{
 		Host:    host,
@@ -156,16 +158,6 @@ func ensureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 		Ref:     ref,
 	}
 	return nil
-}
-
-// getBuilderFilePath returns the builder file path to read the build input properties.
-func getBuilderFilePath(integrationDir string, build *buildbucketpb.Build) string {
-	// TODO(fxbug.dev//71232): switch to "builders" directory once all maintained release branches are newer.
-	return filepath.Join(
-		integrationDir, "infra", "config", "generated", build.Builder.Project,
-		"for_review_only", "buildbucket", build.Builder.Bucket,
-		fmt.Sprintf("%s.textproto", build.Builder.Builder),
-	)
 }
 
 // checkoutIntegration checks out the integration.git repo and returns the path
@@ -265,52 +257,110 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 // resolveBuildProperties resolves the build input properties to use.
 //
 // If enable_property_versioning is set, merge the build input properties with
-// integration properties.
-func resolveBuildProperties(builderFilePath string, build *buildbucketpb.Build) error {
-	enablePropertyVersion, err := props.GetBoolInputProperty(build, "enable_property_versioning")
-	if err != nil {
+// versioned properties from integration.git.
+func resolveBuildProperties(ctx context.Context, integrationDir string, build *buildbucketpb.Build) error {
+	if enablePropertyVersioning, err := props.GetBoolInputProperty(build, "enable_property_versioning"); err != nil {
 		return err
-	}
-	// If the enable_property_versioning is not set, we'll use the original input properties.
-	if !enablePropertyVersion {
+	} else if !enablePropertyVersioning {
+		// If `enable_property_versioning` is not set, we'll use the original
+		// input properties.
 		return nil
 	}
-	// Make a copy of the original input properties.
-	originalProperties := build.Input.Properties.AsMap()
-	builderBytes, err := ioutil.ReadFile(builderFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to read builder file %s: %v", builderFilePath, err)
-	}
-	// Replace the input properties with the resolved integration.git properties.
-	build.Input.Properties, err = builderProperties(builderBytes)
+	versionedProperties, err := readVersionedProperties(ctx, integrationDir, build.Builder)
 	if err != nil {
 		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
 	}
-	// Merge the original input properties, which should contain only request properties, into integration.git properties.
-	for property, value := range originalProperties {
-		if err := props.SetInputProperty(build, property, value); err != nil {
-			return fmt.Errorf("failed to set the property %s: %v", property, err)
-		}
-	}
-	return nil
+	// Make a copy of the original input properties.
+	originalProperties := build.Input.Properties.AsMap()
+	// Replace the input properties with the resolved versioned properties.
+	build.Input.Properties = versionedProperties
+	// Merge the original input properties (primarily request properties) into
+	// the versioned properties, letting the request properties take precedence.
+	return exe.WriteProperties(build.Input.Properties, originalProperties)
 }
 
-// Gets builder properties from buildbucketpb.Bucket bytes data.
-func builderProperties(manifestBytes []byte) (*structpb.Struct, error) {
+// readVersionedProperties loads the builder's properties from an integration
+// checkout.
+//
+// Depending on how recent this integration.git checkout is, the properties may
+// come from one of several possible files. Older versions of integration.git
+// stored properties at one of two paths in textproto files that conformed to
+// the `Bucket` schema, whereas modern versions of integration.git store
+// properties in dedicated JSON files.
+//
+// We prefer the most modern format available.
+func readVersionedProperties(ctx context.Context, integrationDir string, builder *buildbucketpb.BuilderID) (*structpb.Struct, error) {
+	// Possible files from which we might be able to read properties. We want to
+	// prioritize more modern files, since older files might be malformed in
+	// later revisions that also have modern files. Hence we use an ordered
+	// slice of structs rather than an unordered map.
+	// TODO(olivernewman): Remove support for reading properties from bucket
+	// files once we no longer care about building versions of integration.git
+	// that don't contain JSON property files.
+	possiblePropertyFiles := []struct {
+		path string
+		// loadFunc specifies how to load properties from such a file into a
+		// proto struct.
+		loadFunc func([]byte, *structpb.Struct) error
+	}{
+		{
+			path:     filepath.Join("properties", builder.Bucket, builder.Builder+".json"),
+			loadFunc: loadPropertiesFromJSONFile,
+		},
+		{
+			path:     filepath.Join("builders", builder.Bucket, builder.Builder+".textproto"),
+			loadFunc: loadPropertiesFromBucketFile,
+		},
+		{
+			path:     filepath.Join("for_review_only", "buildbucket", builder.Bucket, builder.Builder+".textproto"),
+			loadFunc: loadPropertiesFromBucketFile,
+		},
+	}
+	for _, f := range possiblePropertyFiles {
+		absPath := filepath.Join(generatedDirForBuilder(integrationDir, builder), f.path)
+		contents, err := ioutil.ReadFile(absPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				// If one file doesn't exist, fall back to a less modern format.
+				continue
+			}
+			return nil, err
+		}
+		properties := &structpb.Struct{}
+		if err := f.loadFunc(contents, properties); err != nil {
+			return nil, err
+		}
+		logging.Infof(ctx, "Using versioned properties from %s", absPath)
+		return properties, nil
+	}
+	return nil, fmt.Errorf("failed to locate properties file for builder %s", builder)
+}
+
+// generatedDirForBuilder returns the path in an integration.git checkout to the
+// directory containing all the config files for a builder's LUCI project.
+func generatedDirForBuilder(integrationDir string, builder *buildbucketpb.BuilderID) string {
+	return filepath.Join(integrationDir, "infra", "config", "generated", builder.Project)
+}
+
+// loadPropertiesFromBucketFile deserializes a builder's properties from a
+// textproto file conforming to the `Bucket` schema.
+func loadPropertiesFromBucketFile(contents []byte, properties *structpb.Struct) error {
 	builderProto := &buildbucketpb.Bucket{}
-	if err := prototext.Unmarshal(manifestBytes, builderProto); err != nil {
-		return nil, err
+	if err := prototext.Unmarshal(contents, builderProto); err != nil {
+		return err
 	}
 	builders := builderProto.GetSwarming().GetBuilders()
 	if len(builders) != 1 {
-		return nil, fmt.Errorf("expected 1 builder, got %d", len(builders))
+		return fmt.Errorf("expected 1 builder, got %d", len(builders))
 	}
-	properties := builders[0].GetProperties()
-	data := &structpb.Struct{}
-	if err := json.Unmarshal([]byte(properties), data); err != nil {
-		return nil, err
-	}
-	return data, nil
+	propertiesJSON := builders[0].GetProperties()
+	return jsonpb.UnmarshalString(propertiesJSON, properties)
+}
+
+// loadPropertiesFromJSONFile deserializes a builder's properties from a JSON
+// file containing a single JSON object corresponding to the properties.
+func loadPropertiesFromJSONFile(contents []byte, properties *structpb.Struct) error {
+	return jsonpb.Unmarshal(bytes.NewReader(contents), properties)
 }
 
 // executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
@@ -384,7 +434,7 @@ func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *
 	if err := proto.Unmarshal(data, build); err != nil {
 		return nil, nil, fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
 	}
-	if err = ensureGitilesCommit(ctx, build); err != nil {
+	if err := ensureGitilesCommit(ctx, build); err != nil {
 		return nil, nil, fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
 	}
 	integrationDir, err := checkoutIntegration(ctx, build)
@@ -392,22 +442,21 @@ func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = resolveBuildProperties(getBuilderFilePath(integrationDir, build), build); err != nil {
+	if err := resolveBuildProperties(ctx, integrationDir, build); err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve the build properties: %w", err)
-	}
-	exe, err := recipes.DownloadRecipes(ctx, build, integrationDir, recipesDir)
-	if err != nil {
-		return nil, nil, err
 	}
 	b, err := json.MarshalIndent(build.Input.Properties, "", "  ")
 	if err != nil {
-		err = fmt.Errorf("failed to marshal build input properties: %w", err)
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("failed to marshal build input properties: %w", err)
 	}
 	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log
 	// once it's possible for recipe_bootstrap to emit build.proto to the same
 	// Logdog stream as the recipe engine.
 	logging.Infof(ctx, "Resolved input properties: %s", string(b))
+	exe, err := recipes.DownloadRecipes(ctx, build, integrationDir, recipesDir)
+	if err != nil {
+		return nil, nil, err
+	}
 	return exe, build, nil
 }
 
