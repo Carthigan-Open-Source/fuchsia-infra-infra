@@ -10,20 +10,17 @@ as their executable. See the
 [lucicfg documentation](https://chromium.googlesource.com/infra/luci/luci-go/+/master/lucicfg/doc/#luci.executable)
 for more information.
 
-## Recipe version resolution
+## Behavior
 
-The "recipe version" is a recipes.git revision, which is resolved through a
-decision tree on build.proto. See [main file](main.go).
-
-## Builder properties resolution
+### Builder properties resolution
 
 If the input build.proto has the `enable_property_versioning` property set to
 `true`, recipe_bootstrap will read properties from a file in integration.git, at
-the same integration revision as was used to obtain the recipe version.
+a revision determined by the input build.proto.
 
-The path to this file is calculated based on the builder information in the
-input build.proto, specifically
-`infra/config/generated/<project>/for_review_only/buildbucket/<bucket>/<builder>.textproto`,
+The path to the properties file is calculated based on the builder information
+in the input build.proto, specifically
+`infra/config/generated/<project>/properties/<bucket>/<builder>.json`,
 where `<project>`, `<bucket>`, and `<builder>` each come from the corresponding
 field of the input build.proto under the top-level `builder` field.
 
@@ -35,7 +32,25 @@ However, some properties cannot be versioned because they're needed by
 recipe_bootstrap to resolve the integration repository and revision to checkout.
 See the "Properties" section for a full listing.
 
-## Recipe checkout & execution
+### Recipe version resolution
+
+The "recipe version" is a recipes.git revision, which is resolved through a
+decision tree on build.proto. See [main file](main.go).
+
+The recipe version is normally read from a file in the same integration.git
+checkout that the properties file comes from. However, if the build input
+contains a change to the recipes repository, recipe_bootstrap will check out the
+recipes repository at the input change, rather than at the version pinned in
+integration. That allows us to test recipe changes in presubmit using regular
+tryjobs.
+
+Pinning a recipe version in integration.git makes it possible to "version"
+recipes by using correspondingly old versions of recipes on old release
+branches. That way, HEAD of recipes does not need to maintain backwards
+compatibility with every integration.git release branch we wish to build and
+test, making recipe development much easier.
+
+### Recipe checkout & execution
 
 After recipe_bootstrap has resolved a recipe version, is checks out recipes.git
 at the resolved revision and execs `recipes.py luciexe` within the recipes
