@@ -51,12 +51,6 @@ const (
 	// the build is manually triggered with LUCI scheduler.
 	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
 
-	// Recipe manifest filename relative to root of an integration checkout.
-	recipesManifest = "infra/recipes"
-
-	// Recipes.git remote.
-	recipesRemote = "https://fuchsia.googlesource.com/infra/recipes"
-
 	// Default timeout for checkout operations.
 	defaultCheckoutTimeout = 5 * time.Minute
 )
