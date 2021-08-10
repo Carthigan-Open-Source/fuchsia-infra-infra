@@ -33,18 +33,6 @@ func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, err
 	return val, nil
 }
 
-// Gets bool input property from Build.Input.Properties.
-// If property was not set, returns false and a nil error.
-func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) {
-	var val bool
-	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
-		key: &val,
-	}); err != nil {
-		return false, fmt.Errorf("failed to read %s property: %w", key, err)
-	}
-	return val, nil
-}
-
 // GetProtoInputProperty parses an input property whose value is encoded as
 // jsonpb. If the property is not set, it will return a nil error and leave the
 // proto message as-is.

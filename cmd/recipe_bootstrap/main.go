@@ -248,18 +248,10 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	return integrationURL, revision, nil
 }
 
-// resolveBuildProperties resolves the build input properties to use.
-//
-// If enable_property_versioning is set, merge the build input properties with
-// versioned properties from integration.git.
+// resolveBuildProperties resolves the build input properties to use by reading
+// the builder's properties from integration.git and merging them with the input
+// properties.
 func resolveBuildProperties(ctx context.Context, integrationDir string, build *buildbucketpb.Build) error {
-	if enablePropertyVersioning, err := props.GetBoolInputProperty(build, "enable_property_versioning"); err != nil {
-		return err
-	} else if !enablePropertyVersioning {
-		// If `enable_property_versioning` is not set, we'll use the original
-		// input properties.
-		return nil
-	}
 	versionedProperties, err := readVersionedProperties(ctx, integrationDir, build.Builder)
 	if err != nil {
 		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)

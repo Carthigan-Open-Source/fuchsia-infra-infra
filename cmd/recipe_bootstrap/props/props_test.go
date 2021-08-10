@@ -62,54 +62,6 @@ func TestGetStringInputProperty(t *testing.T) {
 	}
 }
 
-func TestGetBoolInputProperty(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name          string
-		props         map[string]interface{}
-		expectedValue bool
-		expectErr     bool
-	}{
-		{
-			name: "valid bool",
-			props: map[string]interface{}{
-				"bool": true,
-			},
-			expectedValue: true,
-		},
-		{
-			name:          "unset",
-			props:         map[string]interface{}{},
-			expectedValue: false,
-		},
-		{
-			name: "invalid value",
-			props: map[string]interface{}{
-				"bool": 123,
-			},
-			expectErr: true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			build := buildWithProperties(t, test.props)
-			value, err := GetBoolInputProperty(build, "bool")
-			if err == nil {
-				if test.expectErr {
-					t.Fatalf("expected error, got nil")
-				}
-			} else if !test.expectErr {
-				t.Fatalf("got unexpected error %v", err)
-			}
-			if value != test.expectedValue {
-				t.Fatalf("expected bool value %v, got %v", test.expectedValue, value)
-			}
-		})
-	}
-}
-
 func TestSetInputProperty(t *testing.T) {
 	t.Parallel()
 

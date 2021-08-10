@@ -14,9 +14,9 @@ for more information.
 
 ### Builder properties resolution
 
-If the input build.proto has the `enable_property_versioning` property set to
-`true`, recipe_bootstrap will read properties from a file in integration.git, at
-a revision determined by the input build.proto.
+recipe_bootstrap will resolve the build's input properties by reading properties
+from a file in integration.git, at a revision determined by the input
+build.proto.
 
 The path to the properties file is calculated based on the builder information
 in the input build.proto, specifically

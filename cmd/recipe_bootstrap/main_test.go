@@ -29,46 +29,27 @@ func TestResolveBuildProperties(t *testing.T) {
 		expectErr           bool
 	}{
 		{
-			name: "property versioning disabled",
-			inputProperties: map[string]interface{}{
-				"baz": "quux",
-			},
-			// Even if the properties file exists and is non-empty, it should be
-			// ignored if property versioning is disabled.
+			name:            "passes through versioned properties",
+			inputProperties: map[string]interface{}{},
 			versionedProperties: map[string]interface{}{
 				"foo": "bar",
 			},
 			expectProperties: map[string]interface{}{
-				"baz": "quux",
-			},
-		},
-		{
-			name: "property versioning enabled",
-			inputProperties: map[string]interface{}{
-				"enable_property_versioning": true,
-			},
-			versionedProperties: map[string]interface{}{
 				"foo": "bar",
-			},
-			expectProperties: map[string]interface{}{
-				"enable_property_versioning": true,
-				"foo":                        "bar",
 			},
 		},
 		{
 			name: "request properties override versioned properties",
 			inputProperties: map[string]interface{}{
-				"enable_property_versioning": true,
-				"foo":                        "request_value",
+				"foo": "request_value",
 			},
 			versionedProperties: map[string]interface{}{
 				"foo": "versioned_value",
 				"bar": "baz",
 			},
 			expectProperties: map[string]interface{}{
-				"enable_property_versioning": true,
-				"foo":                        "request_value",
-				"bar":                        "baz",
+				"foo": "request_value",
+				"bar": "baz",
 			},
 		},
 	}
