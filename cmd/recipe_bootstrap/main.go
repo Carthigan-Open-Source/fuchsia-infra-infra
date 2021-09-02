@@ -409,7 +409,8 @@ func outputBuildSummary(ctx context.Context, summary string) error {
 
 // setUpRecipes processes the build input to determine which version of recipes
 // to use (possibly from CAS rather than from Git if run by a led job) and
-// downloads that version of the recipes. It returns the
+// downloads that version of the recipes. It returns a `RecipesExe` that can be
+// used to run the recipes (whether they were downloaded from CAS or from Git)
 // as a luciexe, along with the deserialized build.proto.
 func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *buildbucketpb.Build, error) {
 	data, err := ioutil.ReadAll(os.Stdin)
