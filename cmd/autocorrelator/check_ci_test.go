@@ -18,6 +18,7 @@ func TestCheckCI(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
+		name            string
 		log             []*git.Commit
 		builds          []*buildbucketpb.Build
 		status          buildbucketpb.Status
@@ -25,6 +26,7 @@ func TestCheckCI(t *testing.T) {
 		expected        *findings.SummarySimilarity
 	}{
 		{
+			name: "ci is green",
 			log: []*git.Commit{
 				{
 					Id: "D",
@@ -79,6 +81,7 @@ func TestCheckCI(t *testing.T) {
 			},
 		},
 		{
+			name: "ci is red",
 			log: []*git.Commit{
 				{
 					Id: "D",
@@ -93,7 +96,7 @@ func TestCheckCI(t *testing.T) {
 					Id: "A",
 				},
 			},
-			// SUCCESS > FAILURE case, where we are looking for FAILURE.
+			// Simple FAILURE case, where we are looking for FAILURE.
 			builds: []*buildbucketpb.Build{
 				// This build's commit ID is not in the log, and should be
 				// ignored, even though the build's status matches the input
@@ -145,6 +148,7 @@ func TestCheckCI(t *testing.T) {
 			},
 		},
 		{
+			name: "look for purple",
 			log: []*git.Commit{
 				{
 					Id: "D",
@@ -199,6 +203,7 @@ func TestCheckCI(t *testing.T) {
 			},
 		},
 		{
+			name: "look for red",
 			log: []*git.Commit{
 				{
 					Id: "D",
@@ -253,6 +258,7 @@ func TestCheckCI(t *testing.T) {
 		},
 		// Build exhaustion, where we are looking for FAILURE.
 		{
+			name: "build exhaustion",
 			log: []*git.Commit{
 				{
 					Id: "D",
@@ -290,10 +296,12 @@ func TestCheckCI(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		comparator := mockComparator{}
-		ss := checkCI(test.log, test.builds, test.status, test.summaryMarkdown, comparator)
-		if diff := cmp.Diff(test.expected, ss); diff != "" {
-			t.Fatalf("different (-want +got):\n%s", diff)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			comparator := mockComparator{}
+			ss := checkCI(test.log, test.builds, test.status, test.summaryMarkdown, comparator)
+			if diff := cmp.Diff(test.expected, ss); diff != "" {
+				t.Fatalf("different (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
