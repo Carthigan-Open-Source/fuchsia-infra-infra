@@ -41,8 +41,8 @@ def main():
     os_dimension = dimensions.get("os", "Linux").lower()
     cpu_dimension = dimensions.get("cpu", "x64").lower()
     go_env = {
-        "GOOS": {"linux": "linux", "mac": "darwin"}[os_dimension],
-        "GOARCH": {"x64": "amd64", "arm64": "arm"}[cpu_dimension],
+        "GOOS": {"linux": "linux", "mac": "darwin", "windows": "windows"}[os_dimension],
+        "GOARCH": {"x64": "amd64", "arm64": "arm64"}[cpu_dimension],
     }
 
     infra_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -57,8 +57,11 @@ def main():
         # `go build` must be run from within the module containing
         # recipe_bootstrap.
         os.chdir(os.path.join(infra_dir, "cmd", "recipe_bootstrap"))
+        exe_name = "luciexe"
+        if os_dimension == "windows":
+            exe_name += ".exe"
         subprocess.run(
-            ["go", "build", "-o", os.path.join(luciexe_dir, "luciexe"), "."],
+            ["go", "build", "-o", os.path.join(luciexe_dir, exe_name), "."],
             env={**os.environ, **go_env},
             check=True,
         )
