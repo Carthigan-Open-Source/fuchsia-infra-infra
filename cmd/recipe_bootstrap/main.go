@@ -349,39 +349,6 @@ func loadPropertiesFromJSONFile(contents []byte, properties *structpb.Struct) er
 	return jsonpb.Unmarshal(bytes.NewReader(contents), properties)
 }
 
-// executeRecipe exec's `recipes.py luciexe`, passing build.proto through stdin.
-func executeRecipe(ctx context.Context, recipesDir string, build *buildbucketpb.Build, outputPath string) error {
-	args := []string{"luciexe"}
-	if outputPath != "" {
-		args = append(args, "--output", outputPath)
-	}
-	cmd, err := recipeCommand(ctx, recipesDir, args...)
-	if err != nil {
-		return err
-	}
-	inputData, err := proto.Marshal(build)
-	if err != nil {
-		return fmt.Errorf("could not marshal input build: %w", err)
-	}
-	cmd.Stdin = bytes.NewBuffer(inputData)
-	return cmd.Run()
-}
-
-// recipeCommand constructs an exec.Cmd that will run the `recipes.py` script
-// found in `recipesDir` with the specified arguments.
-func recipeCommand(ctx context.Context, recipesDir string, recipesPyArgs ...string) (*exec.Cmd, error) {
-	args := []string{filepath.Join(recipesDir, "recipes.py")}
-	args = append(args, recipesPyArgs...)
-	python, err := exec.LookPath("python")
-	if err != nil {
-		return nil, fmt.Errorf("could not find python on PATH: %w", err)
-	}
-	cmd := exec.CommandContext(ctx, python, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd, nil
-}
-
 // outputBuildSummary outputs error details to the current build's
 // summary_markdown in case of failure.
 func outputBuildSummary(ctx context.Context, summary string) error {
