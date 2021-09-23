@@ -149,11 +149,16 @@ func checkoutRecipes(ctx context.Context, build *buildbucketpb.Build, integratio
 // distinguish between fetch errors (which are generally caused by transient Git
 // server issues) and true build errors within the executed recipe.
 func fetchRecipeDeps(ctx context.Context, recipesDir string) error {
-	cmd, err := recipesPyCommand(recipesDir, "fetch")
+	args, err := recipesPyCommand(recipesDir, "fetch")
 	if err != nil {
 		return err
 	}
-	if err := exec.CommandContext(ctx, cmd[0], cmd[1:]...).Run(); err != nil {
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	// We want to make logs visible, but stdout is reserved for luciexe
+	// communication so we must pipe all output to stderr.
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to fetch recipe deps: %w", err)
 	}
 	return nil
