@@ -403,6 +403,19 @@ func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to marshal build input properties: %w", err)
 	}
+	usePy3, err := props.GetBoolInputProperty(build, "recipes_use_py3")
+	if err != nil {
+		return nil, nil, err
+	}
+	if usePy3 {
+		// TODO(fxbug.dev/83858): Set this env var unconditionally
+		// once we no longer need to support running recipes from release
+		// branches where they didn't yet support Python 3.
+		if err := os.Setenv("RECIPES_USE_PY3", "true"); err != nil {
+			return nil, nil, err
+		}
+		logging.Infof(ctx, "Using Python 3")
+	}
 	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log
 	// once it's possible for recipe_bootstrap to emit build.proto to the same
 	// Logdog stream as the recipe engine.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
@@ -161,11 +162,24 @@ func fetchRecipeDeps(ctx context.Context, recipesDir string) error {
 // recipesPyCommand constructs inputs to an exec.Cmd for running the `recipes.py`
 // script found in `recipesDir` with the specified arguments.
 func recipesPyCommand(recipesDir string, recipesPyArgs ...string) ([]string, error) {
-	python, err := exec.LookPath("python")
-	if err != nil {
-		return nil, fmt.Errorf("could not find python on PATH: %w", err)
+	var cmd []string
+	if runtime.GOOS == "windows" {
+		// Windows doesn't support shebangs, so we can't run recipes.py
+		// directly. Instead we need to pass it as a script to the Python
+		// executable.
+		//
+		// TODO(olivernweman): For simplicity, we should really do this
+		// regardless of the OS once all release branches use a version of
+		// recipes.py that supports Python 3. It just so happens that no Windows
+		// builders run on release branches, which is why we can get away with
+		// doing this for Windows.
+		python, err := exec.LookPath("python3")
+		if err != nil {
+			return nil, fmt.Errorf("could not find python3 on PATH: %w", err)
+		}
+		cmd = append(cmd, python)
 	}
-	cmd := []string{python, filepath.Join(recipesDir, "recipes.py")}
+	cmd = append(cmd, filepath.Join(recipesDir, "recipes.py"))
 	cmd = append(cmd, recipesPyArgs...)
 	return cmd, nil
 }
