@@ -50,6 +50,10 @@ const (
 
 	// Constants for retrying communication with GCS.
 	retryAttempts = 10
+
+	// finishTimeout is the timeout we allow the subprocess to complete in
+	// after we send a SIGTERM.
+	finishTimeout = 10 * time.Second
 )
 
 var (
@@ -104,19 +108,73 @@ func main() {
 }
 
 func runSubcommand(ctx context.Context, subCmd []string) error {
-	cmd := exec.CommandContext(ctx, subCmd[0], subCmd[1:]...)
+	cmd := exec.Command(subCmd[0], subCmd[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+
 	// Set a process group ID so we can kill the entire group,
 	// meaning the process and any of its children.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	// Spin off handler to exit subprocesses cleanly via SIGTERM.
+	processDone := make(chan struct{})
+	var processMu sync.Mutex
+	go func() {
+		select {
+		case <-processDone:
+		case <-ctx.Done():
+			// We need to check if the process is nil because it won't exist if
+			// it has been SIGKILL'd already.
+			processMu.Lock()
+			defer processMu.Unlock()
+			if cmd.Process != nil {
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					log.Printf("exited cmd with error %s", err)
+				}
+				// If the subprocess doesn't complete within the finishTimeout,
+				// send a SIGKILL to force it to exit.
+				go func() {
+					select {
+					case <-processDone:
+					case <-time.After(finishTimeout):
+						log.Printf("killing process %d", cmd.Process.Pid)
+						// Negating the process ID means interpret it as a process group ID, so
+						// we kill the subprocess and all of its children.
+						if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+							log.Printf("killed cmd with error %s", err)
+						}
+					}
+				}()
+			}
+		}
+	}()
+
+	// Ensure that the context still exists before running the subprocess.
+	if ctx.Err() != nil {
+		log.Print("context exited before starting subprocess")
+		return ctx.Err()
+	}
+
+	// We need to make this a critical section because running Start changes
+	// cmd.Process, which we attempt to access in the goroutine above. Not locking
+	// causes a data race.
+	processMu.Lock()
 	log.Printf("starting: %v", subCmd)
-	if err := cmd.Start(); err != nil {
+	err := cmd.Start()
+	processMu.Unlock()
+	if err != nil {
+		close(processDone)
 		return err
 	}
-	err := cmd.Wait()
+	// Since we wait for the command to complete even if we send a SIGTERM when the
+	// context is canceled, it is up to the underlying command to exit with the
+	// proper exit code after handling a SIGTERM.
+	err = cmd.Wait()
+	close(processDone)
 	if err != nil && ctx.Err() != nil {
-		// Negating the process ID means interpret it as a process group ID.
+		// If the subprocess was terminated early and completed without terminating
+		// its child processes, kill any remaining processes in the group.
+		log.Printf("killing process %d", cmd.Process.Pid)
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		return ctx.Err()
 	}
