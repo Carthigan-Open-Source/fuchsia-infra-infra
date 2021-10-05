@@ -119,7 +119,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	gitilesClient, err := gitiles.NewClient(ctx, strings.Replace(c.gerritHost, "-review", "", 1), c.gerritProject, authClient)
+	gitilesClient, err := gitiles.NewClient(strings.Replace(c.gerritHost, "-review", "", 1), c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}

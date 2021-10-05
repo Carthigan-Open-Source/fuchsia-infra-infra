@@ -173,7 +173,7 @@ func (c *checkCIRun) main() error {
 	// search range.
 	gitilesHost := builds[0].Input.GitilesCommit.Host
 	gitilesProject := builds[0].Input.GitilesCommit.Project
-	gitilesClient, err := gitiles.NewClient(ctx, gitilesHost, gitilesProject, authClient)
+	gitilesClient, err := gitiles.NewClient(gitilesHost, gitilesProject, authClient)
 	if err != nil {
 		return fmt.Errorf("failed to initialize gitiles client for %s/%s: %v", gitilesHost, gitilesProject, err)
 	}

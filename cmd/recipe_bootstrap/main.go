@@ -62,7 +62,7 @@ func resolveRef(ctx context.Context, host, project, ref string) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("could not initialize auth client: %w", err)
 	}
-	client, err := gitiles.NewClient(ctx, host, project, authClient)
+	client, err := gitiles.NewClient(host, project, authClient)
 	if err != nil {
 		return "", fmt.Errorf("could not initialize gitiles client: %w", err)
 	}

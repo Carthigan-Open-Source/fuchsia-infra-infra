@@ -18,15 +18,16 @@ import (
 type gitilesClientWrapper struct {
 	client  gitilespb.GitilesClient
 	project string
+	host    string
 }
 
 // NewClient returns a gitilesClientWrapper for a host and project.
-func NewClient(ctx context.Context, host, project string, httpClient *http.Client) (*gitilesClientWrapper, error) {
+func NewClient(host, project string, httpClient *http.Client) (*gitilesClientWrapper, error) {
 	client, err := gitiles.NewRESTClient(httpClient, host, true)
 	if err != nil {
 		return nil, err
 	}
-	return &gitilesClientWrapper{client: client, project: project}, nil
+	return &gitilesClientWrapper{client: client, project: project, host: host}, nil
 }
 
 // LatestCommit resolves a ref to a revision.
@@ -45,11 +46,12 @@ func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCo
 		Committish: committish,
 		PageSize:   numCommits,
 	})
+	url := fmt.Sprintf("%s/%s/+/%s", c.host, c.project, committish)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get log for project %s: %v", c.project, err)
+		return nil, fmt.Errorf("failed to get log for %s: %v", url, err)
 	}
 	if len(resp.Log) == 0 {
-		return nil, fmt.Errorf("empty log for project %s", c.project)
+		return nil, fmt.Errorf("empty log for %s", url)
 	}
 	return resp.Log, nil
 }
