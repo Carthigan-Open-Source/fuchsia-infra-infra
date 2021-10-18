@@ -18,68 +18,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
-func TestChooseIntegrationRef(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name                string
-		properties          map[string]interface{}
-		recipesHostOverride string
-		commit              *buildbucketpb.GitilesCommit
-		expectedRef         string
-	}{
-		{
-			name:        "empty input",
-			expectedRef: fallbackRef,
-		},
-		{
-			name: "ref from commit",
-			commit: &buildbucketpb.GitilesCommit{
-				Ref: "refs/heads/COMMIT_REF",
-			},
-			expectedRef: "refs/heads/COMMIT_REF",
-		},
-		{
-			name: "ref overridden",
-			properties: map[string]interface{}{
-				"recipes_integration_ref_override": "refs/heads/OVERRIDE",
-			},
-			commit: &buildbucketpb.GitilesCommit{
-				Ref: "refs/heads/COMMIT_REF",
-			},
-			expectedRef: "refs/heads/OVERRIDE",
-		},
-		{
-			name:                "host overridden",
-			recipesHostOverride: "foo.googlesource.com",
-			commit: &buildbucketpb.GitilesCommit{
-				Ref: "refs/heads/COMMIT_REF",
-			},
-			expectedRef: fallbackRef,
-		},
-	}
-
-	for _, test := range tests {
-		props, err := structpb.NewStruct(test.properties)
-		if err != nil {
-			t.Fatal(err)
-		}
-		build := &buildbucketpb.Build{
-			Input: &buildbucketpb.Build_Input{
-				Properties:    props,
-				GitilesCommit: test.commit,
-			},
-		}
-		gotRef, err := chooseIntegrationRef(build, test.recipesHostOverride)
-		if err != nil {
-			t.Fatalf("Unexpected error: %s", err)
-		}
-		if gotRef != test.expectedRef {
-			t.Errorf("Got ref %q, expected %q", gotRef, test.expectedRef)
-		}
-	}
-}
-
 func TestResolveBuildProperties(t *testing.T) {
 	t.Parallel()
 

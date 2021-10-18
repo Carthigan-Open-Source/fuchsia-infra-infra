@@ -43,9 +43,8 @@ import (
 )
 
 const (
-	// Fallback ref to fetch, when build has no input, e.g. when the build is
-	// manually triggered with LUCI scheduler, or when the recipes_host_override
-	// property is set.
+	// Fallback ref to fetch, when build has no input, e.g. when the build is manually
+	// triggered with LUCI scheduler, or when the recipes_host_override property is set.
 	fallbackRef = "refs/heads/main"
 
 	// Default integration.git remote, for when build has no input, e.g. when
@@ -210,7 +209,7 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 		return integrationURL, baseRevisionProperty, nil
 	}
 
-	commit := build.Input.GetGitilesCommit()
+	commit := build.Input.GitilesCommit
 	if integrationURL.Host == commit.Host && integrationURL.Path == commit.Project {
 		// Either the build was triggered on an integration change and we
 		// already resolved a base revision with `ensureGitilesCommit`, or the
@@ -223,9 +222,22 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	// Otherwise we haven't yet resolved an integration base revision, so we
 	// need to choose the correct integration ref to resolve and then resolve
 	// that ref to a revision.
-	ref, err := chooseIntegrationRef(build, recipesHostOverride)
+
+	overrideRef, err := props.GetStringInputProperty(build, "recipes_integration_ref_override")
 	if err != nil {
 		return nil, "", err
+	}
+	var ref string
+	if overrideRef != "" {
+		ref = overrideRef
+	} else if commit.Ref != "" {
+		// This assumes that for every ref `refs/heads/foo` of every repository
+		// pinned in integration that we care about submitting changes to, there
+		// exists a corresponding ref `refs/heads/foo` in the integration
+		// repository.
+		ref = commit.Ref
+	} else {
+		ref = fallbackRef
 	}
 
 	revision, err := resolveRef(ctx, integrationURL.Host, integrationURL.Path, ref)
@@ -234,33 +246,6 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	}
 
 	return integrationURL, revision, nil
-}
-
-// chooseIntegrationRef selects the ref (i.e. branch) of the integration
-// repository to check out.
-func chooseIntegrationRef(build *buildbucketpb.Build, recipesHostOverride string) (string, error) {
-	overrideRef, err := props.GetStringInputProperty(build, "recipes_integration_ref_override")
-	if err != nil {
-		return "", err
-	}
-
-	if overrideRef != "" {
-		return overrideRef, nil
-	} else if recipesHostOverride != "" {
-		// If recipes_host_override is set then commit.Ref may well not
-		// correspond to a valid integration ref because the repo is likely from
-		// a separate Gerrit host whose branches aren't kept in sync with those
-		// of an integration repo. So we should disregard commit.Ref and just
-		// use the fallback ref.
-		return fallbackRef, nil
-	} else if commitRef := build.Input.GetGitilesCommit().GetRef(); commitRef != "" {
-		// This assumes that for every ref `refs/heads/foo` of every repository
-		// pinned in integration that we care about submitting changes to, there
-		// exists a corresponding ref `refs/heads/foo` in the integration
-		// repository.
-		return commitRef, nil
-	}
-	return fallbackRef, nil
 }
 
 // resolveBuildProperties resolves the build input properties to use by reading

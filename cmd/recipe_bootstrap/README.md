@@ -7,7 +7,7 @@ The tool implements the
 [luciexe protocol](https://pkg.go.dev/go.chromium.org/luci/luciexe). Fuchsia
 Buildbucket builders which require recipe versioning should configure the tool
 as their executable. See the
-[lucicfg documentation](https://chromium.googlesource.com/infra/luci/luci-go/+/HEAD/lucicfg/doc/#luci.executable)
+[lucicfg documentation](https://chromium.googlesource.com/infra/luci/luci-go/+/master/lucicfg/doc/#luci.executable)
 for more information.
 
 ## Behavior
@@ -106,12 +106,6 @@ in the build input.
 Similar to `recipes_host_override`, this is useful for builders that are
 triggered by non-Fuchsia-owned repositories, for which we can't assume that the
 triggering ref will correspond to a valid integration.git ref.
-
-recipe_bootstrap automatically infers `recipes_integration_ref_override` to be
-"refs/heads/main" if `recipes_host_override` is set, so it's not necessary to
-set `recipes_integration_ref_override` on a builder that already has
-`recipes_host_override` set (unless a different integration ref is desired,
-which is rare).
 
 ## Testing with led
 
