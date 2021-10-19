@@ -363,8 +363,12 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 	}
 	// TODO(nmulcahey): sysctl isn't configurable via the config file.
 	// Don't forget to move this to Salt.
+	// We cannot enable IPv6 when using host mode networking as docker
+	// no longer allows changing sysctls that also modify the host system.
 	sysctlMap := make(map[string]string)
-	sysctlMap["net.ipv6.conf.all.disable_ipv6"] = "0"
+	if cfg.NetworkMode != "host" {
+		sysctlMap["net.ipv6.conf.all.disable_ipv6"] = "0"
+	}
 	hostConfig := container.HostConfig{
 		Resources: container.Resources{
 			Memory:     int64(c.memory) * 1024 * 1024 * 1024,
