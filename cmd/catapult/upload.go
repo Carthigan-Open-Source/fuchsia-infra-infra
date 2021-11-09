@@ -7,11 +7,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io/ioutil"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +20,10 @@ import (
 	"github.com/google/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
+	"go.chromium.org/luci/common/errors"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/retry"
+	"go.chromium.org/luci/common/retry/transient"
 )
 
 // FuchsiaUserAgent is used to set Fuchsia's User-Agent HTTP header for requests
@@ -96,7 +98,7 @@ func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...int
 
 	inputFile := f.Arg(0)
 	if err := uploadData(ctx, cmd.url, inputFile, cmd.timeout, opts); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		logging.Errorf(ctx, "%s", err)
 		return subcommands.ExitFailure
 	}
 
@@ -170,16 +172,38 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	}
 	client.Timeout = timeout
 
-	// TODO(kjharland): Add retry functionality here.
-	response, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return errors.New(response.Status)
-	}
-
-	log.Println(response.Status)
-	return nil
+	retryPolicy := transient.Only(func() retry.Iterator {
+		return &retry.ExponentialBackoff{
+			Limited: retry.Limited{
+				Delay:   5 * time.Second,
+				Retries: 3,
+			},
+			Multiplier: 2,
+		}
+	})
+	return retry.Retry(ctx, retryPolicy, func() error {
+		response, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		// We don't need to use the body, but we must still read and close it to
+		// ensure it's safe to reuse the same client if we retry.
+		defer response.Body.Close()
+		body, err := ioutil.ReadAll(response.Body)
+		if err != nil {
+			return err
+		}
+		if len(body) > 0 {
+			logging.Debugf(ctx, "Response from Catapult: %s", body)
+		}
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			logging.Warningf(ctx, "Got error from Catapult: %s", response.Status)
+			err = errors.New(response.Status)
+			if response.StatusCode >= 500 {
+				err = transient.Tag.Apply(err)
+			}
+			return err
+		}
+		return nil
+	}, nil)
 }

@@ -10,11 +10,13 @@ import (
 	"os"
 
 	"github.com/google/subcommands"
+	"go.chromium.org/luci/common/logging/gologger"
 )
 
 func main() {
 	subcommands.Register(&UploadCommand{}, "")
-
 	flag.Parse()
-	os.Exit(int(subcommands.Execute(context.Background())))
+
+	ctx := gologger.StdConfig.Use(context.Background())
+	os.Exit(int(subcommands.Execute(ctx)))
 }
