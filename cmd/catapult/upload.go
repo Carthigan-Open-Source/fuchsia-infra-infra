@@ -158,11 +158,6 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 		return fmt.Errorf("input is not valid JSON: %v", err)
 	}
 
-	req, err := CreateUploadRequest(catapultURL, string(requestBody))
-	if err != nil {
-		return fmt.Errorf("create request: %v", err.Error())
-	}
-
 	// The LUCI authenticator used to authenticate the request. Silent login
 	// prevents an interactive login session when running from CI bots.
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, authOpts)
@@ -182,6 +177,12 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 		}
 	})
 	return retry.Retry(ctx, retryPolicy, func() error {
+		// client.Do mutates the request object so we must create a new request
+		// for every attempt.
+		req, err := CreateUploadRequest(catapultURL, string(requestBody))
+		if err != nil {
+			return fmt.Errorf("create request: %w", err)
+		}
 		response, err := client.Do(req)
 		if err != nil {
 			return err
