@@ -8,10 +8,15 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
+	"go.chromium.org/luci/common/retry"
+	"go.chromium.org/luci/common/retry/transient"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // gitilesClientWrapper provides utilities for interacting with a Gitiles project.
@@ -41,15 +46,35 @@ func (c *gitilesClientWrapper) LatestCommit(ctx context.Context, ref string) (st
 
 // Log returns a slice of commits of length `numCommits` starting from `committish`.
 func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCommits int32) ([]*git.Commit, error) {
-	resp, err := c.client.Log(ctx, &gitilespb.LogRequest{
+	url := fmt.Sprintf("%s/%s/+/%s", c.host, c.project, committish)
+	req := &gitilespb.LogRequest{
 		Project:    c.project,
 		Committish: committish,
 		PageSize:   numCommits,
-	})
-	url := fmt.Sprintf("%s/%s/+/%s", c.host, c.project, committish)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get log for %s: %v", url, err)
 	}
+	retryPolicy := transient.Only(func() retry.Iterator {
+		return &retry.ExponentialBackoff{
+			Limited: retry.Limited{
+				Delay:   5 * time.Second,
+				Retries: 3,
+			},
+			Multiplier: 2,
+		}
+	})
+	var resp *gitilespb.LogResponse
+	if err := retry.Retry(ctx, retryPolicy, func() error {
+		var err error
+		if resp, err = c.client.Log(ctx, req); err != nil {
+			if status, ok := status.FromError(err); ok && status.Code() == codes.Internal {
+				return transient.Tag.Apply(err)
+			}
+			return err
+		}
+		return nil
+	}, nil); err != nil {
+		return nil, fmt.Errorf("failed to get log for %s: %w", url, err)
+	}
+
 	if len(resp.Log) == 0 {
 		return nil, fmt.Errorf("empty log for %s", url)
 	}
