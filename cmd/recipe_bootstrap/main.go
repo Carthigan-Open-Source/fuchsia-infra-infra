@@ -367,7 +367,7 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 		return err
 	}
 	build := &buildbucketpb.Build{}
-	build.SummaryMarkdown = err.Error()
+	build.SummaryMarkdown = buildErr.Error()
 	var userErr execution.UserError
 	if errors.As(buildErr, &userErr) {
 		build.Status = buildbucketpb.Status_FAILURE
