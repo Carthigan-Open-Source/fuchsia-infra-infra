@@ -111,8 +111,16 @@ func (c *checkTryRun) Parse() error {
 func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests, ignoreFailedBuild bool, scrubHeader, scrubFooter string) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
+		changes := build.Input.GerritChanges
+		// A build with no input changes was likely manually triggered using `bb
+		// add`. It may have been triggered on an old commit, in which case it
+		// won't be representative of the builder's current status, so we should
+		// skip it.
+		if len(changes) == 0 {
+			continue
+		}
 		// If we find a build with an identical change number, skip it.
-		if changeNum == build.Input.GerritChanges[0].Change {
+		if changeNum == changes[0].Change {
 			continue
 		}
 		// Conditionally ignore builds with unaffected build graph, e.g. when

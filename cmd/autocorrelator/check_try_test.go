@@ -18,6 +18,7 @@ func TestCheckTry(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
+		name               string
 		builds             []*buildbucketpb.Build
 		changeNum          int64
 		status             buildbucketpb.Status
@@ -28,6 +29,7 @@ func TestCheckTry(t *testing.T) {
 		expected           []*findings.SummarySimilarity
 	}{
 		{
+			name: "many past builds",
 			builds: []*buildbucketpb.Build{
 				{
 					Id:              int64(999999),
@@ -192,13 +194,38 @@ func TestCheckTry(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "past build with no gerrit_changes",
+			builds: []*buildbucketpb.Build{
+				{
+					Id:              int64(999999),
+					Status:          buildbucketpb.Status_SUCCESS,
+					SummaryMarkdown: "",
+					Input:           &buildbucketpb.Build_Input{},
+					Output: &buildbucketpb.Build_Output{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
+						},
+					},
+				},
+			},
+			status:             buildbucketpb.Status_FAILURE,
+			changeNum:          int64(123456),
+			summaryMarkdown:    "ERROR",
+			ignoreSkippedBuild: true,
+			ignoreSkippedTests: true,
+			ignoreFailedBuild:  true,
+			expected:           nil,
+		},
 	}
 
 	for _, test := range tests {
-		comparator := mockComparator{}
-		ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator, test.ignoreSkippedBuild, test.ignoreSkippedTests, test.ignoreFailedBuild, "", "")
-		if diff := cmp.Diff(test.expected, ss); diff != "" {
-			t.Fatalf("different (-want +got):\n%s", diff)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			comparator := mockComparator{}
+			ss := checkTry(test.builds, test.changeNum, test.status, test.summaryMarkdown, comparator, test.ignoreSkippedBuild, test.ignoreSkippedTests, test.ignoreFailedBuild, "", "")
+			if diff := cmp.Diff(test.expected, ss); diff != "" {
+				t.Fatalf("different (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
