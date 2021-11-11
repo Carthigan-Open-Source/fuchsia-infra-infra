@@ -11,6 +11,8 @@ import (
 	"io"
 	"os/exec"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestExecAll(t *testing.T) {
@@ -18,42 +20,66 @@ func TestExecAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type command struct {
-		cmd             []string
-		expectedSuccess bool
-		expectedOutput  string
-	}
-	helloCmd := command{cmd: []string{echo, "hello"}, expectedSuccess: true, expectedOutput: "hello"}
-	byeCmd := command{cmd: []string{echo, "bye"}, expectedSuccess: true, expectedOutput: "bye"}
-	unknownCmd := command{cmd: []string{"unknownCmd"}, expectedSuccess: false, expectedOutput: "failed to exec cmd"}
+
+	helloCmd := Command{Args: []string{echo, "hello"}}
+	byeCmd := Command{Args: []string{echo, "bye"}}
+	unknownCmd := Command{Args: []string{"unknownCmd"}}
+	userCmd := Command{Args: []string{"false"}, UserCausedError: true}
 	tests := []struct {
-		name string
-		cmds []command
+		name           string
+		cmds           []Command
+		expectErr      bool
+		expectUserErr  bool
+		expectedStdout string
 	}{
-		{"all pass", []command{helloCmd, byeCmd}},
-		{"middle command fails", []command{helloCmd, unknownCmd, byeCmd}},
-		{"last command fails", []command{helloCmd, byeCmd, unknownCmd}},
+		{
+			name:           "all pass",
+			cmds:           []Command{helloCmd, byeCmd},
+			expectedStdout: "hello\nbye\n",
+		},
+		{
+			name:           "middle command fails",
+			cmds:           []Command{helloCmd, unknownCmd, byeCmd},
+			expectErr:      true,
+			expectedStdout: "hello\n",
+		},
+		{
+			name:           "last command fails",
+			cmds:           []Command{helloCmd, byeCmd, unknownCmd},
+			expectErr:      true,
+			expectedStdout: "hello\nbye\n",
+		},
+		{
+			name:          "user command fails",
+			cmds:          []Command{userCmd},
+			expectErr:     true,
+			expectUserErr: true,
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
-			var stdout, stderr bytes.Buffer
-			executor := NewExecutor(&stdout, &stderr, "")
-			var cmds [][]string
-			var expectedErr bool
-			for _, cmd := range test.cmds {
-				cmds = append(cmds, cmd.cmd)
-				if !cmd.expectedSuccess {
-					expectedErr = true
+			var stdout bytes.Buffer
+			executor := NewExecutor(&stdout, io.Discard, "")
+			if err := executor.ExecAll(ctx, test.cmds); err != nil {
+				if !test.expectErr {
+					t.Errorf("Failed with error: %s", err)
 				}
+				var userErr UserError
+				if errors.As(err, &userErr) {
+					if !test.expectUserErr {
+						t.Errorf("Got user error unexpectedly: %s", userErr)
+					}
+				} else if test.expectUserErr {
+					t.Errorf("Got non-user error unexpectedly: %s", err)
+				}
+			} else if test.expectErr {
+				t.Errorf("Expected an error but didn't get one")
 			}
-			err := executor.ExecAll(ctx, cmds)
-			if expectedErr && err == nil {
-				t.Fatal("expected an error but didn't get one.")
-			}
-			if !expectedErr && err != nil {
-				t.Fatalf("failed with error: %v", err)
+
+			if diff := cmp.Diff(test.expectedStdout, stdout.String()); diff != "" {
+				t.Errorf("Unexpected stdout diff: %s", diff)
 			}
 		})
 	}

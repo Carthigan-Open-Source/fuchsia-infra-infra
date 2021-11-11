@@ -6,6 +6,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,22 @@ type Executor struct {
 	stdout io.Writer
 	stderr io.Writer
 	dir    string
+}
+
+// Command represents a command to be run by an executor.
+type Command struct {
+	Args []string
+	// If UserCausedError is set and the command fails with a non-zero exit
+	// code, the Executor will wrap the error with a UserError.
+	UserCausedError bool
+}
+
+type UserError struct {
+	error
+}
+
+func (e UserError) Unwrap() error {
+	return e.error
 }
 
 // NewExecutor returns a new Executor that writes to stdout and stderr.
@@ -51,12 +68,16 @@ func (e Executor) Exec(ctx context.Context, path string, args ...string) error {
 // ExecAll runs all given commands. Upon encountering an error after execution
 // stops and the error is returned. Returns an error if an element in cmds is
 // empty.
-func (e Executor) ExecAll(ctx context.Context, cmds [][]string) error {
+func (e Executor) ExecAll(ctx context.Context, cmds []Command) error {
 	for i, cmd := range cmds {
-		if len(cmd) == 0 {
+		if len(cmd.Args) == 0 {
 			return fmt.Errorf("forbidden empty list in cmds at position %d", i)
 		}
-		if err := e.Exec(ctx, cmd[0], cmd[1:]...); err != nil {
+		if err := e.Exec(ctx, cmd.Args[0], cmd.Args[1:]...); err != nil {
+			var errExit *exec.ExitError
+			if cmd.UserCausedError && errors.As(err, &errExit) {
+				return UserError{error: err}
+			}
 			return err
 		}
 	}

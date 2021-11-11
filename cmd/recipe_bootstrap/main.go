@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/ioutil"
 	"net/url"
@@ -38,6 +39,7 @@ import (
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/recipes"
+	"go.fuchsia.dev/infra/execution"
 	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 )
@@ -351,7 +353,7 @@ func loadPropertiesFromJSONFile(contents []byte, properties *structpb.Struct) er
 
 // outputBuildSummary outputs error details to the current build's
 // summary_markdown in case of failure.
-func outputBuildSummary(ctx context.Context, summary string) error {
+func outputBuildSummary(ctx context.Context, buildErr error) error {
 	bootstrap, err := bootstrap.Get()
 	if err != nil {
 		return err
@@ -365,8 +367,13 @@ func outputBuildSummary(ctx context.Context, summary string) error {
 		return err
 	}
 	build := &buildbucketpb.Build{}
-	build.SummaryMarkdown = summary
-	build.Status = buildbucketpb.Status_INFRA_FAILURE
+	build.SummaryMarkdown = err.Error()
+	var userErr execution.UserError
+	if errors.As(buildErr, &userErr) {
+		build.Status = buildbucketpb.Status_FAILURE
+	} else {
+		build.Status = buildbucketpb.Status_INFRA_FAILURE
+	}
 	outputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("failed to marshal output build.proto: %w", err)
@@ -440,7 +447,7 @@ func execute(ctx context.Context) error {
 
 	exe, build, err := setUpRecipes(ctx, recipesDir)
 	if err != nil {
-		if outputErr := outputBuildSummary(ctx, err.Error()); outputErr != nil {
+		if outputErr := outputBuildSummary(ctx, err); outputErr != nil {
 			logging.Errorf(ctx, "Failed to output build summary after recipe setup failed: %s", outputErr)
 		}
 		return err
