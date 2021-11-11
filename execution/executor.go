@@ -25,16 +25,20 @@ type Executor struct {
 type Command struct {
 	Args []string
 	// If UserCausedError is set and the command fails with a non-zero exit
-	// code, the Executor will wrap the error with a UserError.
+	// code, the Executor will wrap the error with a userError.
 	UserCausedError bool
 }
 
-type UserError struct {
+type userError struct {
 	error
 }
 
-func (e UserError) Unwrap() error {
+func (e userError) Unwrap() error {
 	return e.error
+}
+
+func (e userError) IsInfraFailure() bool {
+	return false
 }
 
 // NewExecutor returns a new Executor that writes to stdout and stderr.
@@ -76,7 +80,7 @@ func (e Executor) ExecAll(ctx context.Context, cmds []Command) error {
 		if err := e.Exec(ctx, cmd.Args[0], cmd.Args[1:]...); err != nil {
 			var errExit *exec.ExitError
 			if cmd.UserCausedError && errors.As(err, &errExit) {
-				return UserError{error: err}
+				return userError{error: err}
 			}
 			return err
 		}

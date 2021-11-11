@@ -19,6 +19,21 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// noSuchCommittishError will be returned from a function that gets a NotFound
+// response from Gitiles when trying to look up a specific ref or commit.
+type noSuchCommittishError struct {
+	remote     string
+	committish string
+}
+
+func (e noSuchCommittishError) Error() string {
+	return fmt.Sprintf("%q does not exist in repository %s", e.committish, e.remote)
+}
+
+func (e noSuchCommittishError) IsInfraFailure() bool {
+	return false
+}
+
 // gitilesClientWrapper provides utilities for interacting with a Gitiles project.
 type gitilesClientWrapper struct {
 	client  gitilespb.GitilesClient
@@ -65,14 +80,22 @@ func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCo
 	if err := retry.Retry(ctx, retryPolicy, func() error {
 		var err error
 		if resp, err = c.client.Log(ctx, req); err != nil {
-			if status, ok := status.FromError(err); ok && status.Code() == codes.Internal {
-				return transient.Tag.Apply(err)
+			if status, ok := status.FromError(err); ok {
+				switch status.Code() {
+				case codes.Internal:
+					return transient.Tag.Apply(err)
+				case codes.NotFound:
+					return noSuchCommittishError{
+						remote:     fmt.Sprintf("%s/%s", c.host, c.project),
+						committish: committish,
+					}
+				}
 			}
-			return err
+			return fmt.Errorf("failed to get log for %s: %w", url, err)
 		}
 		return nil
 	}, nil); err != nil {
-		return nil, fmt.Errorf("failed to get log for %s: %w", url, err)
+		return nil, err
 	}
 
 	if len(resp.Log) == 0 {

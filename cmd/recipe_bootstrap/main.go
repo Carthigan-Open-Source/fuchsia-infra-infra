@@ -39,7 +39,6 @@ import (
 	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
 	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/recipes"
-	"go.fuchsia.dev/infra/execution"
 	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 )
@@ -368,12 +367,16 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 	}
 	build := &buildbucketpb.Build{}
 	build.SummaryMarkdown = buildErr.Error()
-	var userErr execution.UserError
-	if errors.As(buildErr, &userErr) {
+	// Check if the returned error declares whether or not it's an infra
+	// failure. If it doesn't declare one way or the other, we'll assume that it
+	// is an infra failure.
+	var maybeInfraErr interface{ IsInfraFailure() bool }
+	if errors.As(buildErr, &maybeInfraErr) && !maybeInfraErr.IsInfraFailure() {
 		build.Status = buildbucketpb.Status_FAILURE
 	} else {
 		build.Status = buildbucketpb.Status_INFRA_FAILURE
 	}
+
 	outputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("failed to marshal output build.proto: %w", err)

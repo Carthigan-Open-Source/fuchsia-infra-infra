@@ -66,7 +66,7 @@ func TestExecAll(t *testing.T) {
 				if !test.expectErr {
 					t.Errorf("Failed with error: %s", err)
 				}
-				var userErr UserError
+				var userErr userError
 				if errors.As(err, &userErr) {
 					if !test.expectUserErr {
 						t.Errorf("Got user error unexpectedly: %s", userErr)
