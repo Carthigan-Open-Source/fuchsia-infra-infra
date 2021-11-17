@@ -37,7 +37,7 @@ func (e buildNotSuccessfulError) Error() string { return e.msg }
 
 func cmdCI(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "ci -gitiles-host <gitiles-host> -gitiles-project <gitiles-project> -base-commit <sha1> -builder <project/bucket/builder> -binary-sizes-json-input <binary-sizes-json-input> -json-output <json-output>",
+		UsageLine: "ci -gitiles-remote <gitiles-remote> -base-commit <sha1> -builder <project/bucket/builder> -binary-sizes-json-input <binary-sizes-json-input> -json-output <json-output>",
 		ShortDesc: "Compute diff of the input binary sizes object against a binary sizes object from CI.",
 		LongDesc:  "Compute diff of the input binary sizes object against a binary sizes object from CI.",
 		CommandRun: func() subcommands.CommandRun {
@@ -51,8 +51,7 @@ func cmdCI(authOpts auth.Options) *subcommands.Command {
 type ciRun struct {
 	commonFlags
 	bbHost               string
-	gitilesHost          string
-	gitilesProject       string
+	gitilesRemote        string
 	baseCommit           string
 	builder              buildbucket.BuilderIDFlag
 	binarySizesJSONInput string
@@ -62,8 +61,7 @@ type ciRun struct {
 func (c *ciRun) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
 	c.Flags.StringVar(&c.bbHost, "bb-host", "cr-buildbucket.appspot.com", "Buildbucket host to use.")
-	c.Flags.StringVar(&c.gitilesHost, "gitiles-host", "", "Gitiles host for base commit.")
-	c.Flags.StringVar(&c.gitilesProject, "gitiles-project", "", "Gitiles project for base commit.")
+	c.Flags.StringVar(&c.gitilesRemote, "gitiles-remote", "", "Gitiles remote for base commit.")
 	c.Flags.StringVar(&c.baseCommit, "base-commit", "", "Base commit as sha1.")
 	c.Flags.Var(&c.builder, "builder", "Fully-qualified Buildbucket CI builder name to inspect.")
 	c.Flags.StringVar(&c.binarySizesJSONInput, "binary-sizes-json-input", "", "Path for input binary sizes object as JSON.")
@@ -74,15 +72,10 @@ func (c *ciRun) Parse() error {
 	if err := c.commonFlags.Parse(); err != nil {
 		return err
 	}
-	if c.gitilesHost == "" {
-		return errors.New("-gitiles-host is required")
+	if c.gitilesRemote == "" {
+		return errors.New("-gitiles-remote is required")
 	}
-	if strings.HasPrefix(c.gitilesHost, "https://") {
-		c.gitilesHost = strings.TrimPrefix(c.gitilesHost, "https://")
-	}
-	if c.gitilesProject == "" {
-		return errors.New("-gitiles-project is required")
-	}
+	c.gitilesRemote = strings.TrimPrefix(c.gitilesRemote, "https://")
 	if c.baseCommit == "" {
 		return errors.New("-base-commit is required")
 	}
@@ -120,7 +113,7 @@ func (c *ciRun) main() error {
 			Tags: []*buildbucketpb.StringPair{
 				{
 					Key:   "buildset",
-					Value: fmt.Sprintf("commit/gitiles/%s/%s/+/%s", c.gitilesHost, c.gitilesProject, c.baseCommit),
+					Value: fmt.Sprintf("commit/gitiles/%s/+/%s", c.gitilesRemote, c.baseCommit),
 				},
 			},
 		},

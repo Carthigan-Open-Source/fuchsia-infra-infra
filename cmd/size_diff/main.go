@@ -17,7 +17,7 @@ import (
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 )
 
-const version = "0.0.1"
+const version = "0.1.0"
 
 func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplication {
 	defaultAuthOpts.Scopes = []string{auth.OAuthScopeEmail}
