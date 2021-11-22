@@ -6,6 +6,7 @@ package rpcutil
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"go.chromium.org/luci/common/retry"
@@ -22,9 +23,9 @@ var retryDelay = 15 * time.Second
 const maxAttempts = 4
 
 // RequestWithRetries calls a function that makes an RPC request. If the
-// function returns an RPC error (the error must not be wrapped) it will be
-// retried as long as the error matches one of a known set of transient error
-// codes, or one of the error codes listed in `extraTransientCodes`.
+// function returns an RPC error (possibly wrapped) it will be retried as long
+// as the error matches one of a known set of transient error codes, or one of
+// the error codes listed in `extraTransientCodes`.
 //
 // TODO(olivernewman): Once we're on Go 1.18, use generics to have this function
 // pass through the callback's return value, which will help simplify callsites:
@@ -36,7 +37,6 @@ func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes
 		codes.DeadlineExceeded,
 		codes.Internal,
 		codes.Unavailable,
-		codes.Unknown,
 	)
 
 	retryPolicy := transient.Only(func() retry.Iterator {
@@ -51,9 +51,9 @@ func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes
 	return retry.Retry(ctx, retryPolicy, func() error {
 		if err := f(); err != nil {
 			shouldRetry := false
-			if s, ok := status.FromError(err); ok {
+			if code, ok := getGRPCCode(err); ok {
 				for _, c := range transientCodes {
-					if s.Code() == c {
+					if code == c {
 						shouldRetry = true
 						break
 					}
@@ -66,4 +66,21 @@ func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes
 		}
 		return nil
 	}, nil)
+}
+
+// getGRPCCode returns the GRPC code of the underlying cause of the error if it
+// unwraps to a GRPC error, along with a true boolean. It returns false if the
+// underlying cause of the error is not a GRPC error.
+//
+// TODO(olivernewman): This is only necessary because `status.Code()` doesn't
+// unwrap errors. Delete this and use `status.Code()` directly if and when it
+// learns how to unwrap errors.
+func getGRPCCode(err error) (codes.Code, bool) {
+	for ; err != nil; err = errors.Unwrap(err) {
+		// Code() returns Unknown if the error is not a GRPC error.
+		if code := status.Code(err); code != codes.Unknown {
+			return code, true
+		}
+	}
+	return codes.Unknown, false
 }

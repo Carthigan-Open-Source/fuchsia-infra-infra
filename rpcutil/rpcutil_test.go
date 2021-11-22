@@ -7,6 +7,7 @@ package rpcutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -46,6 +47,14 @@ func TestRequestWithRetries(t *testing.T) {
 			name: "retries on timeout",
 			errors: []error{
 				newGRPCError(codes.DeadlineExceeded),
+				nil,
+			},
+			expectAttempts: 2,
+		},
+		{
+			name: "retries on wrapped transient error",
+			errors: []error{
+				fmt.Errorf("failure: %w", newGRPCError(codes.Internal)),
 				nil,
 			},
 			expectAttempts: 2,
