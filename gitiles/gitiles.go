@@ -8,13 +8,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
-	"go.chromium.org/luci/common/retry"
-	"go.chromium.org/luci/common/retry/transient"
+	"go.fuchsia.dev/infra/rpcutil"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -67,35 +65,21 @@ func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCo
 		Committish: committish,
 		PageSize:   numCommits,
 	}
-	retryPolicy := transient.Only(func() retry.Iterator {
-		return &retry.ExponentialBackoff{
-			Limited: retry.Limited{
-				Delay:   5 * time.Second,
-				Retries: 3,
-			},
-			Multiplier: 2,
-		}
-	})
 	var resp *gitilespb.LogResponse
-	if err := retry.Retry(ctx, retryPolicy, func() error {
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		var err error
 		if resp, err = c.client.Log(ctx, req); err != nil {
-			if status, ok := status.FromError(err); ok {
-				switch status.Code() {
-				case codes.Internal:
-					return transient.Tag.Apply(err)
-				case codes.NotFound:
-					return noSuchCommittishError{
-						remote:     fmt.Sprintf("%s/%s", c.host, c.project),
-						committish: committish,
-					}
+			if s, ok := status.FromError(err); ok && s.Code() == codes.NotFound {
+				return noSuchCommittishError{
+					remote:     fmt.Sprintf("%s/%s", c.host, c.project),
+					committish: committish,
 				}
 			}
-			return fmt.Errorf("failed to get log for %s: %w", url, err)
+			return err
 		}
 		return nil
-	}, nil); err != nil {
-		return nil, err
+	}); err != nil {
+		return nil, fmt.Errorf("failed to get log for %s: %w", url, err)
 	}
 
 	if len(resp.Log) == 0 {

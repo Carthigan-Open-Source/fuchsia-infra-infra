@@ -63,7 +63,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	client, err := gerrit.NewClient(ctx, c.gerritHost, c.gerritProject, authClient)
+	client, err := gerrit.NewClient(c.gerritHost, c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}

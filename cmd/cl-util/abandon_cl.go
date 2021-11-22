@@ -54,7 +54,7 @@ func (c *abandonCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	gerritClient, err := gerrit.NewClient(ctx, c.gerritHost, c.gerritProject, authClient)
+	gerritClient, err := gerrit.NewClient(c.gerritHost, c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}

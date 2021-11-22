@@ -25,9 +25,6 @@ import (
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
-	gerritpb "go.chromium.org/luci/common/proto/gerrit"
-	"go.chromium.org/luci/common/retry"
-	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
@@ -88,27 +85,13 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 		if err != nil {
 			return "", fmt.Errorf("could not initialize auth client: %w", err)
 		}
-		client, err := gerrit.NewClient(ctx, buildInput.GerritChanges[0].Host, buildInput.GerritChanges[0].Project, authClient)
+		client, err := gerrit.NewClient(buildInput.GerritChanges[0].Host, buildInput.GerritChanges[0].Project, authClient)
 		if err != nil {
 			return "", fmt.Errorf("failed to initialize gerrit client: %w", err)
 		}
-		// GetChange may sometimes encounter transient failures which should be
-		// retried.
-		retryPolicy := transient.Only(func() retry.Iterator {
-			return &retry.ExponentialBackoff{
-				Limited: retry.Limited{
-					Delay:   5 * time.Second,
-					Retries: 3,
-				},
-				Multiplier: 1.5,
-			}
-		})
-		var resp *gerritpb.ChangeInfo
-		if err := retry.Retry(ctx, retryPolicy, func() error {
-			resp, err = client.GetChange(ctx, buildInput.GerritChanges[0].Change)
-			return err
-		}, nil); err != nil {
-			return "", fmt.Errorf("failed to get change info: %w", err)
+		resp, err := client.GetChange(ctx, buildInput.GerritChanges[0].Change)
+		if err != nil {
+			return "", err
 		}
 		return resp.Ref, nil
 	}

@@ -11,12 +11,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
-	"go.chromium.org/luci/common/retry"
-	"go.chromium.org/luci/common/retry/transient"
 
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.fuchsia.dev/infra/gerrit"
@@ -123,7 +120,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	gerritClient, err := gerrit.NewClient(ctx, c.gerritHost, c.gerritProject, authClient)
+	gerritClient, err := gerrit.NewClient(c.gerritHost, c.gerritProject, authClient)
 	if err != nil {
 		return err
 	}
@@ -138,20 +135,8 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	// Retry transient failures on edits.
-	editRetryPolicy := transient.Only(func() retry.Iterator {
-		return &retry.ExponentialBackoff{
-			Limited: retry.Limited{
-				Delay:   20 * time.Second,
-				Retries: 3,
-			},
-			Multiplier: 1,
-		}
-	})
 	for _, edit := range c.edits {
-		if err := retry.Retry(ctx, editRetryPolicy, func() error {
-			return gerritClient.EditFile(ctx, changeInfo.Number, edit.filepath, edit.contents)
-		}, nil); err != nil {
+		if err := gerritClient.EditFile(ctx, changeInfo.Number, edit.filepath, edit.contents); err != nil {
 			return err
 		}
 	}

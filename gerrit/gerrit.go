@@ -8,19 +8,28 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"go.chromium.org/luci/common/api/gerrit"
 	"go.chromium.org/luci/common/errors"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/retry/transient"
+	"google.golang.org/grpc/codes"
+
+	"go.fuchsia.dev/infra/rpcutil"
 )
 
 const commitQueueLabel = "Commit-Queue"
 
-// NotFound, 404, or 409 errors may be transient when a change is not yet
-// visible. 500 is a catch-all error from Gerrit which may be transient as well.
-var transientErrorSubstrs = []string{"NotFound", "404", "409", "500"}
+// Extra RPC codes for which we should retry requests. These aren't always
+// transient so they may result in some spurious retries, but the cost of
+// unnecessary retries is worth it to avoid the occasional infra failure.
+var extraTransientRPCCodes = []codes.Code{
+	// May occur when a backend race condition results in a new change not yet
+	// being visible.
+	codes.NotFound,
+	// May also occur due to backend race conditions.
+	codes.AlreadyExists,
+}
 
 // gerritClientWrapper provides utilities for interacting with a Gerrit project.
 type gerritClientWrapper struct {
@@ -29,72 +38,74 @@ type gerritClientWrapper struct {
 }
 
 // NewClient returns a gerritClientWrapper for a host and project.
-func NewClient(ctx context.Context, host, project string, httpClient *http.Client) (*gerritClientWrapper, error) {
+func NewClient(host, project string, httpClient *http.Client) (*gerritClientWrapper, error) {
 	client, err := gerrit.NewRESTClient(httpClient, host, true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize gerrit client: %v", err)
+		return nil, fmt.Errorf("failed to initialize gerrit client: %w", err)
 	}
 	return &gerritClientWrapper{client: client, project: project}, nil
 }
 
 // GetChange gets info for a Gerrit change.
 func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64, opts ...gerritpb.QueryOption) (*gerritpb.ChangeInfo, error) {
-	resp, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
-		Number:  changeNum,
-		Options: opts,
-	})
-	if err != nil {
-		errorMsg := fmt.Sprintf("failed to get change: %v", err)
-		for _, errSubstr := range transientErrorSubstrs {
-			if strings.Contains(err.Error(), errSubstr) {
-				return nil, errors.New(errorMsg, transient.Tag)
-			}
-		}
-		return nil, errors.New(errorMsg)
+	var resp *gerritpb.ChangeInfo
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		var err error
+		resp, err = c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
+			Number:  changeNum,
+			Options: opts,
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		return nil, fmt.Errorf("failed to get change: %w", err)
 	}
 	return resp, nil
 }
 
 // CreateChange creates an empty Gerrit change.
 func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCommit, ref string) (*gerritpb.ChangeInfo, error) {
-	resp, err := c.client.CreateChange(ctx, &gerritpb.CreateChangeRequest{
-		Project:    c.project,
-		Ref:        ref,
-		Subject:    subject,
-		BaseCommit: baseCommit,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create change: %v", err)
+	var resp *gerritpb.ChangeInfo
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		var err error
+		resp, err = c.client.CreateChange(ctx, &gerritpb.CreateChangeRequest{
+			Project:    c.project,
+			Ref:        ref,
+			Subject:    subject,
+			BaseCommit: baseCommit,
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		return nil, fmt.Errorf("failed to create change: %w", err)
 	}
 	return resp, nil
 }
 
 // EditFile edits a single file for a Gerrit change.
 func (c *gerritClientWrapper) EditFile(ctx context.Context, changeNum int64, filepath, content string) error {
-	if _, err := c.client.ChangeEditFileContent(ctx, &gerritpb.ChangeEditFileContentRequest{
-		Number:   changeNum,
-		Project:  c.project,
-		FilePath: filepath,
-		Content:  []byte(content),
-	}); err != nil {
-		errorMsg := fmt.Sprintf("failed to edit %s: %v", filepath, err)
-		for _, errSubstr := range transientErrorSubstrs {
-			if strings.Contains(err.Error(), errSubstr) {
-				return errors.New(errorMsg, transient.Tag)
-			}
-		}
-		return errors.New(errorMsg)
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		_, err := c.client.ChangeEditFileContent(ctx, &gerritpb.ChangeEditFileContentRequest{
+			Number:   changeNum,
+			Project:  c.project,
+			FilePath: filepath,
+			Content:  []byte(content),
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		return fmt.Errorf("failed to edit %s: %w", filepath, err)
 	}
 	return nil
 }
 
 // PublishEdits publishes all pending edits on a Gerrit change.
 func (c *gerritClientWrapper) PublishEdits(ctx context.Context, changeNum int64) error {
-	if _, err := c.client.ChangeEditPublish(ctx, &gerritpb.ChangeEditPublishRequest{
-		Number:  changeNum,
-		Project: c.project,
-	}); err != nil {
-		return fmt.Errorf("failed to publish edits: %v", err)
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		_, err := c.client.ChangeEditPublish(ctx, &gerritpb.ChangeEditPublishRequest{
+			Number:  changeNum,
+			Project: c.project,
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		return fmt.Errorf("failed to publish edits: %w", err)
 	}
 	return nil
 }
@@ -105,29 +116,24 @@ func (c *gerritClientWrapper) SetCQLabel(ctx context.Context, changeNum int64, d
 	if dryRun {
 		cqValue = int32(1)
 	}
-	changeRes, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
-		Number:  changeNum,
-		Options: []gerritpb.QueryOption{gerritpb.QueryOption_CURRENT_REVISION},
-	})
+	changeResp, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_CURRENT_REVISION)
 	if err != nil {
-		return fmt.Errorf("failed to get change: %v", err)
+		return err
 	}
-	reviewRes, err := c.client.SetReview(ctx, &gerritpb.SetReviewRequest{
-		Number:     changeNum,
-		Project:    c.project,
-		RevisionId: changeRes.CurrentRevision,
-		Labels:     map[string]int32{commitQueueLabel: cqValue},
-	})
-	if err != nil {
-		errorMsg := fmt.Sprintf("failed to set CQ label: %v", err)
-		for _, errSubstr := range transientErrorSubstrs {
-			if strings.Contains(err.Error(), errSubstr) {
-				return errors.New(errorMsg, transient.Tag)
-			}
-		}
-		return errors.New(errorMsg)
+	var reviewResp *gerritpb.ReviewResult
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		var err error
+		reviewResp, err = c.client.SetReview(ctx, &gerritpb.SetReviewRequest{
+			Number:     changeNum,
+			Project:    c.project,
+			RevisionId: changeResp.CurrentRevision,
+			Labels:     map[string]int32{commitQueueLabel: cqValue},
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		return fmt.Errorf("failed to set CQ label: %w", err)
 	}
-	setValue, ok := reviewRes.Labels[commitQueueLabel]
+	setValue, ok := reviewResp.Labels[commitQueueLabel]
 	if !ok {
 		return fmt.Errorf("%s label was rejected", commitQueueLabel)
 	}
@@ -139,12 +145,9 @@ func (c *gerritClientWrapper) SetCQLabel(ctx context.Context, changeNum int64, d
 
 // CheckCQCompletion checks if a Gerrit change's CQ label is unset.
 func (c *gerritClientWrapper) CheckCQCompletion(ctx context.Context, changeNum int64) error {
-	changeInfo, err := c.client.GetChange(ctx, &gerritpb.GetChangeRequest{
-		Number:  changeNum,
-		Options: []gerritpb.QueryOption{gerritpb.QueryOption_LABELS},
-	})
+	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_LABELS)
 	if err != nil {
-		return fmt.Errorf("failed to get change: %v", err)
+		return fmt.Errorf("failed to get change: %w", err)
 	}
 	labelInfo, ok := changeInfo.Labels[commitQueueLabel]
 	if !ok {
@@ -159,11 +162,14 @@ func (c *gerritClientWrapper) CheckCQCompletion(ctx context.Context, changeNum i
 
 // AbandonChange abandons a Gerrit change.
 func (c *gerritClientWrapper) AbandonChange(ctx context.Context, changeNum int64) error {
-	if _, err := c.client.AbandonChange(ctx, &gerritpb.AbandonChangeRequest{
-		Number:  changeNum,
-		Project: c.project,
-	}); err != nil {
-		return fmt.Errorf("failed to abandon change: %v", err)
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		_, err := c.client.AbandonChange(ctx, &gerritpb.AbandonChangeRequest{
+			Number:  changeNum,
+			Project: c.project,
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		return fmt.Errorf("failed to abandon change: %w", err)
 	}
 	return nil
 }
