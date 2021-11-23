@@ -83,7 +83,7 @@ func TestResolveRepo(t *testing.T) {
 				t.Fatalf("project %q does not match expected %q", project, test.expectedProject)
 			}
 		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
+			t.Fatalf("got unexpected error: %s", err)
 		}
 	}
 }
@@ -145,7 +145,7 @@ func TestResolveIntegrationURL(t *testing.T) {
 				t.Fatalf("integration URL %q does not match expected %q", integrationURL, expectedURL)
 			}
 		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
+			t.Fatalf("got unexpected error: %s", err)
 		}
 	}
 }
@@ -213,7 +213,7 @@ func TestHasRepoChange(t *testing.T) {
 	for _, test := range tests {
 		ok, err := HasRepoChange(test.input, test.remote)
 		if err != nil {
-			t.Fatalf("got unexpected error %v", err)
+			t.Fatalf("got unexpected error: %s", err)
 		}
 		if ok != test.expected {
 			t.Fatalf("expected %t, got %t", ok, test.expected)

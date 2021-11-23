@@ -125,7 +125,7 @@ func TestGetLastKnownGoodRevision(t *testing.T) {
 				t.Errorf("expected error, got nil")
 			}
 		} else if !test.expectedErr {
-			t.Errorf("got unexpected err %v", err)
+			t.Errorf("got unexpected error: %s", err)
 		}
 		if resp != test.expected {
 			t.Fatalf("got %s, expected %s", resp, test.expected)

@@ -159,7 +159,7 @@ func runSubcommand(ctx context.Context, subCmd []string) error {
 	// cmd.Process, which we attempt to access in the goroutine above. Not locking
 	// causes a data race.
 	processMu.Lock()
-	log.Printf("starting: %v", subCmd)
+	log.Printf("starting: %s", subCmd)
 	err := cmd.Start()
 	processMu.Unlock()
 	if err != nil {
@@ -316,7 +316,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	startedLimiterWait := time.Now()
 	if !limiter.Allow() {
 		if err := limiter.Wait(ctx); err != nil {
-			http.Error(w, fmt.Sprintf("rate-limiting error: %v", err), http.StatusInternalServerError)
+			http.Error(w, fmt.Sprintf("rate-limiting error: %s", err), http.StatusInternalServerError)
 		}
 	}
 	limiterLatency := time.Since(startedLimiterWait).Milliseconds()
@@ -344,7 +344,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			break
 		}
 		if !loggedReq {
-			log.Printf("unexpected response: %s. Retrying request. URL: %s Header: %v", resp.Status, req.URL.String(), req.Header)
+			log.Printf("unexpected response: %s. Retrying request. URL: %s Header: %s", resp.Status, req.URL.String(), req.Header)
 			loggedReq = true
 		}
 		backoff := retryBackoff * time.Duration(math.Pow(1.5, float64(attempt)))
@@ -385,7 +385,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		time.Since(startResponseTime).Milliseconds(),
 		attempt+1,
 	)
-	f, err := os.OpenFile(h.metricsFile, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0755)
+	f, err := os.OpenFile(h.metricsFile, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o755)
 	if err != nil {
 		log.Printf("failed to open metrics file: %s", err)
 		return

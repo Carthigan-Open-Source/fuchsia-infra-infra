@@ -53,7 +53,7 @@ func TestBuilderIDGetter(t *testing.T) {
 				if tt.expectErr {
 					t.Error("expected an err but got nil")
 				} else {
-					t.Errorf("wanted %v but got an err: %v", tt.output, err)
+					t.Errorf("wanted %s but got an err: %s", tt.output, err)
 				}
 			}
 
@@ -61,7 +61,7 @@ func TestBuilderIDGetter(t *testing.T) {
 			// that `Get` returns a valid object.
 			builderID := value.Get().(*buildbucketpb.BuilderID)
 			if !reflect.DeepEqual(builderID, tt.output) {
-				t.Errorf("got\n%v\nbut wanted:\n%v", builderID, tt.output)
+				t.Errorf("got\n%s\nbut wanted:\n%s", builderID, tt.output)
 			}
 		})
 	}

@@ -59,10 +59,10 @@ func TestDoFnWith(t *testing.T) {
 		t.Errorf("got: %s, want: bazbar", p.replacement)
 	}
 	if len(p.changedFiles) != 0 {
-		t.Errorf("got: %v, want: empty changedFiles", p.changedFiles)
+		t.Errorf("got: %s, want: empty changedFiles", p.changedFiles)
 	}
 	if len(p.Store) != 1 {
-		t.Errorf("got: %v, want: no additions to store", p.Store)
+		t.Errorf("got: %s, want: no additions to store", p.Store)
 	}
 
 	amap := make(map[string]interface{}, 0)
@@ -79,16 +79,16 @@ func TestDoFnWith(t *testing.T) {
 		t.Errorf("got: %s, want: bazbar", p.replacement)
 	}
 	if len(q.changedFiles) != 2 {
-		t.Errorf("got: %v, want: empty changedFiles", q.changedFiles)
+		t.Errorf("got: %s, want: empty changedFiles", q.changedFiles)
 	}
 	if !cmp.Equal(q.changedFiles, orderedStrings{"f1", "f2"}) {
-		t.Errorf("got: %v, want: [f1, f2]", q.changedFiles)
+		t.Errorf("got: %s, want: [f1, f2]", q.changedFiles)
 	}
 	if len(q.Store) != 3 {
-		t.Errorf("got: %v, want: len == 3", p.Store)
+		t.Errorf("got: %s, want: len == 3", p.Store)
 	}
 	amap["foo"] = "baz"
 	if !cmp.Equal(q.Store, amap) {
-		t.Errorf("got: %v, want: %v", q.Store, amap)
+		t.Errorf("got: %s, want: %s", q.Store, amap)
 	}
 }

@@ -157,7 +157,7 @@ func (c *createCLRun) main(a subcommands.Application) error {
 		defer out.Close()
 	}
 	if err := json.NewEncoder(out).Encode(changeInfo); err != nil {
-		return fmt.Errorf("failed to encode: %v", err)
+		return fmt.Errorf("failed to encode: %w", err)
 	}
 	return nil
 }

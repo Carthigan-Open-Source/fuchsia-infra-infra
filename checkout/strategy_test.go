@@ -179,10 +179,10 @@ func TestNewCheckoutStrategy(t *testing.T) {
 			strategy, err := newStrategy(tt.input, tt.specRepoURL, tt.specRef)
 			switch {
 			case err != nil && !tt.expectErr:
-				t.Errorf("unexpected error: %v", err)
+				t.Errorf("unexpected error: %s", err)
 				return
 			case err == nil && tt.expectErr:
-				t.Errorf("wanted an error but got %v", strategy)
+				t.Errorf("wanted an error but got nil")
 				return
 			case err != nil && tt.expectErr:
 				return
@@ -241,7 +241,7 @@ func TestGitilesChangeRef(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			actual := GitilesChangeRef(tt.change)
 			if tt.expected != actual {
-				t.Errorf("wanted:%v got %v", tt.expected, actual)
+				t.Errorf("wanted: %q, got: %q", tt.expected, actual)
 			}
 		})
 	}

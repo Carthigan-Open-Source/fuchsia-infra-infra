@@ -66,7 +66,7 @@ func TestCheckoutChange(t *testing.T) {
 	actualLog := strings.TrimSpace(stdout.String())
 	expectedLog := "28d5d51 Add rebased.txt\n8136246 Add README.md"
 	if actualLog != expectedLog {
-		t.Errorf("expected commit log:\n%v\ngot:\n%v", expectedLog, actualLog)
+		t.Errorf("expected commit log:\n%s\ngot:\n%s", expectedLog, actualLog)
 	}
 }
 
@@ -105,7 +105,7 @@ func TestCheckoutCommit(t *testing.T) {
 	actualLog := strings.TrimSpace(stdout.String())
 	expectedLog := "8136246 Add README.md"
 	if actualLog != expectedLog {
-		t.Errorf("expected commit log:\n%v\ngot:\n%v", expectedLog, actualLog)
+		t.Errorf("expected commit log:\n%s\ngot:\n%s", expectedLog, actualLog)
 	}
 }
 
@@ -139,7 +139,7 @@ func doCheckout(ctx context.Context, input *buildbucketpb.Build_Input, repoURL u
 	}
 
 	if err := Checkout(ctx, input, repoURL, "HEAD", ""); err != nil {
-		return fmt.Errorf("checkout failed: %v", err)
+		return fmt.Errorf("checkout failed: %w", err)
 	}
 
 	inGitCheckout, err = isInGitCheckout(ctx)

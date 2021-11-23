@@ -38,7 +38,7 @@ func TestNewFileEdit(t *testing.T) {
 				t.Errorf("expected error, got nil")
 			}
 		} else if !test.expectedErr {
-			t.Errorf("got unexpected err %v", err)
+			t.Errorf("got unexpected error: %s", err)
 		}
 		if diff := cmp.Diff(test.expected, edit, cmp.AllowUnexported(fileEdit{})); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)

@@ -53,7 +53,7 @@ func TestGetStringInputProperty(t *testing.T) {
 					t.Fatalf("expected error, got nil")
 				}
 			} else if !test.expectErr {
-				t.Fatalf("got unexpected error %v", err)
+				t.Fatalf("got unexpected error: %s", err)
 			}
 			if value != test.expectedValue {
 				t.Fatalf("expected string value %s, got %s", test.expectedValue, value)
@@ -147,7 +147,7 @@ func TestSetInputProperty(t *testing.T) {
 					t.Fatalf("expected error, got nil")
 				}
 			} else if !test.expectErr {
-				t.Fatalf("got unexpected error %v", err)
+				t.Fatalf("got unexpected error: %s", err)
 			}
 			gotValue, err := GetStringInputProperty(build, test.key)
 			if err == nil {
@@ -155,7 +155,7 @@ func TestSetInputProperty(t *testing.T) {
 					t.Fatalf("expected error, got nil")
 				}
 			} else if !test.expectErr {
-				t.Fatalf("got unexpected error %v", err)
+				t.Fatalf("got unexpected error: %s", err)
 			}
 			if test.value != gotValue {
 				t.Fatalf("expected value %s, got %s", test.value, gotValue)

@@ -29,7 +29,7 @@ func TestServeHTTP(t *testing.T) {
 	defer server.Close()
 	serverURL, err := url.Parse(server.URL)
 	if err != nil {
-		t.Fatalf("failed to parse test server URL: %v", err)
+		t.Fatalf("failed to parse test server URL: %s", err)
 	}
 
 	savedGCSHost := gcsHost
@@ -76,12 +76,12 @@ func TestServeHTTP(t *testing.T) {
 				t.Errorf("rh.Serve() returned status %s, want %d", res.Status, tt.wantStatus)
 			}
 			if len(errorsToReturn) != 0 {
-				t.Errorf("rh.Serve() did not consume all errors. Remaining: %v", errorsToReturn)
+				t.Errorf("rh.Serve() did not consume all errors. Remaining: %d", errorsToReturn)
 			}
 			if !tt.ignoreHeaders {
 				gotVals, ok := res.Header[headerKey]
 				if !ok || len(gotVals) != 1 || gotVals[0] != headerVal {
-					t.Errorf("res.Header is %v, missing {%s: %s}", res.Header, headerKey, headerVal)
+					t.Errorf("res.Header is %s, missing {%s: %s}", res.Header, headerKey, headerVal)
 				}
 			}
 		})

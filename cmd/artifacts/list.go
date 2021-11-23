@@ -55,12 +55,12 @@ func (cmd *ListCommand) validateAndExecute(ctx context.Context) error {
 
 	buildsCli, err := buildbucket.NewBuildsClient(ctx, buildbucket.DefaultHost, opts)
 	if err != nil {
-		return fmt.Errorf("failed to create builds client: %v", err)
+		return fmt.Errorf("failed to create builds client: %w", err)
 	}
 
 	artifactsCli, err := artifacts.NewClient(ctx, opts)
 	if err != nil {
-		return fmt.Errorf("failed to create artifacts client: %v", err)
+		return fmt.Errorf("failed to create artifacts client: %w", err)
 	}
 
 	// This is currently only called to check that the build's artifacts were uploaded to GCS.

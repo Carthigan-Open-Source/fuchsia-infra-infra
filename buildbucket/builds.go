@@ -21,7 +21,7 @@ func NewBuildsClient(ctx context.Context, host string, opts auth.Options) (build
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, opts)
 	httpClient, err := authenticator.Client()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get authenticated http client: %v", err)
+		return nil, fmt.Errorf("failed to get authenticated http client: %w", err)
 	}
 
 	return buildbucketpb.NewBuildsPRPCClient(&prpc.Client{

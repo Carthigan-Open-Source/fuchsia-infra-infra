@@ -63,7 +63,7 @@ func TestReadMultiplexing(t *testing.T) {
 	// Emulate a read only serial device using a pipe.
 	serial, device, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
+		t.Fatalf("failed to create pipe: %s", err)
 	}
 
 	// Create a fake serial server.
@@ -71,12 +71,12 @@ func TestReadMultiplexing(t *testing.T) {
 	defer cancel()
 	fakeSerialPath, socketPath, err := createSerialAndSocket()
 	if err != nil {
-		t.Fatalf("failed to set up fake serial line and socket: %v", err)
+		t.Fatalf("failed to set up fake serial line and socket: %s", err)
 	}
 	defer os.RemoveAll(filepath.Dir(fakeSerialPath))
 	server, err := createFakeServer(socketPath, serial, fakeSerialPath)
 	if err != nil {
-		t.Fatalf("failed to create fake serial server: %v", err)
+		t.Fatalf("failed to create fake serial server: %s", err)
 	}
 	go server.Run(ctx)
 
@@ -87,7 +87,7 @@ func TestReadMultiplexing(t *testing.T) {
 	for i := 0; i < numConnections; i++ {
 		conn, err := net.Dial("unix", socketPath)
 		if err != nil {
-			t.Fatalf("failed to connect to serial mux: %v", err)
+			t.Fatalf("failed to connect to serial mux: %s", err)
 		}
 
 		// Read on loop.
@@ -95,7 +95,8 @@ func TestReadMultiplexing(t *testing.T) {
 		go func() {
 			line, err := b.ReadString('\n')
 			if err != nil {
-				t.Fatalf("could not read from connection: %v", err)
+				errs <- fmt.Errorf("could not read from connection: %w", err)
+				return
 			}
 			if line != expectedString {
 				errs <- fmt.Errorf("expected %s, got %s", expectedString, line)
@@ -110,7 +111,7 @@ func TestReadMultiplexing(t *testing.T) {
 
 	// Write to the serial device.
 	if _, err := device.WriteString(expectedString); err != nil {
-		t.Fatalf("failed to write to device: %v", err)
+		t.Fatalf("failed to write to device: %s", err)
 	}
 	for i := 0; i < numConnections; i++ {
 		if err := <-errs; err != nil {
@@ -123,7 +124,7 @@ func TestWriteMultiplexing(t *testing.T) {
 	// Emulate a write only serial device using a pipe.
 	device, serial, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
+		t.Fatalf("failed to create pipe: %s", err)
 	}
 
 	// Create a fake serial server.
@@ -131,12 +132,12 @@ func TestWriteMultiplexing(t *testing.T) {
 	defer cancel()
 	fakeSerialPath, socketPath, err := createSerialAndSocket()
 	if err != nil {
-		t.Fatalf("failed to set up fake serial line and socket: %v", err)
+		t.Fatalf("failed to set up fake serial line and socket: %s", err)
 	}
 	defer os.RemoveAll(filepath.Dir(fakeSerialPath))
 	server, err := createFakeServer(socketPath, serial, fakeSerialPath)
 	if err != nil {
-		t.Fatalf("failed to create fake serial server: %v", err)
+		t.Fatalf("failed to create fake serial server: %s", err)
 	}
 	go server.Run(ctx)
 
@@ -145,7 +146,7 @@ func TestWriteMultiplexing(t *testing.T) {
 	for i := 0; i < numConnections; i++ {
 		conn, err := net.Dial("unix", socketPath)
 		if err != nil {
-			t.Fatalf("failed to connect to serial mux: %v", err)
+			t.Fatalf("failed to connect to serial mux: %s", err)
 		}
 		go conn.Write([]byte("Hello"))
 	}
@@ -154,7 +155,7 @@ func TestWriteMultiplexing(t *testing.T) {
 	expected := strings.Repeat("Hello", numConnections)
 	buf := make([]byte, len(expected))
 	if _, err := io.ReadFull(device, buf); err != nil {
-		t.Fatalf("failed to read from device: %v", err)
+		t.Fatalf("failed to read from device: %s", err)
 	}
 	if string(buf) != expected {
 		t.Errorf("expected %s in serial device, got %s", expected, string(buf))

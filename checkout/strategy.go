@@ -90,7 +90,7 @@ func (c checkoutChange) Equal(o strategy) bool {
 }
 
 func (c checkoutChange) String() string {
-	return fmt.Sprintf("change: %v parent: %v", c.change.String(), c.parent.String())
+	return fmt.Sprintf("change: %s parent: %s", c.change, c.parent)
 }
 
 func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Executor) error {
@@ -132,7 +132,7 @@ type checkoutCommit struct {
 }
 
 func (c checkoutCommit) String() string {
-	return fmt.Sprintf("commit: %v", c.commit.String())
+	return fmt.Sprintf("commit: %s", c.commit)
 }
 
 func (c checkoutCommit) Equal(o strategy) bool {

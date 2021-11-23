@@ -129,6 +129,6 @@ func main() {
 	}()
 
 	if err := execute(ctx, logsToPersist); err != nil {
-		log.Fatalf("failed to run logd: %v", err)
+		log.Fatalf("failed to run logd: %s", err)
 	}
 }

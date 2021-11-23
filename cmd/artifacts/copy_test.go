@@ -173,11 +173,11 @@ func TestExecute(t *testing.T) {
 				}
 
 				if e.BucketName != "bucket" {
-					t.Errorf("expected error bucket to be 'bucket', not %v", e.BucketName)
+					t.Errorf("expected error bucket to be 'bucket', not %s", e.BucketName)
 				}
 
 				if e.Prefix != "does-not-exist" {
-					t.Errorf("expected error bucket to be 'does-not-exist', not %v", e.Prefix)
+					t.Errorf("expected error bucket to be 'does-not-exist', not %s", e.Prefix)
 				}
 			},
 		},
@@ -187,7 +187,7 @@ func TestExecute(t *testing.T) {
 			srcsFileContents: []string{"does-not-exist", "images/a", "images/c"},
 			checkErr: func(t *testing.T, err error, stdout string) {
 				if !os.IsNotExist(err) {
-					t.Errorf("expected error to be not found, not %v", err)
+					t.Errorf("expected error to be not found, not %s", err)
 				}
 				if !strings.Contains(stdout, "failed to download") {
 					t.Errorf("expected log:\nfailed to download\nbut got:\n%+v", stdout)
@@ -202,7 +202,7 @@ func TestExecute(t *testing.T) {
 			if tt.srcsFileContents != nil {
 				f, err := createSrcsFile(tt.srcsFileContents)
 				if err != nil {
-					t.Errorf("failed to write src-file contents: %v", err)
+					t.Errorf("failed to write src-file contents: %s", err)
 				}
 				defer os.Remove(f.Name())
 
@@ -224,7 +224,7 @@ func TestExecute(t *testing.T) {
 				tt.checkErr(t, err, actualStdout)
 				return
 			} else if err != nil {
-				t.Errorf("unexpected error: %v", err)
+				t.Errorf("unexpected error: %s", err)
 			}
 
 			compare := func(expected []string, actual []string) {

@@ -33,7 +33,7 @@ func (p *Proc) DoFn(fn fnForDoFn) *Proc {
 	}
 	replacement, err := fn(p.replacement)
 	if err != nil {
-		log.Printf("  DoFn() error: %v", err)
+		log.Printf("  DoFn() error: %s", err)
 		return nil
 	}
 	p.replacement = replacement
@@ -62,7 +62,7 @@ func (p *Proc) DoFnWith(key string, fn fnForDoFnWith) *Proc {
 	}
 	replacement, changedFiles, additions, err := fn(val, p.replacement)
 	if err != nil {
-		log.Printf("  DoFnWith() error: %v", err)
+		log.Printf("  DoFnWith() error: %s", err)
 		return nil
 	}
 	for k, v := range additions {

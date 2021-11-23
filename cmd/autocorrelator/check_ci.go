@@ -133,7 +133,7 @@ func (c *checkCIRun) main() error {
 	ctx := context.Background()
 	authClient, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.parsedAuthOpts).Client()
 	if err != nil {
-		return fmt.Errorf("failed to initialize auth client: %v", err)
+		return fmt.Errorf("failed to initialize auth client: %w", err)
 	}
 
 	// Fetch the last -search-range completed builds of -builder.
@@ -161,7 +161,7 @@ func (c *checkCIRun) main() error {
 		PageSize: int32(c.searchRange),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to query builds for %s: %v", c.builder.String(), err)
+		return fmt.Errorf("failed to query builds for %s: %w", c.builder.String(), err)
 	}
 	builds := resp.Builds
 	if len(builds) == 0 {
@@ -175,17 +175,17 @@ func (c *checkCIRun) main() error {
 	gitilesProject := builds[0].Input.GitilesCommit.Project
 	gitilesClient, err := gitiles.NewClient(gitilesHost, gitilesProject, authClient)
 	if err != nil {
-		return fmt.Errorf("failed to initialize gitiles client for %s/%s: %v", gitilesHost, gitilesProject, err)
+		return fmt.Errorf("failed to initialize gitiles client for %s/%s: %w", gitilesHost, gitilesProject, err)
 	}
 	log, err := gitilesClient.Log(ctx, c.baseCommit, int32(c.searchRange*20))
 	if err != nil {
-		return fmt.Errorf("failed to fetch git log for %s: %v", c.baseCommit, err)
+		return fmt.Errorf("failed to fetch git log for %s: %w", c.baseCommit, err)
 	}
 
 	// Run the main algorithm.
 	summaryMarkdown, err := ioutil.ReadFile(c.summaryMarkdownPath)
 	if err != nil {
-		return fmt.Errorf("could not read summary markdown input: %v", err)
+		return fmt.Errorf("could not read summary markdown input: %w", err)
 	}
 	ss := checkCI(log, builds, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions})
 
@@ -199,7 +199,7 @@ func (c *checkCIRun) main() error {
 		defer out.Close()
 	}
 	if err := json.NewEncoder(out).Encode(ss); err != nil {
-		return fmt.Errorf("failed to encode: %v", err)
+		return fmt.Errorf("failed to encode: %w", err)
 	}
 	return nil
 }

@@ -26,7 +26,7 @@ func (p *Proc) GNFormat() *Proc {
 	}
 	args := append([]string{"format"}, p.changedFiles...)
 	if _, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "gn", args...); err != nil {
-		log.Printf("  GNFormat() error: %v", err)
+		log.Printf("  GNFormat() error: %s", err)
 		return p
 	}
 	log.Println("GNFormat() success")
@@ -40,7 +40,7 @@ func (p *Proc) Build() *Proc {
 		return nil
 	}
 	if _, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "fx", "build"); err != nil {
-		log.Printf("  Build() error: %v", err)
+		log.Printf("  Build() error: %s", err)
 		p.buildSuccess = false
 		return p
 	}
@@ -76,13 +76,13 @@ func (p *Proc) RestoreOnFail() *Proc {
 	for _, f := range p.changedFiles {
 		log.Printf("RestoreOnFail() restoring: %s", f)
 		if _, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "git", "restore", "--", f); err != nil {
-			log.Printf("  RestoreOnFail() error: %v", err)
+			log.Printf("  RestoreOnFail() error: %s", err)
 		}
 	}
 	// Added files:
 	lines, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "git", "ls-files", "--others", "--exclude-standard")
 	if err != nil {
-		log.Printf("  RestoreOnFail() error: %v", err)
+		log.Printf("  RestoreOnFail() error: %s", err)
 	}
 	for _, f := range lines {
 		f := strings.TrimPrefix(f, "> ") // If added by runner.
@@ -93,7 +93,7 @@ func (p *Proc) RestoreOnFail() *Proc {
 		}
 		_, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "rm", f)
 		if err != nil {
-			log.Printf("  RestoreOnFail() error: %v", err)
+			log.Printf("  RestoreOnFail() error: %s", err)
 		}
 	}
 	return p
@@ -129,15 +129,15 @@ func (p *Proc) Commit(commitMsg string, amend bool) *Proc {
 	}
 	// Add any new files.
 	if _, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "git", "add", "--", "."); err != nil {
-		log.Printf("  Commit() error: %v", err)
+		log.Printf("  Commit() error: %s", err)
 	}
 	if amend {
 		if _, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "git", "commit", "-a", "--amend", "--no-edit"); err != nil {
-			log.Printf("  Commit() error: %v", err)
+			log.Printf("  Commit() error: %s", err)
 		}
 	} else {
 		if _, err := runLoggedCommand(context.Background(), p.fuchsiaDir, "git", "commit", "-a", "-m", commitMsg); err != nil {
-			log.Printf("  Commit() error: %v", err)
+			log.Printf("  Commit() error: %s", err)
 		}
 	}
 	return p
@@ -164,7 +164,7 @@ func (p *Proc) Test(key string, chatty bool) *Proc {
 		return nil
 	}
 	if err := newFxTest(p.fuchsiaDir).runTest(test, chatty); err != nil {
-		log.Printf("  Test(): error running test %q: %v", test, err)
+		log.Printf("  Test(): error running test %q: %s", test, err)
 		return p
 	}
 	log.Println("***************************************************************")

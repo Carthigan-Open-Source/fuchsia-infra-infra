@@ -165,7 +165,7 @@ func bootfsTargetAndDeps(buildFile, bootfsTestName string, targetBuildFileProc *
 	bootFsTestDeps := bootfsScope.ListValue("deps")
 	// There should be only one dependency in the bootfs_test, the test.
 	if len(bootFsTestDeps) != 1 {
-		return nil, "", fmt.Errorf("  bootfsTargetAndDeps(): expected only 1 dep for bootfs_test, but found: %v", bootFsTestDeps)
+		return nil, "", fmt.Errorf("  bootfsTargetAndDeps(): expected only 1 dep for bootfs_test, but found: %s", bootFsTestDeps)
 	}
 	// The test() name is the dependency in bootfs_test().
 	testName := bootFsTestDeps[0]
@@ -255,7 +255,7 @@ func convertBootfsTests(targetPath, scope string) (string, []string, map[string]
 	}
 	targetBuildFileProc := codifier.NewProcFromFile(buildFile)
 	if targetBuildFileProc == nil {
-		return "", nil, nil, fmt.Errorf("  convertBootfsTests() error: couldn't read build file %q: %v", buildFile, err)
+		return "", nil, nil, fmt.Errorf("  convertBootfsTests() error: couldn't read build file %q: %w", buildFile, err)
 	}
 
 	// Because we'll focus on multiple scopes, we'll want to start from the whole

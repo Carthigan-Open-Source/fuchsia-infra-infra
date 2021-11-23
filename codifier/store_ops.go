@@ -48,7 +48,7 @@ func (p *Proc) ExtractValue(key string) *Proc {
 	}
 	value, err := getValue(p.replacement, key)
 	if err != nil {
-		log.Printf("  ExtractValue() error: %v", err)
+		log.Printf("  ExtractValue() error: %s", err)
 		return nil
 	}
 	p.Store[key] = value
@@ -65,7 +65,7 @@ func (p *Proc) ExtractList(listName string) *Proc {
 	}
 	list, err := extractNamedList(p.replacement, listName)
 	if err != nil {
-		log.Printf("  ExtractList() error: %v", err)
+		log.Printf("  ExtractList() error: %s", err)
 		return nil
 	}
 	if list == nil {

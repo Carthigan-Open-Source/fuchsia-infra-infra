@@ -61,7 +61,7 @@ func TestGetChange(t *testing.T) {
 		ctx := context.Background()
 		changeInfo, err := mockGerritClientWrapper.GetChange(ctx, test.changeNum, gerritpb.QueryOption_ALL_REVISIONS)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 		if diff := cmp.Diff(test.expected, changeInfo, cmp.Comparer(proto.Equal)); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
@@ -106,7 +106,7 @@ func TestCreateChange(t *testing.T) {
 		ctx := context.Background()
 		changeInfo, err := mockGerritClientWrapper.CreateChange(ctx, test.subject, test.commit, test.ref)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 		if diff := cmp.Diff(test.expected, changeInfo, cmp.Comparer(proto.Equal)); diff != "" {
 			t.Fatalf("different (-want +got):\n%s", diff)
@@ -190,7 +190,7 @@ func TestEditFile(t *testing.T) {
 		ctx := context.Background()
 		err := mockGerritClientWrapper.EditFile(ctx, test.changeNum, test.filepath, test.contents)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
 }
@@ -262,7 +262,7 @@ func TestPublishEdits(t *testing.T) {
 		ctx := context.Background()
 		err := mockGerritClientWrapper.PublishEdits(ctx, test.changeNum)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
 }
@@ -304,7 +304,7 @@ func TestSetCQLabel(t *testing.T) {
 		ctx := context.Background()
 		err := mockGerritClientWrapper.SetCQLabel(ctx, test.changeNum, true)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
 }
@@ -426,7 +426,7 @@ func TestCheckCQCompletion(t *testing.T) {
 		ctx := context.Background()
 		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
 }
@@ -497,7 +497,7 @@ func TestAbandonChange(t *testing.T) {
 		ctx := context.Background()
 		err := mockGerritClientWrapper.AbandonChange(ctx, test.changeNum)
 		if err != nil {
-			t.Fatalf("got unexpected err: %v", err)
+			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
 }

@@ -52,7 +52,7 @@ func (c *revisionRun) main(a subcommands.Application) error {
 	ctx := context.Background()
 	client, err := newBuildbucketClient(ctx, c.parsedAuthOpts, c.buildbucketHost)
 	if err != nil {
-		return fmt.Errorf("failed to initialize client: %v", err)
+		return fmt.Errorf("failed to initialize client: %w", err)
 	}
 	// Do not retrieve any fields additional to default input, as we only need revision.
 	mask := &field_mask.FieldMask{
@@ -60,7 +60,7 @@ func (c *revisionRun) main(a subcommands.Application) error {
 	}
 	builds, err := client.GetBuilds(ctx, c.builders, mask, c.searchRange)
 	if err != nil {
-		return fmt.Errorf("failed to query builds: %v", err)
+		return fmt.Errorf("failed to query builds: %w", err)
 	}
 	// Pass an accessorFunc which returns a build's revision.
 	revision, err := getLastKnownGood(builds, c.gitilesRef, func(build *buildbucketpb.Build) interface{} {
@@ -71,7 +71,7 @@ func (c *revisionRun) main(a subcommands.Application) error {
 		return build.Input.GitilesCommit.Id
 	})
 	if err != nil {
-		return fmt.Errorf("failed to get last known good revision: %v", err)
+		return fmt.Errorf("failed to get last known good revision: %w", err)
 	}
 	fmt.Println(revision)
 	return nil

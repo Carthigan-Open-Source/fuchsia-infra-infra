@@ -92,12 +92,12 @@ func (p *Proc) readFromFile(filename string) *Proc {
 	}
 	filename, err := resolveGnPath(p.fuchsiaDir, filename)
 	if err != nil {
-		log.Printf("  readFromFile() path err: %v", err)
+		log.Printf("  readFromFile() path err: %s", err)
 		return nil
 	}
 	handle, err := os.Open(filename)
 	if err != nil {
-		log.Printf("  readFromFile() open file %q err: %v", filename, err)
+		log.Printf("  readFromFile() open file %q err: %s", filename, err)
 		return nil
 	}
 	defer handle.Close()
@@ -123,7 +123,7 @@ func (p *Proc) read(reader io.Reader) *Proc {
 	}
 	content, err := ioutil.ReadAll(reader)
 	if err != nil {
-		log.Printf("  read() read err: %v", err)
+		log.Printf("  read() read err: %s", err)
 		return nil
 	}
 	p.original = string(content)
@@ -187,7 +187,7 @@ func (p *Proc) WriteFile() *Proc {
 	}
 	f, err := os.OpenFile(p.filename, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
-		log.Printf("  WriteFile(): error writing file: %v", err)
+		log.Printf("  WriteFile(): error writing file: %s", err)
 		return nil
 	}
 	defer f.Close()
@@ -216,15 +216,15 @@ func printItem(k string, v interface{}, length int) string {
 	switch t := v.(type) {
 	case string:
 		line = flattenString(t, length)
-		log.Printf("    store: %s -> %v\n", k, line)
+		log.Printf("    store: %s -> %s\n", k, line)
 	case []string:
 		for i, s := range t {
 			line = flattenString(s, length)
-			log.Printf("    store: %s[%d] -> %v\n", k, i, line)
+			log.Printf("    store: %s[%d] -> %s\n", k, i, line)
 		}
 	default:
 		line = fmt.Sprintf("  [unknown type %T]", t)
-		log.Printf("    store: %s -> %v\n", k, line)
+		log.Printf("    store: %s -> %s\n", k, line)
 	}
 	return line
 }
@@ -242,8 +242,8 @@ func (p *Proc) print(lineLength int) *Proc {
 	log.Printf("    replacement: %s", flattenString(p.replacement, lineLength))
 	log.Printf("    fuchsiaDir: %s", flattenString(p.fuchsiaDir, lineLength))
 	log.Printf("    filename: %s", flattenString(p.filename, lineLength))
-	log.Printf("    buildSuccess: %v", p.buildSuccess)
-	log.Printf("    testSuccess: %v", p.testSuccess)
+	log.Printf("    buildSuccess: %t", p.buildSuccess)
+	log.Printf("    testSuccess: %t", p.testSuccess)
 
 	if p.parent == nil {
 		log.Println("    parent: [nil]")

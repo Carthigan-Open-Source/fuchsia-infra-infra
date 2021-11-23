@@ -45,7 +45,7 @@ func TestNewBuilderID(t *testing.T) {
 				t.Fatalf("expected error, got nil")
 			}
 		} else if !test.expectedErr {
-			t.Fatalf("got unexpected err %v", err)
+			t.Fatalf("got unexpected error: %s", err)
 		}
 		if !reflect.DeepEqual(test.expected, builderID) {
 			t.Fatalf("expected %s, got %s", test.expected, builderID)

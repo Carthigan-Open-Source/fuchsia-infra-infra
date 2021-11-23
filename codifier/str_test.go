@@ -120,7 +120,7 @@ func TestAddIfNeededErrors(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			_, err := addIfNeeded(tt.source, tt.key, tt.loc, tt.text)
 			if (err == nil && tt.expError != "") || (err != nil && (tt.expError == "" || !strings.Contains(err.Error(), tt.expError))) {
-				t.Errorf("want error like %q, got %v", tt.expError, err)
+				t.Errorf("want error like %q, got %s", tt.expError, err)
 			}
 		})
 	}
@@ -169,7 +169,7 @@ func TestRemoveIfNotNeededErrors(t *testing.T) {
 		t.Run(testname, func(t *testing.T) {
 			_, err := removeIfNotNeeded(tt.source, tt.key, tt.text)
 			if (err == nil && tt.expError != "") || (err != nil && (tt.expError == "" || !strings.Contains(err.Error(), tt.expError))) {
-				t.Errorf("want error like %q, got %v", tt.expError, err)
+				t.Errorf("want error like %q, got %s", tt.expError, err)
 			}
 		})
 	}

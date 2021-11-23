@@ -26,7 +26,7 @@ const (
 	monorailBaseURLTemplate = "https://monorail-prod.appspot.com/_ah/api/monorail/v1/projects/%s/issues"
 	// monorailIssueReferenceTemplate is the template for the user-facing Monorail instance url.
 	// For testing, use the staging server at https://bugs-staging.fuchsia.dev.
-	monorailIssueReferenceTemplate = "https://bugs.fuchsia.dev/p/fuchsia/issues/detail?id=%v"
+	monorailIssueReferenceTemplate = "https://bugs.fuchsia.dev/p/fuchsia/issues/detail?id=%d"
 )
 
 type IssueTracker struct {

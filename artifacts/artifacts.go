@@ -27,11 +27,11 @@ func NewClient(ctx context.Context, opts auth.Options) (*Client, error) {
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, opts)
 	source, err := authenticator.TokenSource()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create token source: %v", err)
+		return nil, fmt.Errorf("failed to create token source: %w", err)
 	}
 	client, err := storage.NewClient(ctx, option.WithTokenSource(source))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create Cloud Storage client: %v", err)
+		return nil, fmt.Errorf("failed to create Cloud Storage client: %w", err)
 	}
 	return &Client{client: client}, nil
 }

@@ -48,7 +48,7 @@ func (p *Proc) AddIfNeeded(key, location, addition string) *Proc {
 	}
 	rep, err := addIfNeeded(p.replacement, key, location, addition+"\n")
 	if err != nil {
-		log.Printf("  AddIfNeeded() error: %v", err)
+		log.Printf("  AddIfNeeded() error: %s", err)
 		return nil
 	}
 	p.replacement = rep
@@ -63,7 +63,7 @@ func (p *Proc) RemoveIfNotNeeded(key, removeStr string) *Proc {
 	}
 	rep, err := removeIfNotNeeded(p.replacement, key, removeStr+"\n")
 	if err != nil {
-		log.Printf("  RemoveIfNotNeeded() error: %v", err)
+		log.Printf("  RemoveIfNotNeeded() error: %s", err)
 		return nil
 	}
 	p.replacement = rep

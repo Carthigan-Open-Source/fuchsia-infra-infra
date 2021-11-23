@@ -15,7 +15,7 @@ func (p *Proc) ReadFileIntoList(filename, listname string) *Proc {
 	}
 	lines, err := orderedStringsFromFile(filename)
 	if err != nil {
-		log.Printf("  ReadFileIntoList() read err: %v", err)
+		log.Printf("  ReadFileIntoList() read err: %s", err)
 		return nil
 	}
 	p.Store[listname] = lines

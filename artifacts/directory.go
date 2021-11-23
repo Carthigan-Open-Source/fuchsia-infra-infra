@@ -82,7 +82,7 @@ type gzipReader struct {
 func newGzipReader(r io.ReadCloser) (*gzipReader, error) {
 	gr, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get gzip reader: %v", err)
+		return nil, fmt.Errorf("failed to get gzip reader: %w", err)
 	}
 	return &gzipReader{gr, r}, nil
 }

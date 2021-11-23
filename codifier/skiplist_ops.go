@@ -22,7 +22,7 @@ func (p *Proc) PickUnskiplisted(listName, skiplistfileName, key string) *Proc {
 	// Read skiplist and pick one.
 	index, picked, ok, err := findMissing(list, skiplistfileName)
 	if err != nil {
-		log.Printf("  PickUnskiplisted() error: %v", err)
+		log.Printf("  PickUnskiplisted() error: %s", err)
 		return nil
 	}
 	if !ok {
@@ -62,7 +62,7 @@ func (p *Proc) AddToSkiplist(key, skiplistfileName string) *Proc {
 		comment = "Build succeeded, test succeeded."
 	}
 	if err := skiplistAdd(skiplistfileName, comment, value); err != nil {
-		log.Printf("  AddToSkiplist() error: %v", err)
+		log.Printf("  AddToSkiplist() error: %s", err)
 		return nil
 	}
 	log.Printf("Added to skiplist: %q = %q", key, value)

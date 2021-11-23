@@ -294,7 +294,7 @@ following the read, here we'll stop and check:
 ```go
   targetBuildFileProc := NewProcFromFile(buildFile)
   if targetBuildFileProc == nil {
-    return "", fmt.Errorf("  convertBootfsTests() error: couldn't read build file %q: %v",
+    return "", fmt.Errorf("  convertBootfsTests() error: couldn't read build file %q: %w",
         buildFile,   err)
   }
 ```

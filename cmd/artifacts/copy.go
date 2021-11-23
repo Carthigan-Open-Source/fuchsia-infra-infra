@@ -103,12 +103,12 @@ func (cmd *CopyCommand) validateAndExecute(ctx context.Context) error {
 
 	buildsCli, err := buildbucket.NewBuildsClient(ctx, buildbucket.DefaultHost, opts)
 	if err != nil {
-		return fmt.Errorf("failed to create builds client: %v", err)
+		return fmt.Errorf("failed to create builds client: %w", err)
 	}
 
 	artifactsCli, err := artifacts.NewClient(ctx, opts)
 	if err != nil {
-		return fmt.Errorf("failed to create artifacts client: %v", err)
+		return fmt.Errorf("failed to create artifacts client: %w", err)
 	}
 
 	return cmd.execute(ctx, buildsCli, artifactsCli)
@@ -175,9 +175,9 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 			startTime := time.Now()
 			size, err := dir.CopyFile(ctx, download.src, download.dest)
 			duration := time.Now().Sub(startTime)
-			logStr := fmt.Sprintf("%s (%d bytes) to %s in %v", download.src, size, download.dest, duration)
+			logStr := fmt.Sprintf("%s (%d bytes) to %s in %s", download.src, size, download.dest, duration)
 			if err != nil {
-				logStr = fmt.Sprintf("failed to download %s: %v", logStr, err)
+				logStr = fmt.Sprintf("failed to download %s: %s", logStr, err)
 			}
 			mu.Lock()
 			if cmd.verbose || err != nil {
@@ -201,7 +201,7 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 	for _, size := range downloadedFileSizes {
 		totalSize += size
 	}
-	fmt.Fprintf(stdout, "Num files: %d\nTotal bytes: %d\nDuration: %v\nSpeed: %.03fMB/s\n",
+	fmt.Fprintf(stdout, "Num files: %d\nTotal bytes: %d\nDuration: %s\nSpeed: %.03fMB/s\n",
 		len(downloadedFileSizes), totalSize, totalDuration, float64(totalSize)/(1000000*totalDuration.Seconds()))
 	return err
 }

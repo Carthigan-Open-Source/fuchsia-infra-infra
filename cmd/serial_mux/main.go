@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can
 // found in the LICENSE file.
 
+//go:build !darwin
 // +build !darwin
 
 package main
@@ -79,7 +80,7 @@ func execute(ctx context.Context) error {
 
 		srv, err := serial.NewServer(c.SerialPath, c.SerialSocketPath, &serial.ServerOptions{})
 		if err != nil {
-			log.Printf("error initializing server: %v", err)
+			log.Printf("error initializing server: %s", err)
 			continue
 		}
 		eg.Go(func() error {

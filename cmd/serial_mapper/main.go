@@ -161,7 +161,7 @@ func execute(ctx context.Context) error {
 			defer wg.Done()
 			info, err := getDeviceInfo(fPath)
 			if err != nil {
-				log.Printf("could not get device info from %s: %v", fPath, err)
+				log.Printf("could not get device info from %s: %s", fPath, err)
 			} else {
 				mapLock.Lock()
 				mapping[fPath] = info
@@ -180,7 +180,7 @@ func execute(ctx context.Context) error {
 			serial, err := getSerialNumber(timeoutCtx, k)
 			cancel()
 			if err != nil {
-				log.Printf("failed to get fastboot serial number for %s: %v", v.nodename, err)
+				log.Printf("failed to get fastboot serial number for %s: %s", v.nodename, err)
 			} else {
 				log.Printf("Done")
 			}

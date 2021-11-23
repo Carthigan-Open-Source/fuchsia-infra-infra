@@ -57,7 +57,7 @@ func (c *buildbucketClientWrapper) GetBuilds(ctx context.Context, builders []*bu
 	}
 	batchResp, err := c.client.Batch(ctx, &buildbucketpb.BatchRequest{Requests: reqs})
 	if err != nil {
-		return nil, fmt.Errorf("failed to retrieve latest %d successful builds for %s: %v", n, builders, err)
+		return nil, fmt.Errorf("failed to retrieve latest %d successful builds for %s: %w", n, builders, err)
 	}
 	builds := make([][]*buildbucketpb.Build, len(builders))
 	for i, resp := range batchResp.Responses {

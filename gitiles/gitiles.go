@@ -96,7 +96,7 @@ func (c *gitilesClientWrapper) DownloadFile(ctx context.Context, path, ref strin
 		Path:       path,
 	})
 	if err != nil {
-		return "", fmt.Errorf("failed to download %s: %v", path, err)
+		return "", fmt.Errorf("failed to download %s: %w", path, err)
 	}
 	return resp.Contents, nil
 }

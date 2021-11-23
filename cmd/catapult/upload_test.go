@@ -53,7 +53,7 @@ func expectCreationFailure(inputURL string, t *testing.T) {
 	content := "{'foo': 'bar123abc'}"
 	_, err := catapult.CreateUploadRequest(inputURL, content)
 	if err == nil {
-		t.Fatalf("Expected an error. Got nil when given %v", inputURL)
+		t.Fatalf("Expected an error. Got nil when given %q", inputURL)
 	}
 }
 

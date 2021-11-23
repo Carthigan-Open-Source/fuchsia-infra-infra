@@ -106,7 +106,7 @@ func (p *Proc) addChildScope(scopes []SectionType, err error, fn, kind, name str
 		return nil
 	}
 	if err != nil {
-		log.Printf("  %s error: %v", fn, err)
+		log.Printf("  %s error: %s", fn, err)
 		return nil
 	}
 	if scopes == nil {
@@ -144,7 +144,7 @@ func (p *Proc) ForEachScopeOfType(t string, fn func(i int, c *Proc) *Proc) *Proc
 
 	scopes, err := sectionsOfType(p.replacement, t, '{', '}')
 	if err != nil {
-		log.Printf("  ForEachScopeOfType() error: %v", err)
+		log.Printf("  ForEachScopeOfType() error: %s", err)
 		return nil
 	}
 	for i, scope := range scopes {

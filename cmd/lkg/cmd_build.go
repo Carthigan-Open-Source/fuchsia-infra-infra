@@ -52,7 +52,7 @@ func (c *buildRun) main(a subcommands.Application) error {
 	ctx := context.Background()
 	client, err := newBuildbucketClient(ctx, c.parsedAuthOpts, c.buildbucketHost)
 	if err != nil {
-		return fmt.Errorf("failed to initialize client: %v", err)
+		return fmt.Errorf("failed to initialize client: %w", err)
 	}
 	// Retrieve build ID.
 	mask := &field_mask.FieldMask{
@@ -64,13 +64,13 @@ func (c *buildRun) main(a subcommands.Application) error {
 	}
 	builds, err := client.GetBuilds(ctx, c.builders, mask, c.searchRange)
 	if err != nil {
-		return fmt.Errorf("failed to query builds: %v", err)
+		return fmt.Errorf("failed to query builds: %w", err)
 	}
 	bid, err := getLastKnownGood(builds, c.gitilesRef, func(build *buildbucketpb.Build) interface{} {
 		return build.Id
 	})
 	if err != nil {
-		return fmt.Errorf("failed to get last known good build: %v", err)
+		return fmt.Errorf("failed to get last known good build: %w", err)
 	}
 	fmt.Println(bid)
 	return nil

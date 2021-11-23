@@ -145,14 +145,14 @@ func (f *fxTest) runServer(ctx context.Context, cmd *exec.Cmd, sigC, resC chan e
 				log.Printf("==> `%s` started and ready to serve", command)
 				readyC <- 1
 			}
-			msg := fmt.Sprintf("`%s` stderr>> %v", command, err)
+			msg := fmt.Sprintf("`%s` stderr>> %s", command, err)
 			logMessage(msg, false)
 		case err := <-resC:
 			if err == nil { // nil indicates that exit code was 0.
 				log.Printf("`%s` completed", command)
 				return nil
 			}
-			log.Printf("`%s` completed with error: %v", command, err)
+			log.Printf("`%s` completed with error: %s", command, err)
 			return err
 		case <-ctx.Done():
 			// Ensure child processes are also termincated.

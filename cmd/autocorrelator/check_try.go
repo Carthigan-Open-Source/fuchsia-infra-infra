@@ -181,7 +181,7 @@ func (c *checkTryRun) main() error {
 	ctx := context.Background()
 	authClient, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.parsedAuthOpts).Client()
 	if err != nil {
-		return fmt.Errorf("failed to initialize auth client: %v", err)
+		return fmt.Errorf("failed to initialize auth client: %w", err)
 	}
 
 	// Fetch the last -search-range completed builds of -builder.
@@ -210,13 +210,13 @@ func (c *checkTryRun) main() error {
 		PageSize: int32(c.searchRange),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to query builds for %s: %v", c.builder.String(), err)
+		return fmt.Errorf("failed to query builds for %s: %w", c.builder.String(), err)
 	}
 	builds := resp.Builds
 	// Run the main algorithm.
 	summaryMarkdown, err := ioutil.ReadFile(c.summaryMarkdownPath)
 	if err != nil {
-		return fmt.Errorf("could not read summary markdown input: %v", err)
+		return fmt.Errorf("could not read summary markdown input: %w", err)
 	}
 	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests, c.ignoreFailedBuild, c.scrubHeader, c.scrubFooter)
 
@@ -230,7 +230,7 @@ func (c *checkTryRun) main() error {
 		defer out.Close()
 	}
 	if err := json.NewEncoder(out).Encode(fs); err != nil {
-		return fmt.Errorf("failed to encode: %v", err)
+		return fmt.Errorf("failed to encode: %w", err)
 	}
 	return nil
 }

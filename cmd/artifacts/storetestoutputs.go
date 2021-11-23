@@ -104,11 +104,11 @@ func (cmd *StoreTestOutputsCommand) Execute(ctx context.Context, f *flag.FlagSet
 func (cmd *StoreTestOutputsCommand) parseManifestFile(path string) (TestOutputsManifest, error) {
 	bytes, err := ioutil.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read %q: %v", path, err)
+		return nil, fmt.Errorf("failed to read %q: %w", path, err)
 	}
 	var manifest TestOutputsManifest
 	if err := json.Unmarshal(bytes, &manifest); err != nil {
-		return nil, fmt.Errorf("fail to unmarshal manifest: %v", err)
+		return nil, fmt.Errorf("fail to unmarshal manifest: %w", err)
 	}
 	return manifest, nil
 }
@@ -173,15 +173,15 @@ func (cmd *StoreTestOutputsCommand) worker(ctx context.Context, wg *sync.WaitGro
 func (cmd *StoreTestOutputsCommand) upload(ctx context.Context, outputs TestOutputs, dir *artifacts.BuildDirectory) error {
 	fd, err := os.Open(outputs.OutputFile)
 	if err != nil {
-		return fmt.Errorf("failed to read %q: %v", outputs.OutputFile, err)
+		return fmt.Errorf("failed to read %q: %w", outputs.OutputFile, err)
 	}
 	object := dir.NewTestOutputObject(ctx, outputs.Name, cmd.testEnv)
 	writer := object.NewWriter(ctx)
 	if _, err := io.Copy(writer, fd); err != nil {
-		return fmt.Errorf("failed to write %q: %v", object.ObjectName(), err)
+		return fmt.Errorf("failed to write %q: %w", object.ObjectName(), err)
 	}
 	if err := writer.Close(); err != nil {
-		return fmt.Errorf("failed to flush bufferfor %q: %v", object.ObjectName(), err)
+		return fmt.Errorf("failed to flush bufferfor %q: %w", object.ObjectName(), err)
 	}
 	return nil
 }

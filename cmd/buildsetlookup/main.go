@@ -127,6 +127,6 @@ func main() {
 	}
 	_, err = outputFile.Write([]byte(strconv.FormatInt(buildID, 10)))
 	if err != nil {
-		log.Fatalf("writing output: %v", err)
+		log.Fatalf("writing output: %s", err)
 	}
 }

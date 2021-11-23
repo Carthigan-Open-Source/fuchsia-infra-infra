@@ -77,7 +77,7 @@ func TestResolveRecipesProject(t *testing.T) {
 				t.Fatalf("revision %q does not match expected %q", proj.Revision, test.expectedRevision)
 			}
 		} else if !test.expectErr {
-			t.Fatalf("got unexpected error %v", err)
+			t.Fatalf("got unexpected error: %s", err)
 		}
 	}
 }

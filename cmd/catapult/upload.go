@@ -86,7 +86,7 @@ func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...int
 	}
 
 	if cmd.timeout <= 0 {
-		fmt.Fprintf(os.Stderr, "timeout must be positive. Got %v\n", cmd.timeout)
+		fmt.Fprintf(os.Stderr, "timeout must be positive. Got %s\n", cmd.timeout)
 		return subcommands.ExitFailure
 	}
 
@@ -112,7 +112,7 @@ func CreateUploadRequest(catapultURL string, data string) (*http.Request, error)
 	// a string.
 	u, err := url.ParseRequestURI(catapultURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse url: %v", err)
+		return nil, fmt.Errorf("failed to parse url: %w", err)
 	}
 	if len(u.RawQuery) > 0 || len(u.Fragment) > 0 || (len(u.Path) > 0 && u.Path != "/") {
 		return nil, fmt.Errorf(
@@ -155,7 +155,7 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	// TODO(kjharland): use json.Valid after fuchsia's go is updated to v1.10
 	var ignored interface{}
 	if err := json.Unmarshal(requestBody, &ignored); err != nil {
-		return fmt.Errorf("input is not valid JSON: %v", err)
+		return fmt.Errorf("input is not valid JSON: %w", err)
 	}
 
 	// The LUCI authenticator used to authenticate the request. Silent login

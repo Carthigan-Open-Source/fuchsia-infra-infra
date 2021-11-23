@@ -53,7 +53,7 @@ func TestStopDirs(t *testing.T) {
 	// directory.
 	dirs, err := stopDirs("")
 	if err != nil {
-		t.Errorf("unexpected err: %v", err)
+		t.Errorf("unexpected err: %s", err)
 	}
 	if len(dirs) != 3 {
 		t.Errorf("got %d dirs, expected 3", len(dirs))
@@ -61,7 +61,7 @@ func TestStopDirs(t *testing.T) {
 
 	dirs, err = stopDirs("/")
 	if err != nil {
-		t.Errorf("unexpected err: %v", err)
+		t.Errorf("unexpected err: %s", err)
 	}
 	if len(dirs) != 3 {
 		t.Errorf("got %d dirs, expected 3", len(dirs))
@@ -69,7 +69,7 @@ func TestStopDirs(t *testing.T) {
 
 	dirs, err = stopDirs("foo/")
 	if err != nil {
-		t.Errorf("unexpected err: %v", err)
+		t.Errorf("unexpected err: %s", err)
 	}
 	if len(dirs) != 3 {
 		t.Errorf("got %d dirs, expected 3", len(dirs))
@@ -77,7 +77,7 @@ func TestStopDirs(t *testing.T) {
 	if !strings.HasSuffix(dirs[0], "foo") ||
 		!strings.HasSuffix(dirs[1], "foo/zircon/system") ||
 		!strings.HasSuffix(dirs[2], "foo/zircon/third_party") {
-		t.Errorf("unexpected stopDirs: %v", dirs)
+		t.Errorf("unexpected stopDirs: %s", dirs)
 	}
 }
 

@@ -47,7 +47,7 @@ func runSubprocess(ctx context.Context, command []string) int {
 			defer processMu.Unlock()
 			if cmd.Process != nil {
 				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-					log.Printf("exited cmd with error %v", err)
+					log.Printf("exited cmd with error %s", err)
 				}
 			}
 		}
@@ -66,11 +66,11 @@ func runSubprocess(ctx context.Context, command []string) int {
 	// causes a data race.
 	processMu.Lock()
 	if err := cmd.Start(); err != nil {
-		log.Printf("err starting subprocess: %v", err)
+		log.Printf("err starting subprocess: %s", err)
 	}
 	processMu.Unlock()
 	if err := cmd.Wait(); err != nil {
-		log.Printf("err running subprocess: %v", err)
+		log.Printf("err running subprocess: %s", err)
 	}
 	processDone <- true
 	return cmd.ProcessState.ExitCode()
@@ -91,7 +91,7 @@ func runBeforeTaskCmds(ctx context.Context, botfilePath string) (int, error) {
 			return failureExitCode, err
 		}
 		for _, c := range cmds.Commands {
-			log.Printf("running command: %v", c)
+			log.Printf("running command: %s", c)
 			if exitCode := runSubprocess(ctx, c); exitCode != 0 {
 				return exitCode, errors.New("failed to run before task hook")
 			}

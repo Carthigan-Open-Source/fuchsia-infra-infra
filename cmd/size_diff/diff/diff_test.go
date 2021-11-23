@@ -163,7 +163,7 @@ func TestDiffBinarySizes(t *testing.T) {
 				if test.expectErr {
 					return
 				}
-				t.Fatalf("got unexpected error: %v", err)
+				t.Fatalf("got unexpected error: %s", err)
 			} else if test.expectErr {
 				t.Fatalf("expected error, got nil")
 			}

@@ -136,7 +136,7 @@ func TestAddaddChildScope(t *testing.T) {
 	}
 
 	for i, tt := range tests {
-		testname := fmt.Sprintf("(%v, %v, %q, %q, %q)[%d]", tt.scopes, tt.err, tt.fn, tt.expKind, tt.expName, i)
+		testname := fmt.Sprintf("(%+v, %+v, %q, %q, %q)[%d]", tt.scopes, tt.err, tt.fn, tt.expKind, tt.expName, i)
 		t.Run(testname, func(t *testing.T) {
 			p = newProc()
 			q := p.addChildScope(tt.scopes, tt.err, tt.fn, tt.expKind, tt.expName)
@@ -201,8 +201,10 @@ func TestForEachScopeOfType(t *testing.T) {
 		// Multiple scopes 'g'. In each scope, replace bb with a string defined in
 		// the passed-in function below: tt.new followed by a dash, followed by the
 		// scope index.
-		{`x("bb")z("bb")g("b"){abbc}g("c"){abbc}g("d"){abbc}`, "g", "bb", "22",
-			`x("bb")z("bb")g("b"){a22-0c}g("c"){a22-1c}g("d"){a22-2c}`},
+		{
+			`x("bb")z("bb")g("b"){abbc}g("c"){abbc}g("d"){abbc}`, "g", "bb", "22",
+			`x("bb")z("bb")g("b"){a22-0c}g("c"){a22-1c}g("d"){a22-2c}`,
+		},
 	}
 
 	for i, tt := range tests {

@@ -165,7 +165,7 @@ func (p *Pool) Create(ctx context.Context, cfg *Config, containers []*Container)
 			defer wg.Done()
 			log.Printf("creating container %s\n", c.Name)
 			if id, err := p.create(ctx, cfg, c); err != nil {
-				errc <- fmt.Errorf("failed to create container %s: %v", c.Name, err)
+				errc <- fmt.Errorf("failed to create container %s: %w", c.Name, err)
 			} else {
 				log.Printf("container %s created\n", id)
 				p.lock.Lock()
@@ -226,14 +226,14 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 		eg.Go(func() error {
 			log.Printf("starting container %s\n", id)
 			if err := p.startContainer(ctx, id, types.ContainerStartOptions{}); err != nil {
-				log.Printf("failed to start container %s: %v\n", id, err)
+				log.Printf("failed to start container %s: %s\n", id, err)
 				p.lock.Lock()
 				delete(p.containers, id)
 				p.lock.Unlock()
 			} else {
 				log.Printf("container %s started\n", id)
 				if err := p.pWriter.writePermissions(ctx, id); err != nil {
-					return fmt.Errorf("failed to write permissions for container %s: %v", id, err)
+					return fmt.Errorf("failed to write permissions for container %s: %w", id, err)
 				}
 			}
 			return nil
@@ -269,7 +269,7 @@ func (p *Pool) Serve(ctx context.Context) <-chan error {
 						if err := p.startContainer(ctx, msg.Actor.ID, types.ContainerStartOptions{}); err != nil {
 							errc <- err
 						} else if err := p.pWriter.writePermissions(ctx, msg.Actor.ID); err != nil {
-							errc <- fmt.Errorf("failed to write permissions for container %s: %v", msg.Actor.ID, err)
+							errc <- fmt.Errorf("failed to write permissions for container %s: %w", msg.Actor.ID, err)
 						}
 					}()
 				}
@@ -359,7 +359,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 		Cmd:        cfg.Cmd,
 	}
 	for k, v := range c.EnvVars {
-		config.Env = append(config.Env, fmt.Sprintf("%s=%v", k, v))
+		config.Env = append(config.Env, fmt.Sprintf("%s=%s", k, v))
 	}
 	// TODO(nmulcahey): sysctl isn't configurable via the config file.
 	// Don't forget to move this to Salt.
@@ -396,7 +396,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 	networkingConfig := network.NetworkingConfig{}
 	res, err := p.client.ContainerCreate(ctx, &config, &hostConfig, &networkingConfig, c.Name)
 	if err != nil {
-		return "", fmt.Errorf("failed to create new container: %v", err)
+		return "", fmt.Errorf("failed to create new container: %w", err)
 	}
 	return res.ID, nil
 }
@@ -422,7 +422,7 @@ func (r *Image) Exists(ctx context.Context, project, imageName string) error {
 	})
 	summary, err := r.client.ImageList(ctx, types.ImageListOptions{Filters: filters})
 	if err != nil {
-		return fmt.Errorf("cannot list images: %v", err)
+		return fmt.Errorf("cannot list images: %w", err)
 	}
 	if len(summary) != 0 {
 		return nil
@@ -441,7 +441,7 @@ func (r *Image) Pull(ctx context.Context, project, imageName, credentials string
 		ServerAddress: fmt.Sprintf("https://%s", registryDomain),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to marshall auth: %v", err)
+		return fmt.Errorf("failed to marshall auth: %w", err)
 	}
 
 	// Fetch the image from the remote container registry.
@@ -451,7 +451,7 @@ func (r *Image) Pull(ctx context.Context, project, imageName, credentials string
 		All:          true,
 	})
 	if err != nil {
-		return fmt.Errorf("image pull failed: %v", err)
+		return fmt.Errorf("image pull failed: %w", err)
 	}
 	defer res.Close()
 
@@ -527,13 +527,13 @@ func sdNotify(unsetEnvironment bool, state string) (sent bool, err error) {
 
 	conn, err := net.DialUnix(addr.Net, nil, addr)
 	if err != nil {
-		return false, fmt.Errorf("error connecting to NOTIFY_SOCKET: %v", err)
+		return false, fmt.Errorf("error connecting to NOTIFY_SOCKET: %w", err)
 	}
 	defer conn.Close()
 
 	_, err = conn.Write([]byte(state))
 	if err != nil {
-		return false, fmt.Errorf("error sending the message: %v", err)
+		return false, fmt.Errorf("error sending the message: %w", err)
 	}
 	return true, nil
 }
@@ -556,7 +556,7 @@ func main() {
 
 	// Let systemd know that we're ready.
 	if _, err := sdNotify(false, "READY=1"); err != nil {
-		log.Printf("failed to notify systemd: %v", err)
+		log.Printf("failed to notify systemd: %s", err)
 	}
 
 	// Prune stale images.
@@ -638,7 +638,7 @@ loop:
 		case <-interrupts:
 			break loop
 		case err := <-errs:
-			log.Printf("error in the pool: %v", err)
+			log.Printf("error in the pool: %s", err)
 		}
 	}
 
@@ -646,10 +646,10 @@ loop:
 
 	// Let systemd know that we began to shutdown.
 	if _, err := sdNotify(false, "STOPPING=1"); err != nil {
-		log.Printf("failed to notify systemd: %v", err)
+		log.Printf("failed to notify systemd: %s", err)
 	}
 
 	for err := range pool.Remove(ctx) {
-		log.Printf("failed to remove container: %v", err)
+		log.Printf("failed to remove container: %s", err)
 	}
 }
