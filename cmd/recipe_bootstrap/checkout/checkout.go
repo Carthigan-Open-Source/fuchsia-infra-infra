@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	DefaultCheckoutTimeout = 5 * time.Minute
+	DefaultCheckoutTimeout = 10 * time.Minute
 )
 
 // ResolveRepo returns the host and project associated with the build's input.

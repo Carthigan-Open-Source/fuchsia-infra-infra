@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
@@ -48,9 +47,6 @@ const (
 	// Default integration.git remote, for when build has no input, e.g. when
 	// the build is manually triggered with LUCI scheduler.
 	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
-
-	// Default timeout for checkout operations.
-	defaultCheckoutTimeout = 5 * time.Minute
 )
 
 // resolveRef returns a resolved sha1 from a ref e.g. refs/heads/main.
@@ -158,7 +154,7 @@ func checkoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 	if err := props.SetInputProperty(build, "integration_base_revision", integrationBaseRevision); err != nil {
 		return integrationDir, err
 	}
-	tctx, cancel := context.WithTimeout(ctx, defaultCheckoutTimeout)
+	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
 	defer cancel()
 	if err := checkout.Checkout(tctx, build.Input, *integrationURL, integrationBaseRevision, integrationDir); err != nil {
 		return integrationDir, fmt.Errorf("failed to checkout integration repo: %w", err)
