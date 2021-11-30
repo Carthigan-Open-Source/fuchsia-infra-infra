@@ -22,7 +22,7 @@ import (
 
 func cmdCreateCL(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "create-cl -host <gerrit-host> -project <gerrit-project> -subject <cl-subject> -file-edit <filepath1>:<contents1>, ... -json-output <json-output>",
+		UsageLine: "create-cl -host <gerrit-host> -project <gerrit-project> -subject <cl-subject> -file-edit <filepath1>:<contents1>, ... -json-output <json-output> [-ref <ref>]",
 		ShortDesc: "Create a CL with file edits.",
 		LongDesc:  "Create a CL with file edits.",
 		CommandRun: func() subcommands.CommandRun {
@@ -38,6 +38,7 @@ type createCLRun struct {
 	edits      fileEdits
 	subject    string
 	jsonOutput string
+	ref        string
 }
 
 func (c *createCLRun) Init(defaultAuthOpts auth.Options) {
@@ -45,6 +46,8 @@ func (c *createCLRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.subject, "subject", "", "CL subject.")
 	c.Flags.Var(&c.edits, "file-edit", "filepath:content pairs. Repeatable.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Path to write gerrit.ChangeInfo to.")
+	// TODO(atyfto): Change default to main once master is set for all exceptional cases.
+	c.Flags.StringVar(&c.ref, "ref", "refs/heads/master", "Ref to author CL against.")
 }
 
 func (c *createCLRun) Parse(a subcommands.Application, args []string) error {
@@ -124,14 +127,11 @@ func (c *createCLRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	// Create the change at refs/heads/master HEAD.
-	// TODO(fxbug.dev/53982): Switch to main once all repositories this tool
-	// interacts with have a main branch.
-	commit, err := gitilesClient.LatestCommit(ctx, "refs/heads/master")
+	commit, err := gitilesClient.LatestCommit(ctx, c.ref)
 	if err != nil {
 		return err
 	}
-	changeInfo, err := gerritClient.CreateChange(ctx, c.subject, commit, "refs/heads/master")
+	changeInfo, err := gerritClient.CreateChange(ctx, c.subject, commit, c.ref)
 	if err != nil {
 		return err
 	}
