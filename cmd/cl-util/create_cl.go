@@ -46,8 +46,7 @@ func (c *createCLRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.subject, "subject", "", "CL subject.")
 	c.Flags.Var(&c.edits, "file-edit", "filepath:content pairs. Repeatable.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Path to write gerrit.ChangeInfo to.")
-	// TODO(atyfto): Change default to main once master is set for all exceptional cases.
-	c.Flags.StringVar(&c.ref, "ref", "refs/heads/master", "Ref to author CL against.")
+	c.Flags.StringVar(&c.ref, "ref", "refs/heads/main", "Ref to author CL against.")
 }
 
 func (c *createCLRun) Parse(a subcommands.Application, args []string) error {
