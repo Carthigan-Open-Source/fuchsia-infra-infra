@@ -10,12 +10,16 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"go.chromium.org/luci/common/retry"
+	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/grpc/prpc"
 	"go.chromium.org/luci/luciexe/exe"
 	"google.golang.org/genproto/protobuf/field_mask"
@@ -91,6 +95,80 @@ func (c *ciRun) Parse() error {
 	return nil
 }
 
+// searchForBuild gets the CI build with gitiles commit matching the base
+// commit.
+func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient, builder *buildbucketpb.BuilderID, gitilesRemote, baseCommit string) (*buildbucketpb.Build, error) {
+	resp, err := buildsClient.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
+		Predicate: &buildbucketpb.BuildPredicate{
+			Builder: builder,
+			Tags: []*buildbucketpb.StringPair{
+				{
+					Key:   "buildset",
+					Value: fmt.Sprintf("commit/gitiles/%s/+/%s", gitilesRemote, baseCommit),
+				},
+			},
+		},
+		Fields: &field_mask.FieldMask{Paths: []string{
+			"builds.*.id",
+			"builds.*.status",
+			"builds.*.output.properties.fields.binary_sizes",
+		}},
+		PageSize: int32(1),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to query builds for %s: %w", builder.String(), err)
+	}
+	builds := resp.Builds
+	if len(builds) == 0 {
+		return nil, fmt.Errorf("no builds found for %s", builder.String())
+	}
+	if len(builds) != 1 {
+		return nil, fmt.Errorf("expected exactly one build, got %d", len(builds))
+	}
+	return builds[0], nil
+}
+
+// waitForBuildCompletion waits up to 5 minutes for the given build to complete,
+// as CI could be on the cusp of completion.
+func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildId int64, buildLink string) (*buildbucketpb.Build, error) {
+	retryPolicy := transient.Only(func() retry.Iterator {
+		return &retry.ExponentialBackoff{
+			Limited: retry.Limited{
+				Delay:   time.Minute,
+				Retries: 5,
+			},
+			Multiplier: 1,
+		}
+	})
+	var build *buildbucketpb.Build
+	if err := retry.Retry(ctx, retryPolicy, func() error {
+		var err error
+		build, err = buildsClient.GetBuild(ctx, &buildbucketpb.GetBuildRequest{
+			Id: buildId,
+			Fields: &field_mask.FieldMask{Paths: []string{
+				"id",
+				"status",
+				"output.properties.fields.binary_sizes",
+			}},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to get build %d: %w", buildId, err)
+		}
+		if build.Status == buildbucketpb.Status_STARTED {
+			err := buildNotSuccessfulError{
+				msg:    fmt.Sprintf("a finished build is needed to attempt the size diff but got status %s, see %s", build.Status, buildLink),
+				status: build.Status,
+			}
+			log.Printf("%s is still status %s", buildLink, build.Status)
+			return transient.Tag.Apply(err)
+		}
+		return nil
+	}, nil); err != nil {
+		return nil, err
+	}
+	return build, nil
+}
+
 func (c *ciRun) main() error {
 	ctx := context.Background()
 	authClient, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.parsedAuthOpts).Client()
@@ -106,39 +184,23 @@ func (c *ciRun) main() error {
 	if !ok {
 		return errors.New("builder input is not of the form project/bucket/builder")
 	}
-	// Fetch the CI build with gitiles commit that matches the base commit.
-	resp, err := buildsClient.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
-		Predicate: &buildbucketpb.BuildPredicate{
-			Builder: builder,
-			Tags: []*buildbucketpb.StringPair{
-				{
-					Key:   "buildset",
-					Value: fmt.Sprintf("commit/gitiles/%s/+/%s", c.gitilesRemote, c.baseCommit),
-				},
-			},
-		},
-		Fields: &field_mask.FieldMask{Paths: []string{
-			"builds.*.id",
-			"builds.*.status",
-			"builds.*.output.properties.fields.binary_sizes",
-		}},
-		PageSize: int32(1),
-	})
-	if err != nil {
-		return fmt.Errorf("failed to query builds for %s: %w", c.builder.String(), err)
-	}
-	builds := resp.Builds
 
-	if len(builds) == 0 {
-		return fmt.Errorf("no builds found for %s", c.builder.String())
+	build, err := searchForBuild(ctx, buildsClient, builder, c.gitilesRemote, c.baseCommit)
+	if err != nil {
+		return err
 	}
-	if len(builds) != 1 {
-		return fmt.Errorf("expected exactly one build, got %d", len(builds))
+
+	buildLink := fmt.Sprintf("https://%s/build/%d", c.bbHost, build.Id)
+	if build.Status == buildbucketpb.Status_STARTED {
+		build, err = waitForBuildCompletion(ctx, buildsClient, build.Id, buildLink)
+		if err != nil {
+			return err
+		}
 	}
-	build := builds[0]
+
 	if build.Status != buildbucketpb.Status_SUCCESS {
 		return buildNotSuccessfulError{
-			msg:    fmt.Sprintf("a successful build is needed to perform the size diff but got status %s, see https://%s/build/%d", build.Status, c.bbHost, build.Id),
+			msg:    fmt.Sprintf("a successful build is needed to perform the size diff but got status %s, see %s", build.Status, buildLink),
 			status: build.Status,
 		}
 	}
@@ -148,7 +210,7 @@ func (c *ciRun) main() error {
 		"binary_sizes": &rawCIBinarySizes,
 	})
 	if len(rawCIBinarySizes) == 0 {
-		return fmt.Errorf("binary_sizes output property is not set, see https://%s/build/%d", c.bbHost, build.Id)
+		return fmt.Errorf("binary_sizes output property is not set, see %s", buildLink)
 	}
 	ciBinarySizes := parseBinarySizes(rawCIBinarySizes)
 
