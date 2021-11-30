@@ -344,6 +344,7 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 	if err != nil {
 		return err
 	}
+	defer stream.Close()
 	build := &buildbucketpb.Build{}
 	build.SummaryMarkdown = buildErr.Error()
 	// Check if the returned error declares whether or not it's an infra
