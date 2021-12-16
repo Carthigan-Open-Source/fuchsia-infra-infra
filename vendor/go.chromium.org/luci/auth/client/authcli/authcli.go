@@ -154,7 +154,7 @@ func (fl *Flags) Register(f *flag.FlagSet, defaults auth.Options) {
 		fl.defaults.Scopes = append([]string(nil), scopesDefault...)
 	}
 	f.StringVar(&fl.serviceAccountJSON, "service-account-json", fl.defaults.ServiceAccountJSONPath,
-		"Path to JSON file with service account credentials to use.")
+		fmt.Sprintf("Path to JSON file with service account credentials to use. Or specify %q to use GCE's default service account.", auth.GCEServiceAccount))
 }
 
 // registerScopesFlags adds scope-related flags.
@@ -349,7 +349,7 @@ func (c *loginRun) Run(a subcommands.Application, _ []string, env subcommands.En
 	ctx := cli.GetContext(a, c, env)
 	authenticator := auth.NewAuthenticator(ctx, auth.InteractiveLogin, opts)
 	if err := authenticator.Login(); err != nil {
-		fmt.Fprintf(os.Stderr, "Login failed: %s\n", err.Error())
+		fmt.Fprintf(os.Stderr, "Login failed: %s\n", err)
 		return ExitCodeBadLogin
 	}
 	return checkToken(ctx, &opts, authenticator)
@@ -497,7 +497,7 @@ type tokenRun struct {
 	jsonOutput string
 }
 
-func (c *tokenRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
+func (c *tokenRun) Run(a subcommands.Application, args []string, env subcommands.Env) (exitCode int) {
 	opts, err := c.flags.Options()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -533,7 +533,12 @@ func (c *tokenRun) Run(a subcommands.Application, args []string, env subcommands
 				fmt.Fprintln(os.Stderr, err)
 				return ExitCodeInvalidInput
 			}
-			defer out.Close()
+			defer func() {
+				if err := out.Close(); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					exitCode = ExitCodeInternalError
+				}
+			}()
 		}
 		data := struct {
 			Token  string `json:"token"`
@@ -587,6 +592,9 @@ func SubcommandContextWithParams(params CommandParams) *subcommands.Command {
 			c.Flags.StringVar(
 				&c.tokenServerHost, "token-server-host", params.AuthOptions.TokenServerHost,
 				"The LUCI Token Server hostname to use when using -act-via-realm.")
+			c.Flags.BoolVar(
+				&c.exposeSystemAccount, "expose-system-account", false,
+				`Exposes non-default "system" LUCI logical account to emulate Swarming environment.`)
 			return c
 		},
 	}
@@ -595,9 +603,10 @@ func SubcommandContextWithParams(params CommandParams) *subcommands.Command {
 type contextRun struct {
 	commandRunBase
 
-	actAs           string
-	actViaRealm     string
-	tokenServerHost string
+	actAs               string
+	actViaRealm         string
+	tokenServerHost     string
+	exposeSystemAccount bool
 }
 
 func (c *contextRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -646,12 +655,13 @@ func (c *contextRun) Run(a subcommands.Application, args []string, env subcomman
 	// an auth context with all bells and whistles. If you enable or disable
 	// a feature here, make sure to adjust scopesContext as well.
 	authCtx := authctx.Context{
-		ID:                 "luci-auth",
-		Options:            opts,
-		EnableGitAuth:      true,
-		EnableDockerAuth:   true,
-		EnableGCEEmulation: true,
-		EnableFirebaseAuth: true,
+		ID:                  "luci-auth",
+		Options:             opts,
+		ExposeSystemAccount: c.exposeSystemAccount,
+		EnableGitAuth:       true,
+		EnableDockerAuth:    true,
+		EnableGCEEmulation:  true,
+		EnableFirebaseAuth:  true,
 	}
 	if err = authCtx.Launch(ctx, ""); err != nil {
 		fmt.Fprintln(os.Stderr, err)

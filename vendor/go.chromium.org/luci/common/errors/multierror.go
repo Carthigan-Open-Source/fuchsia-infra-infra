@@ -22,6 +22,14 @@ import (
 // `error` objects in one.
 type MultiError []error
 
+// MaybeAdd will add `err` to `m` if `err` is not nil.
+func (m *MultiError) MaybeAdd(err error) {
+	if err == nil {
+		return
+	}
+	*m = append(*m, err)
+}
+
 func (m MultiError) Error() string {
 	n, e := m.Summary()
 	switch n {
@@ -33,6 +41,15 @@ func (m MultiError) Error() string {
 		return e.Error() + " (and 1 other error)"
 	}
 	return fmt.Sprintf("%s (and %d other errors)", e, n-1)
+}
+
+// AsError returns an `error` interface for this MultiError only if it has >0
+// length.
+func (m MultiError) AsError() error {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // Summary gets the total count of non-nil errors and returns the first one.

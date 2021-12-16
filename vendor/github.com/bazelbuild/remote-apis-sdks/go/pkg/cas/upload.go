@@ -8,13 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/trace"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/golang/glog"
+	log "github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/klauspost/compress/zstd"
 	"github.com/pborman/uuid"
@@ -29,10 +30,6 @@ import (
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	bspb "google.golang.org/genproto/googleapis/bytestream"
 )
-
-// ErrFilteredSymlinkTarget is returned when a symlink's target was filtered out
-// via UploadInput.Exclude or ErrSkip, while the symlink itself wasn't.
-var ErrFilteredSymlinkTarget = errors.New("symlink's target was filtered out")
 
 // zstdEncoders is a pool of ZStd encoders.
 // Clients of this pool must call Close() on the encoder after using the
@@ -63,7 +60,7 @@ type UploadInput struct {
 
 	// Exclude is a file/dir filter. If Exclude is not nil and the
 	// absolute path of a file/dir match this regexp, then the file/dir is skipped.
-	// Forward-slash-separated paths are matched aginst the regexp: PathExclude
+	// Forward-slash-separated paths are matched against the regexp: PathExclude
 	// does not have to be conditional on the OS.
 	// If the Path is a directory, then the filter is evaluated against each file
 	// in the subtree.
@@ -259,16 +256,17 @@ type TransferStats struct {
 // DigestStat is aggregated statistics over a set of digests.
 type DigestStat struct {
 	Digests int64 // number of unique digests
-	Bytes   int64 // total sum of of digest sizes
+	Bytes   int64 // total sum of digest sizes
 
-	// TODO(nodir): add something like TransferBytes, i.e. how much was actually transfered
+	// TODO(nodir): add something like TransferBytes, i.e. how much was actually transferred
 }
 
 // UploadOptions is optional configuration for Upload function.
 // The default options are the zero value of this struct.
 type UploadOptions struct {
 	// PreserveSymlinks specifies whether to preserve symlinks or convert them
-	// to regular files.
+	// to regular files. This doesn't upload target of symlinks, caller needs
+	// to specify targets explicitly if those are necessary too.
 	PreserveSymlinks bool
 
 	// AllowDanglingSymlinks specifies whether to upload dangling links or halt
@@ -385,11 +383,11 @@ func (c *Client) Upload(ctx context.Context, opt UploadOptions, inputC <-chan *U
 				if !ok {
 					return nil
 				}
-				glog.Infof("start startProcessing %s", in.Path)
+				log.Infof("start startProcessing %s", in.Path)
 				if err := u.startProcessing(ctx, in); err != nil {
 					return err
 				}
-				glog.Infof("finish startProcessing %s", in.Path)
+				log.Infof("finish startProcessing %s", in.Path)
 			}
 		}
 	})
@@ -451,7 +449,7 @@ func (u *uploader) startProcessing(ctx context.Context, in *UploadInput) error {
 		// construct a partial Merkle tree. Note that we are not visiting
 		// the entire in.cleanPath, which may be much larger than the union of the
 		// allowlisted paths.
-		glog.Infof("start localEg %s", in.Path)
+		log.Infof("start localEg %s", in.Path)
 		localEg, ctx := errgroup.WithContext(ctx)
 		var treeMu sync.Mutex
 		for _, relPath := range in.cleanAllowlist {
@@ -483,7 +481,7 @@ func (u *uploader) startProcessing(ctx context.Context, in *UploadInput) error {
 		if err := localEg.Wait(); err != nil {
 			return errors.WithStack(err)
 		}
-		glog.Infof("done localEg %s", in.Path)
+		log.Infof("done localEg %s", in.Path)
 		// At this point, all allowlisted paths are digest'ed, and we only need to
 		// compute a partial Merkle tree and upload the implied ancestors.
 		for _, item := range in.partialMerkleTree() {
@@ -630,13 +628,19 @@ func (u *uploader) visitRegularFile(ctx context.Context, absPath string, info os
 
 	// It is a medium or large file.
 
+	tctx, task := trace.NewTask(ctx, "medium or large file")
+	defer task.End()
+	trace.Log(tctx, "file", info.Name())
+
 	// Compute the hash.
 	now := time.Now()
+	region := trace.StartRegion(tctx, "digest")
 	dig, err := digest.NewFromReader(f)
+	region.End()
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to compute hash")
 	}
-	glog.Infof("compute digest %s: %s", info.Name(), time.Since(now))
+	log.Infof("compute digest %s: %s", info.Name(), time.Since(now))
 	ret.Digest = dig.ToProto()
 
 	item := &uploadItem{
@@ -651,10 +655,19 @@ func (u *uploader) visitRegularFile(ctx context.Context, absPath string, info os
 		// advantage of ByteStream's built-in presence check.
 		// https://github.com/bazelbuild/remote-apis/blob/0cd22f7b466ced15d7803e8845d08d3e8d2c51bc/build/bazel/remote/execution/v2/remote_execution.proto#L250-L254
 
+		if res, err := u.findMissingBlobs(ctx, []*uploadItem{item}); err != nil {
+			return nil, errors.Wrapf(err, "failed to check existence")
+		} else if len(res.MissingBlobDigests) == 0 {
+			log.Infof("the file already exists. do not upload %s", absPath)
+			atomic.AddInt64(&u.stats.CacheHits.Digests, 1)
+			atomic.AddInt64(&u.stats.CacheHits.Bytes, ret.Digest.SizeBytes)
+			return ret, nil
+		}
+
 		item.Open = func() (uploadSource, error) {
 			return f, f.SeekStart(0)
 		}
-		return ret, u.stream(ctx, item, true)
+		return ret, u.stream(tctx, item, true)
 	}
 
 	// Schedule a check and close the file (in defer).
@@ -759,7 +772,7 @@ func (u *uploader) visitDir(ctx context.Context, absPath string, pathExclude *re
 // If u.PreserveSymlinks is true, then returns a SymlinkNode, otherwise
 // returns the directory node of the target file.
 //
-// The returned digested.digest is nil if the symlink is dangling.
+// The returned digested.digest is nil if u.PreserveSymlinks is set.
 func (u *uploader) visitSymlink(ctx context.Context, absPath string, pathExclude *regexp.Regexp) (*digested, error) {
 	target, err := os.Readlink(absPath)
 	if err != nil {
@@ -787,31 +800,22 @@ func (u *uploader) visitSymlink(ctx context.Context, absPath string, pathExclude
 		Target: filepath.ToSlash(relTarget),
 	}
 
-	targetInfo, err := os.Lstat(absTarget)
-	switch {
-	case os.IsNotExist(err) && u.PreserveSymlinks && u.AllowDanglingSymlinks:
-		// Special case for preserved dangling links.
+	if u.PreserveSymlinks && u.AllowDanglingSymlinks {
 		return &digested{dirEntry: symlinkNode}, nil
-	case err != nil:
-		return nil, errors.WithStack(err)
 	}
 
-	switch digestedTarget, err := u.visitPath(ctx, absTarget, targetInfo, pathExclude); {
-	case err != nil:
-		return nil, err
-	case !u.PreserveSymlinks:
-		return digestedTarget, nil
-	case digestedTarget == nil && !u.AllowDanglingSymlinks:
-		// The target got skipped via Prelude or UploadInput.Exclude,
-		// resulting in a dangling symlink, which is not allowed.
-		return nil, errors.Wrapf(ErrFilteredSymlinkTarget, "path: %q, target: %q", absPath, target)
-	default:
-		ret := &digested{dirEntry: symlinkNode}
-		if digestedTarget != nil {
-			ret.digest = digestedTarget.digest
-		}
-		return ret, nil
+	// Need to check symlink if AllowDanglingSymlinks is not set.
+	targetInfo, err := os.Lstat(absTarget)
+	if err != nil {
+		return nil, errors.Wrapf(err, "lstat to target of symlink (%s -> %s) has error", absPath, relTarget)
 	}
+
+	// TODO: detect cycles by symlink if needs to follow symlinks in this case.
+	if u.PreserveSymlinks {
+		return &digested{dirEntry: symlinkNode}, nil
+	}
+
+	return u.visitPath(ctx, absTarget, targetInfo, pathExclude)
 }
 
 // uploadItem is a blob to potentially upload.
@@ -845,11 +849,9 @@ func (u *uploader) scheduleCheck(ctx context.Context, item *uploadItem) error {
 	return u.checkBundler.AddWait(ctx, item, 0)
 }
 
-// check checks which items are present on the server, and schedules upload for
-// the missing ones.
-func (u *uploader) check(ctx context.Context, items []*uploadItem) error {
+func (u *uploader) findMissingBlobs(ctx context.Context, items []*uploadItem) (res *repb.FindMissingBlobsResponse, err error) {
 	if err := u.semFindMissingBlobs.Acquire(ctx, 1); err != nil {
-		return err
+		return nil, errors.WithStack(err)
 	}
 	defer u.semFindMissingBlobs.Release(1)
 
@@ -857,21 +859,30 @@ func (u *uploader) check(ctx context.Context, items []*uploadItem) error {
 		InstanceName: u.InstanceName,
 		BlobDigests:  make([]*repb.Digest, len(items)),
 	}
-	byDigest := make(map[digest.Digest]*uploadItem, len(items))
-	totalBytes := int64(0)
+
 	for i, item := range items {
 		req.BlobDigests[i] = item.Digest
-		byDigest[digest.NewFromProtoUnvalidated(item.Digest)] = item
-		totalBytes += item.Digest.SizeBytes
 	}
 
-	var res *repb.FindMissingBlobsResponse
-	err := u.unaryRPC(ctx, &u.Config.FindMissingBlobs, func(ctx context.Context) (err error) {
+	err = u.unaryRPC(ctx, &u.Config.FindMissingBlobs, func(ctx context.Context) (err error) {
 		res, err = u.cas.FindMissingBlobs(ctx, req)
 		return
 	})
+	return res, err
+}
+
+// check checks which items are present on the server, and schedules upload for
+// the missing ones.
+func (u *uploader) check(ctx context.Context, items []*uploadItem) error {
+	res, err := u.findMissingBlobs(ctx, items)
 	if err != nil {
 		return err
+	}
+	byDigest := make(map[digest.Digest]*uploadItem, len(items))
+	totalBytes := int64(0)
+	for _, item := range items {
+		byDigest[digest.NewFromProtoUnvalidated(item.Digest)] = item
+		totalBytes += item.Digest.SizeBytes
 	}
 
 	missingBytes := int64(0)
@@ -964,10 +975,13 @@ func (u *uploader) stream(ctx context.Context, item *uploadItem, updateCacheStat
 	}
 	defer u.semByteStreamWrite.Release(1)
 
-	glog.Infof("start stream upload %s, size %d", item.Title, item.Digest.SizeBytes)
+	ctx, task := trace.NewTask(ctx, "uploader.stream")
+	defer task.End()
+
+	log.Infof("start stream upload %s, size %d", item.Title, item.Digest.SizeBytes)
 	now := time.Now()
 	defer func() {
-		glog.Infof("finish stream upload %s, size %d: %s", item.Title, item.Digest.SizeBytes, time.Since(now))
+		log.Infof("finish stream upload %s, size %d: %s", item.Title, item.Digest.SizeBytes, time.Since(now))
 	}()
 
 	// Open the item.
@@ -994,7 +1008,7 @@ func (u *uploader) stream(ctx context.Context, item *uploadItem, updateCacheStat
 			return u.streamFromReader(ctx, r, item.Digest, false, updateCacheStats)
 		}
 
-		// Compress using an in-memory pipe. This is mostly to accomodate the fact
+		// Compress using an in-memory pipe. This is mostly to accommodate the fact
 		// that zstd package expects a writer.
 		// Note that using io.Pipe() means we buffer only bytes that were not uploaded yet.
 		pr, pw := io.Pipe()
@@ -1062,7 +1076,9 @@ chunkLoop:
 
 		// Read the next chunk from the pipe.
 		// Use ReadFull to ensure we aren't sending tiny blobs over RPC.
+		region := trace.StartRegion(ctx, "ReadFull in streamFromReader")
 		n, err := io.ReadFull(r, *buf)
+		region.End()
 		switch {
 		case err == io.EOF || err == io.ErrUnexpectedEOF:
 			req.FinishWrite = true
@@ -1073,7 +1089,9 @@ chunkLoop:
 
 		// Send the chunk.
 		withTimeout(func() {
-			err = stream.Send(req)
+			trace.WithRegion(ctx, "stream.Send", func() {
+				err = stream.Send(req)
+			})
 		})
 		switch {
 		case err == io.EOF:

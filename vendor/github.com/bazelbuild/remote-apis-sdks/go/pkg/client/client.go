@@ -67,6 +67,8 @@ type Client struct {
 	CASConnection *grpc.ClientConn // Can be different from Connection a separate CAS endpoint is provided.
 	// StartupCapabilities denotes whether to load ServerCapabilities on startup.
 	StartupCapabilities StartupCapabilities
+	// LegacyExecRootRelativeOutputs denotes whether outputs are relative to the exec root.
+	LegacyExecRootRelativeOutputs LegacyExecRootRelativeOutputs
 	// ChunkMaxSize is maximum chunk size to use for CAS uploads/downloads.
 	ChunkMaxSize ChunkMaxSize
 	// CompressedBytestreamThreshold is the threshold in bytes for which blobs are read and written
@@ -258,7 +260,7 @@ func (s UnifiedDownloads) Apply(c *Client) {
 	c.UnifiedDownloads = s
 }
 
-// UnifiedUploadBufferSize is to tune when the daemon for UnifiedDownloads flushes the pending requests.
+// UnifiedDownloadBufferSize is to tune when the daemon for UnifiedDownloads flushes the pending requests.
 type UnifiedDownloadBufferSize int
 
 // DefaultUnifiedDownloadBufferSize is the default UnifiedDownloadBufferSize.
@@ -372,6 +374,15 @@ func (s StartupCapabilities) Apply(c *Client) {
 	c.StartupCapabilities = s
 }
 
+// LegacyExecRootRelativeOutputs controls whether the client uses legacy behavior of
+// treating output paths as relative to the exec root instead of the working directory.
+type LegacyExecRootRelativeOutputs bool
+
+// Apply sets the LegacyExecRootRelativeOutputs flag on a client.
+func (l LegacyExecRootRelativeOutputs) Apply(c *Client) {
+	c.LegacyExecRootRelativeOutputs = l
+}
+
 // PerRPCCreds sets per-call options that will be set on all RPCs to the underlying connection.
 type PerRPCCreds struct {
 	Creds credentials.PerRPCCredentials
@@ -427,9 +438,14 @@ type DialParams struct {
 	// ActAsAccount is the service account to act as when making RPC calls.
 	ActAsAccount string
 
-	// NoSecurity is true if there is no security: no credentials are configured and
-	// grpc.WithInsecure() is passed in. Should only be used in test code.
+	// NoSecurity is true if there is no security: no credentials are configured
+	// (NoAuth is implied) and grpc.WithInsecure() is passed in. Should only be
+	// used in test code.
 	NoSecurity bool
+
+	// NoAuth is true if TLS is enabled (NoSecurity is false) but the client does
+	// not need to authenticate with the server.
+	NoAuth bool
 
 	// TransportCredsOnly is true if it's the caller's responsibility to set per-RPC credentials
 	// on individual calls. This overrides ActAsAccount, UseApplicationDefault, and UseComputeEngine.
@@ -528,6 +544,13 @@ func Dial(ctx context.Context, endpoint string, params DialParams) (*grpc.Client
 	}
 	if params.NoSecurity {
 		opts = append(opts, grpc.WithInsecure())
+	} else if params.NoAuth {
+		// Set the ServerName and RootCAs fields, if needed.
+		tlsConfig, err := createTLSConfig(params)
+		if err != nil {
+			return nil, fmt.Errorf("could not create TLS config: %v", err)
+		}
+		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 	} else {
 		credFile := params.CredFile
 		if strings.Contains(credFile, HomeDirMacro) {
@@ -552,7 +575,7 @@ func Dial(ctx context.Context, endpoint string, params DialParams) (*grpc.Client
 		}
 		tlsConfig, err := createTLSConfig(params)
 		if err != nil {
-			return nil, fmt.Errorf("Could not create TLS config: %v", err)
+			return nil, fmt.Errorf("could not create TLS config: %v", err)
 		}
 		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 	}
@@ -628,6 +651,7 @@ func NewClientFromConnection(ctx context.Context, instanceName string, conn, cas
 		RegularMode:                   DefaultRegularMode,
 		useBatchOps:                   true,
 		StartupCapabilities:           true,
+		LegacyExecRootRelativeOutputs: false,
 		casConcurrency:                DefaultCASConcurrency,
 		casUploaders:                  semaphore.NewWeighted(DefaultCASConcurrency),
 		casDownloaders:                semaphore.NewWeighted(DefaultCASConcurrency),

@@ -1,7 +1,6 @@
 package util
 
 import (
-	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/md5"
@@ -10,15 +9,13 @@ import (
 	"fmt"
 	"io"
 	"io/ioutil"
-	"math"
 	"os"
-	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hashicorp/go-multierror"
@@ -38,7 +35,7 @@ const (
 	// represent the time, which makes it unsuitable for sorting. This
 	// format ensures that all 9 nanosecond digits are used, padding with
 	// zeroes if necessary.
-	RFC3339NanoZeroPad = sklog.RFC3339NanoZeroPad
+	RFC3339NanoZeroPad = "2006-01-02T15:04:05.000000000Z07:00"
 
 	// SAFE_TIMESTAMP_FORMAT is time format which is similar to
 	// RFC3339NanoZeroPad, but with most of the punctuation omitted. This
@@ -82,14 +79,7 @@ func Index(s string, a []string) int {
 	return -1
 }
 
-// AtMost returns a subslice of at most the first n members of a.
-func AtMost(a []string, n int) []string {
-	if n > len(a) {
-		n = len(a)
-	}
-	return a[:n]
-}
-
+// SSliceEqual returns true if the given string slices are equal
 func SSliceEqual(a, b []string) bool {
 	if a == nil && b == nil {
 		return true
@@ -100,8 +90,6 @@ func SSliceEqual(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	sort.Strings(a)
-	sort.Strings(b)
 	for i, aa := range a {
 		if aa != b[i] {
 			return false
@@ -119,8 +107,8 @@ func Reverse(s []string) []string {
 	return r
 }
 
-// InsertString inserts the given string into the slice at the given index.
-func InsertString(strs []string, idx int, s string) []string {
+// insertString inserts the given string into the slice at the given index.
+func insertString(strs []string, idx int, s string) []string {
 	oldLen := len(strs)
 	strs = append(strs, "")
 	copy(strs[idx+1:], strs[idx:oldLen])
@@ -133,7 +121,7 @@ func InsertString(strs []string, idx int, s string) []string {
 func InsertStringSorted(strs []string, s string) []string {
 	idx := sort.SearchStrings(strs, s)
 	if idx == len(strs) || strs[idx] != s {
-		return InsertString(strs, idx, s)
+		return insertString(strs, idx, s)
 	}
 	return strs
 }
@@ -143,74 +131,6 @@ type Int64Slice []int64
 func (p Int64Slice) Len() int           { return len(p) }
 func (p Int64Slice) Less(i, j int) bool { return p[i] < p[j] }
 func (p Int64Slice) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
-
-// MapsEqual checks if the two maps are equal.
-func MapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	// Since they are the same size we only need to check from one side, i.e.
-	// compare a's values to b's values.
-	for k, v := range a {
-		if bv, ok := b[k]; !ok || bv != v {
-			return false
-		}
-	}
-	return true
-}
-
-// ContainsMap checks if child map is contained within the parent map
-func ContainsMap(parent, child map[string]string) bool {
-	if len(child) > len(parent) {
-		return false
-	}
-	// Since we know child is less than or equal to parent we only need to
-	// compare child's values to parent's values.
-	for k, v := range child {
-		if pv, ok := parent[k]; !ok || pv != v {
-			return false
-		}
-	}
-	return true
-}
-
-// ContainsAnyMap checks to see if any of the children maps are contained in
-// the parent map.
-func ContainsAnyMap(parent map[string]string, children ...map[string]string) bool {
-	for _, child := range children {
-		if ContainsMap(parent, child) {
-			return true
-		}
-	}
-	return false
-}
-
-// ContainsMapInSliceValues checks if child map is contained within the
-// parent map.
-func ContainsMapInSliceValues(parent map[string][]string, child map[string]string) bool {
-	if len(child) > len(parent) {
-		return false
-	}
-	// Since we know child is less than or equal to parent we only need to
-	// compare child's values to parent's values.
-	for k, v := range child {
-		if pv, ok := parent[k]; !ok || !In(v, pv) {
-			return false
-		}
-	}
-	return true
-}
-
-// ContainsAnyMapInSliceValues checks to see if any of the children maps are
-// contained in the parent map.
-func ContainsAnyMapInSliceValues(parent map[string][]string, children ...map[string]string) bool {
-	for _, child := range children {
-		if ContainsMapInSliceValues(parent, child) {
-			return true
-		}
-	}
-	return false
-}
 
 // MaxInt returns the largest integer of the arguments provided.
 func MaxInt(intList ...int) int {
@@ -284,25 +204,6 @@ func TimeStamp(targetUnit time.Duration) int64 {
 	return time.Now().UnixNano() / int64(targetUnit)
 }
 
-// IntersectIntSets calculates the intersection of a list
-// of integer sets.
-func IntersectIntSets(sets []map[int]bool, minIdx int) map[int]bool {
-	resultSet := make(map[int]bool, len(sets[minIdx]))
-	for val := range sets[minIdx] {
-		resultSet[val] = true
-	}
-
-	for _, oneSet := range sets {
-		for k := range resultSet {
-			if !oneSet[k] {
-				delete(resultSet, k)
-			}
-		}
-	}
-
-	return resultSet
-}
-
 // RepeatJoin repeats a given string N times with the given separator between
 // each instance.
 func RepeatJoin(str, sep string, n int) string {
@@ -310,34 +211,6 @@ func RepeatJoin(str, sep string, n int) string {
 		return ""
 	}
 	return str + strings.Repeat(sep+str, n-1)
-}
-
-func AddParamsToParamSet(a map[string][]string, b map[string]string) map[string][]string {
-	for k, v := range b {
-		// You might be tempted to replace this with
-		// sort.SearchStrings(), but that's actually slower for short
-		// slices. The breakpoint seems to around 50, and since most
-		// of our ParamSet lists are short that ends up being slower.
-		if _, ok := a[k]; !ok {
-			a[k] = []string{v}
-		} else if !In(v, a[k]) {
-			a[k] = append(a[k], v)
-		}
-	}
-	return a
-}
-
-func AddParamSetToParamSet(a map[string][]string, b map[string][]string) map[string][]string {
-	for k, arr := range b {
-		for _, v := range arr {
-			if _, ok := a[k]; !ok {
-				a[k] = []string{v}
-			} else if !In(v, a[k]) {
-				a[k] = append(a[k], v)
-			}
-		}
-	}
-	return a
 }
 
 // AddParams adds the second instance of map[string]string to the first and
@@ -420,43 +293,12 @@ func Remove(name string) {
 	}
 }
 
-// Rename renames the specified file and logs an error if one is returned.
-func Rename(oldpath, newpath string) {
-	if err := os.Rename(oldpath, newpath); err != nil {
-		sklog.ErrorfWithDepth(1, "Failed to Rename(%s, %s): %v", oldpath, newpath, err)
-	}
-}
-
-// Mkdir creates the specified path and logs an error if one is returned.
-func Mkdir(name string, perm os.FileMode) {
-	if err := os.Mkdir(name, perm); err != nil {
-		sklog.ErrorfWithDepth(1, "Failed to Mkdir(%s, %v): %v", name, perm, err)
-	}
-}
-
-// MkdirAll creates the specified path and logs an error if one is returned.
-func MkdirAll(name string, perm os.FileMode) {
-	if err := os.MkdirAll(name, perm); err != nil {
-		sklog.ErrorfWithDepth(1, "Failed to MkdirAll(%s, %v): %v", name, perm, err)
-	}
-}
-
 // LogErr logs err if it's not nil. This is intended to be used
 // for calls where generally a returned error can be ignored.
 func LogErr(err error) {
 	if err != nil {
 		sklog.ErrorfWithDepth(1, "Unexpected error: %s", err)
 	}
-}
-
-// AnyMatch returns true iff the given string matches any regexp in the slice.
-func AnyMatch(re []*regexp.Regexp, s string) bool {
-	for _, r := range re {
-		if r.MatchString(s) {
-			return true
-		}
-	}
-	return false
 }
 
 // IsNil returns true if i is nil or is an interface containing a nil or invalid value.
@@ -509,11 +351,6 @@ func MD5SSlice(val []string) (string, error) {
 	return fmt.Sprintf("%x", md5Writer.Sum(nil)), nil
 }
 
-// Round rounds the given float64 to the nearest whole integer.
-func Round(v float64) float64 {
-	return math.Floor(v + float64(0.5))
-}
-
 // TimeIsZero returns true if the time.Time is a zero-value or corresponds to
 // a zero Unix timestamp.
 func TimeIsZero(t time.Time) bool {
@@ -540,7 +377,7 @@ MainLoop:
 
 // RepeatCtx calls the provided function 'fn' immediately and then in intervals
 // defined by 'interval'. If the given context is canceled, the iteration stops.
-func RepeatCtx(interval time.Duration, ctx context.Context, fn func(ctx context.Context)) {
+func RepeatCtx(ctx context.Context, interval time.Duration, fn func(ctx context.Context)) {
 	ticker := time.NewTicker(interval)
 	done := ctx.Done()
 	defer ticker.Stop()
@@ -556,27 +393,13 @@ MainLoop:
 	}
 }
 
-// MD5FromReader returns the MD5 hash of the content in the provided reader.
-// If the writer w is not nil it will also write the content of the reader to w.
-func MD5FromReader(r io.Reader, w io.Writer) ([]byte, error) {
-	hashWriter := md5.New()
-	var tempOut io.Writer
-	if w == nil {
-		tempOut = hashWriter
-	} else {
-		tempOut = io.MultiWriter(w, hashWriter)
-	}
-
-	if _, err := io.Copy(tempOut, r); err != nil {
-		return nil, err
-	}
-	return hashWriter.Sum(nil), nil
-}
-
 // ChunkIter iterates over a slice in chunks of smaller slices.
 func ChunkIter(length, chunkSize int, fn func(startIdx int, endIdx int) error) error {
 	if chunkSize < 1 {
-		return fmt.Errorf("Chunk size may not be less than 1 (saw %d).", chunkSize)
+		return skerr.Fmt("chunk size may not be less than 1 (saw %d)", chunkSize)
+	}
+	if length < 0 {
+		return skerr.Fmt("length cannot be negative (saw %d)", length)
 	}
 	chunkStart := 0
 	chunkEnd := MinInt(length, chunkSize)
@@ -606,7 +429,10 @@ func ChunkIter(length, chunkSize int, fn func(startIdx int, endIdx int) error) e
 // }
 func ChunkIterParallel(ctx context.Context, length, chunkSize int, fn func(ctx context.Context, startIdx int, endIdx int) error) error {
 	if chunkSize < 1 {
-		return fmt.Errorf("Chunk size may not be less than 1 (saw %d).", chunkSize)
+		return skerr.Fmt("chunk size may not be less than 1 (saw %d)", chunkSize)
+	}
+	if length < 0 {
+		return skerr.Fmt("length cannot be negative (saw %d)", length)
 	}
 	chunkStart := 0
 	chunkEnd := MinInt(length, chunkSize)
@@ -628,6 +454,64 @@ func ChunkIterParallel(ctx context.Context, length, chunkSize int, fn func(ctx c
 		chunkStart = chunkEnd
 		chunkEnd = MinInt(length, chunkEnd+chunkSize)
 	}
+}
+
+// chunk is used in ChunkIterParallelPool.
+type chunk struct {
+	start int
+	end   int
+}
+
+// ChunkIterParallelPool is similar to ChunkIterParallel but it uses a poolSize
+// group of workers to run the chunks in parallel.
+func ChunkIterParallelPool(ctx context.Context, length, chunkSize, poolSize int, fn func(ctx context.Context, startIdx int, endIdx int) error) error {
+	if chunkSize < 1 {
+		return skerr.Fmt("chunk size may not be less than 1 (saw %d)", chunkSize)
+	}
+	if length < 0 {
+		return skerr.Fmt("length cannot be negative (saw %d)", length)
+	}
+	if poolSize < 1 {
+		return skerr.Fmt("pool size may not be less than 1 (saw %d)", poolSize)
+	}
+
+	// We make the channel buffered with enough space to cover all the chunks,
+	// which avoids a deadlock if the context errors (or times out) before we
+	// finish putting all the chunks into the channel.
+	chunkChannel := make(chan chunk, length/chunkSize+1)
+
+	g, eCtx := errgroup.WithContext(ctx)
+	// Start the pool of workers.
+	for i := 0; i < poolSize; i++ {
+		g.Go(func() error {
+			for chunk := range chunkChannel {
+				if err := eCtx.Err(); err != nil {
+					return skerr.Wrap(err)
+				}
+				if err := fn(ctx, chunk.start, chunk.end); err != nil {
+					// Drain the channel before returning the err.
+					for range chunkChannel {
+					}
+					return err
+				}
+			}
+			return nil
+		})
+	}
+
+	chunkStart := 0
+	chunkEnd := MinInt(length, chunkSize)
+
+	for {
+		chunkChannel <- chunk{start: chunkStart, end: chunkEnd}
+		if chunkEnd == length {
+			break
+		}
+		chunkStart = chunkEnd
+		chunkEnd = MinInt(length, chunkEnd+chunkSize)
+	}
+	close(chunkChannel)
+	return skerr.Wrap(g.Wait())
 }
 
 // BugsFromCommitMsg parses BUG= tags from a commit message and returns them.
@@ -677,32 +561,6 @@ func IsDirEmpty(dir string) (bool, error) {
 	return false, err
 }
 
-// CookieDomainMatch returns True if domainA domain-matches domainB, according to RFC 2965.
-// domainA and domainB may only be host domain names. IP addresses are currently not supported.
-//
-// RFC 2965, section 1:
-//   Host names can be specified either as an IP address or a HDN string.
-//   Sometimes we compare one host name with another.  (Such comparisons SHALL
-//   be case-insensitive.)  Host A's name domain-matches host B's if
-//   * their host name strings string-compare equal; or
-//   * A is a HDN string and has the form NB, where N is a non-empty
-//     name string, B has the form .B', and B' is a HDN string.  (So,
-//     x.y.com domain-matches .Y.com but not Y.com.)
-//   Note that domain-match is not a commutative operation: a.b.c.com
-//   domain-matches .c.com, but not the reverse.
-func CookieDomainMatch(domainA, domainB string) bool {
-	a := strings.ToLower(domainA)
-	b := strings.ToLower(domainB)
-	initialDot := strings.HasPrefix(b, ".")
-	if initialDot && strings.HasSuffix(a, b) {
-		return true
-	}
-	if !initialDot && a == b {
-		return true
-	}
-	return false
-}
-
 // ValidateCommit returns true iff the given commit hash looks valid. Does not
 // perform any check as to whether the commit means anything in a particular
 // repository.
@@ -716,50 +574,6 @@ func ValidateCommit(hash string) bool {
 		}
 	}
 	return true
-}
-
-// Permute returns all permutations of the given slice of ints. Duplicates in
-// the input slice will result in duplicate permutations returned.
-func Permute(ints []int) [][]int {
-	if len(ints) == 1 {
-		return [][]int{{ints[0]}}
-	}
-	rv := [][]int{}
-	for _, i := range ints {
-		remaining := make([]int, 0, len(ints)-1)
-		for _, j := range ints {
-			if j != i {
-				remaining = append(remaining, j)
-			}
-		}
-		got := Permute(remaining)
-		for _, list := range got {
-			// TODO(borenet): These temporary lists are expensive.
-			// If we need this to be performant, we should re-
-			// implement without copies.
-			rv = append(rv, append([]int{i}, list...))
-		}
-	}
-	return rv
-}
-
-// PermuteStrings returns all permutations of the given slice of strings.
-// Duplicates in the input slice will result in duplicate permutations returned.
-func PermuteStrings(strs []string) [][]string {
-	idxs := make([]int, 0, len(strs))
-	for i := range strs {
-		idxs = append(idxs, i)
-	}
-	permuteIdxs := Permute(idxs)
-	rv := make([][]string, 0, len(permuteIdxs))
-	for _, idxPerm := range permuteIdxs {
-		strPerm := make([]string, 0, len(idxPerm))
-		for _, idx := range idxPerm {
-			strPerm = append(strPerm, strs[idx])
-		}
-		rv = append(rv, strPerm)
-	}
-	return rv
 }
 
 // ParseIntSet parses a string expression like "5", "3-8", or "3,4,9" into a
@@ -780,27 +594,27 @@ func ParseIntSet(expr string) ([]int, error) {
 			rv = append(rv, v)
 		} else if len(endpoints) == 2 {
 			if endpoints[0] == "" {
-				return nil, fmt.Errorf("Invalid expression %q", r)
+				return nil, skerr.Fmt("Invalid expression %q", r)
 			}
 			start, err := strconv.Atoi(endpoints[0])
 			if err != nil {
 				return nil, err
 			}
 			if endpoints[1] == "" {
-				return nil, fmt.Errorf("Invalid expression %q", r)
+				return nil, skerr.Fmt("Invalid expression %q", r)
 			}
 			end, err := strconv.Atoi(endpoints[1])
 			if err != nil {
 				return nil, err
 			}
 			if start > end {
-				return nil, fmt.Errorf("Cannot have a range whose beginning is greater than its end (%d vs %d)", start, end)
+				return nil, skerr.Fmt("Cannot have a range whose beginning is greater than its end (%d vs %d)", start, end)
 			}
 			for i := start; i <= end; i++ {
 				rv = append(rv, i)
 			}
 		} else {
-			return nil, fmt.Errorf("Invalid expression %q", r)
+			return nil, skerr.Fmt("Invalid expression %q", r)
 		}
 	}
 	return rv, nil
@@ -838,9 +652,18 @@ func Truncate(s string, length int) string {
 // temporary intermediate file for more atomicity in case a long-running write
 // gets interrupted.
 func WithWriteFile(file string, writeFn func(io.Writer) error) error {
-	f, err := ioutil.TempFile(path.Dir(file), path.Base(file))
+	if file == "" {
+		return skerr.Fmt("file must not be empty")
+	}
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return skerr.Wrapf(err, "calling MkdirAll(%s, 0700)", dir)
+	}
+
+	tempBase := filepath.Base(file)
+	f, err := ioutil.TempFile(dir, tempBase)
 	if err != nil {
-		return fmt.Errorf("Failed to create temporary file for WithWriteFile: %s", err)
+		return skerr.Wrapf(err, "creating temporary file %q in WithWriteFile for %q", tempBase, file)
 	}
 	if err := writeFn(f); err != nil {
 		_ = f.Close() // Ignore the error since we've already failed.
@@ -849,21 +672,12 @@ func WithWriteFile(file string, writeFn func(io.Writer) error) error {
 	}
 	if err := f.Close(); err != nil {
 		Remove(f.Name())
-		return fmt.Errorf("Failed to close temporary file for WithWriteFile: %s", err)
+		return skerr.Wrapf(err, "closing temporary file in WithWriteFile")
 	}
 	if err := os.Rename(f.Name(), file); err != nil {
-		return fmt.Errorf("Failed to rename temporary file for WithWriteFile: %s", err)
+		return skerr.Wrapf(err, "renaming temporary file %s to %s in WithWriteFile", f.Name(), file)
 	}
 	return nil
-}
-
-// WithBufferedWriter is a helper for wrapping an io.Writer with a bufio.Writer.
-func WithBufferedWriter(w io.Writer, fn func(w io.Writer) error) (err error) {
-	buf := bufio.NewWriter(w)
-	if err := fn(buf); err != nil {
-		return err
-	}
-	return buf.Flush()
 }
 
 // WithGzipWriter is a helper for wrapping an io.Writer with a gzip.Writer.
@@ -872,7 +686,7 @@ func WithGzipWriter(w io.Writer, fn func(w io.Writer) error) (err error) {
 	defer func() {
 		err2 := gzw.Close()
 		if err == nil && err2 != nil {
-			err = fmt.Errorf("Failed to close gzip.Writer: %s", err2)
+			err = skerr.Wrapf(err2, "closing gzip.Writer")
 		}
 	}()
 	err = fn(gzw)
@@ -889,7 +703,7 @@ func WithReadFile(file string, fn func(f io.Reader) error) (err error) {
 	defer func() {
 		err2 := f.Close()
 		if err == nil && err2 != nil {
-			err = fmt.Errorf("Failed to close file: %s", err2)
+			err = skerr.Wrapf(err2, "closing file %s", file)
 		}
 	}()
 	err = fn(f)
@@ -921,13 +735,39 @@ func WriteGobFile(file string, data interface{}) error {
 }
 
 // CopyFile copies the given src file to dst.
-func CopyFile(src, dst string) error {
-	return WithReadFile(src, func(r io.Reader) error {
-		return WithWriteFile(dst, func(w io.Writer) error {
-			_, err := io.Copy(w, r)
-			return err
-		})
-	})
+func CopyFile(src, dst string) (rvErr error) {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return skerr.Wrap(err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", src)
+	}
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return skerr.Wrap(err)
+	}
+	defer func() {
+		if err := srcFile.Close(); err != nil && rvErr != nil {
+			rvErr = err
+		}
+	}()
+	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE, fi.Mode().Perm())
+	if err != nil {
+		return skerr.Wrap(err)
+	}
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		// Ignore the error from Close() since we've already failed.
+		_ = dstFile.Close()
+		return skerr.Wrap(err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return skerr.Wrap(err)
+	}
+	// We already specified permissions in the call to OpenFile, but we
+	// chmod again to work around the umask and ensure that we get the
+	// correct permissions.
+	return skerr.Wrap(os.Chmod(dst, fi.Mode()))
 }
 
 // IterTimeChunks calls the given function for each time chunk of the given
@@ -975,26 +815,6 @@ func (mw MultiWriter) Write(b []byte) (int, error) {
 	return rv, rvErr.ErrorOrNil()
 }
 
-// ThreadSafeWriter wraps an io.Writer and provides thread safety.
-type ThreadSafeWriter struct {
-	w   io.Writer
-	mtx sync.Mutex
-}
-
-// See documentation for io.Writer.
-func (w *ThreadSafeWriter) Write(b []byte) (int, error) {
-	w.mtx.Lock()
-	defer w.mtx.Unlock()
-	return w.w.Write(b)
-}
-
-// NewThreadSafeWriter returns a ThreadSafeWriter which wraps the given Writer.
-func NewThreadSafeWriter(w io.Writer) io.Writer {
-	return &ThreadSafeWriter{
-		w: w,
-	}
-}
-
 // RoundUpToPowerOf2 rounds the given int up to the nearest power of 2.
 func RoundUpToPowerOf2(i int32) int32 {
 	// Taken from https://web.archive.org/web/20160703165415/https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2
@@ -1010,31 +830,6 @@ func RoundUpToPowerOf2(i int32) int32 {
 	i |= i >> 16
 	i++
 	return i
-}
-
-// SSliceCmp compares two string slices by comparing each element in order.
-// Returns -1 if the first slice is "less" than the second, 0 if they are equal,
-// and 1 if the first slice is "greater" than the second.
-func SSliceCmp(a, b []string) int {
-	for i, elemA := range a {
-		if len(b) <= i {
-			// If slice B is shorter than slice A, then A is not
-			// less than B.
-			return 1
-		}
-		elemB := b[i]
-		if elemA < elemB {
-			return -1
-		} else if elemA > elemB {
-			return 1
-		}
-	}
-	// The two slices are equal, up to len(a). If the lengths are the same,
-	// then the slices are equal. Otherwise, a < b.
-	if len(a) == len(b) {
-		return 0
-	}
-	return -1
 }
 
 // AskForConfirmation waits for the user to type "y" or "n".

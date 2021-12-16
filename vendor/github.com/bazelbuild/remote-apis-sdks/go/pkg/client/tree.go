@@ -204,7 +204,9 @@ func loadFiles(execRoot string, excl []*command.InputExclusion, filesToProcess [
 			}
 
 			if len(files) == 0 {
-				fs[normPath] = &fileSysNode{emptyDirectoryMarker: true}
+				if normPath != "." {
+					fs[normPath] = &fileSysNode{emptyDirectoryMarker: true}
+				}
 				continue
 			}
 			for _, f := range files {
@@ -243,7 +245,9 @@ func (c *Client) ComputeMerkleTree(execRoot string, is *command.InputSpec, cache
 			return digest.Empty, nil, nil, err
 		}
 		if i.IsEmptyDirectory {
-			fs[normPath] = &fileSysNode{emptyDirectoryMarker: true}
+			if normPath != "." {
+				fs[normPath] = &fileSysNode{emptyDirectoryMarker: true}
+			}
 			continue
 		}
 		fs[normPath] = &fileSysNode{
@@ -254,10 +258,14 @@ func (c *Client) ComputeMerkleTree(execRoot string, is *command.InputSpec, cache
 		}
 	}
 
-	if e := loadFiles(execRoot, is.InputExclusions, is.Inputs, fs, cache, treeSymlinkOpts(c.TreeSymlinkOpts, is.SymlinkBehavior)); e != nil {
-		return digest.Empty, nil, nil, e
+	if err := loadFiles(execRoot, is.InputExclusions, is.Inputs, fs, cache, treeSymlinkOpts(c.TreeSymlinkOpts, is.SymlinkBehavior)); err != nil {
+		return digest.Empty, nil, nil, err
 	}
-	ft := buildTree(fs)
+
+	ft, err := buildTree(fs)
+	if err != nil {
+		return digest.Empty, nil, nil, err
+	}
 	var blobs map[digest.Digest]*uploadinfo.Entry
 	root, blobs, err = packageTree(ft, stats)
 	if err != nil {
@@ -269,7 +277,7 @@ func (c *Client) ComputeMerkleTree(execRoot string, is *command.InputSpec, cache
 	return root, inputs, stats, nil
 }
 
-func buildTree(files map[string]*fileSysNode) *treeNode {
+func buildTree(files map[string]*fileSysNode) (*treeNode, error) {
 	root := &treeNode{}
 	for name, fn := range files {
 		segs := strings.Split(name, string(filepath.Separator))
@@ -293,6 +301,9 @@ func buildTree(files map[string]*fileSysNode) *treeNode {
 			if node.dirs == nil {
 				node.dirs = make(map[string]*treeNode)
 			}
+			if node.dirs[base] != nil {
+				return nil, fmt.Errorf("path %v was tagged as an empty dir but isn't empty", name)
+			}
 			node.dirs[base] = &treeNode{}
 			continue
 		}
@@ -308,7 +319,7 @@ func buildTree(files map[string]*fileSysNode) *treeNode {
 			node.symlinks[base] = fn.symlink
 		}
 	}
-	return root
+	return root, nil
 }
 
 func packageTree(t *treeNode, stats *TreeStats) (root digest.Digest, blobs map[digest.Digest]*uploadinfo.Entry, err error) {
@@ -479,13 +490,12 @@ func packageDirectories(t *treeNode) (root *repb.Directory, children map[digest.
 // ComputeOutputsToUpload transforms the provided local output paths into uploadable Chunkers.
 // The paths have to be relative to execRoot.
 // It also populates the remote ActionResult, packaging output directories as trees where required.
-func (c *Client) ComputeOutputsToUpload(execRoot string, paths []string, cache filemetadata.Cache, sb command.SymlinkBehaviorType) (map[digest.Digest]*uploadinfo.Entry, *repb.ActionResult, error) {
+func (c *Client) ComputeOutputsToUpload(execRoot, workingDir string, paths []string, cache filemetadata.Cache, sb command.SymlinkBehaviorType) (map[digest.Digest]*uploadinfo.Entry, *repb.ActionResult, error) {
 	outs := make(map[digest.Digest]*uploadinfo.Entry)
 	resPb := &repb.ActionResult{}
 	for _, path := range paths {
-		absPath := filepath.Join(execRoot, path)
-		normPath, err := getRelPath(execRoot, absPath)
-		if err != nil {
+		absPath := filepath.Join(execRoot, workingDir, path)
+		if _, err := getRelPath(execRoot, absPath); err != nil {
 			return nil, nil, err
 		}
 		meta := cache.Get(absPath)
@@ -494,6 +504,10 @@ func (c *Client) ComputeOutputsToUpload(execRoot string, paths []string, cache f
 				continue // Ignore missing outputs.
 			}
 			return nil, nil, meta.Err
+		}
+		normPath, err := filepath.Rel(filepath.Join(execRoot, workingDir), absPath)
+		if err != nil {
+			return nil, nil, err
 		}
 		if !meta.IsDirectory {
 			// A regular file.
@@ -507,7 +521,10 @@ func (c *Client) ComputeOutputsToUpload(execRoot string, paths []string, cache f
 		if e := loadFiles(absPath, nil, []string{"."}, fs, cache, treeSymlinkOpts(c.TreeSymlinkOpts, sb)); e != nil {
 			return nil, nil, e
 		}
-		ft := buildTree(fs)
+		ft, err := buildTree(fs)
+		if err != nil {
+			return nil, nil, err
+		}
 
 		treePb := &repb.Tree{}
 		rootDir, childDirs, files, err := packageDirectories(ft)

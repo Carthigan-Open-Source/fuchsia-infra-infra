@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/golang/mock/gomock"
-	"github.com/golang/protobuf/ptypes/empty"
 	"github.com/google/go-cmp/cmp"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 func TestGetChange(t *testing.T) {
@@ -182,7 +182,7 @@ func TestEditFile(t *testing.T) {
 			Content:  []byte(test.contents),
 		}
 		// Client returns an empty, non-error response after editing file.
-		mockGerritClient.EXPECT().ChangeEditFileContent(gomock.Any(), &req).Return(&empty.Empty{}, nil)
+		mockGerritClient.EXPECT().ChangeEditFileContent(gomock.Any(), &req).Return(&emptypb.Empty{}, nil)
 		mockGerritClientWrapper := gerritClientWrapper{
 			client:  mockGerritClient,
 			project: test.project,
@@ -254,7 +254,7 @@ func TestPublishEdits(t *testing.T) {
 			Project: test.project,
 		}
 		// Client returns an empty, non-error response after publishing eidts.
-		mockGerritClient.EXPECT().ChangeEditPublish(gomock.Any(), &req).Return(&empty.Empty{}, nil)
+		mockGerritClient.EXPECT().ChangeEditPublish(gomock.Any(), &req).Return(&emptypb.Empty{}, nil)
 		mockGerritClientWrapper := gerritClientWrapper{
 			client:  mockGerritClient,
 			project: test.project,

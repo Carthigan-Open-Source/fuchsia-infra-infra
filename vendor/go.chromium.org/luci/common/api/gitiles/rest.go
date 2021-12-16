@@ -23,6 +23,7 @@ import (
 	"io/ioutil"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -233,14 +234,43 @@ func (c *client) Projects(ctx context.Context, req *gitiles.ProjectsRequest, opt
 	if err := c.get(ctx, "/", url.Values{}, &resp); err != nil {
 		return nil, err
 	}
-	ret := &gitiles.ProjectsResponse{
-		Projects: []string{},
-	}
+	ret := &gitiles.ProjectsResponse{}
 	for name := range resp {
 		ret.Projects = append(ret.Projects, name)
 	}
-
+	sort.Strings(ret.Projects)
 	return ret, nil
+}
+
+func (c *client) ListFiles(ctx context.Context, req *gitiles.ListFilesRequest, opts ...grpc.CallOption) (*gitiles.ListFilesResponse, error) {
+	if err := checkArgs(opts, req); err != nil {
+		return nil, err
+	}
+	path := fmt.Sprintf("/%s/+show/%s/%s", url.PathEscape(req.Project), url.PathEscape(req.Committish), req.Path)
+	type file struct {
+		Mode uint32 `json:"mode"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	var data struct {
+		Files []file `json:"entries"`
+	}
+	err := c.get(ctx, path, nil, &data)
+	if err != nil {
+		return nil, err
+	}
+	resp := &gitiles.ListFilesResponse{
+		Files: make([]*git.File, len(data.Files)),
+	}
+	for i, f := range data.Files {
+		resp.Files[i] = &git.File{
+			Mode: f.Mode,
+			Id:   f.ID,
+			Path: f.Name,
+		}
+	}
+
+	return resp, nil
 }
 
 func (c *client) get(ctx context.Context, urlPath string, query url.Values, dest interface{}) error {
@@ -269,13 +299,13 @@ func (c *client) getRaw(ctx context.Context, urlPath string, query url.Values) (
 	}
 	r, err := ctxhttp.Get(ctx, c.Client, u)
 	if err != nil {
-		return http.Header{}, []byte{}, status.Errorf(codes.Unknown, err.Error())
+		return http.Header{}, nil, status.Errorf(codes.Unknown, err.Error())
 	}
 
 	defer r.Body.Close()
 	body, err := ioutil.ReadAll(r.Body)
 	if err != nil {
-		return r.Header, []byte{}, status.Errorf(codes.Internal, "could not read response body: %s", err)
+		return r.Header, nil, status.Errorf(codes.Internal, "could not read response body: %s", err)
 	}
 
 	switch r.StatusCode {

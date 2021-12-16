@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"go.skia.org/infra/go/auth"
 	"go.skia.org/infra/go/httputils"
+	"go.skia.org/infra/go/luciauth"
 	"go.skia.org/infra/go/util"
 	compute "google.golang.org/api/compute/v1"
 )
@@ -193,7 +193,7 @@ func NewIssueTracker(client *http.Client, project string) *IssueTracker {
 }
 
 func NewIssueTrackerFromLUCIContext(project string) (*IssueTracker, error) {
-	ts, err := auth.NewLUCIContextTokenSource(compute.CloudPlatformScope)
+	ts, err := luciauth.NewLUCIContextTokenSource(compute.CloudPlatformScope)
 	if err != nil {
 		return nil, err
 	}

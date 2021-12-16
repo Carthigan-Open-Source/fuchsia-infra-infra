@@ -11,8 +11,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/golang/protobuf/proto"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"google.golang.org/protobuf/proto"
 
 	"go.fuchsia.dev/infra/execution"
 )

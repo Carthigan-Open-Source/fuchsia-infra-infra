@@ -5,13 +5,12 @@
 package props
 
 import (
-	"bytes"
 	"fmt"
 
-	"github.com/golang/protobuf/jsonpb"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/luciexe/exe"
-	"google.golang.org/protobuf/runtime/protoiface"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // Set input property on Build.Input.Properties.
@@ -49,7 +48,7 @@ func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) 
 // GetProtoInputProperty parses an input property whose value is encoded as
 // jsonpb. If the property is not set, it will return a nil error and leave the
 // proto message as-is.
-func GetProtoInputProperty(build *buildbucketpb.Build, key string, m protoiface.MessageV1) error {
+func GetProtoInputProperty(build *buildbucketpb.Build, key string, m proto.Message) error {
 	// We can't use `exe.ParseProperties` because it doesn't support parsing a
 	// nested property into a protobuf, so we have to instead retrieve the raw
 	// value ourselves and deserialize it to a proto object.
@@ -57,11 +56,11 @@ func GetProtoInputProperty(build *buildbucketpb.Build, key string, m protoiface.
 	if val == nil {
 		return nil
 	}
-	var jsonBuf bytes.Buffer
-	if err := (&jsonpb.Marshaler{}).Marshal(&jsonBuf, val); err != nil {
+	jsonBuf, err := protojson.Marshal(val)
+	if err != nil {
 		return err
 	}
-	if err := jsonpb.Unmarshal(&jsonBuf, m); err != nil {
+	if err := protojson.Unmarshal(jsonBuf, m); err != nil {
 		return fmt.Errorf("failed to deserialize %q property: %w", key, err)
 	}
 	return nil

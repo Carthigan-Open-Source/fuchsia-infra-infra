@@ -378,7 +378,9 @@ func (c *client) GetPureRevert(ctx context.Context, req *gerritpb.GetPureRevertR
 }
 
 func (c *client) ListFileOwners(ctx context.Context, req *gerritpb.ListFileOwnersRequest, opts ...grpc.CallOption) (*gerritpb.ListOwnersResponse, error) {
-	var resp []ownerInfo
+	resp := struct {
+		CodeOwners []ownerInfo `json:"code_owners"`
+	}{}
 	params := url.Values{}
 	if req.Options.Details {
 		params.Add("o", "DETAILS")
@@ -391,8 +393,8 @@ func (c *client) ListFileOwners(ctx context.Context, req *gerritpb.ListFileOwner
 	if _, err := c.call(ctx, "GET", path, params, nil, &resp, opts); err != nil {
 		return nil, errors.Annotate(err, "list file owners").Err()
 	}
-	owners := make([]*gerritpb.OwnerInfo, len(resp))
-	for i, owner := range resp {
+	owners := make([]*gerritpb.OwnerInfo, len(resp.CodeOwners))
+	for i, owner := range resp.CodeOwners {
 		owners[i] = &gerritpb.OwnerInfo{Account: owner.Account.ToProto()}
 	}
 	return &gerritpb.ListOwnersResponse{
@@ -513,6 +515,10 @@ func (c *client) callRaw(
 	case err == context.DeadlineExceeded:
 		return -1, []byte{}, status.Errorf(codes.DeadlineExceeded, "deadline exceeded")
 	case err == context.Canceled:
+		// TODO(crbug/1240360): Dump the stacktrace to investigate why the error is
+		// context.Canceled while context.DeadlineExceeded is expected. Remove
+		// after the investigation is done.
+		errors.Log(ctx, errors.Annotate(err, "crbug/1240360: gerrit call failed because of canceled context").Err())
 		return -1, []byte{}, status.Errorf(codes.Canceled, "context is cancelled")
 	case err != nil:
 		return -1, []byte{}, status.Errorf(codes.Internal, "failed to execute %s HTTP request: %s", method, err)
@@ -534,11 +540,11 @@ func (c *client) callRaw(
 
 	switch res.StatusCode {
 	case http.StatusTooManyRequests:
-		logging.Warningf(ctx, "Gerrit quota error.\nResponse headers: %v\nResponse body: %s",
-			res.Header, body)
+		logging.Debugf(ctx, "Gerrit quota error.\nResponse headers: %v\nResponse body: %s", res.Header, body)
 		return res.StatusCode, body, status.Errorf(codes.ResourceExhausted, "insufficient Gerrit quota")
 
 	case http.StatusForbidden:
+		logging.Debugf(ctx, "Gerrit permission denied:\nResponse headers: %v\nResponse body: %s", res.Header, body)
 		return res.StatusCode, body, status.Errorf(codes.PermissionDenied, "permission denied")
 
 	case http.StatusNotFound:
@@ -547,6 +553,10 @@ func (c *client) callRaw(
 	case http.StatusConflict:
 		// Gerrit returns error message in the response body.
 		return res.StatusCode, body, status.Errorf(codes.FailedPrecondition, string(body))
+
+	case http.StatusBadRequest:
+		// Gerrit returns error message in the response body.
+		return res.StatusCode, body, status.Errorf(codes.InvalidArgument, string(body))
 
 	default:
 		logging.Errorf(ctx, "gerrit: unexpected HTTP %d response.\nResponse headers: %v\nResponse body: %s",

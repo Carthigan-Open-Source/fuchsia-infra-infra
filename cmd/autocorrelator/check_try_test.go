@@ -7,9 +7,9 @@ package main
 import (
 	"testing"
 
-	structpb "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.fuchsia.dev/infra/cmd/autocorrelator/findings"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/google/go-cmp/cmp"
 )

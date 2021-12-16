@@ -192,7 +192,7 @@ func recipesPyCommand(recipesDir string, recipesPyArgs ...string) ([]string, err
 // downloadRecipeBundle downloads the CAS archive identified by casRef to
 // recipesDir.
 func downloadRecipeBundle(ctx context.Context, casRef *apipb.CASReference, recipesDir string) error {
-	client, err := casclient.NewLegacy(ctx, casRef.CasInstance, chromeinfra.DefaultAuthOptions(), true)
+	client, err := casclient.NewLegacy(ctx, casclient.AddrProd, casRef.CasInstance, chromeinfra.DefaultAuthOptions(), true)
 	if err != nil {
 		return err
 	}

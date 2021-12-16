@@ -23,18 +23,23 @@ import (
 
 // Flags contains values parsed from command line arguments for RBE-CAS.
 type Flags struct {
+	Addr     string
 	Instance string
 }
 
 // Init initializes flag.FlagSet.
 func (c *Flags) Init(f *flag.FlagSet) {
+	f.StringVar(&c.Addr, "cas-addr", AddrProd, "CAS address.")
 	f.StringVar(&c.Instance, "cas-instance", "", "CAS instance (GCP). Format is either a project ID, or \"projects/<project_id>/instances/<instance_id>\"")
 }
 
 // Parse applies changes specified by command line flags.
 func (c *Flags) Parse() error {
 	if c.Instance == "" {
-		// -cas-instance is optional for now
+		if c.Addr == AddrProd {
+			return errors.Reason("CAS instance or local CAS address must be specified").Err()
+		}
+		// Use local CAS address in this case.
 		return nil
 	}
 	ins, err := parseCASInstance(c.Instance)
@@ -45,16 +50,18 @@ func (c *Flags) Parse() error {
 	return nil
 }
 
-func parseCASInstance(ins string) (string, error) {
-	// GCP project ID format: https://cloud.google.com/resource-manager/docs/creating-managing-projects
-	// Not the most accurate regexp, but let's just assume most people know what they are doing...
-	projectRe := regexp.MustCompile(`^[a-z0-9\-]+$`)
-	instanceRe := regexp.MustCompile(`^projects/[a-z0-9\-]+/instances/[^/]+$`)
+// GCP project ID format: https://cloud.google.com/resource-manager/docs/creating-managing-projects
+// Not the most accurate regexp, but let's just assume most people know what they are doing...
+var (
+	projectRE  = regexp.MustCompile(`^[a-z0-9\-]+$`)
+	instanceRE = regexp.MustCompile(`^projects/[a-z0-9\-]+/instances/[^/]+$`)
+)
 
-	if projectRe.MatchString(ins) {
+func parseCASInstance(ins string) (string, error) {
+	if projectRE.MatchString(ins) {
 		return "projects/" + ins + "/instances/default_instance", nil
 	}
-	if instanceRe.MatchString(ins) {
+	if instanceRE.MatchString(ins) {
 		return ins, nil
 	}
 	return "", errors.Reason("invalid CAS instance: %s", ins).Err()

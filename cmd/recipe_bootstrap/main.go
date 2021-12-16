@@ -16,8 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/golang/protobuf/jsonpb"
-	"github.com/golang/protobuf/proto"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	gerritapi "go.chromium.org/luci/common/api/gerrit"
@@ -28,7 +26,9 @@ import (
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
 	"go.chromium.org/luci/luciexe"
 	"go.chromium.org/luci/luciexe/exe"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.fuchsia.dev/infra/checkout"
@@ -320,13 +320,13 @@ func loadPropertiesFromBucketFile(contents []byte, properties *structpb.Struct) 
 		return fmt.Errorf("expected 1 builder, got %d", len(builders))
 	}
 	propertiesJSON := builders[0].GetProperties()
-	return jsonpb.UnmarshalString(propertiesJSON, properties)
+	return protojson.Unmarshal([]byte(propertiesJSON), properties)
 }
 
 // loadPropertiesFromJSONFile deserializes a builder's properties from a JSON
 // file containing a single JSON object corresponding to the properties.
 func loadPropertiesFromJSONFile(contents []byte, properties *structpb.Struct) error {
-	return jsonpb.Unmarshal(bytes.NewReader(contents), properties)
+	return protojson.Unmarshal(contents, properties)
 }
 
 // outputBuildSummary outputs error details to the current build's

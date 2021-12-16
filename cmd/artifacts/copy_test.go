@@ -16,9 +16,9 @@ import (
 	"testing"
 
 	"cloud.google.com/go/storage"
-
-	_struct "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"google.golang.org/protobuf/types/known/structpb"
+
 	"go.fuchsia.dev/infra/artifacts"
 )
 
@@ -112,15 +112,15 @@ func TestExecute(t *testing.T) {
 		response: &buildbucketpb.Build{
 			Id: 123,
 			Output: &buildbucketpb.Build_Output{
-				Properties: &_struct.Struct{
-					Fields: map[string]*_struct.Value{
+				Properties: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
 						"gcs_bucket": {
-							Kind: &_struct.Value_StringValue{
+							Kind: &structpb.Value_StringValue{
 								StringValue: "gcs_bucket",
 							},
 						},
 						"artifact_gcs_bucket": {
-							Kind: &_struct.Value_StringValue{
+							Kind: &structpb.Value_StringValue{
 								StringValue: "artifacts_bucket",
 							},
 						},

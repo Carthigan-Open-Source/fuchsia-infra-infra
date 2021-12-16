@@ -394,7 +394,7 @@ func (p *Pool) create(ctx context.Context, cfg *Config, c *Container) (string, e
 	}
 	hostConfig.CapAdd = append(hostConfig.CapAdd, c.CapAdd...)
 	networkingConfig := network.NetworkingConfig{}
-	res, err := p.client.ContainerCreate(ctx, &config, &hostConfig, &networkingConfig, c.Name)
+	res, err := p.client.ContainerCreate(ctx, &config, &hostConfig, &networkingConfig, nil, c.Name)
 	if err != nil {
 		return "", fmt.Errorf("failed to create new container: %w", err)
 	}

@@ -9,11 +9,10 @@ import (
 	"reflect"
 	"testing"
 
-	_struct "github.com/golang/protobuf/ptypes/struct"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func TestGetStorageBucket(t *testing.T) {
@@ -51,10 +50,10 @@ func TestGetStorageBucket(t *testing.T) {
 				response: &buildbucketpb.Build{
 					Id: 123,
 					Output: &buildbucketpb.Build_Output{
-						Properties: &_struct.Struct{
-							Fields: map[string]*_struct.Value{
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{
 								"artifact_gcs_bucket": {
-									Kind: &_struct.Value_StringValue{
+									Kind: &structpb.Value_StringValue{
 										StringValue: "the_bucket",
 									},
 								},
@@ -91,8 +90,8 @@ func TestGetStorageBucket(t *testing.T) {
 				response: &buildbucketpb.Build{
 					Id: 123,
 					Output: &buildbucketpb.Build_Output{
-						Properties: &_struct.Struct{
-							Fields: map[string]*_struct.Value{},
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
 						},
 					},
 				},
@@ -111,8 +110,8 @@ func TestGetStorageBucket(t *testing.T) {
 				response: &buildbucketpb.Build{
 					Id: 123,
 					Output: &buildbucketpb.Build_Output{
-						Properties: &_struct.Struct{
-							Fields: map[string]*_struct.Value{},
+						Properties: &structpb.Struct{
+							Fields: map[string]*structpb.Value{},
 						},
 					},
 				},
