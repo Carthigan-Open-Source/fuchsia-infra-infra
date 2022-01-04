@@ -12,6 +12,8 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/google/go-cmp/cmp"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -474,10 +476,16 @@ func TestAbandonChange(t *testing.T) {
 	tests := []struct {
 		project   string
 		changeNum int64
+		err       error
 	}{
 		{
 			project:   "test-project",
 			changeNum: int64(123456),
+		},
+		{
+			project:   "test-project",
+			changeNum: int64(123456),
+			err:       status.New(codes.FailedPrecondition, "change is abandoned").Err(),
 		},
 	}
 	for _, test := range tests {
@@ -489,7 +497,7 @@ func TestAbandonChange(t *testing.T) {
 			Project: test.project,
 		}
 		resp := gerritpb.ChangeInfo{}
-		mockGerritClient.EXPECT().AbandonChange(gomock.Any(), &req).Return(&resp, nil)
+		mockGerritClient.EXPECT().AbandonChange(gomock.Any(), &req).Return(&resp, test.err)
 		mockGerritClientWrapper := gerritClientWrapper{
 			client:  mockGerritClient,
 			project: test.project,

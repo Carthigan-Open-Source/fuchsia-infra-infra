@@ -51,9 +51,9 @@ func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes
 	return retry.Retry(ctx, retryPolicy, func() error {
 		if err := f(); err != nil {
 			shouldRetry := false
-			if code, ok := getGRPCCode(err); ok {
+			if status, ok := StatusFromError(err); ok {
 				for _, c := range transientCodes {
-					if code == c {
+					if status.Code() == c {
 						shouldRetry = true
 						break
 					}
@@ -68,19 +68,18 @@ func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes
 	}, nil)
 }
 
-// getGRPCCode returns the GRPC code of the underlying cause of the error if it
-// unwraps to a GRPC error, along with a true boolean. It returns false if the
-// underlying cause of the error is not a GRPC error.
+// StatusFromError returns the GRPC status of the underlying cause of the error
+// if it unwraps to a GRPC error, along with a true boolean. It returns false if
+// the underlying cause of the error is not a GRPC error.
 //
-// TODO(olivernewman): This is only necessary because `status.Code()` doesn't
-// unwrap errors. Delete this and use `status.Code()` directly if and when it
-// learns how to unwrap errors.
-func getGRPCCode(err error) (codes.Code, bool) {
+// TODO(olivernewman): This is only necessary because `status.FromError()`
+// doesn't unwrap errors. Delete this and use `status.FromError()` directly if
+// and when it learns how to unwrap errors.
+func StatusFromError(err error) (*status.Status, bool) {
 	for ; err != nil; err = errors.Unwrap(err) {
-		// Code() returns Unknown if the error is not a GRPC error.
-		if code := status.Code(err); code != codes.Unknown {
-			return code, true
+		if s, ok := status.FromError(err); ok {
+			return s, true
 		}
 	}
-	return codes.Unknown, false
+	return nil, false
 }

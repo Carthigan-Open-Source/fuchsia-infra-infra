@@ -161,12 +161,23 @@ func (c *gerritClientWrapper) CheckCQCompletion(ctx context.Context, changeNum i
 }
 
 // AbandonChange abandons a Gerrit change.
+//
+// It succeeds if the change is already abandoned.
 func (c *gerritClientWrapper) AbandonChange(ctx context.Context, changeNum int64) error {
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		_, err := c.client.AbandonChange(ctx, &gerritpb.AbandonChangeRequest{
 			Number:  changeNum,
 			Project: c.project,
 		})
+		if status, ok := rpcutil.StatusFromError(err); ok {
+			// Gerrit will return an error if the change is already abandoned,
+			// but most of the time we want this operation to be idempotent so
+			// we should ignore this error.
+			if status.Code() == codes.FailedPrecondition &&
+				status.Message() == "change is abandoned" {
+				return nil
+			}
+		}
 		return err
 	}, extraTransientRPCCodes...); err != nil {
 		return fmt.Errorf("failed to abandon change: %w", err)
