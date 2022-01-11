@@ -78,7 +78,8 @@ func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCo
 			return err
 		}
 		return nil
-	}); err != nil {
+		// Insufficient Gitiles quota may be a transient error.
+	}, codes.ResourceExhausted); err != nil {
 		return nil, fmt.Errorf("failed to get log for %s: %w", url, err)
 	}
 
