@@ -7,6 +7,7 @@ package rpcutil
 import (
 	"context"
 	"errors"
+	"net"
 	"time"
 
 	"go.chromium.org/luci/common/retry"
@@ -27,18 +28,12 @@ const maxAttempts = 4
 // as the error matches one of a known set of transient error codes, or one of
 // the error codes listed in `extraTransientCodes`.
 //
+// Generic network errors that are marked as "temporary" will also be retried.
+//
 // TODO(olivernewman): Once we're on Go 1.18, use generics to have this function
 // pass through the callback's return value, which will help simplify callsites:
 //   RequestWithRetries[T any](Context, func() (T, error), ...codes.Code) (T, error)
 func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes ...codes.Code) error {
-	transientCodes := append(
-		extraTransientCodes,
-		codes.DataLoss,
-		codes.DeadlineExceeded,
-		codes.Internal,
-		codes.Unavailable,
-	)
-
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
@@ -50,22 +45,39 @@ func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes
 	})
 	return retry.Retry(ctx, retryPolicy, func() error {
 		if err := f(); err != nil {
-			shouldRetry := false
-			if status, ok := StatusFromError(err); ok {
-				for _, c := range transientCodes {
-					if status.Code() == c {
-						shouldRetry = true
-						break
-					}
-				}
-			}
-			if shouldRetry {
+			if isRetryable(err, extraTransientCodes) {
 				return transient.Tag.Apply(err)
 			}
 			return err
 		}
 		return nil
 	}, nil)
+}
+
+func isRetryable(err error, extraTransientCodes []codes.Code) bool {
+	transientCodes := append(
+		extraTransientCodes,
+		codes.DataLoss,
+		codes.DeadlineExceeded,
+		codes.Internal,
+		codes.Unavailable,
+	)
+	if status, ok := StatusFromError(err); ok {
+		for _, c := range transientCodes {
+			if status.Code() == c {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Also retry generic network errors that are considered transient.
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return netErr.Temporary()
+	}
+
+	return false
 }
 
 // StatusFromError returns the GRPC status of the underlying cause of the error

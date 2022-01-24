@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -60,7 +61,23 @@ func TestRequestWithRetries(t *testing.T) {
 			expectAttempts: 2,
 		},
 		{
-			name: "does not retry non-RPC failures",
+			name: "retries generic transient network failures",
+			errors: []error{
+				&net.DNSError{Err: "DNS lookup failed", IsTemporary: true},
+				nil,
+			},
+			expectAttempts: 2,
+		},
+		{
+			name: "does not retry non-transient generic network failures",
+			errors: []error{
+				&net.DNSError{Err: "DNS lookup failed", IsTemporary: false},
+			},
+			expectAttempts: 1,
+			expectErr:      true,
+		},
+		{
+			name: "does not retry unrecognized failures",
 			errors: []error{
 				errors.New("non-RPC error"),
 			},
