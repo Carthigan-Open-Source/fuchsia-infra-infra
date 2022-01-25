@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -63,7 +62,7 @@ func TestRequestWithRetries(t *testing.T) {
 		{
 			name: "retries generic transient network failures",
 			errors: []error{
-				&net.DNSError{Err: "DNS lookup failed", IsTemporary: true},
+				status.Error(codes.Unknown, "net/http: TLS handshake timeout"),
 				nil,
 			},
 			expectAttempts: 2,
@@ -71,7 +70,7 @@ func TestRequestWithRetries(t *testing.T) {
 		{
 			name: "does not retry non-transient generic network failures",
 			errors: []error{
-				&net.DNSError{Err: "DNS lookup failed", IsTemporary: false},
+				status.Error(codes.Unknown, "non-transient error"),
 			},
 			expectAttempts: 1,
 			expectErr:      true,

@@ -7,7 +7,7 @@ package rpcutil
 import (
 	"context"
 	"errors"
-	"net"
+	"strings"
 	"time"
 
 	"go.chromium.org/luci/common/retry"
@@ -68,15 +68,21 @@ func isRetryable(err error, extraTransientCodes []codes.Code) bool {
 				return true
 			}
 		}
+		if status.Code() == codes.Unknown {
+			// The grpc library converts all unknown errors to its Error type,
+			// which only exposes the underlying error as a string rather than
+			// properly wrapping it. Hence why string comparison is necessary.
+			transientSubstrings := []string{
+				"net/http: TLS handshake timeout",
+			}
+			for _, s := range transientSubstrings {
+				if strings.Contains(status.Message(), s) {
+					return true
+				}
+			}
+		}
 		return false
 	}
-
-	// Also retry generic network errors that are considered transient.
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return netErr.Temporary()
-	}
-
 	return false
 }
 
