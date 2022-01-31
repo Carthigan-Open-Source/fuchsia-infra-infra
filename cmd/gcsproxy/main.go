@@ -344,7 +344,15 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			break
 		}
 		if !loggedReq {
-			log.Printf("unexpected response: %s. Retrying request. URL: %s Header: %s", resp.Status, req.URL.String(), req.Header)
+			var msg string
+			if err != nil {
+				msg = fmt.Sprintf("unexpected error: %s", err)
+			} else if resp != nil {
+				msg = fmt.Sprintf("unexpected response: %s", resp.Status)
+			} else {
+				msg = "both error and response are nil"
+			}
+			log.Printf("%s. Retrying request. URL: %s Header: %s", msg, req.URL, req.Header)
 			loggedReq = true
 		}
 		backoff := retryBackoff * time.Duration(math.Pow(1.5, float64(attempt)))
