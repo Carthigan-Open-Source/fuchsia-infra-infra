@@ -7,6 +7,7 @@ package rpcutil
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -74,6 +75,7 @@ func isRetryable(err error, extraTransientCodes []codes.Code) bool {
 			// properly wrapping it. Hence why string comparison is necessary.
 			transientSubstrings := []string{
 				"net/http: TLS handshake timeout",
+				os.ErrDeadlineExceeded.Error(),
 			}
 			for _, s := range transientSubstrings {
 				if strings.Contains(status.Message(), s) {
