@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go/bigquery v1.25.0
 	cloud.google.com/go/logging v1.4.2
 	cloud.google.com/go/storage v1.18.2
-	github.com/bazelbuild/remote-apis-sdks v0.0.0-20211209180244-db7d098b4a23
+	github.com/bazelbuild/remote-apis-sdks v0.0.0-20220119194911-052cf871811d
 	github.com/docker/docker v20.10.12+incompatible
 	github.com/fsnotify/fsnotify v1.5.1
 	github.com/golang-collections/collections v0.0.0-20130729185459-604e922904d3
@@ -17,7 +17,7 @@ require (
 	github.com/opencontainers/image-spec v1.0.2
 	github.com/pkg/errors v0.9.1
 	github.com/texttheater/golang-levenshtein v1.0.1
-	go.chromium.org/luci v0.0.0-20211215195530-b69fde9e0c44
+	go.chromium.org/luci v0.0.0-20220214203325-112ac40a7268
 	go.skia.org/infra v0.0.0-20211215210855-9546fb8fb93a
 	golang.org/x/oauth2 v0.0.0-20211104180415-d3ed0bb246c8
 	golang.org/x/sync v0.0.0-20210220032951-036812b2e83c
@@ -39,6 +39,7 @@ require (
 	github.com/cncf/udpa/go v0.0.0-20210930031921-04548b0d99d4 // indirect
 	github.com/cncf/xds/go v0.0.0-20211215212155-112fc4fa679d // indirect
 	github.com/containerd/containerd v1.5.8 // indirect
+	github.com/danjacques/gofslock v0.0.0-20220131014315-6e321f4509c8 // indirect
 	github.com/docker/distribution v2.7.1+incompatible // indirect
 	github.com/docker/go-connections v0.4.0 // indirect
 	github.com/docker/go-units v0.4.0 // indirect
@@ -78,7 +79,7 @@ require (
 	go.opencensus.io v0.23.0 // indirect
 	golang.org/x/crypto v0.0.0-20211215153901-e495a2d5b3d3 // indirect
 	golang.org/x/net v0.0.0-20211215060638-4ddde0e984e9 // indirect
-	golang.org/x/sys v0.0.0-20211215211219-4abf325e0275 // indirect
+	golang.org/x/sys v0.0.0-20220128215802-99c3d69c2c27 // indirect
 	golang.org/x/term v0.0.0-20210927222741-03fcf44c2211 // indirect
 	golang.org/x/text v0.3.7 // indirect
 	golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1 // indirect

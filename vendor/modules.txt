@@ -31,7 +31,7 @@ github.com/Microsoft/go-winio/pkg/guid
 ## explicit; go 1.12
 github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2
 github.com/bazelbuild/remote-apis/build/bazel/semver
-# github.com/bazelbuild/remote-apis-sdks v0.0.0-20211209180244-db7d098b4a23
+# github.com/bazelbuild/remote-apis-sdks v0.0.0-20220119194911-052cf871811d
 ## explicit; go 1.15
 github.com/bazelbuild/remote-apis-sdks/go/api/command
 github.com/bazelbuild/remote-apis-sdks/go/pkg/actas
@@ -77,6 +77,9 @@ github.com/cncf/xds/go/xds/type/v3
 github.com/containerd/containerd/errdefs
 github.com/containerd/containerd/log
 github.com/containerd/containerd/platforms
+# github.com/danjacques/gofslock v0.0.0-20220131014315-6e321f4509c8
+## explicit; go 1.0
+github.com/danjacques/gofslock/fslock
 # github.com/docker/distribution v2.7.1+incompatible
 ## explicit
 github.com/docker/distribution/digestset
@@ -239,6 +242,7 @@ github.com/klauspost/compress/fse
 github.com/klauspost/compress/gzip
 github.com/klauspost/compress/huff0
 github.com/klauspost/compress/internal/snapref
+github.com/klauspost/compress/zip
 github.com/klauspost/compress/zstd
 github.com/klauspost/compress/zstd/internal/xxhash
 # github.com/maruel/subcommands v1.1.1
@@ -305,11 +309,12 @@ github.com/texttheater/golang-levenshtein/levenshtein
 # github.com/zeebo/bencode v1.0.0
 ## explicit
 github.com/zeebo/bencode
-# go.chromium.org/luci v0.0.0-20211215195530-b69fde9e0c44
+# go.chromium.org/luci v0.0.0-20220214203325-112ac40a7268
 ## explicit; go 1.16
 go.chromium.org/luci/auth
 go.chromium.org/luci/auth/authctx
 go.chromium.org/luci/auth/client/authcli
+go.chromium.org/luci/auth/identity
 go.chromium.org/luci/auth/integration/devshell
 go.chromium.org/luci/auth/integration/firebase
 go.chromium.org/luci/auth/integration/gcemeta
@@ -320,6 +325,22 @@ go.chromium.org/luci/auth/integration/localauth/rpcs
 go.chromium.org/luci/auth/internal
 go.chromium.org/luci/buildbucket/proto
 go.chromium.org/luci/buildbucket/protoutil
+go.chromium.org/luci/cipd/api/cipd/v1
+go.chromium.org/luci/cipd/client/cipd
+go.chromium.org/luci/cipd/client/cipd/deployer
+go.chromium.org/luci/cipd/client/cipd/digests
+go.chromium.org/luci/cipd/client/cipd/ensure
+go.chromium.org/luci/cipd/client/cipd/fs
+go.chromium.org/luci/cipd/client/cipd/internal
+go.chromium.org/luci/cipd/client/cipd/internal/messages
+go.chromium.org/luci/cipd/client/cipd/internal/retry
+go.chromium.org/luci/cipd/client/cipd/pkg
+go.chromium.org/luci/cipd/client/cipd/platform
+go.chromium.org/luci/cipd/client/cipd/plugin
+go.chromium.org/luci/cipd/client/cipd/reader
+go.chromium.org/luci/cipd/client/cipd/template
+go.chromium.org/luci/cipd/client/cipd/ui
+go.chromium.org/luci/cipd/common
 go.chromium.org/luci/cipd/version
 go.chromium.org/luci/client/casclient
 go.chromium.org/luci/client/versioncli
@@ -332,6 +353,7 @@ go.chromium.org/luci/common/clock/clockflag
 go.chromium.org/luci/common/data/rand/cryptorand
 go.chromium.org/luci/common/data/rand/mathrand
 go.chromium.org/luci/common/data/recordio
+go.chromium.org/luci/common/data/sortby
 go.chromium.org/luci/common/data/stringset
 go.chromium.org/luci/common/data/strpair
 go.chromium.org/luci/common/data/text/indented
@@ -356,6 +378,7 @@ go.chromium.org/luci/common/runtime/goroutine
 go.chromium.org/luci/common/runtime/paniccatcher
 go.chromium.org/luci/common/runtime/profiling
 go.chromium.org/luci/common/sync/parallel
+go.chromium.org/luci/common/sync/promise
 go.chromium.org/luci/common/system/environ
 go.chromium.org/luci/common/system/exitcode
 go.chromium.org/luci/common/system/signals
@@ -441,7 +464,7 @@ golang.org/x/oauth2/jwt
 ## explicit
 golang.org/x/sync/errgroup
 golang.org/x/sync/semaphore
-# golang.org/x/sys v0.0.0-20211215211219-4abf325e0275
+# golang.org/x/sys v0.0.0-20220128215802-99c3d69c2c27
 ## explicit; go 1.17
 golang.org/x/sys/internal/unsafeheader
 golang.org/x/sys/plan9
