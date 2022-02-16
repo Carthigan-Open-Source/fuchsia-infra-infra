@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/maruel/subcommands"
@@ -19,6 +20,12 @@ import (
 )
 
 const cipdHost = "https://chrome-infra-packages.appspot.com"
+
+// Error strings emitted by CIPD if a ref or tag does not exist on a package.
+const (
+	noSuchRefMessage = "no such ref"
+	noSuchTagMessage = "no such tag"
+)
 
 func cmdResolve(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
@@ -125,7 +132,7 @@ func (c *resolveCmd) main() error {
 }
 
 type cipdClient interface {
-	ResolveVersion(ctx context.Context, pkg, version string) (common.Pin, error)
+	ResolveVersion(context.Context, string, string) (common.Pin, error)
 	DescribeInstance(context.Context, common.Pin, *cipd.DescribeInstanceOpts) (*cipd.InstanceDescription, error)
 }
 
@@ -135,7 +142,199 @@ type cipdResolver struct {
 	tagName string
 }
 
+// resolve finds common tags to which a set of CIPD packages can be pinned to
+// ensure mutual interoperability.
+//
+// Given a set of CIPD package names, it resolves a set of tags T such that:
+// 1. For every package in `strictPackages`, there exists an instance I, with
+//    all the tags in T, which *at some point* in had `ref` attached to it (we
+//    can't guarantee that it *currently* has `ref` attached because the ref may
+//    be moved to a different instance at any moment).
+// 2. For each package P in `flexiblePackages`, there exists an instance I that has
+//    all the tags in T, although `ref` may not currently point to I or exist on
+//    any instance of P. If `strictPackages` is empty, then at least one package
+//    in `flexiblePackages` (the "anchor" package) will have an instance with
+//    all the tags in T and having had `ref` attached at some point.
+//
+// It returns a slice of tags corresponding to T, sorted in approximately
+// chronological order (oldest first). A client may safely pin all the packages
+// to any of the returned tags, but it's generally best to use only the oldest
+// tag to avoid no-op rolls as new tags are attached.
+//
+// Note that the resolution logic assumes that tags are immutable, which is true
+// by convention but not guaranteed by CIPD's backend - a tag can be detached
+// from one instance and reattached to another instance, or applied to two
+// instances concurrently (in which case CIPD will not be able to resolve the
+// tag).
 func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePackages []string) ([]string, error) {
-	// TODO(olivernewman): implement
+	for _, sp := range strictPackages {
+		for _, fp := range flexiblePackages {
+			if sp == fp {
+				return nil, fmt.Errorf("package %q cannot be both strict and flexible", sp)
+			}
+		}
+	}
+
+	strictCommonTags := newTagSet(nil)
+	for _, pkg := range strictPackages {
+		tags, exists, err := cr.listTags(ctx, pkg, cr.ref)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, fmt.Errorf("strict package %q does not have the %q ref", pkg, cr.ref)
+		}
+
+		if len(strictCommonTags) == 0 {
+			// Initialize. This is necessary because unioning a set with an
+			// empty set always produces an empty set.
+			strictCommonTags = tags
+		} else {
+			strictCommonTags = strictCommonTags.union(tags)
+		}
+
+		if len(strictCommonTags) == 0 {
+			return nil, fmt.Errorf("strict packages have no common tags")
+		}
+	}
+
+	if len(flexiblePackages) == 0 {
+		return strictCommonTags.keys(), nil
+	}
+
+	// For each package...
+	for _, anchorPkg := range flexiblePackages {
+		var baseCommonTags tagSet
+		if len(strictCommonTags) > 0 {
+			baseCommonTags = strictCommonTags
+		} else {
+			var err error
+			var exists bool
+			baseCommonTags, exists, err = cr.listTags(ctx, anchorPkg, cr.ref)
+			if err != nil {
+				return nil, err
+			}
+			if !exists {
+				continue
+			}
+		}
+
+		// For each tag on that package...
+		for commonTag := range baseCommonTags {
+			commonTags := baseCommonTags.copy()
+			// Check if all other packages have that tag.
+			for _, pkg := range flexiblePackages {
+				// Anchor page is not actually treated differently if there are
+				// any strict packages.
+				// TODO(olivernewman): Consider separating the anchor code path
+				// for clarity so it only runs if there are no strict packages.
+				if pkg == anchorPkg && len(strictCommonTags) > 0 {
+					continue
+				}
+				if len(commonTags) == 0 {
+					break
+				}
+
+				tags, _, err := cr.listTags(ctx, pkg, commonTag)
+				if err != nil {
+					return nil, err
+				}
+				commonTags = commonTags.union(tags)
+			}
+
+			if len(commonTags) > 0 {
+				return commonTags.keys(), nil
+			}
+		}
+	}
+
 	return nil, nil
+}
+
+// listTags returns a set of tags associated with the specified version (ref or
+// tag) of a package. The boolean return value indicates whether an instance
+// with that version exists, and it's up to the caller to decide whether that
+// should be considered an error.
+//
+// TODO(olivernewman): Implement caching of responses from CIPD to avoid
+// redundant requests.
+func (cr *cipdResolver) listTags(ctx context.Context, pkg, version string) (res tagSet, exists bool, err error) {
+	pin, err := cr.client.ResolveVersion(ctx, pkg, version)
+	if err != nil {
+		if strings.Contains(err.Error(), noSuchRefMessage) || strings.Contains(err.Error(), noSuchTagMessage) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	opts := &cipd.DescribeInstanceOpts{DescribeTags: true, DescribeRefs: true}
+	inst, err := cr.client.DescribeInstance(ctx, pin, opts)
+	if err != nil {
+		return nil, true, err
+	}
+
+	// Ignore tags that have a name other than `tagName`.
+	var filtered []cipd.TagInfo
+	for _, t := range inst.Tags {
+		if strings.Split(t.Tag, ":")[0] == cr.tagName {
+			filtered = append(filtered, t)
+		}
+	}
+	return newTagSet(filtered), true, nil
+}
+
+// tagSet is a helper type for tracking and merging sets of CIPD tags.
+type tagSet map[string]cipd.TagInfo
+
+func newTagSet(tags []cipd.TagInfo) tagSet {
+	ss := tagSet{}
+	for _, t := range tags {
+		ss.add(t)
+	}
+	return ss
+}
+
+// union returns a new tagSet that contains only the tags shared by both `ts`
+// and `other`.
+func (ts tagSet) union(other tagSet) tagSet {
+	res := newTagSet(nil)
+	for k, v := range ts {
+		if other.contains(k) {
+			res.add(v)
+		}
+	}
+	return res
+}
+
+func (ts tagSet) copy() tagSet {
+	res := newTagSet(nil)
+	for k, v := range ts {
+		res[k] = v
+	}
+	return res
+}
+
+func (ts tagSet) add(t cipd.TagInfo) {
+	ts[t.Tag] = t
+}
+
+func (ts tagSet) contains(t string) bool {
+	_, ok := ts[t]
+	return ok
+}
+
+// keys returns the names of all tags in the set, sorted by age (oldest first).
+func (ts tagSet) keys() []string {
+	var tags []cipd.TagInfo
+	for _, t := range ts {
+		tags = append(tags, t)
+	}
+	sort.Slice(tags, func(i, j int) bool {
+		return tags[i].RegisteredTs.Before(tags[j].RegisteredTs)
+	})
+	var res []string
+	for _, t := range tags {
+		res = append(res, t.Tag)
+	}
+	return res
 }
