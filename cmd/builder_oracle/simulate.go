@@ -14,6 +14,7 @@ import (
 	"cloud.google.com/go/bigquery"
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
+	"go.fuchsia.dev/infra/flagutil"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 )
@@ -40,35 +41,10 @@ func cmdSimulate(authOpts auth.Options) *subcommands.Command {
 type simulateCmd struct {
 	commonFlags
 
-	cqAdd    StringListValue
-	cqRemove StringListValue
-	ciAdd    StringListValue
-	ciRemove StringListValue
-}
-
-type StringListValue struct {
-	stringList []string
-}
-
-func (sl *StringListValue) String() string {
-	var sb strings.Builder
-	for _, str := range sl.stringList {
-		sb.WriteString(str)
-	}
-	return sb.String()
-}
-
-func (sl *StringListValue) Set(s string) error {
-	if sl.stringList != nil {
-		sl.stringList = append(sl.stringList, s)
-	} else {
-		sl.stringList = []string{s}
-	}
-	return nil
-}
-
-func (sl *StringListValue) Get() []string {
-	return sl.stringList
+	cqAdd    flagutil.RepeatedStringValue
+	cqRemove flagutil.RepeatedStringValue
+	ciAdd    flagutil.RepeatedStringValue
+	ciRemove flagutil.RepeatedStringValue
 }
 
 func (c *simulateCmd) Init(defaultAuthOpts auth.Options) {
@@ -117,7 +93,7 @@ func (c *simulateCmd) main() error {
 		return err
 	}
 
-	output, err := runSimulation(ctx, client, c.cqAdd.Get(), c.cqRemove.Get(), c.ciAdd.Get(), c.ciRemove.Get())
+	output, err := runSimulation(ctx, client, c.cqAdd, c.cqRemove, c.ciAdd, c.ciRemove)
 	if err != nil {
 		return err
 	}

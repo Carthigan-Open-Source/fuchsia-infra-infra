@@ -17,6 +17,7 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/common"
+	"go.fuchsia.dev/infra/flagutil"
 )
 
 const cipdHost = "https://chrome-infra-packages.appspot.com"
@@ -45,20 +46,9 @@ type resolveCmd struct {
 
 	ref              string
 	tagName          string
-	flexiblePackages repeatedStringValue
-	strictPackages   repeatedStringValue
+	flexiblePackages flagutil.RepeatedStringValue
+	strictPackages   flagutil.RepeatedStringValue
 	outputPath       string
-}
-
-type repeatedStringValue []string
-
-func (sl *repeatedStringValue) String() string {
-	return strings.Join(*sl, ", ")
-}
-
-func (sl *repeatedStringValue) Set(s string) error {
-	*sl = append(*sl, s)
-	return nil
 }
 
 func (c *resolveCmd) Init(defaultAuthOpts auth.Options) {
