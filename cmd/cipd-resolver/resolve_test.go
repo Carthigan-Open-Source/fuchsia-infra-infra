@@ -230,14 +230,31 @@ func TestResolver(t *testing.T) {
 					},
 				},
 			},
-			// TODO(olivernewman): If the ref doesn't exist on any instance we
-			// should probably return an error instead, because there's probably
-			// a misconfiguration of some sort.
-			want: nil,
+			wantErr: `none of the packages has the "latest" ref`,
 		},
 		{
 			name:     "no common tags",
 			flexible: []string{"foo", "bar"},
+			db: map[string][]fakeInstance{
+				"foo": {
+					{
+						ref:  "latest",
+						tags: []string{"version:1.0"},
+					},
+				},
+				"bar": {
+					{
+						ref:  "latest",
+						tags: []string{"version:0.9"},
+					},
+				},
+			},
+			want: nil,
+		},
+		{
+			name:     "no common tags with one strict package",
+			strict:   []string{"foo"},
+			flexible: []string{"bar"},
 			db: map[string][]fakeInstance{
 				"foo": {
 					{

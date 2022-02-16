@@ -165,79 +165,98 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 		}
 	}
 
-	strictCommonTags := newTagSet(nil)
-	for _, pkg := range strictPackages {
-		tags, exists, err := cr.listTags(ctx, pkg, cr.ref)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return nil, fmt.Errorf("strict package %q does not have the %q ref", pkg, cr.ref)
-		}
-
-		if len(strictCommonTags) == 0 {
-			// Initialize. This is necessary because unioning a set with an
-			// empty set always produces an empty set.
-			strictCommonTags = tags
-		} else {
-			strictCommonTags = strictCommonTags.union(tags)
-		}
-
-		if len(strictCommonTags) == 0 {
-			return nil, fmt.Errorf("strict packages have no common tags")
-		}
-	}
-
-	if len(flexiblePackages) == 0 {
-		return strictCommonTags.keys(), nil
-	}
-
-	// For each package...
-	for _, anchorPkg := range flexiblePackages {
-		var baseCommonTags tagSet
-		if len(strictCommonTags) > 0 {
-			baseCommonTags = strictCommonTags
-		} else {
-			var err error
-			var exists bool
-			baseCommonTags, exists, err = cr.listTags(ctx, anchorPkg, cr.ref)
+	if len(strictPackages) > 0 {
+		strictCommonTags := newTagSet(nil)
+		for _, pkg := range strictPackages {
+			tags, exists, err := cr.listTags(ctx, pkg, cr.ref)
 			if err != nil {
 				return nil, err
 			}
 			if !exists {
-				continue
+				return nil, fmt.Errorf("strict package %q does not have the %q ref", pkg, cr.ref)
+			}
+
+			if len(strictCommonTags) == 0 {
+				// Initialize. This is necessary because unioning a set with an
+				// empty set always produces an empty set.
+				strictCommonTags = tags
+			} else {
+				strictCommonTags = strictCommonTags.union(tags)
+			}
+
+			if len(strictCommonTags) == 0 {
+				return nil, fmt.Errorf("strict packages have no common tags")
 			}
 		}
 
-		// For each tag on that package...
-		for commonTag := range baseCommonTags {
-			commonTags := baseCommonTags.copy()
-			// Check if all other packages have that tag.
-			for _, pkg := range flexiblePackages {
-				// Anchor page is not actually treated differently if there are
-				// any strict packages.
-				// TODO(olivernewman): Consider separating the anchor code path
-				// for clarity so it only runs if there are no strict packages.
-				if pkg == anchorPkg && len(strictCommonTags) > 0 {
-					continue
-				}
-				if len(commonTags) == 0 {
-					break
-				}
+		if len(flexiblePackages) == 0 {
+			return strictCommonTags.keys(), nil
+		}
 
-				tags, _, err := cr.listTags(ctx, pkg, commonTag)
-				if err != nil {
-					return nil, err
-				}
-				commonTags = commonTags.union(tags)
-			}
+		commonTags, err := cr.filterCommonTags(ctx, flexiblePackages, strictCommonTags)
+		if err != nil {
+			return nil, err
+		}
+		return commonTags.keys(), nil
+	}
 
-			if len(commonTags) > 0 {
-				return commonTags.keys(), nil
-			}
+	// Keep track of whether any package has the ref attached so we can report
+	// an error if none of them has it attached.
+	onePackageHasRef := false
+
+	// If there are no strict packages then we need to choose one of the
+	// flexible packages as the "anchor" to resolve the set of tags that are
+	// currently associated with the ref.
+	for i, anchorPkg := range flexiblePackages {
+		baseCommonTags, exists, err := cr.listTags(ctx, anchorPkg, cr.ref)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			continue
+		}
+		onePackageHasRef = true
+
+		otherPackages := append([]string{}, flexiblePackages[:i]...)
+		otherPackages = append(otherPackages, flexiblePackages[i+1:]...)
+
+		commonTags, err := cr.filterCommonTags(ctx, otherPackages, baseCommonTags)
+		if err != nil {
+			return nil, err
+		}
+		if len(commonTags) > 0 {
+			return commonTags.keys(), nil
 		}
 	}
 
+	if !onePackageHasRef {
+		return nil, fmt.Errorf("none of the packages has the %q ref", cr.ref)
+	}
+
+	return nil, nil
+}
+
+// filterCommonTags returns a subset S of candidateTags for which there exists
+// an instance I of each package where I is tagged with every tag in S.
+func (cr *cipdResolver) filterCommonTags(ctx context.Context, pkgs []string, candidateTags tagSet) (tagSet, error) {
+	for tag := range candidateTags {
+		commonTags := candidateTags.copy()
+		for _, pkg := range pkgs {
+			if len(commonTags) == 0 {
+				break
+			}
+
+			tags, _, err := cr.listTags(ctx, pkg, tag)
+			if err != nil {
+				return nil, err
+			}
+			commonTags = commonTags.union(tags)
+		}
+
+		if len(commonTags) > 0 {
+			return commonTags, nil
+		}
+	}
 	return nil, nil
 }
 
