@@ -6,10 +6,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/ioutil"
+	"log"
 	"os"
+	"sort"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/bigquery"
 	"github.com/maruel/subcommands"
@@ -21,8 +26,7 @@ import (
 
 const simulateLongDesc = `Simulate the impact of adding or removing builders to/from CQ or CI.
 
-Currently simulating changes to trigger-on-upload behavior is not supported.  Inputs should
-be formatted as a comma separated string of builder names with no spaces.
+Currently simulating changes to trigger-on-upload behavior is not supported.
 `
 
 func cmdSimulate(authOpts auth.Options) *subcommands.Command {
@@ -88,28 +92,234 @@ func (c *simulateCmd) main() error {
 		return err
 	}
 
+	if c.quiet {
+		log.SetOutput(ioutil.Discard)
+	}
+
 	client, err := bigquery.NewClient(ctx, "fuchsia-infra", option.WithTokenSource(tokenSource))
 	if err != nil {
 		return err
 	}
 
-	output, err := runSimulation(ctx, client, c.cqAdd, c.cqRemove, c.ciAdd, c.ciRemove)
-	if err != nil {
+	return c.runSimulation(ctx, client)
+}
+
+// Query strings are defined in queries.go for ease of readability
+func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client) error {
+
+	log.Print("Fetching period of interest...")
+	var interestingHourResult []PeriodOfInterest
+	if err := runQuery(ctx, client, periodOfInterestQuery, &interestingHourResult); err != nil {
+		return err
+	}
+	if len(interestingHourResult) == 0 {
+		return errors.New("no results for periodOfInterestQuery")
+	}
+	interestingHourTimestamp := interestingHourResult[0].Hour
+
+	// For now, we're simulating with a small amount of data while we work on the performance of
+	// both the queries and simulation.  Eventually this should be multiple days/weeks (TODO: fxb/93713)
+	startTime := interestingHourTimestamp.Add(-1 * time.Hour)
+	endTime := startTime.Add(3 * time.Hour)
+	startTimeString := startTime.Format("2006-01-02 15:04:05+00")
+	endTimeString := endTime.Format("2006-01-02 15:04:05+00")
+	log.Printf("     Period of interest: %s - %s", startTimeString, endTimeString)
+
+	log.Print("Fetching average subtask runtime...")
+	var avgTaskRuntimeResult []AvgTaskDuration
+	if err := runQuery(ctx, client, fmt.Sprintf(avgTaskRuntimeQuery, startTimeString, endTimeString), &avgTaskRuntimeResult); err != nil {
+		return err
+	}
+	if len(avgTaskRuntimeResult) == 0 {
+		return errors.New("no results for avgTaskRuntimeQuery")
+	}
+	avgTaskRuntime := avgTaskRuntimeResult[0].AvgDuration
+
+	log.Print("Fetching device counts...")
+	var deviceCounts []DeviceCount
+	if err := runQuery(ctx, client, fmt.Sprintf(botCountQuery, startTimeString, endTimeString), &deviceCounts); err != nil {
 		return err
 	}
 
-	return printOutput(output)
+	availableBots := map[string]int{}
+	for _, dc := range deviceCounts {
+		availableBots[dc.DeviceType] = dc.BotCount
+	}
+
+	log.Print("Fetching testing task runs during period of interest...")
+	testingTaskRunsQuery := fmt.Sprintf(testingTasksQuery, startTimeString, endTimeString, startTimeString, endTimeString)
+
+	var testingTaskRuns []TestingTask
+	if err := runQuery(ctx, client, testingTaskRunsQuery, &testingTaskRuns); err != nil {
+		return err
+	}
+	sort.SliceStable(testingTaskRuns, func(i, j int) bool {
+		if testingTaskRuns[i].CreateTime != testingTaskRuns[j].CreateTime {
+			return testingTaskRuns[i].CreateTime.Before(testingTaskRuns[j].CreateTime)
+		} else {
+			return testingTaskRuns[i].Duration < testingTaskRuns[j].Duration
+		}
+	})
+
+	taskCountPerBuilder := map[string]int{}
+
+	for _, run := range testingTaskRuns {
+		if run.Duration == 0 {
+			run.Duration = avgTaskRuntime
+		}
+		taskCountPerBuilder[run.Builder] += 1
+	}
+	log.Printf("     %d rows found", len(testingTaskRuns))
+
+	if c.verbose {
+		for builder, count := range taskCountPerBuilder {
+			fmt.Println("Task Count: ", builder, " | ", count)
+		}
+	}
+
+	if len(c.cqAdd)+len(c.ciAdd) > 0 {
+		log.Print("Fetching statistics on proposed builder additions...")
+		// TODO: Fetch worker footprint for added builders
+	}
+
+	log.Print("Running Simulation to gather baseline information...")
+	result := c.simulate(startTime, endTime, availableBots, testingTaskRuns, true)
+	baselineWaitingTimes := result.waitingTimes
+	stepResultsBaseline := result.stepResults
+
+	log.Print("Running Simulation with proposed changes...")
+	result = c.simulate(startTime, endTime, availableBots, testingTaskRuns, false)
+	proposedWaitingTimes := result.waitingTimes
+	stepResultsProposed := result.stepResults
+
+	if c.verbose {
+		reportSimulationDifferences(availableBots, stepResultsBaseline, stepResultsProposed)
+	}
+
+	log.Print("Difference in hardware pending times (in minutes):")
+	log.Print("device type | delta | baseline | proposed")
+
+	var dts []string
+	for k := range availableBots {
+		dts = append(dts, k)
+	}
+	sort.Strings(dts)
+
+	maxLen := maxLength(availableBots)
+	for _, dt := range dts {
+		buffer := strings.Repeat(" ", maxLen-len(dt))
+		log.Printf(
+			"%s%s | %f | %f | %f",
+			dt,
+			buffer,
+			(proposedWaitingTimes[dt] - baselineWaitingTimes[dt]).Minutes(),
+			baselineWaitingTimes[dt].Minutes(),
+			proposedWaitingTimes[dt].Minutes())
+	}
+
+	return nil
 }
 
-func runSimulation(ctx context.Context, client *bigquery.Client, cqAdd []string, cqRemove []string, ciAdd []string, ciRemove []string) (string, error) {
-	return "", errors.New("simulate not implemented")
+type SimulateResults struct {
+	waitingTimes map[string]time.Duration
+	stepResults  []StepStatus
 }
 
-func runQuery(ctx context.Context, client *bigquery.Client, query string) ([]map[string]bigquery.Value, error) {
+func (c *simulateCmd) simulate(
+	startTime time.Time,
+	endTime time.Time,
+	originalIdleBots map[string]int,
+	taskRuns []TestingTask,
+	baseline bool,
+) SimulateResults {
+
+	const timestepIncrement = 1 * time.Minute
+	var runningTasks, waitingTasks []TestingTask
+	waitingTimes := map[string]time.Duration{}
+	var stepResults []StepStatus
+	idleBots := map[string]int{}
+	for k, v := range originalIdleBots {
+		idleBots[k] = v
+	}
+	var cqRemove, ciRemove, cqAdd, ciAdd []string
+	if !baseline {
+		cqRemove = c.cqRemove
+		ciRemove = c.ciRemove
+		ciAdd = c.ciAdd
+		cqAdd = c.cqAdd
+	}
+
+	for currTime := startTime; currTime.Before(endTime); currTime = currTime.Add(timestepIncrement) {
+		var updatedRunningTasks []TestingTask
+		for _, task := range runningTasks {
+			if currTime.After(task.CreateTime.Add(task.Duration)) {
+				idleBots[task.DeviceType] += 1
+			} else {
+				updatedRunningTasks = append(updatedRunningTasks, task)
+			}
+		}
+		runningTasks = updatedRunningTasks
+
+		var updatedWaitingTasks []TestingTask
+		for _, task := range waitingTasks {
+			if idleBots[task.DeviceType] > 0 {
+				idleBots[task.DeviceType] -= 1
+				runningTasks = append(runningTasks, task)
+			} else {
+				updatedWaitingTasks = append(updatedWaitingTasks, task)
+			}
+		}
+		waitingTasks = updatedWaitingTasks
+
+		for len(taskRuns) > 0 && taskRuns[0].CreateTime.Before(currTime) {
+			task := taskRuns[0]
+			taskRuns = taskRuns[1:]
+
+			if task.IsTry && len(cqRemove) > 0 {
+				if contains(cqRemove, task.Builder) {
+					continue
+				}
+			} else if !task.IsTry && len(ciRemove) > 0 {
+				if contains(ciRemove, task.Builder) {
+					continue
+				}
+			}
+
+			if idleBots[task.DeviceType] > 0 {
+				idleBots[task.DeviceType] -= 1
+				runningTasks = append(runningTasks, task)
+			} else {
+				waitingTasks = append(waitingTasks, task)
+			}
+		}
+
+		if len(cqAdd)+len(ciAdd) > 0 {
+			// TODO: add jobs based on cq/ci footprint
+		}
+
+		for _, task := range waitingTasks {
+			waitingTimes[task.DeviceType] += timestepIncrement
+		}
+
+		if c.verbose {
+			stepResults = append(stepResults, StepStatus{
+				currTime,
+				runningTasks,
+				waitingTasks,
+				idleBots,
+				taskRuns,
+				waitingTimes,
+			})
+		}
+	}
+	return SimulateResults{waitingTimes, stepResults}
+}
+
+func runQuery(ctx context.Context, client *bigquery.Client, query string, ptr interface{}) error {
 	q := client.Query(query)
 	iter, err := q.Read(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	var rows []map[string]bigquery.Value
@@ -119,15 +329,79 @@ func runQuery(ctx context.Context, client *bigquery.Client, query string) ([]map
 		if err == iterator.Done {
 			break
 		} else if err != nil {
-			return nil, err
+			return err
 		}
 		rows = append(rows, row)
 	}
 
-	return rows, nil
+	// This is a hacky way to easily deserialize rows into objects
+	// Copy at your own peril!
+	jsonRows, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+
+	return json.Unmarshal(jsonRows, &ptr)
 }
 
-func printOutput(output string) error {
-	fmt.Print(output, "\n")
-	return nil
+func reportSimulationDifferences(deviceTypes map[string]int, baselineSimulation, proposedSimulation []StepStatus) {
+	for idx, baselineStep := range baselineSimulation {
+		proposedStep := proposedSimulation[idx]
+		diffStrings := []string{fmt.Sprintf("Diffs for Execution step %d", idx+1)}
+
+		for dt := range deviceTypes {
+			bworkers := baselineStep.idleBots[dt]
+			pworkers := proposedStep.idleBots[dt]
+			if bworkers != pworkers {
+				s := fmt.Sprintf("Diff available workers: %s %d | %d", dt, bworkers, pworkers)
+				diffStrings = append(diffStrings, s)
+			}
+			bpending := baselineStep.waitingTimes[dt]
+			ppending := proposedStep.waitingTimes[dt]
+			if bpending != ppending {
+				s := fmt.Sprintf("Diff in pending minutes: %s %f | %f", dt, bpending.Minutes(), ppending.Minutes())
+				diffStrings = append(diffStrings, s)
+			}
+		}
+
+		if len(baselineStep.runningTasks) != len(proposedStep.runningTasks) {
+			s := fmt.Sprintf("Diff runningTasks length: %d | %d", len(baselineStep.runningTasks), len(proposedStep.runningTasks))
+			diffStrings = append(diffStrings, s)
+		}
+		if len(baselineStep.waitingTasks) != len(proposedStep.waitingTasks) {
+			s := fmt.Sprintf("Diff waitingTasks length: %d | %d", len(baselineStep.waitingTasks), len(proposedStep.waitingTasks))
+			diffStrings = append(diffStrings, s)
+		}
+		if len(baselineStep.taskRuns) != len(proposedStep.taskRuns) {
+			s := fmt.Sprintf("Diff scheduledRuns length: %d | %d", len(baselineStep.taskRuns), len(proposedStep.taskRuns))
+			diffStrings = append(diffStrings, s)
+		}
+
+		if len(diffStrings) > 1 {
+			for _, str := range diffStrings {
+				log.Print(str)
+			}
+			log.Print("\n")
+		}
+	}
+}
+
+func contains(s []string, str string) bool {
+	for _, v := range s {
+		if v == str {
+			return true
+		}
+	}
+
+	return false
+}
+
+func maxLength(s map[string]int) int {
+	max := 0
+	for str := range s {
+		if len(str) > max {
+			max = len(str)
+		}
+	}
+	return max
 }
