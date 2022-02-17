@@ -5,8 +5,10 @@
 package artifacts
 
 import (
+	"compress/flate"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +17,8 @@ import (
 	"strings"
 
 	"cloud.google.com/go/storage"
+	"go.chromium.org/luci/common/retry"
+	"go.chromium.org/luci/common/retry/transient"
 	"google.golang.org/api/iterator"
 )
 
@@ -120,6 +124,19 @@ func getUncompressedReader(ctx context.Context, obj *storage.ObjectHandle, objAt
 // of dest if they don't exist. It returns the (compressed, if applicable) size of
 // the object even if it fails to download it.
 func (d *directory) CopyFile(ctx context.Context, src, dest string) (int64, error) {
+	var n int64
+	err := retry.Retry(ctx, transient.Only(retry.Default), func() error {
+		var err error
+		n, err = d.copyOnce(ctx, src, dest)
+		if isTransientDownloadError(err) {
+			return transient.Tag.Apply(err)
+		}
+		return err
+	}, nil)
+	return n, err
+}
+
+func (d *directory) copyOnce(ctx context.Context, src, dest string) (int64, error) {
 	obj := d.Object(src)
 	objAttrs, err := obj.Attrs(ctx)
 	if err != nil {
@@ -143,6 +160,24 @@ func (d *directory) CopyFile(ctx context.Context, src, dest string) (int64, erro
 
 	_, err = io.Copy(output, input)
 	return size, err
+}
+
+// isTransientDownloadError returns whether an error corresponds to a GCS
+// download failure mode that's known to be transient.
+func isTransientDownloadError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if strings.Contains(err.Error(), "storage: bad CRC on read") || errors.Is(err, gzip.ErrChecksum) {
+		// Checksum failure likely indicates transient corruption during download.
+		return true
+	}
+	var flateErr flate.CorruptInputError
+	if errors.As(err, &flateErr) {
+		// Ditto, likely indicates transient corruption.
+		return true
+	}
+	return false
 }
 
 // List lists all of the objects in this directory with the given prefix. If prefix == "",
