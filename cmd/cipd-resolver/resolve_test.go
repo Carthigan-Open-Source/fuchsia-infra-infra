@@ -249,7 +249,7 @@ func TestResolver(t *testing.T) {
 					},
 				},
 			},
-			want: nil,
+			wantErr: "failed to resolve an anchor package",
 		},
 		{
 			name:     "no common tags with one strict package",
@@ -270,6 +270,60 @@ func TestResolver(t *testing.T) {
 				},
 			},
 			want: nil,
+		},
+		{
+			// version:0.8 exists for all the packages, but the latest ref has
+			// advanced to a later version for each package so version:0.8
+			// cannot be used as an anchor. However, no later version exists for
+			// all the packages so it's impossible to resolve all the packages
+			// to any later version either, so resolution fails.
+			//
+			// If it ever becomes possible to track the history of a ref, we
+			// could handle this case by using the ref history to determine that
+			// version:0.8 has had the ref before and is thus a valid version to
+			// resolve.
+			name:     "candidate version but no possible anchor",
+			flexible: []string{"foo", "bar", "baz"},
+			db: map[string][]fakeInstance{
+				// This package is fully up-to-date and available at all
+				// versions.
+				"foo": {
+					{
+						ref:  "latest",
+						tags: []string{"version:1.0"},
+					},
+					{
+						tags: []string{"version:0.9"},
+					},
+					{
+						tags: []string{"version:0.8"},
+					},
+				},
+				// This package is available at all versions except the most
+				// recent version.
+				"bar": {
+					{
+						ref:  "latest",
+						tags: []string{"version:0.9"},
+					},
+					{
+						tags: []string{"version:0.8"},
+					},
+				},
+				// This package is available at all versions except the *second*
+				// most recent version. This might happen if the job that
+				// produces the CIPD package fails on that version.
+				"baz": {
+					{
+						ref:  "latest",
+						tags: []string{"version:1.0"},
+					},
+					{
+						tags: []string{"version:0.8"},
+					},
+				},
+			},
+			wantErr: "failed to resolve an anchor package",
 		},
 	}
 

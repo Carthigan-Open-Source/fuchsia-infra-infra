@@ -17,6 +17,7 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/common"
+
 	"go.fuchsia.dev/infra/flagutil"
 )
 
@@ -233,7 +234,9 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 		return nil, fmt.Errorf("none of the packages has the %q ref", cr.ref)
 	}
 
-	return nil, nil
+	return nil, fmt.Errorf(
+		"failed to resolve an anchor package; none of the versions with the "+
+			"%q ref is currently available for all packages", cr.ref)
 }
 
 // filterCommonTags returns a subset S of candidateTags for which there exists
