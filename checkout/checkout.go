@@ -6,12 +6,17 @@ package checkout
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/url"
 	"os"
+	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.fuchsia.dev/infra/execution"
 )
+
+const gitFatalLogPrefix = "fatal: "
 
 // Checkout checks out the git repo at repoURL according to the given build
 // input.
@@ -25,8 +30,22 @@ func Checkout(ctx context.Context, input *buildbucketpb.Build_Input, repoURL url
 	if err != nil {
 		return err
 	}
+
+	var stderrBuf strings.Builder
+	stderrWriter := io.MultiWriter(os.Stderr, &stderrBuf)
 	// Write everything to stderr. luciexe expects the stdout of the
 	// recipe_bootstrap tool to be a proto.
-	executor := execution.NewExecutor(os.Stderr, os.Stderr, dir)
-	return strat.Checkout(ctx, executor)
+	executor := execution.NewExecutor(os.Stderr, stderrWriter, dir)
+	if err := strat.Checkout(ctx, executor); err != nil {
+		// When git fails it usually emits a "fatal" log in the last line of
+		// stderr. Make a best effort at parsing out that line and including it in
+		// the error message.
+		lines := strings.Split(strings.TrimSpace(stderrBuf.String()), "\n")
+		lastLine := lines[len(lines)-1]
+		if strings.HasPrefix(lastLine, gitFatalLogPrefix) {
+			return fmt.Errorf("%s. Original error: %w", strings.TrimPrefix(lastLine, gitFatalLogPrefix), err)
+		}
+		return err
+	}
+	return nil
 }
