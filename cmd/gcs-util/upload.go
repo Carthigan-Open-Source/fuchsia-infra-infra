@@ -5,6 +5,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -42,6 +43,7 @@ type uploadCmd struct {
 	sourcePath string
 	bucket     string
 	destPath   string
+	useGZIP    bool
 }
 
 func (c *uploadCmd) Init(defaultAuthOpts auth.Options) {
@@ -49,6 +51,7 @@ func (c *uploadCmd) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.sourcePath, "source", "", "Path to an input file to upload.")
 	c.Flags.StringVar(&c.bucket, "bucket", "", "Bucket to upload to.")
 	c.Flags.StringVar(&c.destPath, "dest", "", "Destination of the upload within the bucket.")
+	c.Flags.BoolVar(&c.useGZIP, "gzip", false, "Upload a gzipped version of the file.")
 }
 
 func (c *uploadCmd) parseArgs() error {
@@ -116,8 +119,31 @@ func (c *uploadCmd) main() error {
 	}
 	defer f.Close()
 
-	if _, err := io.Copy(writer, f); err != nil {
+	doUpload := func() error {
+		_, err := io.Copy(writer, f)
+		return err
+	}
+	if c.useGZIP {
+		writer.ContentEncoding = "gzip"
+
+		doUpload = func() error {
+			gzw := gzip.NewWriter(writer)
+			defer gzw.Close()
+			if _, err := io.Copy(gzw, f); err != nil {
+				return err
+			}
+			return gzw.Close()
+		}
+	}
+
+	if err := doUpload(); err != nil {
 		return fmt.Errorf("upload of %s failed: %w", c.destPath, err)
 	}
+	// The write operation is not complete until Close() is called so we need to
+	// propagate errors from Close().
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("failed to close writer of %s: %w", c.destPath, err)
+	}
+
 	return nil
 }
