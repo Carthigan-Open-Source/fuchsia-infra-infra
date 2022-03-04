@@ -39,7 +39,7 @@ func TestSimulate(t *testing.T) {
 				{"builder_b", startTime.Add(45 * time.Second), 1 * time.Minute, "b", true},
 				{"builder_a", startTime.Add(60 * time.Second), 6 * time.Minute, "a", false},
 			},
-			map[string]time.Duration{"b": 6 * time.Minute},
+			map[string]time.Duration{"b": 5*time.Minute + 45*time.Second},
 		},
 		{
 			"Can remove runs using cqRemove",

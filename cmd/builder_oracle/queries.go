@@ -97,65 +97,74 @@ type DeviceCount struct {
 var testingTasksQuery string = `
 CREATE TEMP FUNCTION array_fetch(
   bucket ANY TYPE, lookup_key STRING)
-  RETURNS STRING
-  AS (
-	(SELECT values FROM UNNEST(bucket) WHERE key = lookup_key LIMIT 1)[OFFSET(0)]
-  );
+RETURNS STRING
+AS (
+  (SELECT values FROM UNNEST(bucket) WHERE key = lookup_key LIMIT 1)[OFFSET(0)]
+);
 
 WITH
-build_info AS (
-  SELECT
-	b.builder.project || '/' || b.builder.bucket || '/' || b.builder.builder
-	  AS builder,
-	b.builder.bucket AS bucket,
-	b.id,
-	b.create_time AS create_time_nanos,
-	b.infra.swarming.task_id,
-	TIMESTAMP_DIFF(b.end_time, b.start_time, MICROSECOND) * 1000
-	  AS duration_nanos,
-	EXISTS(SELECT 1 FROM UNNEST(tags) WHERE value = 'cq') AS is_try
-  FROM
-	cr-buildbucket.fuchsia.builds AS b
-  WHERE
-	b.create_time >= TIMESTAMP("%s")
-	AND b.create_time <= TIMESTAMP("%s")
-	AND EXTRACT(HOUR FROM b.create_time)
-	  IN (1, 17, 18, 19, 20, 21, 22, 23, 24)
-	AND EXTRACT(DAYOFWEEK FROM b.create_time) IN (2, 3, 4, 5, 6)
-),
-task_info_internal AS (
-  SELECT
-	TIMESTAMP_DIFF(c.end_time, c.start_time, MICROSECOND) * 1000
-	  AS duration_nanos,
-	request.root_task_id,
-	array_fetch(
-	  c.request.task_slices[OFFSET(0)].properties.dimensions, 'device_type')
-	  AS device_type
-  FROM chrome-swarming.swarming.task_results_summary AS c
-  WHERE
-	c.create_time >= TIMESTAMP("%s")
-	AND c.create_time <= TIMESTAMP("%s")
-	AND EXTRACT(HOUR FROM c.create_time)
-	  IN (1, 17, 18, 19, 20, 21, 22, 23, 24)
-	AND EXTRACT(DAYOFWEEK FROM c.create_time) IN (2, 3, 4, 5, 6)
-	AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
-	-- For this query, we only care about physical device usage, so ignore gce hosts
-	AND array_fetch(c.bot.dimensions, 'gce') != '1'
-),
-device_testing_tasks AS (
-  SELECT
-	b.builder,
-	b.create_time_nanos,
-	b.is_try,
-	b.duration_nanos AS build_duration_nanos,
-	t.duration_nanos AS task_duration_nanos,
-	t.device_type,
-  FROM build_info AS b
-  INNER JOIN task_info_internal AS t
-	ON t.root_task_id = b.task_id
-  ORDER BY b.create_time_nanos, t.duration_nanos ASC
-)
-SELECT * FROM device_testing_tasks`
+  build_info AS (
+    SELECT
+      b.builder.project || '/' || b.builder.bucket || '/' || b.builder.builder
+        AS builder,
+      b.builder.bucket AS bucket,
+      b.id,
+      b.create_time AS create_time_nanos,
+      b.infra.swarming.task_id,
+      TIMESTAMP_DIFF(b.end_time, b.start_time, MICROSECOND) * 1000
+        AS duration_nanos,
+      EXISTS(SELECT 1 FROM UNNEST(tags) WHERE value = 'cq') AS is_try
+    FROM
+      cr-buildbucket.fuchsia.builds AS b
+    WHERE
+      b.create_time >= TIMESTAMP('%s')
+      AND b.create_time <= TIMESTAMP('%s')
+      AND EXTRACT(HOUR FROM b.create_time)
+        IN (1, 17, 18, 19, 20, 21, 22, 23, 24)
+      AND EXTRACT(DAYOFWEEK FROM b.create_time) IN (2, 3, 4, 5, 6)
+  ),
+  task_info_internal AS (
+    SELECT
+      TIMESTAMP_DIFF(c.end_time, c.start_time, MICROSECOND) * 1000
+        AS duration_nanos,
+      request.root_task_id,
+      CASE
+        WHEN
+          array_fetch(
+            c.request.task_slices[OFFSET(0)].properties.dimensions,
+            'device_type')
+          IS NULL
+          THEN 'gce'
+        ELSE
+          array_fetch(
+            c.request.task_slices[OFFSET(0)].properties.dimensions,
+            'device_type')
+        END
+        AS device_type
+    FROM chrome-swarming.swarming.task_results_summary AS c
+    WHERE
+      c.create_time >= TIMESTAMP('%s')
+      AND c.create_time <= TIMESTAMP('%s')
+      AND EXTRACT(HOUR FROM c.create_time)
+        IN (1, 17, 18, 19, 20, 21, 22, 23, 24)
+      AND EXTRACT(DAYOFWEEK FROM c.create_time) IN (2, 3, 4, 5, 6)
+      AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
+  ),
+  device_testing_tasks AS (
+    SELECT
+      b.builder,
+      b.create_time_nanos,
+      b.is_try,
+      b.duration_nanos AS build_duration_nanos,
+      t.duration_nanos AS task_duration_nanos,
+      t.device_type,
+    FROM build_info AS b
+    INNER JOIN task_info_internal AS t
+      ON t.root_task_id = b.task_id
+    ORDER BY b.create_time_nanos, t.duration_nanos ASC
+  )
+SELECT * FROM device_testing_tasks
+`
 
 // Result object for testingTasksQuery
 

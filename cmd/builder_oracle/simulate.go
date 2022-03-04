@@ -145,6 +145,8 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	for _, dc := range deviceCounts {
 		availableBots[dc.DeviceType] = dc.BotCount
 	}
+	// Arbitrarily large number of GCE hosts, since we can scale these up
+	availableBots["gce"] = 999999999999999
 
 	log.Print("Fetching testing task runs during period of interest...")
 	testingTaskRunsQuery := fmt.Sprintf(testingTasksQuery, startTimeString, endTimeString, startTimeString, endTimeString)
@@ -185,19 +187,21 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	log.Print("Running Simulation to gather baseline information...")
 	result := c.simulate(startTime, endTime, availableBots, testingTaskRuns, true)
 	baselineWaitingTimes := result.waitingTimes
+	baselineRuntimes := result.runtimes
 	stepResultsBaseline := result.stepResults
 
 	log.Print("Running Simulation with proposed changes...")
 	result = c.simulate(startTime, endTime, availableBots, testingTaskRuns, false)
 	proposedWaitingTimes := result.waitingTimes
+	proposedRuntimes := result.runtimes
 	stepResultsProposed := result.stepResults
 
 	if c.verbose {
 		reportSimulationDifferences(availableBots, stepResultsBaseline, stepResultsProposed)
 	}
 
-	log.Print("Difference in hardware pending times (in minutes):")
-	log.Print("device type | delta | baseline | proposed")
+	fmt.Println("\nDifference in hardware pending times (in minutes):")
+	fmt.Println("device type | delta | baseline | proposed")
 
 	var dts []string
 	for k := range availableBots {
@@ -208,8 +212,8 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	maxLen := maxLength(availableBots)
 	for _, dt := range dts {
 		buffer := strings.Repeat(" ", maxLen-len(dt))
-		log.Printf(
-			"%s%s | %f | %f | %f",
+		fmt.Printf(
+			"%s%s | %f | %f | %f\n",
 			dt,
 			buffer,
 			(proposedWaitingTimes[dt] - baselineWaitingTimes[dt]).Minutes(),
@@ -217,11 +221,26 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 			proposedWaitingTimes[dt].Minutes())
 	}
 
+	fmt.Println("\nDifference in device total runtimes (in hours):")
+	fmt.Println("device type | delta | baseline | proposed")
+
+	for _, dt := range dts {
+		buffer := strings.Repeat(" ", maxLen-len(dt))
+		fmt.Printf(
+			"%s%s | %f | %f | %f\n",
+			dt,
+			buffer,
+			(proposedRuntimes[dt] - baselineRuntimes[dt]).Hours(),
+			baselineRuntimes[dt].Hours(),
+			proposedRuntimes[dt].Hours())
+	}
+
 	return nil
 }
 
 type SimulateResults struct {
 	waitingTimes map[string]time.Duration
+	runtimes     map[string]time.Duration
 	stepResults  []StepStatus
 }
 
@@ -233,14 +252,16 @@ func (c *simulateCmd) simulate(
 	baseline bool,
 ) SimulateResults {
 
-	const timestepIncrement = 1 * time.Minute
+	const timestepIncrement = 1 * time.Second
 	var runningTasks, waitingTasks []TestingTask
 	waitingTimes := map[string]time.Duration{}
+	runtimes := map[string]time.Duration{}
 	var stepResults []StepStatus
 	idleBots := map[string]int{}
 	for k, v := range originalIdleBots {
 		idleBots[k] = v
 	}
+
 	var cqRemove, ciRemove, cqAdd, ciAdd []string
 	if !baseline {
 		cqRemove = c.cqRemove
@@ -301,6 +322,10 @@ func (c *simulateCmd) simulate(
 			waitingTimes[task.DeviceType] += timestepIncrement
 		}
 
+		for _, task := range runningTasks {
+			runtimes[task.DeviceType] += timestepIncrement
+		}
+
 		if c.verbose {
 			stepResults = append(stepResults, StepStatus{
 				currTime,
@@ -312,7 +337,7 @@ func (c *simulateCmd) simulate(
 			})
 		}
 	}
-	return SimulateResults{waitingTimes, stepResults}
+	return SimulateResults{waitingTimes, runtimes, stepResults}
 }
 
 func runQuery(ctx context.Context, client *bigquery.Client, query string, ptr interface{}) error {
