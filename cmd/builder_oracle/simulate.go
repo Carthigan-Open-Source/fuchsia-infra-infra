@@ -106,21 +106,16 @@ func (c *simulateCmd) main() error {
 
 // Query strings are defined in queries.go for ease of readability
 func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client) error {
-
-	log.Print("Fetching period of interest...")
-	var interestingHourResult []PeriodOfInterest
-	if err := runQuery(ctx, client, periodOfInterestQuery, &interestingHourResult); err != nil {
+	pst, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
 		return err
 	}
-	if len(interestingHourResult) == 0 {
-		return errors.New("no results for periodOfInterestQuery")
-	}
-	interestingHourTimestamp := interestingHourResult[0].Hour
 
-	// For now, we're simulating with a small amount of data while we work on the performance of
-	// both the queries and simulation.  Eventually this should be multiple days/weeks (TODO: fxb/93713)
-	startTime := interestingHourTimestamp.Add(-1 * time.Hour)
-	endTime := startTime.Add(3 * time.Hour)
+	// The last two weeks
+	periodOfInterestDuration := 14 * 24 * time.Hour
+
+	endTime := time.Now().In(pst).Truncate(24 * time.Hour)
+	startTime := endTime.Add(-periodOfInterestDuration)
 	startTimeString := startTime.Format("2006-01-02 15:04:05+00")
 	endTimeString := endTime.Format("2006-01-02 15:04:05+00")
 	log.Printf("     Period of interest: %s - %s", startTimeString, endTimeString)

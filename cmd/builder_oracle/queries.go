@@ -48,33 +48,6 @@ AS (
 );
 `
 
-// Fetches an hour with the highest count of builds to approximate a point in time where
-// we have the most demand on physical devices
-
-var periodOfInterestQuery string = `
-SELECT
-  COUNT(*) AS builds,
-  TIMESTAMP_TRUNC(start_time, HOUR, 'America/Los_Angeles') AS hour,
-FROM cr-buildbucket.fuchsia.builds
-WHERE
-  create_time < TIMESTAMP_SUB(
-    TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY, 'America/Los_Angeles'),
-    INTERVAL 2 DAY)
-  AND create_time > TIMESTAMP_SUB(
-    TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY, 'America/Los_Angeles'),
-    INTERVAL 30 DAY)
-  AND EXTRACT(HOUR FROM start_time AT TIME ZONE 'America/Los_Angeles') IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
-GROUP BY hour
-ORDER BY builds DESC
-LIMIT 1
-`
-
-// Result object for periodOfInterestQuery
-type PeriodOfInterest struct {
-	Builds int64     `json:"builds"`
-	Hour   time.Time `json:"hour"`
-}
-
 // Fetches the average build time for tasks to use in simulation if a recorded build didn't have an
 // actual runtime (in the case of aborted builds)
 
