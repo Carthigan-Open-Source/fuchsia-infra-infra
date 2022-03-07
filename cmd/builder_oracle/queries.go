@@ -145,6 +145,8 @@ WITH
     SELECT
       TIMESTAMP_DIFF(c.end_time, c.start_time, MICROSECOND) * 1000
         AS duration_nanos,
+      TIMESTAMP_DIFF(c.start_time, c.create_time, MICROSECOND) * 1000
+        AS pending_duration_nanos,
       request.root_task_id,
       TO_MACHINE(c) AS device_type
     FROM chrome-swarming.swarming.task_results_summary AS c
@@ -162,6 +164,7 @@ WITH
       b.is_try,
       b.duration_nanos AS build_duration_nanos,
       t.duration_nanos AS task_duration_nanos,
+      t.pending_duration_nanos,
       t.device_type,
     FROM build_info AS b
     INNER JOIN task_info_internal AS t
@@ -174,9 +177,10 @@ SELECT * FROM device_testing_tasks
 // Result object for testingTasksQuery
 
 type TestingTask struct {
-	Builder    string        `json:"builder"`
-	CreateTime time.Time     `json:"create_time_nanos"`
-	Duration   time.Duration `json:"task_duration_nanos"`
-	DeviceType string        `json:"device_type"`
-	IsTry      bool          `json:"is_try"`
+	Builder         string        `json:"builder"`
+	CreateTime      time.Time     `json:"create_time_nanos"`
+	Duration        time.Duration `json:"task_duration_nanos"`
+	PendingDuration time.Duration `json:"pending_duration_nanos"`
+	DeviceType      string        `json:"device_type"`
+	IsTry           bool          `json:"is_try"`
 }

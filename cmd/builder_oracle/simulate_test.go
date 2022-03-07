@@ -34,10 +34,10 @@ func TestSimulate(t *testing.T) {
 			"Returns nonzero waitingTimes with limited worker bandwidth",
 			&simulateCmd{},
 			[]TestingTask{
-				// name | start | duration | deviceType | isTry
-				{"builder_b", startTime.Add(30 * time.Second), 6 * time.Minute, "b", true},
-				{"builder_b", startTime.Add(45 * time.Second), 1 * time.Minute, "b", true},
-				{"builder_a", startTime.Add(60 * time.Second), 6 * time.Minute, "a", false},
+				// name | start | duration | historicalPending | deviceType | isTry
+				{"builder_b", startTime.Add(30 * time.Second), 6 * time.Minute, 0, "b", true},
+				{"builder_b", startTime.Add(45 * time.Second), 1 * time.Minute, 0, "b", true},
+				{"builder_a", startTime.Add(60 * time.Second), 6 * time.Minute, 0, "a", false},
 			},
 			map[string]time.Duration{"b": 5*time.Minute + 45*time.Second},
 		},
@@ -51,10 +51,10 @@ func TestSimulate(t *testing.T) {
 				flagutil.RepeatedStringValue{},            // ciRemove
 			},
 			[]TestingTask{
-				// name | start | duration | deviceType | isTry
-				{"builder_b", startTime, 10 * time.Minute, "b", false},
-				{"builder_b", startTime, 10 * time.Minute, "b", true},
-				{"builder_b", startTime, 10 * time.Minute, "b", true},
+				// name | start | duration | historicalPending | deviceType | isTry
+				{"builder_b", startTime, 10 * time.Minute, 0, "b", false},
+				{"builder_b", startTime, 10 * time.Minute, 0, "b", true},
+				{"builder_b", startTime, 10 * time.Minute, 0, "b", true},
 			},
 			map[string]time.Duration{},
 		},
@@ -68,9 +68,9 @@ func TestSimulate(t *testing.T) {
 				flagutil.RepeatedStringValue{"builder_b"}, // ciRemove
 			},
 			[]TestingTask{
-				{"builder_b", startTime, 10 * time.Minute, "b", true},
-				{"builder_b", startTime, 10 * time.Minute, "b", false},
-				{"builder_b", startTime, 10 * time.Minute, "b", false},
+				{"builder_b", startTime, 10 * time.Minute, 0, "b", true},
+				{"builder_b", startTime, 10 * time.Minute, 0, "b", false},
+				{"builder_b", startTime, 10 * time.Minute, 0, "b", false},
 			},
 			map[string]time.Duration{},
 		},

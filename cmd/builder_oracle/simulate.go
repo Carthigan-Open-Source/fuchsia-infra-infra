@@ -196,12 +196,21 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	proposedRuntimes := result.runtimes
 	stepResultsProposed := result.stepResults
 
+	historicalPending := map[string]time.Duration{}
+	for _, testingTask := range testingTaskRuns {
+		historicalPending[testingTask.DeviceType] += testingTask.PendingDuration
+	}
+
 	if c.verbose {
 		reportSimulationDifferences(availableBots, stepResultsBaseline, stepResultsProposed)
 	}
 
 	fmt.Println("\nDifference in hardware pending times (in minutes):")
-	fmt.Println("device type | delta | baseline | proposed")
+	if c.verbose {
+		fmt.Println("device type | delta | baseline | proposed | historical")
+	} else {
+		fmt.Println("device type | delta | baseline | proposed")
+	}
 
 	var dts []string
 	for k := range availableBots {
@@ -212,13 +221,24 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	maxLen := maxLength(availableBots)
 	for _, dt := range dts {
 		buffer := strings.Repeat(" ", maxLen-len(dt))
-		fmt.Printf(
-			"%s%s | %f | %f | %f\n",
-			dt,
-			buffer,
-			(proposedWaitingTimes[dt] - baselineWaitingTimes[dt]).Minutes(),
-			baselineWaitingTimes[dt].Minutes(),
-			proposedWaitingTimes[dt].Minutes())
+		if c.verbose {
+			fmt.Printf(
+				"%s%s | %f | %f | %f | %f\n",
+				dt,
+				buffer,
+				(proposedWaitingTimes[dt] - baselineWaitingTimes[dt]).Minutes(),
+				baselineWaitingTimes[dt].Minutes(),
+				proposedWaitingTimes[dt].Minutes(),
+				historicalPending[dt].Minutes())
+		} else {
+			fmt.Printf(
+				"%s%s | %f | %f | %f\n",
+				dt,
+				buffer,
+				(proposedWaitingTimes[dt] - baselineWaitingTimes[dt]).Minutes(),
+				baselineWaitingTimes[dt].Minutes(),
+				proposedWaitingTimes[dt].Minutes())
+		}
 	}
 
 	fmt.Println("\nDifference in device total runtimes (in hours):")
