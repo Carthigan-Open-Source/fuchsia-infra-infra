@@ -259,6 +259,11 @@ type SimulateResults struct {
 	stepResults  []StepStatus
 }
 
+type RecoveringBot struct {
+	DeviceType   string
+	RecoveryTime time.Time
+}
+
 func (c *simulateCmd) simulate(
 	startTime time.Time,
 	endTime time.Time,
@@ -271,6 +276,7 @@ func (c *simulateCmd) simulate(
 	var runningTasks, waitingTasks []TestingTask
 	waitingTimes := map[string]time.Duration{}
 	runtimes := map[string]time.Duration{}
+	recoveringBots := []RecoveringBot{}
 	var stepResults []StepStatus
 	idleBots := map[string]int{}
 	for k, v := range originalIdleBots {
@@ -286,10 +292,25 @@ func (c *simulateCmd) simulate(
 	}
 
 	for currTime := startTime; currTime.Before(endTime); currTime = currTime.Add(timestepIncrement) {
+		recoveringBotSliceIndex := len(recoveringBots)
+		for idx, bot := range recoveringBots {
+			if currTime.After(bot.RecoveryTime) {
+				idleBots[bot.DeviceType] += 1
+			} else {
+				recoveringBotSliceIndex = idx
+				break
+			}
+		}
+		recoveringBots = recoveringBots[recoveringBotSliceIndex:]
+
 		var updatedRunningTasks []TestingTask
 		for _, task := range runningTasks {
 			if currTime.After(task.CreateTime.Add(task.Duration)) {
-				idleBots[task.DeviceType] += 1
+				if !contains([]string{"gce", "Cavium"}, task.DeviceType) {
+					recoveringBots = append(recoveringBots, RecoveringBot{task.DeviceType, currTime.Add(75 * time.Second)})
+				} else {
+					idleBots[task.DeviceType] += 1
+				}
 			} else {
 				updatedRunningTasks = append(updatedRunningTasks, task)
 			}

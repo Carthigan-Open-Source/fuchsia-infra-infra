@@ -15,7 +15,7 @@ import (
 func TestSimulate(t *testing.T) {
 	// default test vars
 	startTime := time.Now()
-	endTime := startTime.Add(10 * time.Minute)
+	endTime := startTime.Add(30 * time.Minute)
 	idleBots := map[string]int{"a": 3, "b": 1}
 
 	testCases := []struct {
@@ -39,7 +39,7 @@ func TestSimulate(t *testing.T) {
 				{"builder_b", startTime.Add(45 * time.Second), 1 * time.Minute, 0, "b", true},
 				{"builder_a", startTime.Add(60 * time.Second), 6 * time.Minute, 0, "a", false},
 			},
-			map[string]time.Duration{"b": 5*time.Minute + 45*time.Second},
+			map[string]time.Duration{"b": 7*time.Minute + 1*time.Second},
 		},
 		{
 			"Can remove runs using cqRemove",
