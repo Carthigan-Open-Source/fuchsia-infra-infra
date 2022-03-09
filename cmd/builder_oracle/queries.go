@@ -72,15 +72,23 @@ type AvgTaskDuration struct {
 // Fetches counts of distinct machine ids during specified timeframe to approximate available capacity
 
 var botCountQuery string = helperFunctions + `
+WITH
+  bot_events_all AS (
+    SELECT * FROM chrome-swarming.swarming.bot_events
+    UNION ALL
+    (SELECT * FROM chromium-swarm.swarming.bot_events)
+  )
 SELECT
   TO_MACHINE(r) AS device_type,
   COUNT(DISTINCT r.bot.bot_id) AS bot_count
-FROM chrome-swarming.swarming.bot_events AS r
+FROM bot_events_all AS r
 WHERE
   r.event_time >= TIMESTAMP('%s')
   AND r.event_time <= TIMESTAMP('%s')
-  AND ARRAY_LENGTH(r.bot.pools) != 0
-  AND r.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
+  AND ARRAY_LENGTH(r.bot.pools)
+    != 0
+  AND r.bot.pools[OFFSET(0)]
+    LIKE 'fuchsia.tests%%'
 GROUP BY device_type
 `
 
@@ -97,7 +105,7 @@ var testingTasksQuery string = helperFunctions + `
 WITH
   build_info AS (
     SELECT
-      b.builder.project || '/' || b.builder.bucket || '/' || b.builder.builder
+      b.builder.builder
         AS builder,
       b.builder.bucket AS bucket,
       b.id,
@@ -111,10 +119,18 @@ WITH
     WHERE
       b.create_time >= TIMESTAMP('%s')
       AND b.create_time <= TIMESTAMP('%s')
-      AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles') IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
-      AND EXTRACT(DAYOFWEEK FROM b.create_time AT TIME ZONE 'America/Los_Angeles') IN (2, 3, 4, 5, 6)
+      AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
+      AND EXTRACT(
+        DAYOFWEEK FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (2, 3, 4, 5, 6)
   ),
-  task_info_internal AS (
+  swarming_all AS (
+    SELECT * FROM chrome-swarming.swarming.task_results_summary
+    UNION ALL
+    (SELECT * FROM chromium-swarm.swarming.task_results_summary)
+  ),
+  task_info_all AS (
     SELECT
       TIMESTAMP_DIFF(c.end_time, c.start_time, MICROSECOND) * 1000
         AS duration_nanos,
@@ -122,13 +138,16 @@ WITH
         AS pending_duration_nanos,
       request.root_task_id,
       TO_MACHINE(c) AS device_type
-    FROM chrome-swarming.swarming.task_results_summary AS c
+    FROM swarming_all AS c
     WHERE
       c.create_time >= TIMESTAMP('%s')
       AND c.create_time <= TIMESTAMP('%s')
-      AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles') IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
-      AND EXTRACT(DAYOFWEEK FROM c.create_time AT TIME ZONE 'America/Los_Angeles') IN (2, 3, 4, 5, 6)
-      AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
+      AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
+      AND EXTRACT(
+        DAYOFWEEK FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (2, 3, 4, 5, 6)
+        AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
   ),
   device_testing_tasks AS (
     SELECT
@@ -140,7 +159,7 @@ WITH
       t.pending_duration_nanos,
       t.device_type,
     FROM build_info AS b
-    INNER JOIN task_info_internal AS t
+    INNER JOIN task_info_all AS t
       ON t.root_task_id = b.task_id
     ORDER BY b.create_time_nanos, t.duration_nanos ASC
   )

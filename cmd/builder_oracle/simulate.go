@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"log"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -141,7 +142,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		availableBots[dc.DeviceType] = dc.BotCount
 	}
 	// Arbitrarily large number of GCE hosts, since we can scale these up
-	availableBots["gce"] = 999999999999999
+	availableBots["gce"] = math.MaxInt32
 
 	log.Print("Fetching testing task runs during period of interest...")
 	testingTaskRunsQuery := fmt.Sprintf(testingTasksQuery, startTimeString, endTimeString, startTimeString, endTimeString)
@@ -169,8 +170,13 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	log.Printf("     %d rows found", len(testingTaskRuns))
 
 	if c.verbose {
+		fmt.Println("Tasks:")
 		for builder, count := range taskCountPerBuilder {
 			fmt.Println("Task Count: ", builder, " | ", count)
+		}
+		fmt.Println("Bots:")
+		for dt, count := range deviceCounts {
+			fmt.Println("Bot Count: ", dt, " | ", count)
 		}
 	}
 
@@ -190,6 +196,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	proposedWaitingTimes := result.waitingTimes
 	proposedRuntimes := result.runtimes
 	stepResultsProposed := result.stepResults
+	log.Print("Simulation Complete!")
 
 	historicalPending := map[string]time.Duration{}
 	for _, testingTask := range testingTaskRuns {
@@ -272,7 +279,7 @@ func (c *simulateCmd) simulate(
 	baseline bool,
 ) SimulateResults {
 
-	const timestepIncrement = 1 * time.Second
+	const timestepIncrement = 5 * time.Second
 	var runningTasks, waitingTasks []TestingTask
 	waitingTimes := map[string]time.Duration{}
 	runtimes := map[string]time.Duration{}
