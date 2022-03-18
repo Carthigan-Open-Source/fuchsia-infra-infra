@@ -6,8 +6,8 @@ package main
 
 import "time"
 
-// Helper functions that can be prepended to queries to reduce duplicated code
-var helperFunctions string = `
+// HelperFunctions is a series of UDFs that can be prepended to queries to reduce duplicated code.
+var HelperFunctions string = `
 CREATE TEMP FUNCTION KEY_EXISTS(t ANY TYPE, k STRING)
 RETURNS BOOL
 AS (
@@ -48,30 +48,27 @@ AS (
 );
 `
 
-// Fetches the average build time for tasks to use in simulation if a recorded build didn't have an
-// actual runtime (in the case of aborted builds)
-
-var avgTaskRuntimeQuery string = `
+// AvgTaskRuntimeQuery is a query that fetches the average runtime for builder subtasks.
+var AvgTaskRuntimeQuery string = `
 SELECT
   CAST(avg(TIMESTAMP_DIFF(end_time, start_time, MICROSECOND)) AS Integer)
   * 1000 AS runtime_nanos
 FROM chrome-swarming.swarming.task_results_summary
 WHERE
-  create_time >= TIMESTAMP("%s")
-  AND create_time <= TIMESTAMP("%s")
+  create_time >= TIMESTAMP(@StartTime)
+  AND create_time <= TIMESTAMP(@EndTime)
   AND create_time IS NOT NULL
-  AND bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
+  AND bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%'
 
 `
 
-// Result object for avgTaskRuntimeQuery
+// AvgTaskDuration is the average duration of a builder subtask.
 type AvgTaskDuration struct {
 	AvgDuration time.Duration `json:"runtime_nanos"`
 }
 
-// Fetches counts of distinct machine ids during specified timeframe to approximate available capacity
-
-var botCountQuery string = helperFunctions + `
+// BotCountQuery is a query that fetches counts of distinct machine ids during specified timeframe.
+var BotCountQuery string = HelperFunctions + `
 WITH
   bot_events_all AS (
     SELECT * FROM chrome-swarming.swarming.bot_events
@@ -83,25 +80,23 @@ SELECT
   COUNT(DISTINCT r.bot.bot_id) AS bot_count
 FROM bot_events_all AS r
 WHERE
-  r.event_time >= TIMESTAMP('%s')
-  AND r.event_time <= TIMESTAMP('%s')
+  r.event_time >= TIMESTAMP(@StartTime)
+  AND r.event_time <= TIMESTAMP(@EndTime)
   AND ARRAY_LENGTH(r.bot.pools)
     != 0
   AND r.bot.pools[OFFSET(0)]
-    LIKE 'fuchsia.tests%%'
+    LIKE 'fuchsia.tests%'
 GROUP BY device_type
 `
 
-// Result object for botCountQuery
-
+// DeviceCount represents the number of available devices of a specific type.
 type DeviceCount struct {
 	DeviceType string `json:"device_type"`
 	BotCount   int    `json:"bot_count"`
 }
 
-// Fetches builder runs that ran on physical devices.
-
-var testingTasksQuery string = helperFunctions + `
+// TestingTasksQuery is a query that fetches builder subtasks over the specified timeframe.
+var TestingTasksQuery string = HelperFunctions + `
 WITH
   build_info AS (
     SELECT
@@ -117,8 +112,8 @@ WITH
     FROM
       cr-buildbucket.fuchsia.builds AS b
     WHERE
-      b.create_time >= TIMESTAMP('%s')
-      AND b.create_time <= TIMESTAMP('%s')
+      b.create_time >= TIMESTAMP(@StartTime)
+      AND b.create_time <= TIMESTAMP(@EndTime)
       AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -140,14 +135,14 @@ WITH
       TO_MACHINE(c) AS device_type
     FROM swarming_all AS c
     WHERE
-      c.create_time >= TIMESTAMP('%s')
-      AND c.create_time <= TIMESTAMP('%s')
+      c.create_time >= TIMESTAMP(@StartTime)
+      AND c.create_time <= TIMESTAMP(@EndTime)
       AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
         DAYOFWEEK FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (2, 3, 4, 5, 6)
-        AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%%'
+        AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%'
   ),
   device_testing_tasks AS (
     SELECT
@@ -166,8 +161,7 @@ WITH
 SELECT * FROM device_testing_tasks
 `
 
-// Result object for testingTasksQuery
-
+// TestingTask is a builder testing subtask.
 type TestingTask struct {
 	Builder         string        `json:"builder"`
 	CreateTime      time.Time     `json:"create_time_nanos"`
@@ -175,4 +169,91 @@ type TestingTask struct {
 	PendingDuration time.Duration `json:"pending_duration_nanos"`
 	DeviceType      string        `json:"device_type"`
 	IsTry           bool          `json:"is_try"`
+}
+
+// BuilderTestingTaskProfileQuery is a query that fetches the average machine footprint of a builder.
+var BuilderTestingTaskProfileQuery = HelperFunctions + `
+WITH
+  build_info AS (
+    SELECT
+      b.builder.builder AS builder,
+      b.infra.swarming.task_id,
+      TIMESTAMP_DIFF(b.end_time, b.start_time, MICROSECOND) * 1000
+        AS duration_nanos,
+    FROM
+      cr-buildbucket.fuchsia.builds AS b
+    WHERE
+      b.create_time >= TIMESTAMP(@StartTime)
+      AND b.create_time <= TIMESTAMP(@EndTime)
+      AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
+      AND EXTRACT(DAYOFWEEK FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (2, 3, 4, 5, 6)
+  ),
+  swarming_all AS (
+    SELECT * FROM chrome-swarming.swarming.task_results_summary
+    UNION ALL
+    (SELECT * FROM chromium-swarm.swarming.task_results_summary)
+  ),
+  task_info_all AS (
+    SELECT
+      TIMESTAMP_DIFF(c.end_time, c.start_time, MICROSECOND) * 1000
+        AS duration_nanos,
+      TIMESTAMP_DIFF(c.start_time, c.create_time, MICROSECOND) * 1000
+        AS pending_duration_nanos,
+      request.root_task_id,
+      TO_MACHINE(c) AS device_type
+    FROM swarming_all AS c
+    WHERE
+      c.create_time >= TIMESTAMP(@StartTime)
+      AND c.create_time <= TIMESTAMP(@EndTime)
+      AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
+      AND EXTRACT(
+        DAYOFWEEK FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (2, 3, 4, 5, 6)
+        AND c.bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%'
+  ),
+  device_testing_tasks AS (
+    SELECT
+      b.builder,
+      b.duration_nanos AS build_duration_nanos,
+      t.duration_nanos AS task_duration_nanos,
+      t.device_type,
+      t.root_task_id,
+    FROM build_info AS b
+    JOIN task_info_all AS t
+      ON t.root_task_id = b.task_id
+  )
+SELECT
+  CAST(avg(num_tasks) AS int) AS avg_tasks,
+  ROUND(avg(avg_task_duration)) AS avg_task_duration,
+  ROUND(avg(build_duration)) as avg_build_duration,
+  builder,
+  count(*) AS num_builds,
+  device_type
+FROM
+  (
+    SELECT
+      builder,
+      root_task_id,
+      device_type,
+      avg(build_duration_nanos) AS build_duration,
+      COUNT(*) AS num_tasks,
+      avg(task_duration_nanos) AS avg_task_duration,
+    FROM device_testing_tasks
+    WHERE builder IN UNNEST(@AddedBuilders)
+    GROUP BY builder, root_task_id, device_type
+  )
+GROUP BY builder, device_type
+`
+
+// BuilderTestingTaskProfile is the subtasks generated by a builder grouped by device.
+type BuilderTestingTaskProfile struct {
+	Builder              string        `json:"builder"`
+	DeviceType           string        `json:"device_type"`
+	AverageTasks         int           `json:"avg_tasks"`
+	NumBuilds            int           `json:"num_builds"`
+	AverageBuildDuration time.Duration `json:"avg_build_duration"`
+	AverageTaskDuration  time.Duration `json:"avg_task_duration"`
 }

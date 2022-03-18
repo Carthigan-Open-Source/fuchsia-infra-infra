@@ -25,9 +25,8 @@ import (
 	"google.golang.org/api/option"
 )
 
-const simulateLongDesc = `Simulate the impact of adding or removing builders to/from CQ or CI.
-
-Currently simulating changes to trigger-on-upload behavior is not supported.
+const simulateLongDesc = `
+Simulate the impact of adding or removing builders to/from CQ or CI.
 `
 
 func cmdSimulate(authOpts auth.Options) *subcommands.Command {
@@ -123,7 +122,17 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 
 	log.Print("Fetching average subtask runtime...")
 	var avgTaskRuntimeResult []AvgTaskDuration
-	if err := runQuery(ctx, client, fmt.Sprintf(avgTaskRuntimeQuery, startTimeString, endTimeString), &avgTaskRuntimeResult); err != nil {
+	timeframeParams := []bigquery.QueryParameter{
+		{
+			Name:  "StartTime",
+			Value: startTimeString,
+		},
+		{
+			Name:  "EndTime",
+			Value: endTimeString,
+		},
+	}
+	if err := runQuery(ctx, client, AvgTaskRuntimeQuery, timeframeParams, &avgTaskRuntimeResult); err != nil {
 		return err
 	}
 	if len(avgTaskRuntimeResult) == 0 {
@@ -133,7 +142,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 
 	log.Print("Fetching device counts...")
 	var deviceCounts []DeviceCount
-	if err := runQuery(ctx, client, fmt.Sprintf(botCountQuery, startTimeString, endTimeString), &deviceCounts); err != nil {
+	if err := runQuery(ctx, client, BotCountQuery, timeframeParams, &deviceCounts); err != nil {
 		return err
 	}
 
@@ -145,10 +154,9 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	availableBots["gce"] = math.MaxInt32
 
 	log.Print("Fetching testing task runs during period of interest...")
-	testingTaskRunsQuery := fmt.Sprintf(testingTasksQuery, startTimeString, endTimeString, startTimeString, endTimeString)
 
 	var testingTaskRuns []TestingTask
-	if err := runQuery(ctx, client, testingTaskRunsQuery, &testingTaskRuns); err != nil {
+	if err := runQuery(ctx, client, TestingTasksQuery, timeframeParams, &testingTaskRuns); err != nil {
 		return err
 	}
 	sort.SliceStable(testingTaskRuns, func(i, j int) bool {
@@ -180,19 +188,37 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		}
 	}
 
+	var builderTestingTaskProfiles []BuilderTestingTaskProfile
 	if len(c.cqAdd)+len(c.ciAdd) > 0 {
 		log.Print("Fetching statistics on proposed builder additions...")
-		// TODO: Fetch worker footprint for added builders
+		builderAddList := append(c.ciAdd, c.cqAdd...)
+		params := []bigquery.QueryParameter{
+			{
+				Name:  "StartTime",
+				Value: startTimeString,
+			},
+			{
+				Name:  "EndTime",
+				Value: endTimeString,
+			},
+			{
+				Name:  "AddedBuilders",
+				Value: builderAddList,
+			},
+		}
+		if err := runQuery(ctx, client, BuilderTestingTaskProfileQuery, params, &builderTestingTaskProfiles); err != nil {
+			return err
+		}
 	}
 
 	log.Print("Running Simulation to gather baseline information...")
-	result := c.simulate(startTime, endTime, availableBots, testingTaskRuns, true)
+	result := c.simulate(startTime, endTime, availableBots, testingTaskRuns, builderTestingTaskProfiles, true)
 	baselineWaitingTimes := result.waitingTimes
 	baselineRuntimes := result.runtimes
 	stepResultsBaseline := result.stepResults
 
 	log.Print("Running Simulation with proposed changes...")
-	result = c.simulate(startTime, endTime, availableBots, testingTaskRuns, false)
+	result = c.simulate(startTime, endTime, availableBots, testingTaskRuns, builderTestingTaskProfiles, false)
 	proposedWaitingTimes := result.waitingTimes
 	proposedRuntimes := result.runtimes
 	stepResultsProposed := result.stepResults
@@ -276,6 +302,7 @@ func (c *simulateCmd) simulate(
 	endTime time.Time,
 	originalIdleBots map[string]int,
 	taskRuns []TestingTask,
+	builderProfiles []BuilderTestingTaskProfile,
 	baseline bool,
 ) SimulateResults {
 
@@ -289,16 +316,36 @@ func (c *simulateCmd) simulate(
 	for k, v := range originalIdleBots {
 		idleBots[k] = v
 	}
-
-	var cqRemove, ciRemove, cqAdd, ciAdd []string
+	var cqRemove, ciRemove, ciAdd []string
 	if !baseline {
 		cqRemove = c.cqRemove
 		ciRemove = c.ciRemove
 		ciAdd = c.ciAdd
-		cqAdd = c.cqAdd
+	}
+
+	// This is a rough approximation for adding builders to CI. This assumes
+	// that there is a constant influx of CLs to merit triggering the builder
+	// after each run has completed.
+	// TODO(fxbug.dev/95557): Track merge events and use
+	// max_concurrent_invocations and batching rules to simulate with higher
+	// fidelity.
+	builderDuration := map[string]time.Duration{}
+	tasksByBuilder := map[string][]BuilderTestingTaskProfile{}
+	for _, profile := range builderProfiles {
+		if builderDuration[profile.Builder] < profile.AverageBuildDuration {
+			builderDuration[profile.Builder] = profile.AverageBuildDuration
+		}
+
+		tasksByBuilder[profile.Builder] = append(tasksByBuilder[profile.Builder], profile)
+	}
+	ciTriggers := map[string]time.Duration{}
+	for _, builder := range ciAdd {
+		ciTriggers[builder] = 0 * time.Second
 	}
 
 	for currTime := startTime; currTime.Before(endTime); currTime = currTime.Add(timestepIncrement) {
+
+		// Check if any bots have finished recovering and make them available.
 		recoveringBotSliceIndex := len(recoveringBots)
 		for idx, bot := range recoveringBots {
 			if currTime.After(bot.RecoveryTime) {
@@ -310,6 +357,9 @@ func (c *simulateCmd) simulate(
 		}
 		recoveringBots = recoveringBots[recoveringBotSliceIndex:]
 
+		// Release bots that have finished their workloads.
+		// On average physical devices have a ~75s recovery overhead to clean up
+		// before they can take on new tasks.
 		var updatedRunningTasks []TestingTask
 		for _, task := range runningTasks {
 			if currTime.After(task.CreateTime.Add(task.Duration)) {
@@ -324,6 +374,7 @@ func (c *simulateCmd) simulate(
 		}
 		runningTasks = updatedRunningTasks
 
+		// Assign bots to tasks from waiting tasks first.
 		var updatedWaitingTasks []TestingTask
 		for _, task := range waitingTasks {
 			if idleBots[task.DeviceType] > 0 {
@@ -335,6 +386,7 @@ func (c *simulateCmd) simulate(
 		}
 		waitingTasks = updatedWaitingTasks
 
+		// Then assign bots to tasks from incoming historical traffic.
 		for len(taskRuns) > 0 && taskRuns[0].CreateTime.Before(currTime) {
 			task := taskRuns[0]
 			taskRuns = taskRuns[1:]
@@ -357,10 +409,19 @@ func (c *simulateCmd) simulate(
 			}
 		}
 
-		if len(cqAdd)+len(ciAdd) > 0 {
-			// TODO: add jobs based on cq/ci footprint
-		}
+		// Generate added traffic from proposed Builder changes.
+		processCiTriggers(
+			ciTriggers,
+			builderDuration,
+			tasksByBuilder,
+			&runningTasks,
+			&waitingTasks,
+			idleBots,
+			timestepIncrement,
+			currTime,
+		)
 
+		// Increment our waiting and runtime counts.
 		for _, task := range waitingTasks {
 			waitingTimes[task.DeviceType] += timestepIncrement
 		}
@@ -383,8 +444,52 @@ func (c *simulateCmd) simulate(
 	return SimulateResults{waitingTimes, runtimes, stepResults}
 }
 
-func runQuery(ctx context.Context, client *bigquery.Client, query string, ptr interface{}) error {
+// processCiTriggers is a helper that enqueues subtasks for the simulate command.
+// Added CI builders have an associated countdown timer that indicates how long
+// until we trigger the next round of subtasks. Then the countdown timer resets
+// to the duration of the builder orchestrator.
+func processCiTriggers(
+	ciTriggers map[string]time.Duration,
+	builderDuration map[string]time.Duration,
+	tasksByBuilder map[string][]BuilderTestingTaskProfile,
+	runningTasks *[]TestingTask,
+	waitingTasks *[]TestingTask,
+	idleBots map[string]int,
+	timestepIncrement time.Duration,
+	currTime time.Time) {
+	for builder, countdown := range ciTriggers {
+		if countdown <= 0*time.Second {
+			// Trigger all subtasks in profile.
+			for _, testingTasks := range tasksByBuilder[builder] {
+				for i := 0; i < testingTasks.AverageTasks; i++ {
+					task := TestingTask{
+						builder,
+						currTime,
+						testingTasks.AverageTaskDuration,
+						0 * time.Second,
+						testingTasks.DeviceType,
+						false,
+					}
+					if idleBots[task.DeviceType] > 0 {
+						idleBots[task.DeviceType] -= 1
+						*runningTasks = append(*runningTasks, task)
+					} else {
+						*waitingTasks = append(*waitingTasks, task)
+					}
+				}
+			}
+			// Reset the countdown.
+			ciTriggers[builder] = builderDuration[builder]
+		} else {
+			// Decrement the counter and continue.
+			ciTriggers[builder] -= timestepIncrement
+		}
+	}
+}
+
+func runQuery(ctx context.Context, client *bigquery.Client, query string, params []bigquery.QueryParameter, ptr interface{}) error {
 	q := client.Query(query)
+	q.Parameters = params
 	iter, err := q.Read(ctx)
 	if err != nil {
 		return err
