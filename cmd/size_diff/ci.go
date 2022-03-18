@@ -213,7 +213,10 @@ func (c *ciRun) main() error {
 	if len(rawCIBinarySizes) == 0 {
 		return fmt.Errorf("binary_sizes output property is not set, see %s", buildLink)
 	}
-	ciBinarySizes := sizes.Parse(rawCIBinarySizes)
+	ciBinarySizes, err := sizes.Parse(rawCIBinarySizes)
+	if err != nil {
+		return err
+	}
 
 	// Read binary sizes JSON input.
 	jsonInput, err := ioutil.ReadFile(c.binarySizesJSONInput)
@@ -224,12 +227,12 @@ func (c *ciRun) main() error {
 	if err := json.Unmarshal(jsonInput, &rawBinarySizes); err != nil {
 		return err
 	}
-	binarySizes := sizes.Parse(rawBinarySizes)
-
-	diff, err := diff.DiffBinarySizes(binarySizes, ciBinarySizes)
+	binarySizes, err := sizes.Parse(rawBinarySizes)
 	if err != nil {
-		return fmt.Errorf("failed to compute diff: %w", err)
+		return err
 	}
+
+	diff := diff.DiffBinarySizes(binarySizes, ciBinarySizes)
 	diff.BaselineBuildID = build.Id
 
 	// Emit diff to -json-output.

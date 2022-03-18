@@ -5,46 +5,22 @@
 package diff
 
 import (
-	"fmt"
-	"strings"
+	"go.fuchsia.dev/infra/cmd/size_check/sizes"
 )
 
-// DiffBinarySizes diffs two well-typed binary_sizes objects.
-func DiffBinarySizes(binarySizes, baselineBinarySizes map[string]int64) (*Diff, error) {
+// DiffBinarySizes diffs two BinarySizes objects.
+func DiffBinarySizes(binarySizes, baselineBinarySizes sizes.BinarySizes) *Diff {
 	var cDiffs []*ComponentDiff
-outerLoop:
-	for k, v := range binarySizes {
-		// The binary_sizes component metadata is denoted by well-known
-		// suffixes. We want to group by components only, not metadata, so
-		// filter out any entries with the well-known suffixes.
-		for _, suffix := range []string{".budget", ".creepBudget"} {
-			if strings.HasSuffix(k, suffix) {
-				continue outerLoop
-			}
-		}
-		component := k
-		size := v
-
+	for component, metadata := range binarySizes {
 		// Skip any components which don't have a matching baseline component.
-		baselineSize, ok := baselineBinarySizes[component]
+		baselineMetadata, ok := baselineBinarySizes[component]
 		if !ok {
 			continue
 		}
-
-		// Resolve budget and creep budget metadata.
-		budget, ok := binarySizes[component+".budget"]
-		if !ok {
-			return nil, fmt.Errorf("%s: missing budget metadata", component)
-		}
-		creepBudget, ok := binarySizes[component+".creepBudget"]
-		if !ok {
-			return nil, fmt.Errorf("%s: missing creep budget metadata", component)
-		}
-
-		cDiffs = append(cDiffs, NewComponentDiff(component, baselineSize, size, budget, creepBudget))
+		cDiffs = append(cDiffs, NewComponentDiff(component, baselineMetadata.Size, metadata.Size, metadata.Budget, metadata.CreepBudget))
 	}
 
-	return NewDiff(cDiffs), nil
+	return NewDiff(cDiffs)
 }
 
 // Diff is a combined diff of per-component diffs.

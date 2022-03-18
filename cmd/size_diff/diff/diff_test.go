@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.fuchsia.dev/infra/cmd/size_check/sizes"
 )
 
 func TestDiffBinarySizes(t *testing.T) {
@@ -15,31 +16,35 @@ func TestDiffBinarySizes(t *testing.T) {
 
 	tests := []struct {
 		name                string
-		baselineBinarySizes map[string]int64
-		binarySizes         map[string]int64
-		expectErr           bool
+		baselineBinarySizes sizes.BinarySizes
+		binarySizes         sizes.BinarySizes
 		expected            *Diff
 	}{
 		{
 			name: "under budgets",
-			baselineBinarySizes: map[string]int64{
-				"componentA": 25,
-				// These should be ignored. The budgets are determined by
-				// binarySizes.
-				"componentA.budget":      1,
-				"componentA.creepBudget": 1,
+			baselineBinarySizes: sizes.BinarySizes{
+				"componentA": {
+					Size: 25,
+					// These should be ignored. The budgets are determined by
+					// binarySizes.
+					Budget:      1,
+					CreepBudget: 1,
+				},
 				// componentB should be ignored completely. We only care about
 				// components in binarySizes.
-				"componentB":             25,
-				"componentB.budget":      1,
-				"componentB.creepBudget": 1,
+				"componentB": {
+					Size:        25,
+					Budget:      1,
+					CreepBudget: 1,
+				},
 			},
-			binarySizes: map[string]int64{
-				"componentA":             30,
-				"componentA.budget":      50,
-				"componentA.creepBudget": 10,
+			binarySizes: sizes.BinarySizes{
+				"componentA": {
+					Size:        30,
+					Budget:      50,
+					CreepBudget: 10,
+				},
 			},
-			expectErr: false,
 			expected: &Diff{
 				ComponentDiffs: []*ComponentDiff{
 					{
@@ -59,20 +64,25 @@ func TestDiffBinarySizes(t *testing.T) {
 		},
 		{
 			name: "over creep budget",
-			baselineBinarySizes: map[string]int64{
-				"componentA":             25,
-				"componentA.budget":      1,
-				"componentA.creepBudget": 1,
-				"componentB":             25,
-				"componentB.budget":      1,
-				"componentB.creepBudget": 1,
+			baselineBinarySizes: sizes.BinarySizes{
+				"componentA": {
+					Size:        25,
+					Budget:      1,
+					CreepBudget: 1,
+				},
+				"componentB": {
+					Size:        25,
+					Budget:      1,
+					CreepBudget: 1,
+				},
 			},
-			binarySizes: map[string]int64{
-				"componentA":             30,
-				"componentA.budget":      50,
-				"componentA.creepBudget": 1,
+			binarySizes: sizes.BinarySizes{
+				"componentA": {
+					Size:        30,
+					Budget:      50,
+					CreepBudget: 1,
+				},
 			},
-			expectErr: false,
 			expected: &Diff{
 				ComponentDiffs: []*ComponentDiff{
 					{
@@ -91,24 +101,31 @@ func TestDiffBinarySizes(t *testing.T) {
 			},
 		},
 		{
-			name: "skipped pairing",
-			baselineBinarySizes: map[string]int64{
-				"componentA":             25,
-				"componentA.budget":      1,
-				"componentA.creepBudget": 1,
-				"componentB":             25,
-				"componentB.budget":      1,
-				"componentB.creepBudget": 1,
+			name: "skipped pairings",
+			baselineBinarySizes: sizes.BinarySizes{
+				"componentA": {
+					Size:        25,
+					Budget:      1,
+					CreepBudget: 1,
+				},
+				"componentB": {
+					Size:        25,
+					Budget:      1,
+					CreepBudget: 1,
+				},
 			},
-			binarySizes: map[string]int64{
-				"componentA":             30,
-				"componentA.budget":      50,
-				"componentA.creepBudget": 10,
-				"componentC":             30,
-				"componentC.budget":      50,
-				"componentC.creepBudget": 10,
+			binarySizes: sizes.BinarySizes{
+				"componentA": {
+					Size:        30,
+					Budget:      50,
+					CreepBudget: 10,
+				},
+				"componentC": {
+					Size:        30,
+					Budget:      50,
+					CreepBudget: 10,
+				},
 			},
-			expectErr: false,
 			expected: &Diff{
 				ComponentDiffs: []*ComponentDiff{
 					{
@@ -126,47 +143,11 @@ func TestDiffBinarySizes(t *testing.T) {
 				CreepBudgetExceeded: false,
 			},
 		},
-		{
-			name: "missing budget",
-			baselineBinarySizes: map[string]int64{
-				"componentA":             25,
-				"componentA.budget":      1,
-				"componentA.creepBudget": 1,
-			},
-			binarySizes: map[string]int64{
-				"componentA":             30,
-				"componentA.creepBudget": 10,
-			},
-			expectErr: true,
-			expected:  nil,
-		},
-		{
-			name: "missing creep budget",
-			baselineBinarySizes: map[string]int64{
-				"componentA":             25,
-				"componentA.budget":      1,
-				"componentA.creepBudget": 1,
-			},
-			binarySizes: map[string]int64{
-				"componentA":        30,
-				"componentA.budget": 50,
-			},
-			expectErr: true,
-			expected:  nil,
-		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			d, err := DiffBinarySizes(test.binarySizes, test.baselineBinarySizes)
-			if err != nil {
-				if test.expectErr {
-					return
-				}
-				t.Fatalf("got unexpected error: %s", err)
-			} else if test.expectErr {
-				t.Fatalf("expected error, got nil")
-			}
+			d := DiffBinarySizes(test.binarySizes, test.baselineBinarySizes)
 			if diff := cmp.Diff(test.expected, d); diff != "" {
 				t.Fatalf("different (-want +got):\n%s", diff)
 			}

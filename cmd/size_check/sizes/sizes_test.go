@@ -14,34 +14,80 @@ func TestParseBinarySizes(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		raw      map[string]interface{}
-		expected map[string]int64
+		name      string
+		raw       map[string]interface{}
+		expected  BinarySizes
+		expectErr bool
 	}{
 		{
-			name: "under budgets",
+			name: "two components",
 			raw: map[string]interface{}{
 				"componentA":             float64(30),
 				"componentA.budget":      float64(50),
 				"componentA.creepBudget": float64(10),
 				"componentA.owner":       "owner@componentA.dev",
-				"componentB":             float64(30),
-				"componentB.budget":      float64(50),
+				"componentB":             float64(20),
+				"componentB.budget":      float64(40),
+				"componentB.creepBudget": float64(5),
 				"componentB.owner":       "owner@componentB.dev",
 			},
-			expected: map[string]int64{
-				"componentA":             30,
-				"componentA.budget":      50,
-				"componentA.creepBudget": 10,
-				"componentB":             30,
-				"componentB.budget":      50,
+			expected: BinarySizes{
+				"componentA": {
+					Size:        30,
+					Budget:      50,
+					CreepBudget: 10,
+				},
+				"componentB": {
+					Size:        20,
+					Budget:      40,
+					CreepBudget: 5,
+				},
 			},
+			expectErr: false,
+		},
+		{
+			name: "unexpected non-float64",
+			raw: map[string]interface{}{
+				"componentA":             "30",
+				"componentA.creepBudget": float64(10),
+				"componentA.owner":       "owner@componentA.dev",
+			},
+			expected:  nil,
+			expectErr: true,
+		},
+		{
+			name: "missing budget",
+			raw: map[string]interface{}{
+				"componentA":             float64(30),
+				"componentA.creepBudget": float64(10),
+				"componentA.owner":       "owner@componentA.dev",
+			},
+			expected:  nil,
+			expectErr: true,
+		},
+		{
+			name: "missing creep budget",
+			raw: map[string]interface{}{
+				"componentA":        float64(30),
+				"componentA.budget": float64(50),
+				"componentA.owner":  "owner@componentA.dev",
+			},
+			expected:  nil,
+			expectErr: true,
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			parsed := Parse(test.raw)
+			parsed, err := Parse(test.raw)
+			if err != nil {
+				if test.expectErr {
+					return
+				}
+				t.Fatalf("got unexpected error: %s", err)
+			} else if test.expectErr {
+				t.Fatalf("expected error, got nil")
+			}
 			if diff := cmp.Diff(test.expected, parsed); diff != "" {
 				t.Fatalf("different (-want +got):\n%s", diff)
 			}
