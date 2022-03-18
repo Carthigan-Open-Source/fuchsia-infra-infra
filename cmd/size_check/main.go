@@ -22,7 +22,7 @@ func getApplication() *subcommands.DefaultApplication {
 		Name:  "size_check",
 		Title: "Tool to check binary size budgets.",
 		Commands: []*subcommands.Command{
-			cmdBudget(),
+			cmdBudgets(),
 			versioncli.CmdVersion(version),
 			subcommands.CmdHelp,
 		},

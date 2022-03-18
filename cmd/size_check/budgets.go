@@ -15,41 +15,36 @@ import (
 	"go.fuchsia.dev/infra/cmd/size_check/sizes"
 )
 
-func cmdBudget() *subcommands.Command {
+func cmdBudgets() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "budget -binary-sizes-json-input <binary-sizes-json-input> -json-output <json-output>",
+		UsageLine: "budgets -binary-sizes-json-input <binary-sizes-json-input>",
 		ShortDesc: "Check if input binary sizes object exceeds one or more budgets.",
 		LongDesc:  "Check if input binary sizes object exceeds one or more budgets.",
 		CommandRun: func() subcommands.CommandRun {
-			c := &budgetRun{}
+			c := &budgetsRun{}
 			c.Init()
 			return c
 		},
 	}
 }
 
-type budgetRun struct {
+type budgetsRun struct {
 	subcommands.CommandRunBase
 	binarySizesJSONInput string
-	jsonOutput           string
 }
 
-func (c *budgetRun) Init() {
+func (c *budgetsRun) Init() {
 	c.Flags.StringVar(&c.binarySizesJSONInput, "binary-sizes-json-input", "", "Path for input binary sizes object as JSON.")
-	c.Flags.StringVar(&c.jsonOutput, "json-output", "-", "Path to output budget check results.")
 }
 
-func (c *budgetRun) Parse() error {
+func (c *budgetsRun) Parse() error {
 	if c.binarySizesJSONInput == "" {
 		return errors.New("-binary-sizes-json-input is required")
-	}
-	if c.jsonOutput == "" {
-		return errors.New("-json-output is required")
 	}
 	return nil
 }
 
-func (c *budgetRun) main() error {
+func (c *budgetsRun) main() error {
 	jsonInput, err := ioutil.ReadFile(c.binarySizesJSONInput)
 	if err != nil {
 		return err
@@ -58,12 +53,19 @@ func (c *budgetRun) main() error {
 	if err := json.Unmarshal(jsonInput, &rawBinarySizes); err != nil {
 		return err
 	}
-	sizes.Parse(rawBinarySizes)
-	// TODO(atyfto): Implement budget checker.
+	binarySizes, err := sizes.Parse(rawBinarySizes)
+	if err != nil {
+		return err
+	}
+	for component, metadata := range binarySizes {
+		if metadata.Size > metadata.Budget {
+			return fmt.Errorf("%q size exceeds budget by %d bytes", component, metadata.Size-metadata.Budget)
+		}
+	}
 	return nil
 }
 
-func (c *budgetRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
+func (c *budgetsRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
 	if err := c.Parse(); err != nil {
 		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
 		return 1
