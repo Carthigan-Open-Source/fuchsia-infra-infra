@@ -25,6 +25,7 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 
 	"go.fuchsia.dev/infra/buildbucket"
+	"go.fuchsia.dev/infra/cmd/size_check/sizes"
 	"go.fuchsia.dev/infra/cmd/size_diff/diff"
 )
 
@@ -212,7 +213,7 @@ func (c *ciRun) main() error {
 	if len(rawCIBinarySizes) == 0 {
 		return fmt.Errorf("binary_sizes output property is not set, see %s", buildLink)
 	}
-	ciBinarySizes := parseBinarySizes(rawCIBinarySizes)
+	ciBinarySizes := sizes.Parse(rawCIBinarySizes)
 
 	// Read binary sizes JSON input.
 	jsonInput, err := ioutil.ReadFile(c.binarySizesJSONInput)
@@ -223,7 +224,7 @@ func (c *ciRun) main() error {
 	if err := json.Unmarshal(jsonInput, &rawBinarySizes); err != nil {
 		return err
 	}
-	binarySizes := parseBinarySizes(rawBinarySizes)
+	binarySizes := sizes.Parse(rawBinarySizes)
 
 	diff, err := diff.DiffBinarySizes(binarySizes, ciBinarySizes)
 	if err != nil {

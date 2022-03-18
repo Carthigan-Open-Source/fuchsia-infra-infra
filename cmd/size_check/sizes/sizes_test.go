@@ -1,8 +1,8 @@
-// Copyright 2021 The Fuchsia Authors.
+// Copyright 2022 The Fuchsia Authors.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-package main
+package sizes
 
 import (
 	"testing"
@@ -10,17 +10,17 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-func TestDiffBinarySizes(t *testing.T) {
+func TestParseBinarySizes(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name        string
-		binarySizes map[string]interface{}
-		expected    map[string]int64
+		name     string
+		raw      map[string]interface{}
+		expected map[string]int64
 	}{
 		{
 			name: "under budgets",
-			binarySizes: map[string]interface{}{
+			raw: map[string]interface{}{
 				"componentA":             float64(30),
 				"componentA.budget":      float64(50),
 				"componentA.creepBudget": float64(10),
@@ -41,7 +41,7 @@ func TestDiffBinarySizes(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			parsed := parseBinarySizes(test.binarySizes)
+			parsed := Parse(test.raw)
 			if diff := cmp.Diff(test.expected, parsed); diff != "" {
 				t.Fatalf("different (-want +got):\n%s", diff)
 			}
