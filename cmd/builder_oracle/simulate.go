@@ -188,7 +188,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		}
 	}
 
-	var builderTestingTaskProfiles []BuilderTestingTaskProfile
+	builderProfileMap := map[string]BuilderProfile{}
 	if len(c.cqAdd)+len(c.ciAdd) > 0 {
 		log.Print("Fetching statistics on proposed builder additions...")
 		builderAddList := append(c.ciAdd, c.cqAdd...)
@@ -206,19 +206,24 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 				Value: builderAddList,
 			},
 		}
-		if err := runQuery(ctx, client, BuilderTestingTaskProfileQuery, params, &builderTestingTaskProfiles); err != nil {
+
+		var builderProfileSlice []BuilderProfile
+		if err := runQuery(ctx, client, BuilderTestingTaskProfileQuery, params, &builderProfileSlice); err != nil {
 			return err
+		}
+		for _, profile := range builderProfileSlice {
+			builderProfileMap[profile.Builder] = profile
 		}
 	}
 
 	log.Print("Running Simulation to gather baseline information...")
-	result := c.simulate(startTime, endTime, availableBots, testingTaskRuns, builderTestingTaskProfiles, true)
+	result := c.simulate(startTime, endTime, availableBots, testingTaskRuns, builderProfileMap, true)
 	baselineWaitingTimes := result.waitingTimes
 	baselineRuntimes := result.runtimes
 	stepResultsBaseline := result.stepResults
 
 	log.Print("Running Simulation with proposed changes...")
-	result = c.simulate(startTime, endTime, availableBots, testingTaskRuns, builderTestingTaskProfiles, false)
+	result = c.simulate(startTime, endTime, availableBots, testingTaskRuns, builderProfileMap, false)
 	proposedWaitingTimes := result.waitingTimes
 	proposedRuntimes := result.runtimes
 	stepResultsProposed := result.stepResults
@@ -302,7 +307,7 @@ func (c *simulateCmd) simulate(
 	endTime time.Time,
 	originalIdleBots map[string]int,
 	taskRuns []TestingTask,
-	builderProfiles []BuilderTestingTaskProfile,
+	builderProfiles map[string]BuilderProfile,
 	baseline bool,
 ) SimulateResults {
 
@@ -329,15 +334,6 @@ func (c *simulateCmd) simulate(
 	// TODO(fxbug.dev/95557): Track merge events and use
 	// max_concurrent_invocations and batching rules to simulate with higher
 	// fidelity.
-	builderDuration := map[string]time.Duration{}
-	tasksByBuilder := map[string][]BuilderTestingTaskProfile{}
-	for _, profile := range builderProfiles {
-		if builderDuration[profile.Builder] < profile.AverageBuildDuration {
-			builderDuration[profile.Builder] = profile.AverageBuildDuration
-		}
-
-		tasksByBuilder[profile.Builder] = append(tasksByBuilder[profile.Builder], profile)
-	}
 	ciTriggers := map[string]time.Duration{}
 	for _, builder := range ciAdd {
 		ciTriggers[builder] = 0 * time.Second
@@ -412,8 +408,7 @@ func (c *simulateCmd) simulate(
 		// Generate added traffic from proposed Builder changes.
 		processCiTriggers(
 			ciTriggers,
-			builderDuration,
-			tasksByBuilder,
+			builderProfiles,
 			&runningTasks,
 			&waitingTasks,
 			idleBots,
@@ -450,8 +445,7 @@ func (c *simulateCmd) simulate(
 // to the duration of the builder orchestrator.
 func processCiTriggers(
 	ciTriggers map[string]time.Duration,
-	builderDuration map[string]time.Duration,
-	tasksByBuilder map[string][]BuilderTestingTaskProfile,
+	builderProfiles map[string]BuilderProfile,
 	runningTasks *[]TestingTask,
 	waitingTasks *[]TestingTask,
 	idleBots map[string]int,
@@ -460,7 +454,7 @@ func processCiTriggers(
 	for builder, countdown := range ciTriggers {
 		if countdown <= 0*time.Second {
 			// Trigger all subtasks in profile.
-			for _, testingTasks := range tasksByBuilder[builder] {
+			for _, testingTasks := range builderProfiles[builder].DeviceFootprints {
 				for i := 0; i < testingTasks.AverageTasks; i++ {
 					task := TestingTask{
 						builder,
@@ -479,7 +473,7 @@ func processCiTriggers(
 				}
 			}
 			// Reset the countdown.
-			ciTriggers[builder] = builderDuration[builder]
+			ciTriggers[builder] = builderProfiles[builder].AverageBuildDuration
 		} else {
 			// Decrement the counter and continue.
 			ciTriggers[builder] -= timestepIncrement

@@ -17,22 +17,32 @@ func TestSimulate(t *testing.T) {
 	startTime := time.Now()
 	endTime := startTime.Add(30 * time.Minute)
 	idleBots := map[string]int{"a": 3, "b": 1}
-	builderTaskProfile := []BuilderTestingTaskProfile{
-		{
+	builderProfiles := map[string]BuilderProfile{
+		"builder_a": {
 			Builder:              "builder_a",
-			DeviceType:           "a",
-			AverageTasks:         1,
+			FlakeRate:            0.02,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			AverageTaskDuration:  1 * time.Minute,
+			DeviceFootprints: []BuilderDeviceFootprint{
+				{
+					DeviceType:          "a",
+					AverageTasks:        1,
+					AverageTaskDuration: 1 * time.Minute,
+				},
+			},
 		},
-		{
+		"builder_b": {
 			Builder:              "builder_b",
-			DeviceType:           "b",
-			AverageTasks:         1,
+			FlakeRate:            0.00,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			AverageTaskDuration:  1 * time.Minute,
+			DeviceFootprints: []BuilderDeviceFootprint{
+				{
+					DeviceType:          "b",
+					AverageTasks:        1,
+					AverageTaskDuration: 1 * time.Minute,
+				},
+			},
 		},
 	}
 
@@ -183,7 +193,7 @@ func TestSimulate(t *testing.T) {
 				endTime,
 				idleBots,
 				tc.taskRuns,
-				builderTaskProfile,
+				builderProfiles,
 				false,
 			)
 			if !reflect.DeepEqual(res.waitingTimes, tc.expected) {
@@ -197,28 +207,33 @@ func TestProcessCiTriggers(t *testing.T) {
 	// default test vars
 	currTime := time.Now()
 	timestepIncrement := 5 * time.Second
-	builderDuration := map[string]time.Duration{
-		"builder_a": 5 * time.Minute,
-		"builder_b": 4 * time.Minute,
-		"builder_c": 3 * time.Minute,
-	}
-	tasksByBuilder := map[string][]BuilderTestingTaskProfile{
-		"builder_a": {{
+	builderProfiles := map[string]BuilderProfile{
+		"builder_a": {
 			Builder:              "builder_a",
-			DeviceType:           "a",
-			AverageTasks:         1,
+			FlakeRate:            0.02,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			AverageTaskDuration:  1 * time.Minute,
-		}},
-		"builder_b": {{
+			DeviceFootprints: []BuilderDeviceFootprint{
+				{
+					DeviceType:          "a",
+					AverageTasks:        1,
+					AverageTaskDuration: 1 * time.Minute,
+				},
+			},
+		},
+		"builder_b": {
 			Builder:              "builder_b",
-			DeviceType:           "b",
-			AverageTasks:         1,
+			FlakeRate:            0.00,
 			NumBuilds:            100,
 			AverageBuildDuration: 4 * time.Minute,
-			AverageTaskDuration:  30 * time.Second,
-		}},
+			DeviceFootprints: []BuilderDeviceFootprint{
+				{
+					DeviceType:          "b",
+					AverageTasks:        1,
+					AverageTaskDuration: 30 * time.Second,
+				},
+			},
+		},
 	}
 
 	testCases := []struct {
@@ -307,8 +322,7 @@ func TestProcessCiTriggers(t *testing.T) {
 			}
 			processCiTriggers(
 				ctcopy,
-				builderDuration,
-				tasksByBuilder,
+				builderProfiles,
 				&runningBuilders,
 				&waitingBuilders,
 				idleBots,
