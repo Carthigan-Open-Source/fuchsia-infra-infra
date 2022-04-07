@@ -52,6 +52,38 @@ func TestResolveBuildProperties(t *testing.T) {
 				"bar": "baz",
 			},
 		},
+		{
+			// "recipe" is a special case, and the only property for which the
+			// versioned value should always override the value in the build
+			// input.
+			name: "versioned recipe property overrides request property",
+			inputProperties: map[string]interface{}{
+				"foo":    "request_foo",
+				"recipe": "request_recipe",
+			},
+			versionedProperties: map[string]interface{}{
+				"foo":    "versioned_foo",
+				"bar":    "versioned_bar",
+				"recipe": "versioned_recipe",
+			},
+			expectProperties: map[string]interface{}{
+				"foo":    "request_foo",
+				"bar":    "versioned_bar",
+				"recipe": "versioned_recipe",
+			},
+		},
+		{
+			// On the off chance that the versioned properties don't specify a
+			// recipe, we should respect the recipe from the build input.
+			name: "request recipe used if no versioned property",
+			inputProperties: map[string]interface{}{
+				"recipe": "request_recipe",
+			},
+			versionedProperties: map[string]interface{}{},
+			expectProperties: map[string]interface{}{
+				"recipe": "request_recipe",
+			},
+		},
 	}
 
 	for _, test := range tests {

@@ -44,6 +44,10 @@ const (
 	// triggered with LUCI scheduler, or when the recipes_host_override property is set.
 	fallbackRef = "refs/heads/main"
 
+	// Name of the build input property used by the recipe engine and various
+	// other tools to determine the recipe that a build uses.
+	recipeProperty = "recipe"
+
 	// Default integration.git remote, for when build has no input, e.g. when
 	// the build is manually triggered with LUCI scheduler.
 	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
@@ -236,12 +240,28 @@ func resolveBuildProperties(ctx context.Context, integrationDir string, build *b
 	if err != nil {
 		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
 	}
-	// Make a copy of the original input properties.
+	// Make a copy of the original input properties, which we'll use to override
+	// the versioned properties.
 	originalProperties := build.Input.Properties.AsMap()
+
+	// The versioned "recipe" property should take precedence over the "recipe"
+	// property from the build input. This makes it possible to:
+	// 1) Test a configuration change that swaps a builder's recipe in presubmit.
+	// 2) Swap a builder's recipe without breaking release branches.
+	//
+	// The downside is that any out-of-band tooling that relies on this property
+	// will no longer behave correctly, but this isn't the end of the world
+	// because recipe swaps should be very rare and only affect a small number
+	// of release branch builds.
+	if versionedRecipe, ok := versionedProperties.AsMap()[recipeProperty]; ok {
+		originalProperties[recipeProperty] = versionedRecipe
+	}
+
 	// Replace the input properties with the resolved versioned properties.
 	build.Input.Properties = versionedProperties
 	// Merge the original input properties (primarily request properties) into
-	// the versioned properties, letting the request properties take precedence.
+	// the versioned properties, letting the original input properties take
+	// precedence.
 	return exe.WriteProperties(build.Input.Properties, originalProperties)
 }
 
