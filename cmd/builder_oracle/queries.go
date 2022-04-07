@@ -55,8 +55,8 @@ SELECT
   * 1000 AS runtime_nanos
 FROM chrome-swarming.swarming.task_results_summary
 WHERE
-  create_time >= TIMESTAMP(@StartTime)
-  AND create_time <= TIMESTAMP(@EndTime)
+  create_time >= @StartTime
+  AND create_time <= @EndTime
   AND create_time IS NOT NULL
   AND bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%'
 
@@ -80,8 +80,8 @@ SELECT
   COUNT(DISTINCT r.bot.bot_id) AS bot_count
 FROM bot_events_all AS r
 WHERE
-  r.event_time >= TIMESTAMP(@StartTime)
-  AND r.event_time <= TIMESTAMP(@EndTime)
+  r.event_time >= @StartTime
+  AND r.event_time <= @EndTime
   AND ARRAY_LENGTH(r.bot.pools)
     != 0
   AND r.bot.pools[OFFSET(0)]
@@ -112,8 +112,8 @@ WITH
     FROM
       cr-buildbucket.fuchsia.builds AS b
     WHERE
-      b.create_time >= TIMESTAMP(@StartTime)
-      AND b.create_time <= TIMESTAMP(@EndTime)
+      b.create_time >= @StartTime
+      AND b.create_time <= @EndTime
       AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -135,8 +135,8 @@ WITH
       TO_MACHINE(c) AS device_type
     FROM swarming_all AS c
     WHERE
-      c.create_time >= TIMESTAMP(@StartTime)
-      AND c.create_time <= TIMESTAMP(@EndTime)
+      c.create_time >= @StartTime
+      AND c.create_time <= @EndTime
       AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -183,8 +183,8 @@ WITH
     FROM
       cr-buildbucket.fuchsia.builds AS b
     WHERE
-      b.create_time >= TIMESTAMP(@StartTime)
-      AND b.create_time <= TIMESTAMP(@EndTime)
+      b.create_time >= @StartTime
+      AND b.create_time <= @EndTime
       AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -206,8 +206,8 @@ WITH
       TO_MACHINE(c) AS device_type
     FROM swarming_all AS c
     WHERE
-      c.create_time >= TIMESTAMP(@StartTime)
-      AND c.create_time <= TIMESTAMP(@EndTime)
+      c.create_time >= @StartTime
+      AND c.create_time <= @EndTime
       AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -266,8 +266,8 @@ WITH
     FROM cr-buildbucket.fuchsia.builds
     WHERE
       builder.builder NOT LIKE '%-subbuild'
-      AND create_time > TIMESTAMP(@StartTime)
-      AND create_time < TIMESTAMP(@EndTime)
+      AND create_time > @StartTime
+      AND create_time < @EndTime
       AND EXTRACT(HOUR FROM create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -283,8 +283,8 @@ WITH
       COUNTIF(status = 'SUCCESS') AS passes
     FROM cr-buildbucket.fuchsia.builds
     WHERE
-      create_time > TIMESTAMP(@StartTime)
-      AND create_time < TIMESTAMP(@EndTime)
+      create_time > @StartTime
+      AND create_time < @EndTime
       AND NOT input.gitiles_commit.id IS NULL
     GROUP BY builder, input.gitiles_commit.id
     ORDER BY failures DESC
@@ -332,4 +332,23 @@ type BuilderDeviceFootprint struct {
 	DeviceType          string        `json:"device_type"`
 	AverageTasks        int           `json:"avg_tasks"`
 	AverageTaskDuration time.Duration `json:"avg_task_duration"`
+}
+
+// CommitQueueAttemptsQuery is a query that fetches all CQ attempts during the period of interest
+// The results will be used to trigger builders that have been added to CQ
+var CommitQueueAttemptsQuery = `
+SELECT
+  start_time,
+  config_group
+FROM commit-queue.fuchsia.attempts
+WHERE
+  start_time >= @StartTime
+  AND start_time < @EndTime
+ORDER BY start_time ASC
+`
+
+// CommitQueueAttempt is a record of an attempt to verify a change for a particular project.
+type CommitQueueAttempt struct {
+	StartTime   time.Time `json:"start_time"`
+	ConfigGroup string    `json:"config_group"`
 }

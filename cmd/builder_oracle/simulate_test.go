@@ -5,9 +5,10 @@
 package main
 
 import (
-	"reflect"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"go.fuchsia.dev/infra/flagutil"
 )
@@ -17,6 +18,12 @@ func TestSimulate(t *testing.T) {
 	startTime := time.Now()
 	endTime := startTime.Add(30 * time.Minute)
 	idleBots := map[string]int{"a": 3, "b": 1}
+	commitQueueAttempts := []CommitQueueAttempt{
+		{
+			StartTime:   time.Now().Add(30 * time.Second),
+			ConfigGroup: "fuchsia-fuchsia",
+		},
+	}
 	builderProfiles := map[string]BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
@@ -92,11 +99,7 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can remove runs using cqRemove",
 			cmd: &simulateCmd{
-				commonFlags: commonFlags{},
-				cqAdd:       flagutil.RepeatedStringValue{},
-				cqRemove:    flagutil.RepeatedStringValue{"builder_b"},
-				ciAdd:       flagutil.RepeatedStringValue{},
-				ciRemove:    flagutil.RepeatedStringValue{},
+				cqRemove: flagutil.RepeatedStringValue{"builder_b"},
 			},
 			taskRuns: []TestingTask{
 				{
@@ -129,11 +132,7 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can remove runs using ciRemove",
 			cmd: &simulateCmd{
-				commonFlags: commonFlags{},
-				cqAdd:       flagutil.RepeatedStringValue{},
-				cqRemove:    flagutil.RepeatedStringValue{},
-				ciAdd:       flagutil.RepeatedStringValue{},
-				ciRemove:    flagutil.RepeatedStringValue{"builder_b"},
+				ciRemove: flagutil.RepeatedStringValue{"builder_b"},
 			},
 			taskRuns: []TestingTask{
 				{
@@ -166,11 +165,7 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can add runs using ciAdd",
 			cmd: &simulateCmd{
-				commonFlags: commonFlags{},
-				cqAdd:       flagutil.RepeatedStringValue{},
-				cqRemove:    flagutil.RepeatedStringValue{},
-				ciAdd:       flagutil.RepeatedStringValue{"builder_b"},
-				ciRemove:    flagutil.RepeatedStringValue{},
+				ciAdd: flagutil.RepeatedStringValue{"builder_b"},
 			},
 			taskRuns: []TestingTask{
 				{
@@ -184,20 +179,43 @@ func TestSimulate(t *testing.T) {
 			},
 			expected: map[string]time.Duration{"b": 2*time.Minute + 20*time.Second},
 		},
+		{
+			name: "Can add runs using cqAdd",
+			cmd: &simulateCmd{
+				cqAdd: flagutil.RepeatedStringValue{"builder_b"},
+			},
+			taskRuns: []TestingTask{
+				{
+					Builder:         "builder_b",
+					CreateTime:      startTime,
+					Duration:        1 * time.Minute,
+					PendingDuration: 0,
+					DeviceType:      "b",
+					IsTry:           true,
+				},
+			},
+			expected: map[string]time.Duration{"b": 1*time.Minute + 50*time.Second},
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			res := tc.cmd.simulate(
-				startTime,
-				endTime,
-				idleBots,
-				tc.taskRuns,
-				builderProfiles,
-				false,
-			)
-			if !reflect.DeepEqual(res.waitingTimes, tc.expected) {
-				t.Fatalf("unexpected output:  got %v, wanted %v\n", res.waitingTimes, tc.expected)
+			sim := Simulator{
+				baseline:           false,
+				startTime:          startTime,
+				endTime:            endTime,
+				originalIdleBots:   idleBots,
+				originalTaskRuns:   tc.taskRuns,
+				originalCqAttempts: commitQueueAttempts,
+				builderProfiles:    builderProfiles,
+				cqRemove:           tc.cmd.cqRemove,
+				ciRemove:           tc.cmd.ciRemove,
+				cqAdd:              tc.cmd.cqAdd,
+				ciAdd:              tc.cmd.ciAdd,
+			}
+			res := sim.simulate()
+			if diff := cmp.Diff(res.waitingTimes, tc.expected); diff != "" {
+				t.Fatalf("unexpected output: (-got +want):\n%s", diff)
 			}
 		})
 	}
@@ -237,36 +255,33 @@ func TestProcessCiTriggers(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name                    string
-		ciTriggers              map[string]time.Duration
-		expectedRunningBuilders []TestingTask
-		expectedWaitingBuilders []TestingTask
-		expectedCiTriggers      map[string]time.Duration
+		name                 string
+		ciTriggers           map[string]time.Time
+		expectedWaitingTasks []TestingTask
+		expectedCiTriggers   map[string]time.Time
 	}{
 		{
 			name: "Enqueues no subtasks if no triggers are ready",
-			ciTriggers: map[string]time.Duration{
-				"builder_a": 20 * time.Second,
-				"builder_b": 15 * time.Second,
-				"builder_c": 10 * time.Second,
+			ciTriggers: map[string]time.Time{
+				"builder_a": currTime.Add(20 * time.Second),
+				"builder_b": currTime.Add(15 * time.Second),
+				"builder_c": currTime.Add(10 * time.Second),
 			},
-			expectedRunningBuilders: []TestingTask{},
-			expectedWaitingBuilders: []TestingTask{},
-			expectedCiTriggers: map[string]time.Duration{
-				"builder_a": 15 * time.Second,
-				"builder_b": 10 * time.Second,
-				"builder_c": 5 * time.Second,
+			expectedWaitingTasks: []TestingTask{},
+			expectedCiTriggers: map[string]time.Time{
+				"builder_a": currTime.Add(20 * time.Second),
+				"builder_b": currTime.Add(15 * time.Second),
+				"builder_c": currTime.Add(10 * time.Second),
 			},
 		},
 		{
-			name: "Enqueues to waitingBuilders if there are no available bots",
-			ciTriggers: map[string]time.Duration{
-				"builder_a": 0 * time.Second,
-				"builder_b": 15 * time.Second,
-				"builder_c": 10 * time.Second,
+			name: "Enqueues to waitingBuilders if there is a trigger ready",
+			ciTriggers: map[string]time.Time{
+				"builder_a": currTime.Add(-1 * time.Second),
+				"builder_b": currTime.Add(15 * time.Second),
+				"builder_c": currTime.Add(10 * time.Second),
 			},
-			expectedRunningBuilders: []TestingTask{},
-			expectedWaitingBuilders: []TestingTask{
+			expectedWaitingTasks: []TestingTask{
 				{
 					Builder:         "builder_a",
 					CreateTime:      currTime,
@@ -276,43 +291,18 @@ func TestProcessCiTriggers(t *testing.T) {
 					IsTry:           false,
 				},
 			},
-			expectedCiTriggers: map[string]time.Duration{
-				"builder_a": 5 * time.Minute,
-				"builder_b": 10 * time.Second,
-				"builder_c": 5 * time.Second,
-			},
-		},
-		{
-			name: "Enqueues to runningBuilders if there are available bots",
-			ciTriggers: map[string]time.Duration{
-				"builder_a": 20 * time.Second,
-				"builder_b": 0 * time.Second,
-				"builder_c": 10 * time.Second,
-			},
-			expectedRunningBuilders: []TestingTask{
-				{
-					Builder:         "builder_b",
-					CreateTime:      currTime,
-					Duration:        30 * time.Second,
-					PendingDuration: 0,
-					DeviceType:      "b",
-					IsTry:           false,
-				},
-			},
-			expectedWaitingBuilders: []TestingTask{},
-			expectedCiTriggers: map[string]time.Duration{
-				"builder_a": 15 * time.Second,
-				"builder_b": 4 * time.Minute,
-				"builder_c": 5 * time.Second,
+			expectedCiTriggers: map[string]time.Time{
+				"builder_a": currTime.Add(5 * time.Minute),
+				"builder_b": currTime.Add(15 * time.Second),
+				"builder_c": currTime.Add(10 * time.Second),
 			},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctcopy := map[string]time.Duration{}
-			runningBuilders := []TestingTask{}
-			waitingBuilders := []TestingTask{}
+			ctcopy := map[string]time.Time{}
+			waitingTasks := []TestingTask{}
 			idleBots := map[string]int{
 				"a": 0,
 				"b": 1,
@@ -320,23 +310,130 @@ func TestProcessCiTriggers(t *testing.T) {
 			for k, v := range tc.ciTriggers {
 				ctcopy[k] = v
 			}
-			processCiTriggers(
-				ctcopy,
-				builderProfiles,
-				&runningBuilders,
-				&waitingBuilders,
-				idleBots,
-				timestepIncrement,
-				currTime,
-			)
-			if !reflect.DeepEqual(runningBuilders, tc.expectedRunningBuilders) {
-				t.Fatalf("unexpected output:  got %v, wanted %v\n", runningBuilders, tc.expectedRunningBuilders)
+			sim := Simulator{
+				baseline:          false,
+				builderProfiles:   builderProfiles,
+				currTime:          currTime,
+				ciTriggers:        ctcopy,
+				idleBots:          idleBots,
+				timestepIncrement: timestepIncrement,
+				waitingTasks:      waitingTasks,
 			}
-			if !reflect.DeepEqual(waitingBuilders, tc.expectedWaitingBuilders) {
-				t.Fatalf("unexpected output:  got %v, wanted %v\n", waitingBuilders, tc.expectedWaitingBuilders)
+			sim.processCITriggers()
+			if diff := cmp.Diff(sim.waitingTasks, tc.expectedWaitingTasks); diff != "" {
+				t.Fatalf("unexpected output: (-got +want):\n%s", diff)
 			}
-			if !reflect.DeepEqual(ctcopy, tc.expectedCiTriggers) {
-				t.Fatalf("unexpected output:  got %v, wanted %v\n", ctcopy, tc.expectedCiTriggers)
+			if diff := cmp.Diff(sim.ciTriggers, tc.expectedCiTriggers); diff != "" {
+				t.Fatalf("unexpected output: (-got +want):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestProcessCqAttempts(t *testing.T) {
+	// default test vars
+	currTime := time.Now()
+	builderProfiles := map[string]BuilderProfile{
+		"builder_a": {
+			Builder:              "builder_a",
+			FlakeRate:            0.02,
+			NumBuilds:            100,
+			AverageBuildDuration: 5 * time.Minute,
+			DeviceFootprints: []BuilderDeviceFootprint{
+				{
+					DeviceType:          "a",
+					AverageTasks:        1,
+					AverageTaskDuration: 1 * time.Minute,
+				},
+			},
+		},
+		"builder_b": {
+			Builder:              "builder_b",
+			FlakeRate:            0.00,
+			NumBuilds:            100,
+			AverageBuildDuration: 4 * time.Minute,
+			DeviceFootprints: []BuilderDeviceFootprint{
+				{
+					DeviceType:          "b",
+					AverageTasks:        1,
+					AverageTaskDuration: 30 * time.Second,
+				},
+			},
+		},
+	}
+	testCases := []struct {
+		name                        string
+		cqAdd                       []string
+		commitQueueAttempts         []CommitQueueAttempt
+		expectedWaitingTasks        []TestingTask
+		expectedCommitQueueAttempts []CommitQueueAttempt
+	}{
+		{
+			name:  "Enqueues no subtasks if there aren't any CommitQueueAttempts with appropriate timestamp",
+			cqAdd: []string{"builder_a", "builder_b"},
+			commitQueueAttempts: []CommitQueueAttempt{
+				{
+					StartTime:   currTime.Add(30 * time.Second),
+					ConfigGroup: "fuchsia-fuchsia",
+				},
+			},
+			expectedWaitingTasks: []TestingTask{},
+			expectedCommitQueueAttempts: []CommitQueueAttempt{
+				{
+					StartTime:   currTime.Add(30 * time.Second),
+					ConfigGroup: "fuchsia-fuchsia",
+				},
+			},
+		},
+		{
+			name:  "Enqueues subtasks to waitingTasks if there is a CommitQueueAttempt with an appropriate timestamp",
+			cqAdd: []string{"builder_b"},
+			commitQueueAttempts: []CommitQueueAttempt{
+				{
+					StartTime:   currTime.Add(-30 * time.Second),
+					ConfigGroup: "fuchsia-fuchsia",
+				},
+			},
+			expectedWaitingTasks: []TestingTask{
+				{
+					Builder:         "builder_b",
+					CreateTime:      currTime,
+					Duration:        30 * time.Second,
+					PendingDuration: 0,
+					DeviceType:      "b",
+					IsTry:           true,
+				},
+			},
+			expectedCommitQueueAttempts: []CommitQueueAttempt{},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cqaCopy := []CommitQueueAttempt{}
+			for _, attempt := range tc.commitQueueAttempts {
+				cqaCopy = append(cqaCopy, attempt)
+			}
+			waitingTasks := []TestingTask{}
+			idleBots := map[string]int{
+				"a": 0,
+				"b": 1,
+			}
+			sim := Simulator{
+				baseline:        false,
+				builderProfiles: builderProfiles,
+				cqAttempts:      cqaCopy,
+				currTime:        currTime,
+				cqAdd:           tc.cqAdd,
+				idleBots:        idleBots,
+				waitingTasks:    waitingTasks,
+			}
+			sim.processCQAttempts()
+			if diff := cmp.Diff(sim.waitingTasks, tc.expectedWaitingTasks); diff != "" {
+				t.Fatalf("unexpected output: (-got +want):\n%s", diff)
+			}
+			if diff := cmp.Diff(sim.cqAttempts, tc.expectedCommitQueueAttempts); diff != "" {
+				t.Fatalf("unexpected output: (-got +want):\n%s", diff)
 			}
 		})
 	}
