@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-
+	"go.fuchsia.dev/infra/cmd/builder_oracle/types"
 	"go.fuchsia.dev/infra/flagutil"
 )
 
@@ -18,19 +18,19 @@ func TestSimulate(t *testing.T) {
 	startTime := time.Now()
 	endTime := startTime.Add(30 * time.Minute)
 	idleBots := map[string]int{"a": 3, "b": 1}
-	commitQueueAttempts := []CommitQueueAttempt{
+	commitQueueAttempts := []types.CommitQueueAttempt{
 		{
 			StartTime:   time.Now().Add(30 * time.Second),
 			ConfigGroup: "fuchsia-fuchsia",
 		},
 	}
-	builderProfiles := map[string]BuilderProfile{
+	builderProfiles := map[string]types.BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
 			FlakeRate:            0.02,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			DeviceFootprints: []BuilderDeviceFootprint{
+			DeviceFootprints: []types.BuilderDeviceFootprint{
 				{
 					DeviceType:          "a",
 					AverageTasks:        1,
@@ -43,7 +43,7 @@ func TestSimulate(t *testing.T) {
 			FlakeRate:            0.00,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			DeviceFootprints: []BuilderDeviceFootprint{
+			DeviceFootprints: []types.BuilderDeviceFootprint{
 				{
 					DeviceType:          "b",
 					AverageTasks:        1,
@@ -56,19 +56,19 @@ func TestSimulate(t *testing.T) {
 	testCases := []struct {
 		name     string
 		cmd      *simulateCmd
-		taskRuns []TestingTask
+		taskRuns []types.TestingTask
 		expected map[string]time.Duration
 	}{
 		{
 			name:     "Handles input of length 0 for taskRuns",
 			cmd:      &simulateCmd{},
-			taskRuns: []TestingTask{},
+			taskRuns: []types.TestingTask{},
 			expected: map[string]time.Duration{},
 		},
 		{
 			name: "Returns nonzero waitingTimes with limited worker bandwidth",
 			cmd:  &simulateCmd{},
-			taskRuns: []TestingTask{
+			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime.Add(30 * time.Second),
@@ -101,7 +101,7 @@ func TestSimulate(t *testing.T) {
 			cmd: &simulateCmd{
 				cqRemove: flagutil.RepeatedStringValue{"builder_b"},
 			},
-			taskRuns: []TestingTask{
+			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime,
@@ -134,7 +134,7 @@ func TestSimulate(t *testing.T) {
 			cmd: &simulateCmd{
 				ciRemove: flagutil.RepeatedStringValue{"builder_b"},
 			},
-			taskRuns: []TestingTask{
+			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime,
@@ -167,7 +167,7 @@ func TestSimulate(t *testing.T) {
 			cmd: &simulateCmd{
 				ciAdd: flagutil.RepeatedStringValue{"builder_b"},
 			},
-			taskRuns: []TestingTask{
+			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime,
@@ -184,7 +184,7 @@ func TestSimulate(t *testing.T) {
 			cmd: &simulateCmd{
 				cqAdd: flagutil.RepeatedStringValue{"builder_b"},
 			},
-			taskRuns: []TestingTask{
+			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime,
@@ -225,13 +225,13 @@ func TestProcessCiTriggers(t *testing.T) {
 	// default test vars
 	currTime := time.Now()
 	timestepIncrement := 5 * time.Second
-	builderProfiles := map[string]BuilderProfile{
+	builderProfiles := map[string]types.BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
 			FlakeRate:            0.02,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			DeviceFootprints: []BuilderDeviceFootprint{
+			DeviceFootprints: []types.BuilderDeviceFootprint{
 				{
 					DeviceType:          "a",
 					AverageTasks:        1,
@@ -244,7 +244,7 @@ func TestProcessCiTriggers(t *testing.T) {
 			FlakeRate:            0.00,
 			NumBuilds:            100,
 			AverageBuildDuration: 4 * time.Minute,
-			DeviceFootprints: []BuilderDeviceFootprint{
+			DeviceFootprints: []types.BuilderDeviceFootprint{
 				{
 					DeviceType:          "b",
 					AverageTasks:        1,
@@ -257,7 +257,7 @@ func TestProcessCiTriggers(t *testing.T) {
 	testCases := []struct {
 		name                 string
 		ciTriggers           map[string]time.Time
-		expectedWaitingTasks []TestingTask
+		expectedWaitingTasks []types.TestingTask
 		expectedCiTriggers   map[string]time.Time
 	}{
 		{
@@ -267,7 +267,7 @@ func TestProcessCiTriggers(t *testing.T) {
 				"builder_b": currTime.Add(15 * time.Second),
 				"builder_c": currTime.Add(10 * time.Second),
 			},
-			expectedWaitingTasks: []TestingTask{},
+			expectedWaitingTasks: []types.TestingTask{},
 			expectedCiTriggers: map[string]time.Time{
 				"builder_a": currTime.Add(20 * time.Second),
 				"builder_b": currTime.Add(15 * time.Second),
@@ -281,7 +281,7 @@ func TestProcessCiTriggers(t *testing.T) {
 				"builder_b": currTime.Add(15 * time.Second),
 				"builder_c": currTime.Add(10 * time.Second),
 			},
-			expectedWaitingTasks: []TestingTask{
+			expectedWaitingTasks: []types.TestingTask{
 				{
 					Builder:         "builder_a",
 					CreateTime:      currTime,
@@ -302,7 +302,7 @@ func TestProcessCiTriggers(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctcopy := map[string]time.Time{}
-			waitingTasks := []TestingTask{}
+			waitingTasks := []types.TestingTask{}
 			idleBots := map[string]int{
 				"a": 0,
 				"b": 1,
@@ -333,13 +333,13 @@ func TestProcessCiTriggers(t *testing.T) {
 func TestProcessCqAttempts(t *testing.T) {
 	// default test vars
 	currTime := time.Now()
-	builderProfiles := map[string]BuilderProfile{
+	builderProfiles := map[string]types.BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
 			FlakeRate:            0.02,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
-			DeviceFootprints: []BuilderDeviceFootprint{
+			DeviceFootprints: []types.BuilderDeviceFootprint{
 				{
 					DeviceType:          "a",
 					AverageTasks:        1,
@@ -352,7 +352,7 @@ func TestProcessCqAttempts(t *testing.T) {
 			FlakeRate:            0.00,
 			NumBuilds:            100,
 			AverageBuildDuration: 4 * time.Minute,
-			DeviceFootprints: []BuilderDeviceFootprint{
+			DeviceFootprints: []types.BuilderDeviceFootprint{
 				{
 					DeviceType:          "b",
 					AverageTasks:        1,
@@ -364,21 +364,21 @@ func TestProcessCqAttempts(t *testing.T) {
 	testCases := []struct {
 		name                        string
 		cqAdd                       []string
-		commitQueueAttempts         []CommitQueueAttempt
-		expectedWaitingTasks        []TestingTask
-		expectedCommitQueueAttempts []CommitQueueAttempt
+		commitQueueAttempts         []types.CommitQueueAttempt
+		expectedWaitingTasks        []types.TestingTask
+		expectedCommitQueueAttempts []types.CommitQueueAttempt
 	}{
 		{
 			name:  "Enqueues no subtasks if there aren't any CommitQueueAttempts with appropriate timestamp",
 			cqAdd: []string{"builder_a", "builder_b"},
-			commitQueueAttempts: []CommitQueueAttempt{
+			commitQueueAttempts: []types.CommitQueueAttempt{
 				{
 					StartTime:   currTime.Add(30 * time.Second),
 					ConfigGroup: "fuchsia-fuchsia",
 				},
 			},
-			expectedWaitingTasks: []TestingTask{},
-			expectedCommitQueueAttempts: []CommitQueueAttempt{
+			expectedWaitingTasks: []types.TestingTask{},
+			expectedCommitQueueAttempts: []types.CommitQueueAttempt{
 				{
 					StartTime:   currTime.Add(30 * time.Second),
 					ConfigGroup: "fuchsia-fuchsia",
@@ -388,13 +388,13 @@ func TestProcessCqAttempts(t *testing.T) {
 		{
 			name:  "Enqueues subtasks to waitingTasks if there is a CommitQueueAttempt with an appropriate timestamp",
 			cqAdd: []string{"builder_b"},
-			commitQueueAttempts: []CommitQueueAttempt{
+			commitQueueAttempts: []types.CommitQueueAttempt{
 				{
 					StartTime:   currTime.Add(-30 * time.Second),
 					ConfigGroup: "fuchsia-fuchsia",
 				},
 			},
-			expectedWaitingTasks: []TestingTask{
+			expectedWaitingTasks: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      currTime,
@@ -404,17 +404,17 @@ func TestProcessCqAttempts(t *testing.T) {
 					IsTry:           true,
 				},
 			},
-			expectedCommitQueueAttempts: []CommitQueueAttempt{},
+			expectedCommitQueueAttempts: []types.CommitQueueAttempt{},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			cqaCopy := []CommitQueueAttempt{}
+			cqaCopy := []types.CommitQueueAttempt{}
 			for _, attempt := range tc.commitQueueAttempts {
 				cqaCopy = append(cqaCopy, attempt)
 			}
-			waitingTasks := []TestingTask{}
+			waitingTasks := []types.TestingTask{}
 			idleBots := map[string]int{
 				"a": 0,
 				"b": 1,

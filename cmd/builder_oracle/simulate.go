@@ -20,6 +20,8 @@ import (
 	"cloud.google.com/go/bigquery"
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
+	"go.fuchsia.dev/infra/cmd/builder_oracle/queries"
+	"go.fuchsia.dev/infra/cmd/builder_oracle/types"
 	"go.fuchsia.dev/infra/flagutil"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
@@ -125,7 +127,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	log.Printf("     Period of interest: %s - %s", startTime, endTime)
 
 	log.Print("Fetching average subtask runtime...")
-	var avgTaskRuntimeResult []AvgTaskDuration
+	var avgTaskRuntimeResult []types.AvgTaskDuration
 	timeframeParams := []bigquery.QueryParameter{
 		{
 			Name:  "StartTime",
@@ -136,7 +138,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 			Value: endTime,
 		},
 	}
-	if err := runQuery(ctx, client, AvgTaskRuntimeQuery, timeframeParams, &avgTaskRuntimeResult); err != nil {
+	if err := runQuery(ctx, client, queries.AvgTaskRuntime, timeframeParams, &avgTaskRuntimeResult); err != nil {
 		return err
 	}
 	if len(avgTaskRuntimeResult) == 0 {
@@ -145,8 +147,8 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	avgTaskRuntime := avgTaskRuntimeResult[0].AvgDuration
 
 	log.Print("Fetching device counts...")
-	var deviceCounts []DeviceCount
-	if err := runQuery(ctx, client, BotCountQuery, timeframeParams, &deviceCounts); err != nil {
+	var deviceCounts []types.DeviceCount
+	if err := runQuery(ctx, client, queries.BotCounts, timeframeParams, &deviceCounts); err != nil {
 		return err
 	}
 
@@ -159,8 +161,8 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 
 	log.Print("Fetching testing task runs during period of interest...")
 
-	var testingTaskRuns []TestingTask
-	if err := runQuery(ctx, client, TestingTasksQuery, timeframeParams, &testingTaskRuns); err != nil {
+	var testingTaskRuns []types.TestingTask
+	if err := runQuery(ctx, client, queries.TestingTasks, timeframeParams, &testingTaskRuns); err != nil {
 		return err
 	}
 	sort.SliceStable(testingTaskRuns, func(i, j int) bool {
@@ -192,21 +194,21 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		}
 	}
 
-	builderProfileMap := map[string]BuilderProfile{}
+	builderProfileMap := map[string]types.BuilderProfile{}
 	log.Print("Fetching statistics on proposed builder additions...")
 
-	var builderProfileSlice []BuilderProfile
-	if err := runQuery(ctx, client, BuilderTestingTaskProfileQuery, timeframeParams, &builderProfileSlice); err != nil {
+	var builderProfileSlice []types.BuilderProfile
+	if err := runQuery(ctx, client, queries.BuilderTestingTaskProfiles, timeframeParams, &builderProfileSlice); err != nil {
 		return err
 	}
 	for _, profile := range builderProfileSlice {
 		builderProfileMap[profile.Builder] = profile
 	}
 
-	var cqAttempts []CommitQueueAttempt
+	var cqAttempts []types.CommitQueueAttempt
 	if len(c.cqAdd) > 0 {
 		log.Print("Fetching historical presubmit events...")
-		if err := runQuery(ctx, client, CommitQueueAttemptsQuery, timeframeParams, &cqAttempts); err != nil {
+		if err := runQuery(ctx, client, queries.CommitQueueAttempts, timeframeParams, &cqAttempts); err != nil {
 			return err
 		}
 	}
@@ -298,7 +300,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 type SimulateResults struct {
 	waitingTimes map[string]time.Duration
 	runtimes     map[string]time.Duration
-	stepResults  []StepStatus
+	stepResults  []types.StepStatus
 }
 
 type RecoveringBot struct {
@@ -307,29 +309,29 @@ type RecoveringBot struct {
 }
 
 type Simulator struct {
-	baseline           bool                      // whether the simulation should factor in builder changes
-	cqAttempts         []CommitQueueAttempt      // working copy of originalCqAttempts
-	originalCqAttempts []CommitQueueAttempt      // incoming presubmit verification requests
-	recoveringBots     []RecoveringBot           // bots that are performing maintenance between tasks
-	ciAdd              []string                  // builders added to ci
-	ciRemove           []string                  // builders removed from ci
-	cqAdd              []string                  // builders added to cq
-	cqRemove           []string                  // builders removed from cq
-	stepResults        []StepStatus              // debug logging for observing the simulation in detail
-	runningTasks       []TestingTask             // tasks that are using a bot and have not completed
-	waitingTasks       []TestingTask             // tasks that are waiting for an available bot
-	originalTaskRuns   []TestingTask             // historical tasks observed over the simulated period
-	taskRuns           []TestingTask             // working copy of originalTaskRuns
-	builderProfiles    map[string]BuilderProfile // builder information and bot footprint
-	idleBots           map[string]int            // working copy of originalIdleBots
-	originalIdleBots   map[string]int            // available bots for tasks
-	runtimes           map[string]time.Duration  // amount of bot time used by builders
-	waitingTimes       map[string]time.Duration  // amount of time spent waiting for available bots
-	ciTriggers         map[string]time.Time      // next timestamp to trigger new ci builders
-	timestepIncrement  time.Duration             // how far in time the simulation should move between steps
-	currTime           time.Time                 // the current time in the simulation
-	endTime            time.Time                 // the end of the simulated period
-	startTime          time.Time                 // the start of the simulated period
+	baseline           bool                            // whether the simulation should factor in builder changes
+	cqAttempts         []types.CommitQueueAttempt      // working copy of originalCqAttempts
+	originalCqAttempts []types.CommitQueueAttempt      // incoming presubmit verification requests
+	recoveringBots     []RecoveringBot                 // bots that are performing maintenance between tasks
+	ciAdd              []string                        // builders added to ci
+	ciRemove           []string                        // builders removed from ci
+	cqAdd              []string                        // builders added to cq
+	cqRemove           []string                        // builders removed from cq
+	stepResults        []types.StepStatus              // debug logging for observing the simulation in detail
+	runningTasks       []types.TestingTask             // tasks that are using a bot and have not completed
+	waitingTasks       []types.TestingTask             // tasks that are waiting for an available bot
+	originalTaskRuns   []types.TestingTask             // historical tasks observed over the simulated period
+	taskRuns           []types.TestingTask             // working copy of originalTaskRuns
+	builderProfiles    map[string]types.BuilderProfile // builder information and bot footprint
+	idleBots           map[string]int                  // working copy of originalIdleBots
+	originalIdleBots   map[string]int                  // available bots for tasks
+	runtimes           map[string]time.Duration        // amount of bot time used by builders
+	waitingTimes       map[string]time.Duration        // amount of time spent waiting for available bots
+	ciTriggers         map[string]time.Time            // next timestamp to trigger new ci builders
+	timestepIncrement  time.Duration                   // how far in time the simulation should move between steps
+	currTime           time.Time                       // the current time in the simulation
+	endTime            time.Time                       // the end of the simulated period
+	startTime          time.Time                       // the start of the simulated period
 }
 
 // Our hardware-backed bots require recovery overhead, which does not include gce or Cavium
@@ -374,13 +376,13 @@ func (s *Simulator) simulate() SimulateResults {
 		for k, v := range s.idleBots {
 			idleBotsCopy[k] = v
 		}
-		s.stepResults = append(s.stepResults, StepStatus{
-			s.currTime,
-			s.runningTasks,
-			s.waitingTasks,
-			idleBotsCopy,
-			s.taskRuns,
-			s.waitingTimes,
+		s.stepResults = append(s.stepResults, types.StepStatus{
+			CurrentTime:  s.currTime,
+			RunningTasks: s.runningTasks,
+			WaitingTasks: s.waitingTasks,
+			IdleBots:     idleBotsCopy,
+			TaskRuns:     s.taskRuns,
+			WaitingTimes: s.waitingTimes,
 		})
 	}
 	return SimulateResults{s.waitingTimes, s.runtimes, s.stepResults}
@@ -389,12 +391,12 @@ func (s *Simulator) simulate() SimulateResults {
 // initVars is a helper that initializes working variables before simulate() calls.
 func (s *Simulator) initVars() {
 	s.timestepIncrement = 5 * time.Second
-	s.runningTasks = []TestingTask{}
-	s.waitingTasks = []TestingTask{}
+	s.runningTasks = []types.TestingTask{}
+	s.waitingTasks = []types.TestingTask{}
 	s.waitingTimes = map[string]time.Duration{}
 	s.runtimes = map[string]time.Duration{}
 	s.recoveringBots = []RecoveringBot{}
-	s.stepResults = []StepStatus{}
+	s.stepResults = []types.StepStatus{}
 	s.idleBots = map[string]int{}
 	for k, v := range s.originalIdleBots {
 		s.idleBots[k] = v
@@ -427,7 +429,7 @@ func (s *Simulator) recoverBots() {
 }
 
 func (s *Simulator) processFinishedTasks() {
-	var updatedRunningTasks []TestingTask
+	var updatedRunningTasks []types.TestingTask
 	for _, task := range s.runningTasks {
 		if s.currTime.After(task.CreateTime.Add(task.Duration)) {
 			if contains(recoveryExcludedBots, task.DeviceType) {
@@ -451,7 +453,7 @@ func (s *Simulator) processFinishedTasks() {
 // processWaitingTasks is a helper that assigns waiting tasks to an available bot.
 // If no bot is available, it stays in the waitingTasks queue.
 func (s *Simulator) processWaitingTasks() {
-	var updatedWaitingTasks []TestingTask
+	var updatedWaitingTasks []types.TestingTask
 	for _, task := range s.waitingTasks {
 		if !s.baseline {
 			// Drop the task if it is proposed for removal in ci/cqRemove
@@ -494,7 +496,7 @@ func (s *Simulator) processCITriggers() {
 			// Trigger all subtasks in profile.
 			for _, deviceFootprint := range s.builderProfiles[builder].DeviceFootprints {
 				for i := 0; i < deviceFootprint.AverageTasks; i++ {
-					task := TestingTask{
+					task := types.TestingTask{
 						Builder:         builder,
 						CreateTime:      s.currTime,
 						Duration:        deviceFootprint.AverageTaskDuration,
@@ -522,7 +524,7 @@ func (s *Simulator) processCQAttempts() {
 			// Trigger all subtasks in profile.
 			for _, deviceFootprint := range s.builderProfiles[builder].DeviceFootprints {
 				for i := 0; i < deviceFootprint.AverageTasks; i++ {
-					task := TestingTask{
+					task := types.TestingTask{
 						Builder:         builder,
 						CreateTime:      s.currTime,
 						Duration:        deviceFootprint.AverageTaskDuration,
@@ -574,15 +576,15 @@ func runQuery(
 
 func reportSimulationDifferences(
 	deviceTypes map[string]int,
-	baselineSimulation, proposedSimulation []StepStatus,
+	baselineSimulation, proposedSimulation []types.StepStatus,
 ) {
 	for idx, baselineStep := range baselineSimulation {
 		proposedStep := proposedSimulation[idx]
 		diffStrings := []string{fmt.Sprintf("Diffs for Execution step %d", idx+1)}
 
 		for dt := range deviceTypes {
-			bworkers := baselineStep.idleBots[dt]
-			pworkers := proposedStep.idleBots[dt]
+			bworkers := baselineStep.IdleBots[dt]
+			pworkers := proposedStep.IdleBots[dt]
 			if bworkers != pworkers {
 				s := fmt.Sprintf(
 					"Diff available workers: %s %d | %d",
@@ -592,8 +594,8 @@ func reportSimulationDifferences(
 				)
 				diffStrings = append(diffStrings, s)
 			}
-			bpending := baselineStep.waitingTimes[dt]
-			ppending := proposedStep.waitingTimes[dt]
+			bpending := baselineStep.WaitingTimes[dt]
+			ppending := proposedStep.WaitingTimes[dt]
 			if bpending != ppending {
 				s := fmt.Sprintf(
 					"Diff in pending minutes: %s %f | %f",
@@ -605,27 +607,27 @@ func reportSimulationDifferences(
 			}
 		}
 
-		if len(baselineStep.runningTasks) != len(proposedStep.runningTasks) {
+		if len(baselineStep.RunningTasks) != len(proposedStep.RunningTasks) {
 			s := fmt.Sprintf(
 				"Diff runningTasks length: %d | %d",
-				len(baselineStep.runningTasks),
-				len(proposedStep.runningTasks),
+				len(baselineStep.RunningTasks),
+				len(proposedStep.RunningTasks),
 			)
 			diffStrings = append(diffStrings, s)
 		}
-		if len(baselineStep.waitingTasks) != len(proposedStep.waitingTasks) {
+		if len(baselineStep.WaitingTasks) != len(proposedStep.WaitingTasks) {
 			s := fmt.Sprintf(
 				"Diff waitingTasks length: %d | %d",
-				len(baselineStep.waitingTasks),
-				len(proposedStep.waitingTasks),
+				len(baselineStep.WaitingTasks),
+				len(proposedStep.WaitingTasks),
 			)
 			diffStrings = append(diffStrings, s)
 		}
-		if len(baselineStep.taskRuns) != len(proposedStep.taskRuns) {
+		if len(baselineStep.TaskRuns) != len(proposedStep.TaskRuns) {
 			s := fmt.Sprintf(
 				"Diff scheduledRuns length: %d | %d",
-				len(baselineStep.taskRuns),
-				len(proposedStep.taskRuns),
+				len(baselineStep.TaskRuns),
+				len(proposedStep.TaskRuns),
 			)
 			diffStrings = append(diffStrings, s)
 		}

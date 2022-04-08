@@ -1,10 +1,7 @@
 // Copyright 2022 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-
-package main
-
-import "time"
+package queries
 
 // HelperFunctions is a series of UDFs that can be prepended to queries to reduce duplicated code.
 var HelperFunctions string = `
@@ -48,8 +45,8 @@ AS (
 );
 `
 
-// AvgTaskRuntimeQuery is a query that fetches the average runtime for builder subtasks.
-var AvgTaskRuntimeQuery string = `
+// AvgTaskRuntime is a query that fetches the average runtime for builder subtasks.
+var AvgTaskRuntime string = `
 SELECT
   CAST(avg(TIMESTAMP_DIFF(end_time, start_time, MICROSECOND)) AS Integer)
   * 1000 AS runtime_nanos
@@ -62,13 +59,8 @@ WHERE
 
 `
 
-// AvgTaskDuration is the average duration of a builder subtask.
-type AvgTaskDuration struct {
-	AvgDuration time.Duration `json:"runtime_nanos"`
-}
-
-// BotCountQuery is a query that fetches counts of distinct machine ids during specified timeframe.
-var BotCountQuery string = HelperFunctions + `
+// BotCounts is a query that fetches counts of distinct machine ids during specified timeframe.
+var BotCounts string = HelperFunctions + `
 WITH
   bot_events_all AS (
     SELECT * FROM chrome-swarming.swarming.bot_events
@@ -89,14 +81,8 @@ WHERE
 GROUP BY device_type
 `
 
-// DeviceCount represents the number of available devices of a specific type.
-type DeviceCount struct {
-	DeviceType string `json:"device_type"`
-	BotCount   int    `json:"bot_count"`
-}
-
-// TestingTasksQuery is a query that fetches builder subtasks over the specified timeframe.
-var TestingTasksQuery string = HelperFunctions + `
+// TestingTasks is a query that fetches builder subtasks over the specified timeframe.
+var TestingTasks string = HelperFunctions + `
 WITH
   build_info AS (
     SELECT
@@ -161,18 +147,8 @@ WITH
 SELECT * FROM device_testing_tasks
 `
 
-// TestingTask is a builder testing subtask.
-type TestingTask struct {
-	Builder         string        `json:"builder"`
-	CreateTime      time.Time     `json:"create_time_nanos"`
-	Duration        time.Duration `json:"task_duration_nanos"`
-	PendingDuration time.Duration `json:"pending_duration_nanos"`
-	DeviceType      string        `json:"device_type"`
-	IsTry           bool          `json:"is_try"`
-}
-
-// BuilderTestingTaskProfileQuery is a query that fetches the average machine footprint of a builder.
-var BuilderTestingTaskProfileQuery = HelperFunctions + `
+// BuilderTestingTaskProfiles is a query that fetches the average machine footprint of a builder.
+var BuilderTestingTaskProfiles = HelperFunctions + `
 WITH
   build_info AS (
     SELECT
@@ -318,25 +294,9 @@ LEFT JOIN device_footprints
   ON builder_stats_all.builder = device_footprints.builder
 `
 
-// BuilderProfile is a collection of statistics about a builder.
-type BuilderProfile struct {
-	Builder              string                   `json:"builder"`
-	NumBuilds            int                      `json:"num_builds"`
-	FlakeRate            float32                  `json:"flake_rate"`
-	AverageBuildDuration time.Duration            `json:"avg_build_duration"`
-	DeviceFootprints     []BuilderDeviceFootprint `json:"device_footprints"`
-}
-
-// BuilderDeviceFootprint is the average device usage of a builder.
-type BuilderDeviceFootprint struct {
-	DeviceType          string        `json:"device_type"`
-	AverageTasks        int           `json:"avg_tasks"`
-	AverageTaskDuration time.Duration `json:"avg_task_duration"`
-}
-
-// CommitQueueAttemptsQuery is a query that fetches all CQ attempts during the period of interest
+// CommitQueueAttempts is a query that fetches all CQ attempts during the period of interest
 // The results will be used to trigger builders that have been added to CQ
-var CommitQueueAttemptsQuery = `
+var CommitQueueAttempts = `
 SELECT
   start_time,
   config_group
@@ -346,9 +306,3 @@ WHERE
   AND start_time < @EndTime
 ORDER BY start_time ASC
 `
-
-// CommitQueueAttempt is a record of an attempt to verify a change for a particular project.
-type CommitQueueAttempt struct {
-	StartTime   time.Time `json:"start_time"`
-	ConfigGroup string    `json:"config_group"`
-}

@@ -5,10 +5,7 @@
 package main
 
 import (
-	"time"
-
 	"github.com/maruel/subcommands"
-
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
 )
@@ -37,13 +34,4 @@ func (c *commonFlags) Parse() error {
 	var err error
 	c.parsedAuthOpts, err = c.authFlags.Options()
 	return err
-}
-
-type StepStatus struct {
-	currentTime  time.Time
-	runningTasks []TestingTask
-	waitingTasks []TestingTask
-	idleBots     map[string]int
-	taskRuns     []TestingTask
-	waitingTimes map[string]time.Duration
 }
