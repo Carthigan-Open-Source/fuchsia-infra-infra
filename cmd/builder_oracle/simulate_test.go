@@ -17,7 +17,7 @@ func TestSimulate(t *testing.T) {
 	// default test vars
 	startTime := time.Now()
 	endTime := startTime.Add(30 * time.Minute)
-	idleBots := map[string]int{"a": 3, "b": 1}
+	idleBots := map[string]int{"internal_a": 3, "internal_b": 1, "external_a": 3, "external_b": 1}
 	commitQueueAttempts := []types.CommitQueueAttempt{
 		{
 			StartTime:   time.Now().Add(30 * time.Second),
@@ -69,32 +69,26 @@ func TestSimulate(t *testing.T) {
 			name: "Returns nonzero waitingTimes with limited worker bandwidth",
 			cmd:  &simulateCmd{},
 			taskRuns: []types.TestingTask{
+				// releases the bot at 90s
 				{
 					Builder:         "builder_b",
-					CreateTime:      startTime.Add(30 * time.Second),
-					Duration:        6 * time.Minute,
+					CreateTime:      startTime,
+					Duration:        10 * time.Second,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           true,
 				},
+				// releases the bot at 170s
 				{
 					Builder:         "builder_b",
-					CreateTime:      startTime.Add(45 * time.Second),
-					Duration:        1 * time.Minute,
+					CreateTime:      startTime.Add(75 * time.Second),
+					Duration:        10 * time.Second,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           true,
-				},
-				{
-					Builder:         "builder_b",
-					CreateTime:      startTime.Add(60 * time.Second),
-					Duration:        6 * time.Minute,
-					PendingDuration: 0,
-					DeviceType:      "a",
-					IsTry:           false,
 				},
 			},
-			expected: map[string]time.Duration{"b": 7*time.Minute + 5*time.Second},
+			expected: map[string]time.Duration{"internal_b": 15 * time.Second},
 		},
 		{
 			name: "Can remove runs using cqRemove",
@@ -107,7 +101,7 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           false,
 				},
 				{
@@ -115,7 +109,7 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           true,
 				},
 				{
@@ -123,7 +117,7 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           true,
 				},
 			},
@@ -140,7 +134,7 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           true,
 				},
 				{
@@ -148,7 +142,7 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           false,
 				},
 				{
@@ -156,7 +150,7 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           false,
 				},
 			},
@@ -173,11 +167,11 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        1 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "internal_b",
 					IsTry:           true,
 				},
 			},
-			expected: map[string]time.Duration{"b": 2*time.Minute + 20*time.Second},
+			expected: map[string]time.Duration{"internal_b": 2*time.Minute + 20*time.Second},
 		},
 		{
 			name: "Can add runs using cqAdd",
@@ -190,11 +184,11 @@ func TestSimulate(t *testing.T) {
 					CreateTime:      startTime,
 					Duration:        1 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "external_b",
 					IsTry:           true,
 				},
 			},
-			expected: map[string]time.Duration{"b": 1*time.Minute + 50*time.Second},
+			expected: map[string]time.Duration{"external_b": 1*time.Minute + 50*time.Second},
 		},
 	}
 
@@ -287,7 +281,7 @@ func TestProcessCiTriggers(t *testing.T) {
 					CreateTime:      currTime,
 					Duration:        1 * time.Minute,
 					PendingDuration: 0,
-					DeviceType:      "a",
+					DeviceType:      "internal_a",
 					IsTry:           false,
 				},
 			},
@@ -303,10 +297,8 @@ func TestProcessCiTriggers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctcopy := map[string]time.Time{}
 			waitingTasks := []types.TestingTask{}
-			idleBots := map[string]int{
-				"a": 0,
-				"b": 1,
-			}
+			idleBots := map[string]int{"internal_a": 1, "internal_b": 0, "external_a": 1, "external_b": 0}
+
 			for k, v := range tc.ciTriggers {
 				ctcopy[k] = v
 			}
@@ -400,7 +392,7 @@ func TestProcessCqAttempts(t *testing.T) {
 					CreateTime:      currTime,
 					Duration:        30 * time.Second,
 					PendingDuration: 0,
-					DeviceType:      "b",
+					DeviceType:      "external_b",
 					IsTry:           true,
 				},
 			},

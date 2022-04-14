@@ -154,10 +154,12 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 
 	availableBots := map[string]int{}
 	for _, dc := range deviceCounts {
+		// ex: internal_Cavium
 		availableBots[dc.DeviceType] = dc.BotCount
 	}
 	// Arbitrarily large number of GCE hosts, since we can scale these up
-	availableBots["gce"] = math.MaxInt32
+	availableBots["internal_gce"] = math.MaxInt32
+	availableBots["external_gce"] = math.MaxInt32
 
 	log.Print("Fetching testing task runs during period of interest...")
 
@@ -262,7 +264,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		buffer := strings.Repeat(" ", maxLen-len(dt))
 		if c.verbose {
 			fmt.Printf(
-				"%s%s | %f | %f | %f | %f\n",
+				"%s%s | %.2f | %.2f | %.2f | %.2f\n",
 				dt,
 				buffer,
 				(proposed.waitingTimes[dt] - baseline.waitingTimes[dt]).Minutes(),
@@ -271,7 +273,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 				historicalPending[dt].Minutes())
 		} else {
 			fmt.Printf(
-				"%s%s | %f | %f | %f\n",
+				"%s%s | %.2f | %.2f | %.2f\n",
 				dt,
 				buffer,
 				(proposed.waitingTimes[dt] - baseline.waitingTimes[dt]).Minutes(),
@@ -286,7 +288,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	for _, dt := range dts {
 		buffer := strings.Repeat(" ", maxLen-len(dt))
 		fmt.Printf(
-			"%s%s | %f | %f | %f\n",
+			"%s%s | %.2f | %.2f | %.2f\n",
 			dt,
 			buffer,
 			(proposed.runtimes[dt] - baseline.runtimes[dt]).Hours(),
@@ -496,12 +498,13 @@ func (s *Simulator) processCITriggers() {
 			// Trigger all subtasks in profile.
 			for _, deviceFootprint := range s.builderProfiles[builder].DeviceFootprints {
 				for i := 0; i < deviceFootprint.AverageTasks; i++ {
+					// Internal CI
 					task := types.TestingTask{
 						Builder:         builder,
 						CreateTime:      s.currTime,
 						Duration:        deviceFootprint.AverageTaskDuration,
 						PendingDuration: 0,
-						DeviceType:      deviceFootprint.DeviceType,
+						DeviceType:      "internal_" + deviceFootprint.DeviceType,
 						IsTry:           false,
 					}
 					s.waitingTasks = append(s.waitingTasks, task)
@@ -520,6 +523,11 @@ func (s *Simulator) processCITriggers() {
 // enabled for.
 func (s *Simulator) processCQAttempts() {
 	for ; len(s.cqAttempts) > 0 && (s.cqAttempts)[0].StartTime.Before(s.currTime); s.cqAttempts = s.cqAttempts[1:] {
+		cqAttempt := s.cqAttempts[0]
+		externality := "internal_"
+		if strings.HasPrefix(cqAttempt.ConfigGroup, "fuchsia") {
+			externality = "external_"
+		}
 		for _, builder := range s.cqAdd {
 			// Trigger all subtasks in profile.
 			for _, deviceFootprint := range s.builderProfiles[builder].DeviceFootprints {
@@ -529,7 +537,7 @@ func (s *Simulator) processCQAttempts() {
 						CreateTime:      s.currTime,
 						Duration:        deviceFootprint.AverageTaskDuration,
 						PendingDuration: 0,
-						DeviceType:      deviceFootprint.DeviceType,
+						DeviceType:      externality + deviceFootprint.DeviceType,
 						IsTry:           true,
 					}
 					s.waitingTasks = append(s.waitingTasks, task)

@@ -63,13 +63,13 @@ WHERE
 var BotCounts string = HelperFunctions + `
 WITH
   bot_events_all AS (
-    SELECT * FROM chrome-swarming.swarming.bot_events
+    SELECT *, "internal" as externality FROM chrome-swarming.swarming.bot_events
     UNION ALL
-    (SELECT * FROM chromium-swarm.swarming.bot_events)
+    (SELECT *, "external" as externality FROM chromium-swarm.swarming.bot_events)
   )
 SELECT
-  TO_MACHINE(r) AS device_type,
-  COUNT(DISTINCT r.bot.bot_id) AS bot_count
+  CONCAT(externality, '_', TO_MACHINE(r)) AS device_type,
+  COUNT(DISTINCT r.bot.bot_id) AS bot_count,
 FROM bot_events_all AS r
 WHERE
   r.event_time >= @StartTime
@@ -107,9 +107,9 @@ WITH
         IN (2, 3, 4, 5, 6)
   ),
   swarming_all AS (
-    SELECT * FROM chrome-swarming.swarming.task_results_summary
+    SELECT *, "internal" as externality FROM chrome-swarming.swarming.task_results_summary
     UNION ALL
-    (SELECT * FROM chromium-swarm.swarming.task_results_summary)
+    (SELECT *, "external" as externality FROM chromium-swarm.swarming.task_results_summary)
   ),
   task_info_all AS (
     SELECT
@@ -118,7 +118,7 @@ WITH
       TIMESTAMP_DIFF(c.start_time, c.create_time, MICROSECOND) * 1000
         AS pending_duration_nanos,
       request.root_task_id,
-      TO_MACHINE(c) AS device_type
+      CONCAT(c.externality, '_', TO_MACHINE(c)) AS device_type,
     FROM swarming_all AS c
     WHERE
       c.create_time >= @StartTime
@@ -179,7 +179,7 @@ WITH
       TIMESTAMP_DIFF(c.start_time, c.create_time, MICROSECOND) * 1000
         AS pending_duration_nanos,
       request.root_task_id,
-      TO_MACHINE(c) AS device_type
+      TO_MACHINE(c) AS device_type,
     FROM swarming_all AS c
     WHERE
       c.create_time >= @StartTime
@@ -216,7 +216,7 @@ WITH
           CAST(avg(num_tasks) AS int) AS avg_tasks,
           ROUND(avg(avg_task_duration)) AS avg_task_duration,
           builder,
-          device_type
+          device_type,
         FROM
           (
             SELECT
