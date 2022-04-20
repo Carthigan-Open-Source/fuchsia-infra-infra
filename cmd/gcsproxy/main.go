@@ -448,15 +448,3 @@ func httpClient(ctx context.Context, credFile string) (*http.Client, error) {
 	}
 	return oauth2.NewClient(ctx, creds.TokenSource), nil
 }
-
-func isIn(s string, l []string) bool {
-	if l == nil {
-		return false
-	}
-	for _, t := range l {
-		if s == t {
-			return true
-		}
-	}
-	return false
-}

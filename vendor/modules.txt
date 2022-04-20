@@ -439,6 +439,11 @@ go.skia.org/infra/go/util
 # golang.org/x/crypto v0.0.0-20211215153901-e495a2d5b3d3
 ## explicit; go 1.17
 golang.org/x/crypto/ssh/terminal
+# golang.org/x/exp v0.0.0-20220414153411-bcd21879b8fd
+## explicit; go 1.18
+golang.org/x/exp/constraints
+golang.org/x/exp/maps
+golang.org/x/exp/slices
 # golang.org/x/net v0.0.0-20211215060638-4ddde0e984e9
 ## explicit; go 1.17
 golang.org/x/net/context

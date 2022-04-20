@@ -10,13 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/common"
+	"golang.org/x/exp/maps"
+	"golang.org/x/exp/slices"
 
 	"go.fuchsia.dev/infra/flagutil"
 )
@@ -159,10 +160,8 @@ type cipdResolver struct {
 // tag).
 func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePackages []string) ([]string, error) {
 	for _, sp := range strictPackages {
-		for _, fp := range flexiblePackages {
-			if sp == fp {
-				return nil, fmt.Errorf("package %q cannot be both strict and flexible", sp)
-			}
+		if slices.Contains(flexiblePackages, sp) {
+			return nil, fmt.Errorf("package %q cannot be both strict and flexible", sp)
 		}
 	}
 
@@ -337,12 +336,9 @@ func (ts tagSet) contains(t string) bool {
 
 // keys returns the names of all tags in the set, sorted by age (oldest first).
 func (ts tagSet) keys() []string {
-	var tags []cipd.TagInfo
-	for _, t := range ts {
-		tags = append(tags, t)
-	}
-	sort.Slice(tags, func(i, j int) bool {
-		return tags[i].RegisteredTs.Before(tags[j].RegisteredTs)
+	tags := maps.Values(ts)
+	slices.SortFunc(tags, func(a, b cipd.TagInfo) bool {
+		return a.RegisteredTs.Before(b.RegisteredTs)
 	})
 	var res []string
 	for _, t := range tags {

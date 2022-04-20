@@ -23,6 +23,8 @@ import (
 	"go.fuchsia.dev/infra/cmd/builder_oracle/queries"
 	"go.fuchsia.dev/infra/cmd/builder_oracle/types"
 	"go.fuchsia.dev/infra/flagutil"
+	"golang.org/x/exp/maps"
+	"golang.org/x/exp/slices"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 )
@@ -253,10 +255,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		fmt.Println("device type | delta | baseline | proposed")
 	}
 
-	var dts []string
-	for k := range availableBots {
-		dts = append(dts, k)
-	}
+	dts := maps.Keys(availableBots)
 	sort.Strings(dts)
 
 	maxLen := maxLength(availableBots)
@@ -374,15 +373,11 @@ func (s *Simulator) simulate() SimulateResults {
 		}
 
 		// Log this step in the simulation for debugging.
-		idleBotsCopy := map[string]int{}
-		for k, v := range s.idleBots {
-			idleBotsCopy[k] = v
-		}
 		s.stepResults = append(s.stepResults, types.StepStatus{
 			CurrentTime:  s.currTime,
 			RunningTasks: s.runningTasks,
 			WaitingTasks: s.waitingTasks,
-			IdleBots:     idleBotsCopy,
+			IdleBots:     maps.Clone(s.idleBots),
 			TaskRuns:     s.taskRuns,
 			WaitingTimes: s.waitingTimes,
 		})
@@ -399,10 +394,7 @@ func (s *Simulator) initVars() {
 	s.runtimes = map[string]time.Duration{}
 	s.recoveringBots = []RecoveringBot{}
 	s.stepResults = []types.StepStatus{}
-	s.idleBots = map[string]int{}
-	for k, v := range s.originalIdleBots {
-		s.idleBots[k] = v
-	}
+	s.idleBots = maps.Clone(s.originalIdleBots)
 	// This is a rough approximation for adding builders to CI. This assumes
 	// that there is a constant influx of CLs to merit triggering the builder
 	// after each run has completed.
@@ -434,7 +426,7 @@ func (s *Simulator) processFinishedTasks() {
 	var updatedRunningTasks []types.TestingTask
 	for _, task := range s.runningTasks {
 		if s.currTime.After(task.CreateTime.Add(task.Duration)) {
-			if contains(recoveryExcludedBots, task.DeviceType) {
+			if slices.Contains(recoveryExcludedBots, task.DeviceType) {
 				s.idleBots[task.DeviceType] += 1
 			} else {
 				s.recoveringBots = append(
@@ -460,11 +452,11 @@ func (s *Simulator) processWaitingTasks() {
 		if !s.baseline {
 			// Drop the task if it is proposed for removal in ci/cqRemove
 			if task.IsTry && len(s.cqRemove) > 0 {
-				if contains(s.cqRemove, task.Builder) {
+				if slices.Contains(s.cqRemove, task.Builder) {
 					continue
 				}
 			} else if !task.IsTry && len(s.ciRemove) > 0 {
-				if contains(s.ciRemove, task.Builder) {
+				if slices.Contains(s.ciRemove, task.Builder) {
 					continue
 				}
 			}
@@ -647,16 +639,6 @@ func reportSimulationDifferences(
 			log.Print("\n")
 		}
 	}
-}
-
-func contains(s []string, str string) bool {
-	for _, v := range s {
-		if v == str {
-			return true
-		}
-	}
-
-	return false
 }
 
 func maxLength(s map[string]int) int {

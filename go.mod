@@ -1,6 +1,6 @@
 module go.fuchsia.dev/infra
 
-go 1.17
+go 1.18
 
 require (
 	cloud.google.com/go/bigquery v1.25.0
@@ -78,6 +78,7 @@ require (
 	github.com/zeebo/bencode v1.0.0 // indirect
 	go.opencensus.io v0.23.0 // indirect
 	golang.org/x/crypto v0.0.0-20211215153901-e495a2d5b3d3 // indirect
+	golang.org/x/exp v0.0.0-20220414153411-bcd21879b8fd // indirect
 	golang.org/x/net v0.0.0-20211215060638-4ddde0e984e9 // indirect
 	golang.org/x/sys v0.0.0-20220128215802-99c3d69c2c27 // indirect
 	golang.org/x/term v0.0.0-20210927222741-03fcf44c2211 // indirect
