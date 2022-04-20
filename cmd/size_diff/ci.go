@@ -136,7 +136,7 @@ func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.Buil
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
 				Delay:   time.Minute,
-				Retries: 5,
+				Retries: 10,
 			},
 			Multiplier: 1,
 		}
