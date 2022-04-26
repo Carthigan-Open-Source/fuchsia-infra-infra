@@ -241,14 +241,23 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 // filterCommonTags returns a subset S of candidateTags for which there exists
 // an instance I of each package where I is tagged with every tag in S.
 func (cr *cipdResolver) filterCommonTags(ctx context.Context, pkgs []string, candidateTags tagSet) (tagSet, error) {
-	for tag := range candidateTags {
+	allTags := maps.Values(candidateTags)
+	// Sort tags in reverse chronological order (newest first) to make sure we
+	// select the newest set of instances possible. This is only a best effort
+	// because tags may be registered out of order, so there's no guarantee that
+	// the timestamp ordering corresponds to the version ordering.
+	slices.SortFunc(allTags, func(a, b cipd.TagInfo) bool {
+		return b.RegisteredTs.Before(a.RegisteredTs)
+	})
+
+	for _, tagInfo := range allTags {
 		commonTags := candidateTags.copy()
 		for _, pkg := range pkgs {
 			if len(commonTags) == 0 {
 				break
 			}
 
-			tags, _, err := cr.listTags(ctx, pkg, tag)
+			tags, _, err := cr.listTags(ctx, pkg, tagInfo.Tag)
 			if err != nil {
 				return nil, err
 			}

@@ -272,6 +272,54 @@ func TestResolver(t *testing.T) {
 			want: nil,
 		},
 		{
+			// Either version:0.9 or version:1.0 is a valid selection, but they
+			// point to different instances for one of the packages, so we
+			// should prefer the newer tag.
+			name:     "always selects newest possible version",
+			flexible: []string{"bar", "foo"},
+			db: map[string][]fakeInstance{
+				"bar": {
+					// Latest version of "bar" is pinned to a version that
+					// doesn't exist for "foo", so "foo" must be chosen as the
+					// anchor package. This triggers the condition we care
+					// about, where version:1.0 is chosen even when "foo" is the
+					// anchor package.
+					{
+						ref:  "latest",
+						tags: []string{"version:1.1"},
+					},
+					{
+						tags: []string{"version:1.0"},
+					},
+					{
+						tags: []string{"version:0.9"},
+					},
+				},
+				"foo": {
+					{
+						ref: "latest",
+						// The correctness of this test case relies on the
+						// RegisteredTs for the version:0.9 tag being earlier
+						// than the RegisteredTs for the version:1.0 tag, which
+						// is not guaranteed to be the case (versions may be
+						// registered out of order) but will generally be the
+						// case.
+						tags: []string{"version:0.9", "version:1.0"},
+					},
+				},
+			},
+			// version:0.9 would also be valid but it identifies a different set
+			// of package instances, and we should prefer to roll to as new a
+			// set of instances as possible.
+			//
+			// We shouldn't even include version:0.9 in the output because the
+			// output should unambiguously identify a set of instances. This
+			// makes it possible for a roller to determine if a set of package
+			// pins is already up-to-date just by checking whether the currently
+			// pinned version is in the set of resolved versions.
+			want: []string{"version:1.0"},
+		},
+		{
 			// version:0.8 exists for all the packages, but the latest ref has
 			// advanced to a later version for each package so version:0.8
 			// cannot be used as an anchor. However, no later version exists for
@@ -385,7 +433,12 @@ func newFakeCIPDClient(db map[string][]fakeInstance) *fakeCIPDClient {
 			baseTime := time.Now().Add(-24 * time.Hour)
 			for i, tag := range inst.tags {
 				res.Tags = append(res.Tags, cipd.TagInfo{
-					Tag:          tag,
+					Tag: tag,
+					// Add a fake timestamp to the tag to support logic that
+					// depends on timestamps. For simplicity we assume the
+					// timestamp for the different tags on this instance should
+					// be increasing, to make it easier to add tags with
+					// different timestamps on a single fake instance.
 					RegisteredTs: cipd.UnixTime(baseTime.Add(time.Duration(i) * time.Minute)),
 				})
 			}
