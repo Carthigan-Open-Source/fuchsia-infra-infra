@@ -147,11 +147,21 @@ type cipdResolver struct {
 //    any instance of P. If `strictPackages` is empty, then at least one package
 //    in `flexiblePackages` (the "anchor" package) will have an instance with
 //    all the tags in T and having had `ref` attached at some point.
+// 3. T uniquely identifies a set of package instances; i.e. each tag in T
+//    points to the same instance for each package. This is important so that a
+//    roller calling this tool can check to see if the currently pinned version
+//    of a set of packages is up-to-date just by checking to see if it's present
+//    in the set of resolved tags.
+// 4. T is the newest of all such sets of tags (as determined by the timestamps
+//    at which the tags are registered), which ensures that a roller using this
+//    tool will always roll to the latest possible version of a set of packages,
+//    and won't stall on an older version.
 //
-// It returns a slice of tags corresponding to T, sorted in approximately
+// resolve returns a slice of tags corresponding to T, sorted in approximately
 // chronological order (oldest first). A client may safely pin all the packages
-// to any of the returned tags, but it's generally best to use only the oldest
-// tag to avoid no-op rolls as new tags are attached.
+// to any of the returned tags, but it's strongly recommended to use only the
+// oldest tag to avoid no-op rolls as new tags are attached to existing
+// instances.
 //
 // Note that the resolution logic assumes that tags are immutable, which is true
 // by convention but not guaranteed by CIPD's backend - a tag can be detached
