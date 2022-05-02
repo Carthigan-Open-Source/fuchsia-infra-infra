@@ -207,6 +207,14 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 		if err != nil {
 			return nil, err
 		}
+
+		if len(commonTags) == 0 {
+			return nil, fmt.Errorf(
+				"failed to find common tags; none of the strict packages "+
+					"with the %q ref is currently pinned to a version that is "+
+					"available for all packages", cr.ref)
+		}
+
 		return commonTags.keys(), nil
 	}
 

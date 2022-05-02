@@ -269,7 +269,7 @@ func TestResolver(t *testing.T) {
 					},
 				},
 			},
-			want: nil,
+			wantErr: "failed to find common tags",
 		},
 		{
 			// Either version:0.9 or version:1.0 is a valid selection, but they
