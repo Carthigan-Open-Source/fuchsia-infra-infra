@@ -78,11 +78,11 @@ func (e *fileEdit) String() string {
 
 // newFileEdit returns a fileEdit for a filepath:contents string.
 func newFileEdit(editStr string) (*fileEdit, error) {
-	sp := strings.Split(editStr, ":")
-	if len(sp) != 2 {
+	fp, c, found := strings.Cut(editStr, ":")
+	if !found {
 		return nil, fmt.Errorf("%q is not of format filepath:contents", editStr)
 	}
-	return &fileEdit{filepath: sp[0], contents: sp[1]}, nil
+	return &fileEdit{filepath: fp, contents: c}, nil
 }
 
 // fileEdits is a flag.Getter implementation representing a []*fileEdit.

@@ -26,6 +26,14 @@ func TestNewFileEdit(t *testing.T) {
 			expectedErr: false,
 		},
 		{
+			input: "path/to/file:test-contents:with-another-colon",
+			expected: &fileEdit{
+				filepath: "path/to/file",
+				contents: "test-contents:with-another-colon",
+			},
+			expectedErr: false,
+		},
+		{
 			input:       "invalid-input",
 			expected:    nil,
 			expectedErr: true,
