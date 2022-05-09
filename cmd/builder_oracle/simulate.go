@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/ioutil"
 	"log"
-	"math"
 	"os"
 	"sort"
 	"strings"
@@ -32,6 +31,13 @@ import (
 const simulateLongDesc = `
 Simulate the impact of adding or removing builders to/from CQ or CI.
 `
+
+// We recommend that tests constrain their flake rates to 3% or lower.
+const flakeThreshold = 0.03
+
+// This scalar allows us to squirrel away an extra amount of capacity so that we
+// can handle unforeseen changes to our usage or availability.
+const secretBotStash = 0.2
 
 func cmdSimulate(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
@@ -157,11 +163,8 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	availableBots := map[string]int{}
 	for _, dc := range deviceCounts {
 		// ex: internal_Cavium
-		availableBots[dc.DeviceType] = dc.BotCount
+		availableBots[dc.DeviceType] = int((1 - secretBotStash) * float64(dc.BotCount))
 	}
-	// Arbitrarily large number of GCE hosts, since we can scale these up
-	availableBots["internal_gce"] = math.MaxInt32
-	availableBots["external_gce"] = math.MaxInt32
 
 	log.Print("Fetching testing task runs during period of interest...")
 
@@ -245,63 +248,213 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	}
 
 	if c.veryVerbose {
-		reportSimulationDifferences(availableBots, baseline.stepResults, proposed.stepResults)
+		reportSimulationDifferences(availableBots, baseline.StepResults, proposed.StepResults)
 	}
 
-	fmt.Println("\nDifference in hardware pending times (in minutes):")
-	if c.verbose {
-		fmt.Println("device type | delta | baseline | proposed | historical")
-	} else {
-		fmt.Println("device type | delta | baseline | proposed")
-	}
-
-	dts := maps.Keys(availableBots)
-	sort.Strings(dts)
-
-	maxLen := maxLength(availableBots)
-	for _, dt := range dts {
-		buffer := strings.Repeat(" ", maxLen-len(dt))
-		if c.verbose {
-			fmt.Printf(
-				"%s%s | %.2f | %.2f | %.2f | %.2f\n",
-				dt,
-				buffer,
-				(proposed.waitingTimes[dt] - baseline.waitingTimes[dt]).Minutes(),
-				baseline.waitingTimes[dt].Minutes(),
-				proposed.waitingTimes[dt].Minutes(),
-				historicalPending[dt].Minutes())
-		} else {
-			fmt.Printf(
-				"%s%s | %.2f | %.2f | %.2f\n",
-				dt,
-				buffer,
-				(proposed.waitingTimes[dt] - baseline.waitingTimes[dt]).Minutes(),
-				baseline.waitingTimes[dt].Minutes(),
-				proposed.waitingTimes[dt].Minutes())
-		}
-	}
-
-	fmt.Println("\nDifference in device total runtimes (in hours):")
-	fmt.Println("device type | delta | baseline | proposed")
-
-	for _, dt := range dts {
-		buffer := strings.Repeat(" ", maxLen-len(dt))
-		fmt.Printf(
-			"%s%s | %.2f | %.2f | %.2f\n",
-			dt,
-			buffer,
-			(proposed.runtimes[dt] - baseline.runtimes[dt]).Hours(),
-			baseline.runtimes[dt].Hours(),
-			proposed.runtimes[dt].Hours())
-	}
+	c.reportRecommendation(
+		availableBots,
+		baseline,
+		proposed,
+		historicalPending,
+		builderProfileMap,
+	)
 
 	return nil
 }
 
+// reportRecommendation is a function that prints out any recommended actions
+// for proposed changes.  If no changes are detected, it prints out the raw stats.
+func (c *simulateCmd) reportRecommendation(
+	availableBots map[string]int,
+	baseline SimulateResults,
+	proposed SimulateResults,
+	historicalPending map[string]time.Duration,
+	builderProfiles map[string]types.BuilderProfile) {
+
+	dts := maps.Keys(availableBots)
+	sort.Strings(dts)
+
+	// special case if someone invokes simulate with no builder changes
+	if len(c.cqAdd)+len(c.ciAdd)+len(c.ciRemove)+len(c.cqRemove) == 0 {
+		fmt.Println("No changes to builders detected, reporting raw statistics")
+		for _, dt := range dts {
+			fmt.Println(dt)
+			fmt.Printf(
+				"Average simulated pending time: %.2f seconds\n",
+				baseline.BotStats[dt].PendingMean.Seconds(),
+			)
+
+			fmt.Printf(
+				"P75 simulated pending time: %.2f seconds\n",
+				baseline.BotStats[dt].PendingP75.Seconds(),
+			)
+			fmt.Printf(
+				"P99 simulated pending time: %.2f seconds\n",
+				baseline.BotStats[dt].PendingP99.Seconds(),
+			)
+			fmt.Printf(
+				"Simulated device availability: %.2f %%\n",
+				baseline.BotStats[dt].AvailableCapacityPercent,
+			)
+			fmt.Println("Builders using this device:")
+			sort.Strings(baseline.BotStats[dt].Builders)
+			for _, builder := range baseline.BotStats[dt].Builders {
+				fmt.Println("     " + builder)
+			}
+			fmt.Print("\n")
+		}
+		return
+	}
+
+	// Identify longpole builders.
+	// TODO(fxbug.dev/99233): refine this to per-project analysis.
+	builderDurations := []time.Duration{}
+	for _, bp := range builderProfiles {
+		builderDurations = append(builderDurations, bp.AverageBuildDuration)
+	}
+	slices.Sort(builderDurations)
+	durationP90 := percentile(builderDurations, 90)
+
+	// Go through added builders and report any warnings.
+	addedBuilders := c.ciAdd
+	for _, builder := range c.cqAdd {
+		if !slices.Contains(addedBuilders, builder) {
+			addedBuilders = append(addedBuilders, builder)
+		}
+	}
+
+	warningCount := 0
+	benefitCount := 0
+	for _, builder := range addedBuilders {
+
+		profile := builderProfiles[builder]
+		// Raise warning if low count of builds recorded for added builders.
+		if profile.NumBuilds == 0 {
+			fmt.Printf(
+				"WARNING: zero runs detected for added builder %s. Proceed with caution, as impact to infrastructure is unquantified.\n\n",
+				builder,
+			)
+			warningCount++
+		} else if profile.NumBuilds < 10 {
+			fmt.Printf(
+				"WARNING: added builder %s's profile was based off of a statistically low number of recorded runs, simulation fidelity may be impacted.\n\n",
+				builder,
+			)
+			warningCount++
+		}
+
+		// Raise warning if builder is a long pole.
+		// TODO(fxbug.dev/99233): Make this per project
+		if profile.AverageBuildDuration > durationP90 {
+			fmt.Printf(
+				"WARNING: added builder %s is a long pole for the context it is running in at %0.2f seconds.\n\n",
+				builder,
+				profile.AverageBuildDuration.Seconds(),
+			)
+			warningCount++
+		}
+
+		// Raise warning if builder is flaky.
+		if profile.FlakeRate > flakeThreshold {
+			fmt.Printf(
+				"WARNING: builder %s added to presubmit has a high flake rate at %.2f%%, this exceeds our recommended flake rate for presubmit.\n\n",
+				builder,
+				100*profile.FlakeRate,
+			)
+			warningCount++
+		}
+	}
+
+	// Raise warning if bot pending times were impacted.
+	for dt, botstat := range baseline.BotStats {
+		deltaAvailableCapacityPercent := proposed.BotStats[dt].AvailableCapacityPercent - botstat.AvailableCapacityPercent
+
+		// We choose the AvailableCapacityPercent as the best proxy for an improvement or detriment
+		// Since the pending times are derived from device availability.
+		if deltaAvailableCapacityPercent < 0 {
+			warningCount++
+			fmt.Printf(
+				"WARNING: Proposed changes reduce the availability of device: %s (details below).\n",
+				dt,
+			)
+			c.printPendingDeltas(
+				dt,
+				proposed.BotStats[dt],
+				botstat,
+			)
+		}
+		if deltaAvailableCapacityPercent > 0 {
+			benefitCount++
+
+			fmt.Printf(
+				"This change will improve the pending times for device %s! (details below).\n",
+				dt,
+			)
+			c.printPendingDeltas(
+				dt,
+				proposed.BotStats[dt],
+				botstat,
+			)
+		}
+	}
+
+	if warningCount > 0 {
+		fmt.Printf(
+			"Builder Oracle found %d issue(s) with the proposed builder changes, please review the warning output.\n",
+			warningCount,
+		)
+	} else if benefitCount > 0 {
+		fmt.Println("Congratulations, these changes made improvements to bot availability, examine the benefits in the output above.")
+	} else {
+		fmt.Printf("No issues detected with proposed changes, you may proceed with confidence!\n")
+	}
+}
+
+// printPendingDeltas is a function that prints the change in pendingTimes for
+// the proposed change.
+func (c *simulateCmd) printPendingDeltas(
+	dt string,
+	proposed DeviceStatistics,
+	baseline DeviceStatistics,
+) {
+	fmt.Println(dt)
+	fmt.Printf(
+		"PendingMean:  (before -> after) %.2f -> %.2f | delta: %.2f\n",
+		baseline.PendingMean.Seconds(),
+		proposed.PendingMean.Seconds(),
+		(proposed.PendingMean - baseline.PendingMean).Seconds(),
+	)
+	fmt.Printf(
+		"PendingP75:   (before -> after) %.2f -> %.2f | delta: %.2f\n",
+		baseline.PendingP75.Seconds(),
+		proposed.PendingP75.Seconds(),
+		(proposed.PendingP75 - baseline.PendingP75).Seconds(),
+	)
+	fmt.Printf(
+		"PendingP99:   (before -> after) %.2f -> %.2f | delta: %.2f\n",
+		baseline.PendingP99.Seconds(),
+		proposed.PendingP99.Seconds(),
+		(proposed.PendingP99 - baseline.PendingP99).Seconds(),
+	)
+	fmt.Printf(
+		"Availability: (before -> after) %.2f%% -> %.2f%% | delta: %.2f%%\n\n",
+		baseline.AvailableCapacityPercent,
+		proposed.AvailableCapacityPercent,
+		proposed.AvailableCapacityPercent-baseline.AvailableCapacityPercent,
+	)
+}
+
 type SimulateResults struct {
-	waitingTimes map[string]time.Duration
-	runtimes     map[string]time.Duration
-	stepResults  []types.StepStatus
+	BotStats    map[string]DeviceStatistics
+	StepResults []types.StepStatus
+}
+
+type DeviceStatistics struct {
+	PendingMean              time.Duration
+	PendingP75               time.Duration
+	PendingP99               time.Duration
+	AvailableCapacityPercent float64
+	Builders                 []string
 }
 
 type RecoveringBot struct {
@@ -318,16 +471,16 @@ type Simulator struct {
 	ciRemove           []string                        // builders removed from ci
 	cqAdd              []string                        // builders added to cq
 	cqRemove           []string                        // builders removed from cq
-	stepResults        []types.StepStatus              // debug logging for observing the simulation in detail
+	StepResults        []types.StepStatus              // debug logging for observing the simulation in detail
+	finishedTasks      []types.TestingTask             // tasks which have completed
 	runningTasks       []types.TestingTask             // tasks that are using a bot and have not completed
 	waitingTasks       []types.TestingTask             // tasks that are waiting for an available bot
 	originalTaskRuns   []types.TestingTask             // historical tasks observed over the simulated period
 	taskRuns           []types.TestingTask             // working copy of originalTaskRuns
 	builderProfiles    map[string]types.BuilderProfile // builder information and bot footprint
+	botAvailability    map[string]time.Duration        // a mapping of bot names to duration that the bot had more than 0 available
 	idleBots           map[string]int                  // working copy of originalIdleBots
 	originalIdleBots   map[string]int                  // available bots for tasks
-	runtimes           map[string]time.Duration        // amount of bot time used by builders
-	waitingTimes       map[string]time.Duration        // amount of time spent waiting for available bots
 	ciTriggers         map[string]time.Time            // next timestamp to trigger new ci builders
 	timestepIncrement  time.Duration                   // how far in time the simulation should move between steps
 	currTime           time.Time                       // the current time in the simulation
@@ -364,37 +517,76 @@ func (s *Simulator) simulate() SimulateResults {
 		s.processWaitingTasks()
 
 		// Increment our waiting and runtime counts.
-		for _, task := range s.waitingTasks {
-			s.waitingTimes[task.DeviceType] += s.timestepIncrement
+		for idx := range s.waitingTasks {
+			s.waitingTasks[idx].PendingDuration += s.timestepIncrement
 		}
 
-		for _, task := range s.runningTasks {
-			s.runtimes[task.DeviceType] += s.timestepIncrement
+		for bot, amt := range s.idleBots {
+			// track if the bot type had units available
+			if amt != 0 {
+				s.botAvailability[bot] += s.timestepIncrement
+			}
 		}
 
 		// Log this step in the simulation for debugging.
-		s.stepResults = append(s.stepResults, types.StepStatus{
+		s.StepResults = append(s.StepResults, types.StepStatus{
 			CurrentTime:  s.currTime,
 			RunningTasks: s.runningTasks,
 			WaitingTasks: s.waitingTasks,
 			IdleBots:     maps.Clone(s.idleBots),
 			TaskRuns:     s.taskRuns,
-			WaitingTimes: s.waitingTimes,
 		})
 	}
-	return SimulateResults{s.waitingTimes, s.runtimes, s.stepResults}
+
+	// Calculate the mean/p50/p99 pending time for tasks per device type
+
+	pendingTimesByBots := map[string][]time.Duration{}
+	uniqueBuildersByBot := map[string][]string{}
+	BotStats := map[string]DeviceStatistics{}
+
+	for _, task := range s.finishedTasks {
+		pendingTimesByBots[task.DeviceType] = append(pendingTimesByBots[task.DeviceType], task.PendingDuration)
+		if !slices.Contains(uniqueBuildersByBot[task.DeviceType], task.Builder) {
+			uniqueBuildersByBot[task.DeviceType] = append(uniqueBuildersByBot[task.DeviceType], task.Builder)
+		}
+	}
+
+	for bot, pt := range pendingTimesByBots {
+		slices.Sort(pt)
+
+		sum := 0 * time.Second
+		for _, p := range pt {
+			sum += p
+		}
+		avg := sum / time.Duration(len(pt))
+		p75 := percentile(pt, 75)
+		p99 := percentile(pt, 99)
+		BotStats[bot] = DeviceStatistics{
+			PendingMean:              avg,
+			PendingP75:               p75,
+			PendingP99:               p99,
+			AvailableCapacityPercent: 100 * float64(s.botAvailability[bot]) / float64(s.endTime.Sub(s.startTime)),
+			Builders:                 uniqueBuildersByBot[bot],
+		}
+	}
+
+	return SimulateResults{
+		BotStats:    BotStats,
+		StepResults: s.StepResults,
+	}
 }
 
 // initVars is a helper that initializes working variables before simulate() calls.
 func (s *Simulator) initVars() {
 	s.timestepIncrement = 5 * time.Second
+	s.finishedTasks = []types.TestingTask{}
 	s.runningTasks = []types.TestingTask{}
 	s.waitingTasks = []types.TestingTask{}
-	s.waitingTimes = map[string]time.Duration{}
-	s.runtimes = map[string]time.Duration{}
 	s.recoveringBots = []RecoveringBot{}
-	s.stepResults = []types.StepStatus{}
 	s.idleBots = maps.Clone(s.originalIdleBots)
+	s.StepResults = []types.StepStatus{}
+	s.botAvailability = map[string]time.Duration{}
+
 	// This is a rough approximation for adding builders to CI. This assumes
 	// that there is a constant influx of CLs to merit triggering the builder
 	// after each run has completed.
@@ -426,6 +618,7 @@ func (s *Simulator) processFinishedTasks() {
 	var updatedRunningTasks []types.TestingTask
 	for _, task := range s.runningTasks {
 		if s.currTime.After(task.CreateTime.Add(task.Duration)) {
+			s.finishedTasks = append(s.finishedTasks, task)
 			if slices.Contains(recoveryExcludedBots, task.DeviceType) {
 				s.idleBots[task.DeviceType] += 1
 			} else {
@@ -476,6 +669,7 @@ func (s *Simulator) processWaitingTasks() {
 func (s *Simulator) processIncomingTasks() {
 	for len(s.taskRuns) > 0 && s.taskRuns[0].CreateTime.Before(s.currTime) {
 		task := s.taskRuns[0]
+		task.PendingDuration = 0
 		s.taskRuns = s.taskRuns[1:]
 		s.waitingTasks = append(s.waitingTasks, task)
 	}
@@ -649,4 +843,8 @@ func maxLength(s map[string]int) int {
 		}
 	}
 	return max
+}
+
+func percentile(d []time.Duration, p int) time.Duration {
+	return d[len(d)*p/100]
 }

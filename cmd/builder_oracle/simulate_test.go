@@ -57,13 +57,13 @@ func TestSimulate(t *testing.T) {
 		name     string
 		cmd      *simulateCmd
 		taskRuns []types.TestingTask
-		expected map[string]time.Duration
+		expected map[string]DeviceStatistics
 	}{
 		{
 			name:     "Handles input of length 0 for taskRuns",
 			cmd:      &simulateCmd{},
 			taskRuns: []types.TestingTask{},
-			expected: map[string]time.Duration{},
+			expected: map[string]DeviceStatistics{},
 		},
 		{
 			name: "Returns nonzero waitingTimes with limited worker bandwidth",
@@ -88,7 +88,15 @@ func TestSimulate(t *testing.T) {
 					IsTry:           true,
 				},
 			},
-			expected: map[string]time.Duration{"internal_b": 15 * time.Second},
+			expected: map[string]DeviceStatistics{
+				"internal_b": {
+					PendingMean:              7500 * time.Millisecond,
+					PendingP75:               15 * time.Second,
+					PendingP99:               15 * time.Second,
+					AvailableCapacityPercent: 90.27777777777777,
+					Builders:                 []string{"builder_b"},
+				},
+			},
 		},
 		{
 			name: "Can remove runs using cqRemove",
@@ -121,7 +129,15 @@ func TestSimulate(t *testing.T) {
 					IsTry:           true,
 				},
 			},
-			expected: map[string]time.Duration{},
+			expected: map[string]DeviceStatistics{
+				"internal_b": {
+					PendingMean:              0 * time.Second,
+					PendingP75:               0 * time.Second,
+					PendingP99:               0 * time.Second,
+					AvailableCapacityPercent: 62.22222222222222,
+					Builders:                 []string{"builder_b"},
+				},
+			},
 		},
 		{
 			name: "Can remove runs using ciRemove",
@@ -154,7 +170,15 @@ func TestSimulate(t *testing.T) {
 					IsTry:           false,
 				},
 			},
-			expected: map[string]time.Duration{},
+			expected: map[string]DeviceStatistics{
+				"internal_b": {
+					PendingMean:              0 * time.Second,
+					PendingP75:               0 * time.Second,
+					PendingP99:               0 * time.Second,
+					AvailableCapacityPercent: 62.22222222222222,
+					Builders:                 []string{"builder_b"},
+				},
+			},
 		},
 		{
 			name: "Can add runs using ciAdd",
@@ -171,7 +195,15 @@ func TestSimulate(t *testing.T) {
 					IsTry:           true,
 				},
 			},
-			expected: map[string]time.Duration{"internal_b": 2*time.Minute + 20*time.Second},
+			expected: map[string]DeviceStatistics{
+				"internal_b": {
+					PendingMean:              20 * time.Second,
+					PendingP75:               0 * time.Second,
+					PendingP99:               140 * time.Second,
+					AvailableCapacityPercent: 47.22222222222222,
+					Builders:                 []string{"builder_b"},
+				},
+			},
 		},
 		{
 			name: "Can add runs using cqAdd",
@@ -188,7 +220,15 @@ func TestSimulate(t *testing.T) {
 					IsTry:           true,
 				},
 			},
-			expected: map[string]time.Duration{"external_b": 1*time.Minute + 50*time.Second},
+			expected: map[string]DeviceStatistics{
+				"external_b": {
+					PendingMean:              55 * time.Second,
+					PendingP75:               110 * time.Second,
+					PendingP99:               110 * time.Second,
+					AvailableCapacityPercent: 87.5,
+					Builders:                 []string{"builder_b"},
+				},
+			},
 		},
 	}
 
@@ -208,7 +248,7 @@ func TestSimulate(t *testing.T) {
 				ciAdd:              tc.cmd.ciAdd,
 			}
 			res := sim.simulate()
-			if diff := cmp.Diff(res.waitingTimes, tc.expected); diff != "" {
+			if diff := cmp.Diff(res.BotStats, tc.expected); diff != "" {
 				t.Fatalf("unexpected output: (-got +want):\n%s", diff)
 			}
 		})
