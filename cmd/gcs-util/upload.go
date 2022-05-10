@@ -19,11 +19,6 @@ import (
 	"google.golang.org/api/option"
 )
 
-const (
-	// The size in bytes at which files will be read and written to GCS.
-	chunkSize = 100 * 1024 * 1024
-)
-
 func cmdUpload(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "upload -source <local-path> -bucket <bucket> -dest <remote-path>",
