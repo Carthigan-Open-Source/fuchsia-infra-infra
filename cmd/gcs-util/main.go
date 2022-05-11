@@ -30,7 +30,6 @@ func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplicatio
 		Title: "Client for interacting with GCS.",
 		Commands: []*subcommands.Command{
 			cmdUp(defaultAuthOpts),
-			cmdUpload(defaultAuthOpts),
 			authcli.SubcommandInfo(defaultAuthOpts, "whoami", false),
 			authcli.SubcommandLogin(defaultAuthOpts, "login", false),
 			authcli.SubcommandLogout(defaultAuthOpts, "logout", false),
