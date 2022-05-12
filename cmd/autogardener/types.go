@@ -1,0 +1,36 @@
+// Copyright 2022 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package main
+
+import (
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	resultpb "go.chromium.org/luci/resultdb/proto/v1"
+)
+
+// failureSignature represents a single failure mode of a Buildbucket build,
+// used for clustering builds to identify common failure modes.
+//
+// A single build might have multiple failure signatures.
+type failureSignature struct {
+	FailedTest    string
+	FailureReason string
+	// TODO(olivernewman): also cluster by build summary text as a fallback.
+}
+
+// buildResult is a convenience type for bundling together the metadata of a
+// build with the failed test results.
+type buildResult struct {
+	Build       *buildbucketpb.Build
+	FailedTests []*resultpb.TestResult
+}
+
+func (b buildResult) integrationRevisionCount() (int, bool) {
+	outputProps := b.Build.Output.Properties.AsMap()
+	count, ok := outputProps["integration-revision-count"]
+	if !ok {
+		return 0, false
+	}
+	return int(count.(float64)), true
+}

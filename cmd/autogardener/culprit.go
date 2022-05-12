@@ -24,8 +24,10 @@ import (
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/grpc/prpc"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
+	"go.fuchsia.dev/infra/functools"
 	"go.fuchsia.dev/infra/gitiles"
 	"google.golang.org/api/option"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 func cmdCulprit(authOpts auth.Options) *subcommands.Command {
@@ -91,28 +93,6 @@ func (c *culpritCmd) Run(a subcommands.Application, _ []string, _ subcommands.En
 	return 0
 }
 
-func (c *culpritCmd) main() error {
-	ctx := gologger.StdConfig.Use(context.Background())
-	logging.SetLevel(ctx, logging.Debug)
-
-	// Print goroutine stack trace to stderr after a Ctrl-C. This is helpful for
-	// debugging deadlocks and slow operations.
-	go func() {
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-		defer cancel()
-		<-ctx.Done()
-		pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
-	}()
-
-	if err := c.initClients(ctx); err != nil {
-		return err
-	}
-
-	fmt.Printf("Got build IDs: %d\n", c.buildIDs)
-
-	return nil
-}
-
 func (c *culpritCmd) initClients(ctx context.Context) error {
 	authenticator := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.parsedAuthOpts)
 	tokenSource, err := authenticator.TokenSource()
@@ -154,4 +134,139 @@ func (c *culpritCmd) initClients(ctx context.Context) error {
 	})
 
 	return nil
+}
+
+func (c *culpritCmd) main() error {
+	ctx := gologger.StdConfig.Use(context.Background())
+	logging.SetLevel(ctx, logging.Debug)
+
+	// Print goroutine stack trace to stderr after a Ctrl-C. This is helpful for
+	// debugging deadlocks and slow operations.
+	go func() {
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer cancel()
+		<-ctx.Done()
+		pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+	}()
+
+	if err := c.initClients(ctx); err != nil {
+		return err
+	}
+
+	buildResults, err := c.fetchBuildResults(ctx)
+	if err != nil {
+		return err
+	}
+
+	clusters := clusterFailureModes(buildResults)
+
+	noun := "cluster"
+	if len(clusters) != 1 {
+		noun += "s"
+	}
+	fmt.Printf("Found %d %s\n", len(clusters), noun)
+
+	return nil
+}
+
+// fetchBuildResults downloads the build proto and failed test names for each
+// build.
+func (c *culpritCmd) fetchBuildResults(ctx context.Context) ([]buildResult, error) {
+	var res []buildResult
+	for _, buildID := range c.buildIDs {
+		build, err := c.bbClient.GetBuild(ctx, &buildbucketpb.GetBuildRequest{
+			Id: buildID,
+			Mask: &buildbucketpb.BuildMask{
+				Fields: &fieldmaskpb.FieldMask{
+					Paths: []string{
+						"id",
+						"builder",
+						"status",
+						"start_time",
+						"summary_markdown",
+						"input",
+						"output.properties",
+						"infra.resultdb",
+					},
+				},
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		resp, err := c.rdbClient.QueryTestResults(ctx, &resultpb.QueryTestResultsRequest{
+			Invocations: []string{build.Infra.Resultdb.Invocation},
+			Predicate: &resultpb.TestResultPredicate{
+				// Only include non-exonerated failed tests.
+				Expectancy: resultpb.TestResultPredicate_VARIANTS_WITH_UNEXPECTED_RESULTS,
+			},
+			ReadMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"test_id", "status", "tags", "failure_reason"},
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		failedTests := functools.Filter(resp.TestResults, func(t *resultpb.TestResult) bool {
+			for _, tag := range t.Tags {
+				// Only consider top-level test suites. Test cases don't yet
+				// have all the metadata we care about.
+				if tag.Key == "test_case_count" {
+					return true
+				}
+			}
+			return false
+		})
+
+		res = append(res, buildResult{
+			Build:       build,
+			FailedTests: failedTests,
+		})
+	}
+	return res, nil
+}
+
+// clusterFailureModes takes a set of failed builds and attempts to cluster them
+// into groups by common failure reason. A single build might be included in
+// multiple clusters if it had multiple failure reasons.
+//
+// If *any* cluster has more than one build, then we'll only return clusters
+// that appear with more than one build. Any failure mode that appears only once
+// is much less likely to be significant than a failure mode that appears
+// multiple times.
+func clusterFailureModes(buildResults []buildResult) map[failureSignature][]buildResult {
+	clusters := make(map[failureSignature][]buildResult)
+	for _, br := range buildResults {
+		if len(br.FailedTests) == 0 {
+			continue
+		}
+
+		for _, test := range br.FailedTests {
+			sig := failureSignature{
+				FailedTest: test.TestId,
+			}
+			if test.FailureReason != nil {
+				sig.FailureReason = test.FailureReason.PrimaryErrorMessage
+			}
+			clusters[sig] = append(clusters[sig], br)
+		}
+	}
+
+	minRequiredSize := 1
+	for _, cluster := range clusters {
+		if len(cluster) > 1 {
+			minRequiredSize = 2
+			break
+		}
+	}
+
+	for sig, buildResults := range clusters {
+		if len(buildResults) < minRequiredSize {
+			delete(clusters, sig)
+		}
+	}
+
+	return clusters
 }
