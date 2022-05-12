@@ -8,11 +8,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime/pprof"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"cloud.google.com/go/bigquery"
@@ -24,10 +26,12 @@ import (
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/grpc/prpc"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
-	"go.fuchsia.dev/infra/functools"
-	"go.fuchsia.dev/infra/gitiles"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+
+	"go.fuchsia.dev/infra/functools"
+	"go.fuchsia.dev/infra/gitiles"
 )
 
 func cmdCulprit(authOpts auth.Options) *subcommands.Command {
@@ -166,6 +170,41 @@ func (c *culpritCmd) main() error {
 	}
 	fmt.Printf("Found %d %s\n", len(clusters), noun)
 
+	eg, _ := errgroup.WithContext(ctx)
+	results := make(map[failureSignature][]suspectCommit)
+	for signature, buildResults := range clusters {
+		// Make copies of the variables that can be safely used in the closure.
+		signature, buildResults := signature, buildResults
+		eg.Go(func() error {
+			suspects, err := c.diagnoseCluster(ctx, signature, buildResults)
+			results[signature] = suspects
+			return err
+		})
+	}
+
+	if err := eg.Wait(); err != nil {
+		return err
+	}
+
+	for signature, suspects := range results {
+		fmt.Println()
+		fmt.Println(signature.FailedTest)
+
+		functools.SortBy(suspects, func(c suspectCommit) int {
+			return -1 * c.score()
+		})
+		if len(suspects) > 10 {
+			suspects = suspects[:10]
+		}
+
+		// Only show the top N suspects.
+		// TODO: emit JSON instead of plain text.
+		for i, suspect := range suspects[:10] {
+			fmt.Printf("%2d. (%3d%%) %s\n", i+1, suspect.score(), suspect.gerritURL())
+			fmt.Printf("    %s\n", strings.Split(suspect.CommitInfo.Message, "\n")[0])
+			fmt.Printf("    %v\n", suspect.features())
+		}
+	}
 	return nil
 }
 
@@ -228,6 +267,74 @@ func (c *culpritCmd) fetchBuildResults(ctx context.Context) ([]buildResult, erro
 	return res, nil
 }
 
+func (c *culpritCmd) diagnoseCluster(ctx context.Context, sig failureSignature, buildResults []buildResult) ([]suspectCommit, error) {
+	// Sort in descending order by revision count.
+	functools.SortBy(buildResults, func(b buildResult) int {
+		irc, _ := b.integrationRevisionCount()
+		return -1 * irc
+	})
+	mostRecentBuild := buildResults[0].Build
+
+	windowEnd := mostRecentBuild.StartTime.AsTime()
+
+	commits, err := c.gitilesClient.Log(
+		ctx, mostRecentBuild.Input.GitilesCommit.Id, 300)
+	if err != nil {
+		return nil, err
+	}
+
+	baseCommitPosition, ok := buildResults[0].integrationRevisionCount()
+	if !ok {
+		baseCommitPosition = 0
+	}
+
+	var suspects []suspectCommit
+	for i, commit := range commits {
+		gerritChange, err := commitToGerritChange(commit)
+		if err != nil {
+			return nil, err
+		}
+		suspect := suspectCommit{
+			CommitInfo:              commit,
+			GerritChange:            gerritChange,
+			FirstCIFailureDistances: make(map[string]int),
+			TagMatchesTest:          hasMatchingTag(commit.Message, sig.FailedTest),
+		}
+		if baseCommitPosition > 0 {
+			suspect.CommitPosition = baseCommitPosition - i
+		}
+
+		suspects = append(suspects, suspect)
+	}
+
+	// Used to control write access to `suspects`.
+	var mu sync.Mutex
+
+	eg, _ := errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		affectingChanges, err := getChangesAffectingTest(ctx, c.bqClient, sig, windowEnd)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, ac := range affectingChanges {
+			for i, suspect := range suspects {
+				if gerritChangesEqual(ac.Change, suspect.GerritChange) {
+					suspects[i].AffectedTest = true
+				}
+			}
+		}
+		return err
+	})
+
+	if err := eg.Wait(); err != nil {
+		return nil, err
+	}
+
+	return suspects, nil
+}
+
 // clusterFailureModes takes a set of failed builds and attempts to cluster them
 // into groups by common failure reason. A single build might be included in
 // multiple clusters if it had multiple failure reasons.
@@ -269,4 +376,67 @@ func clusterFailureModes(buildResults []buildResult) map[failureSignature][]buil
 	}
 
 	return clusters
+}
+
+func gerritChangesEqual(c1, c2 *buildbucketpb.GerritChange) bool {
+	if c1 == nil || c2 == nil {
+		return false
+	}
+	return c1.Host == c2.Host &&
+		c1.Project == c2.Project &&
+		c1.Change == c2.Change
+}
+
+func commitToGerritChange(commit *git.Commit) (*buildbucketpb.GerritChange, error) {
+	lines := strings.Split(commit.Message, "\n")
+	changeURL := parseFooter(lines, "Original-Reviewed-on")
+	if changeURL == "" {
+		changeURL = parseFooter(lines, "Reviewed-on")
+	}
+	if changeURL == "" {
+		return nil, fmt.Errorf("no reviewed-on footer for commit %s", commit.Id)
+	}
+	return parseGerritChangeURL(changeURL)
+}
+
+func parseFooter(msgLines []string, footer string) string {
+	prefix := fmt.Sprintf("%s: ", footer)
+	for _, line := range msgLines {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimPrefix(line, prefix)
+		}
+	}
+	return ""
+}
+
+func parseGerritChangeURL(changeURL string) (*buildbucketpb.GerritChange, error) {
+	u, err := url.Parse(changeURL)
+	if err != nil {
+		return nil, err
+	}
+	path := strings.TrimPrefix(u.Path, "/c/")
+	project, changeNumStr, ok := strings.Cut(path, "/+/")
+	if !ok {
+		return nil, fmt.Errorf("malformed Reviewed-on URL: %q", changeURL)
+	}
+
+	var patchset int
+	changeNumStr, patchsetStr, ok := strings.Cut(changeNumStr, "/")
+	if ok {
+		patchset, err = strconv.Atoi(patchsetStr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	changeNum, err := strconv.Atoi(changeNumStr)
+	if err != nil {
+		return nil, err
+	}
+
+	return &buildbucketpb.GerritChange{
+		Host:     u.Host,
+		Project:  project,
+		Change:   int64(changeNum),
+		Patchset: int64(patchset),
+	}, nil
 }

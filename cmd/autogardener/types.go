@@ -34,3 +34,11 @@ func (b buildResult) integrationRevisionCount() (int, bool) {
 	}
 	return int(count.(float64)), true
 }
+
+// culpritFeature represents a numerical feature used to estimate a potential
+// culprit change's likelihood of causing a given failure mode.
+type culpritFeature struct {
+	name   string
+	score  int
+	weight int
+}

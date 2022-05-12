@@ -5,9 +5,13 @@
 package main
 
 import (
+	"context"
+
+	"cloud.google.com/go/bigquery"
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
+	"google.golang.org/api/iterator"
 )
 
 type commonFlags struct {
@@ -30,4 +34,29 @@ func (c *commonFlags) Parse() error {
 		return err
 	}
 	return nil
+}
+
+func runQuery[T any](ctx context.Context, client *bigquery.Client, query string, params map[string]any) ([]T, error) {
+	q := client.Query(query)
+	for k, v := range params {
+		q.Parameters = append(q.Parameters, bigquery.QueryParameter{Name: k, Value: v})
+	}
+	iter, err := q.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var rows []T
+	for {
+		var row T
+		err := iter.Next(&row)
+		if err == iterator.Done {
+			break
+		} else if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+
+	return rows, nil
 }
