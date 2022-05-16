@@ -72,6 +72,7 @@ func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCom
 			Ref:        ref,
 			Subject:    subject,
 			BaseCommit: baseCommit,
+			Notify:     gerritpb.Notify_NOTIFY_NONE,
 		})
 		return err
 	}, extraTransientRPCCodes...); err != nil {

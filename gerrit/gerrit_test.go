@@ -78,6 +78,7 @@ func TestCreateChange(t *testing.T) {
 		subject  string
 		commit   string
 		ref      string
+		notify   gerritpb.Notify
 		expected *gerritpb.ChangeInfo
 	}{
 		{
@@ -85,6 +86,7 @@ func TestCreateChange(t *testing.T) {
 			subject:  "mock change",
 			commit:   "foobar",
 			ref:      "refs/heads/main",
+			notify:   gerritpb.Notify_NOTIFY_NONE,
 			expected: &gerritpb.ChangeInfo{Number: int64(123456)},
 		},
 	}
@@ -97,6 +99,7 @@ func TestCreateChange(t *testing.T) {
 			Ref:        test.ref,
 			Subject:    test.subject,
 			BaseCommit: test.commit,
+			Notify:     test.notify,
 		}
 		// Client returns a successful ChangeInfo response.
 		resp := gerritpb.ChangeInfo{Number: int64(123456)}
@@ -123,12 +126,14 @@ func TestFailedCreateChange(t *testing.T) {
 		subject string
 		commit  string
 		ref     string
+		notify  gerritpb.Notify
 	}{
 		{
 			project: "test-project",
 			subject: "mock change",
 			commit:  "foobar",
 			ref:     "refs/heads/main",
+			notify:  gerritpb.Notify_NOTIFY_NONE,
 		},
 	}
 	for _, test := range tests {
@@ -140,6 +145,7 @@ func TestFailedCreateChange(t *testing.T) {
 			Ref:        test.ref,
 			Subject:    test.subject,
 			BaseCommit: test.commit,
+			Notify:     test.notify,
 		}
 		// Client returns an error upon CreateChange call.
 		mockGerritClient.EXPECT().CreateChange(gomock.Any(), &req).Return(nil, fmt.Errorf("failed to create change"))
