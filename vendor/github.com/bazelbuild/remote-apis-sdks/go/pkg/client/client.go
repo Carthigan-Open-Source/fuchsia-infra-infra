@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"io/ioutil"
 	"net/http"
 	"os"
 	"os/user"
@@ -30,11 +29,11 @@ import (
 	regrpc "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	log "github.com/golang/glog"
-	emptypb "github.com/golang/protobuf/ptypes/empty"
 	bsgrpc "google.golang.org/genproto/googleapis/bytestream"
 	bspb "google.golang.org/genproto/googleapis/bytestream"
 	opgrpc "google.golang.org/genproto/googleapis/longrunning"
 	oppb "google.golang.org/genproto/googleapis/longrunning"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 const (
@@ -43,6 +42,64 @@ const (
 	// HomeDirMacro is replaced by the current user's home dir in the CredFile dial parameter.
 	HomeDirMacro = "${HOME}"
 )
+
+// AuthType indicates the type of authentication being used.
+type AuthType int
+
+const (
+	// UnknownAuth refers to unknown authentication type.
+	UnknownAuth AuthType = iota
+
+	// NoAuth refers to no authentication when connecting to the RBE service.
+	NoAuth
+
+	// ExternalTokenAuth is used to connect to the RBE service.
+	ExternalTokenAuth
+
+	// CredsFileAuth refers to a JSON credentials file used to connect to the RBE service.
+	CredsFileAuth
+
+	// ApplicationDefaultCredsAuth refers to Google Application default credentials that is
+	// used to connect to the RBE service.
+	ApplicationDefaultCredsAuth
+
+	// GCECredsAuth refers to GCE machine credentials that is
+	// used to connect to the RBE service.
+	GCECredsAuth
+)
+
+// String returns a human readable form of authentication used to connect to RBE.
+func (a AuthType) String() string {
+	switch a {
+	case NoAuth:
+		return "no authentication"
+	case ExternalTokenAuth:
+		return "external authentication token (gcert?)"
+	case CredsFileAuth:
+		return "credentials file"
+	case ApplicationDefaultCredsAuth:
+		return "application default credentials"
+	case GCECredsAuth:
+		return "gce credentials"
+	}
+	return "unknown authentication type"
+}
+
+// InitError is used to wrap the error returned when initializing a new
+// client to also indicate the type of authentication used.
+type InitError struct {
+	// Err refers to the underlying client initialization error.
+	Err error
+
+	// AuthUsed stores the type of authentication used to connect to RBE.
+	AuthUsed AuthType
+}
+
+// Error returns a string error that includes information about the
+// type of auth used to connect to RBE.
+func (ce *InitError) Error() string {
+	return fmt.Sprintf("%v, authentication type (identity) used=%q", ce.Err.Error(), ce.AuthUsed)
+}
 
 // Client is a client to several services, including remote execution and services used in
 // conjunction with remote execution. A Client must be constructed by calling Dial() or NewClient()
@@ -73,8 +130,7 @@ type Client struct {
 	ChunkMaxSize ChunkMaxSize
 	// CompressedBytestreamThreshold is the threshold in bytes for which blobs are read and written
 	// compressed. Use 0 for all writes being compressed, and a negative number for all operations being
-	// uncompressed. TODO(rubensf): Make sure this will throw an error if the server doesn't support compression,
-	// pending https://github.com/bazelbuild/remote-apis/pull/168 being submitted.
+	// uncompressed.
 	CompressedBytestreamThreshold CompressedBytestreamThreshold
 	// MaxBatchDigests is maximum amount of digests to batch in batched operations.
 	MaxBatchDigests MaxBatchDigests
@@ -403,18 +459,19 @@ func getImpersonatedRPCCreds(ctx context.Context, actAs string, cred credentials
 	}
 }
 
-func getRPCCreds(ctx context.Context, credFile string, useApplicationDefault bool, useComputeEngine bool) (credentials.PerRPCCredentials, error) {
+func getRPCCreds(ctx context.Context, credFile string, useApplicationDefault bool, useComputeEngine bool) (credentials.PerRPCCredentials, AuthType, error) {
 	if useApplicationDefault {
-		return oauth.NewApplicationDefault(ctx, scopes)
+		c, err := oauth.NewApplicationDefault(ctx, scopes)
+		return c, ApplicationDefaultCredsAuth, err
 	}
 	if useComputeEngine {
-		return oauth.NewComputeEngine(), nil
+		return oauth.NewComputeEngine(), GCECredsAuth, nil
 	}
 	rpcCreds, err := oauth.NewServiceAccountFromFile(credFile, scopes)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't create RPC creds from %s: %v", credFile, err)
+		return nil, CredsFileAuth, fmt.Errorf("couldn't create RPC creds from %s: %v", credFile, err)
 	}
-	return rpcCreds, nil
+	return rpcCreds, CredsFileAuth, nil
 }
 
 // DialParams contains all the parameters that Dial needs.
@@ -431,6 +488,13 @@ type DialParams struct {
 
 	// UseComputeEngine indicates that the default CE credentials should be used.
 	UseComputeEngine bool
+
+	// UseExternalAuthToken indicates whether an externally specified auth token should be used.
+	// If set to true, ExternalPerRPCCreds should also be non-nil.
+	UseExternalAuthToken bool
+
+	// ExternalPerRPCCreds refers to the per RPC credentials that should be used for each RPC.
+	ExternalPerRPCCreds *PerRPCCreds
 
 	// CredFile is the JSON file that contains the credentials for RPCs.
 	CredFile string
@@ -501,7 +565,7 @@ func createTLSConfig(params DialParams) (*tls.Config, error) {
 	var certPool *x509.CertPool
 	if params.TLSCACertFile != "" {
 		certPool = x509.NewCertPool()
-		ca, err := ioutil.ReadFile(params.TLSCACertFile)
+		ca, err := os.ReadFile(params.TLSCACertFile)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read %s: %w", params.TLSCACertFile, err)
 		}
@@ -532,7 +596,9 @@ func createTLSConfig(params DialParams) (*tls.Config, error) {
 }
 
 // Dial dials a given endpoint and returns the grpc connection that is established.
-func Dial(ctx context.Context, endpoint string, params DialParams) (*grpc.ClientConn, error) {
+func Dial(ctx context.Context, endpoint string, params DialParams) (*grpc.ClientConn, AuthType, error) {
+	var authUsed AuthType
+
 	var opts []grpc.DialOption
 	opts = append(opts, params.DialOpts...)
 
@@ -543,28 +609,47 @@ func Dial(ctx context.Context, endpoint string, params DialParams) (*grpc.Client
 		params.MaxConcurrentStreams = DefaultMaxConcurrentStreams
 	}
 	if params.NoSecurity {
+		authUsed = NoAuth
 		opts = append(opts, grpc.WithInsecure())
 	} else if params.NoAuth {
+		authUsed = NoAuth
 		// Set the ServerName and RootCAs fields, if needed.
 		tlsConfig, err := createTLSConfig(params)
 		if err != nil {
-			return nil, fmt.Errorf("could not create TLS config: %v", err)
+			return nil, authUsed, fmt.Errorf("could not create TLS config: %v", err)
+		}
+		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
+	} else if params.UseExternalAuthToken {
+		authUsed = ExternalTokenAuth
+		if params.ExternalPerRPCCreds == nil {
+			return nil, authUsed, fmt.Errorf("ExternalPerRPCCreds unspecified when using external auth token mechanism")
+		}
+		opts = append(opts, grpc.WithPerRPCCredentials(params.ExternalPerRPCCreds.Creds))
+		// Set the ServerName and RootCAs fields, if needed.
+		tlsConfig, err := createTLSConfig(params)
+		if err != nil {
+			return nil, authUsed, fmt.Errorf("could not create TLS config: %v", err)
 		}
 		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 	} else {
 		credFile := params.CredFile
 		if strings.Contains(credFile, HomeDirMacro) {
+			authUsed = CredsFileAuth
 			usr, err := user.Current()
 			if err != nil {
-				return nil, fmt.Errorf("could not fetch home directory because of error determining current user: %v", err)
+				return nil, authUsed, fmt.Errorf("could not fetch home directory because of error determining current user: %v", err)
 			}
 			credFile = strings.Replace(credFile, HomeDirMacro, usr.HomeDir, -1 /* no limit */)
 		}
 
 		if !params.TransportCredsOnly {
-			rpcCreds, err := getRPCCreds(ctx, credFile, params.UseApplicationDefault, params.UseComputeEngine)
+			var (
+				rpcCreds credentials.PerRPCCredentials
+				err      error
+			)
+			rpcCreds, authUsed, err = getRPCCreds(ctx, credFile, params.UseApplicationDefault, params.UseComputeEngine)
 			if err != nil {
-				return nil, fmt.Errorf("couldn't create RPC creds for %s: %v", scopes, err)
+				return nil, authUsed, fmt.Errorf("couldn't create RPC creds for %s: %v", scopes, err)
 			}
 
 			if params.ActAsAccount != "" {
@@ -575,27 +660,28 @@ func Dial(ctx context.Context, endpoint string, params DialParams) (*grpc.Client
 		}
 		tlsConfig, err := createTLSConfig(params)
 		if err != nil {
-			return nil, fmt.Errorf("could not create TLS config: %v", err)
+			return nil, authUsed, fmt.Errorf("could not create TLS config: %v", err)
 		}
 		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 	}
 	grpcInt := createGRPCInterceptor(params)
-	opts = append(opts, grpc.WithBalancerName(balancer.Name))
+	opts = append(opts, grpc.WithDisableServiceConfig())
+	opts = append(opts, grpc.WithDefaultServiceConfig(fmt.Sprintf(`{"loadBalancingConfig": [{"%s":{}}]}`, balancer.Name)))
 	opts = append(opts, grpc.WithUnaryInterceptor(grpcInt.GCPUnaryClientInterceptor))
 	opts = append(opts, grpc.WithStreamInterceptor(grpcInt.GCPStreamClientInterceptor))
 
 	conn, err := grpc.Dial(endpoint, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't dial gRPC %q: %v", endpoint, err)
+		return nil, authUsed, fmt.Errorf("couldn't dial gRPC %q: %v", endpoint, err)
 	}
-	return conn, nil
+	return conn, authUsed, nil
 }
 
 // DialRaw dials a remote execution service and returns the grpc connection that is established.
 // TODO(olaola): remove this overload when all clients use Dial.
-func DialRaw(ctx context.Context, params DialParams) (*grpc.ClientConn, error) {
+func DialRaw(ctx context.Context, params DialParams) (*grpc.ClientConn, AuthType, error) {
 	if params.Service == "" {
-		return nil, fmt.Errorf("service needs to be specified")
+		return nil, UnknownAuth, fmt.Errorf("service needs to be specified")
 	}
 	log.Infof("Connecting to remote execution service %s", params.Service)
 	return Dial(ctx, params.Service, params)
@@ -608,20 +694,24 @@ func NewClient(ctx context.Context, instanceName string, params DialParams, opts
 		log.Warning("Instance name was not specified.")
 	}
 	if params.Service == "" {
-		return nil, fmt.Errorf("service needs to be specified")
+		return nil, &InitError{Err: fmt.Errorf("service needs to be specified")}
 	}
 	log.Infof("Connecting to remote execution instance %s", instanceName)
 	log.Infof("Connecting to remote execution service %s", params.Service)
-	conn, err := Dial(ctx, params.Service, params)
+	conn, authUsed, err := Dial(ctx, params.Service, params)
 	casConn := conn
 	if params.CASService != "" && params.CASService != params.Service {
 		log.Infof("Connecting to CAS service %s", params.Service)
-		casConn, err = Dial(ctx, params.CASService, params)
+		casConn, authUsed, err = Dial(ctx, params.CASService, params)
 	}
 	if err != nil {
-		return nil, statusWrap(err)
+		return nil, &InitError{Err: statusWrap(err), AuthUsed: authUsed}
 	}
-	return NewClientFromConnection(ctx, instanceName, conn, casConn, opts...)
+	client, err := NewClientFromConnection(ctx, instanceName, conn, casConn, opts...)
+	if err != nil {
+		return nil, &InitError{Err: err, AuthUsed: authUsed}
+	}
+	return client, nil
 }
 
 // NewClientFromConnection creates a client from gRPC connections to a remote execution service and a cas service.
@@ -687,6 +777,7 @@ func (d RPCTimeouts) Apply(c *Client) {
 	c.rpcTimeouts = map[string]time.Duration(d)
 }
 
+// DefaultRPCTimeouts contains the default timeout of various RPC calls to RBE.
 var DefaultRPCTimeouts = map[string]time.Duration{
 	"default":          20 * time.Second,
 	"GetCapabilities":  5 * time.Second,
@@ -908,7 +999,7 @@ func (c *Client) GetBackendCapabilities(ctx context.Context, conn *grpc.ClientCo
 		})
 	})
 	if err != nil {
-		return nil, statusWrap(err)
+		return nil, err
 	}
 	return res, nil
 }

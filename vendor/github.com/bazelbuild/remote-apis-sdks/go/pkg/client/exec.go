@@ -9,15 +9,15 @@ import (
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	log "github.com/golang/glog"
-	"github.com/golang/protobuf/proto"
-	"github.com/golang/protobuf/ptypes"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	regrpc "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	gerrors "github.com/pkg/errors"
 	oppb "google.golang.org/genproto/googleapis/longrunning"
+	dpb "google.golang.org/protobuf/types/known/durationpb"
 )
 
 const (
@@ -128,7 +128,7 @@ func (c *Client) executeJob(ctx context.Context, skipCache bool, acDg *repb.Dige
 		return nil, StatusDetailedError(status.FromProto(r.Error))
 	case *oppb.Operation_Response:
 		res := new(repb.ExecuteResponse)
-		if err := ptypes.UnmarshalAny(r.Response, res); err != nil {
+		if err := r.Response.UnmarshalTo(res); err != nil {
 			return nil, gerrors.WithMessage(err, "extracting ExecuteResponse from execution operation")
 		}
 		if st := status.FromProto(res.Status); st.Code() != codes.OK {
@@ -158,7 +158,7 @@ func (c *Client) PrepAction(ctx context.Context, ac *Action) (*repb.Digest, *rep
 	// Only set timeout if it's non-zero, because Timeout needs to be nil for the server to use a
 	// default.
 	if ac.Timeout != 0 {
-		reAc.Timeout = ptypes.DurationProto(ac.Timeout)
+		reAc.Timeout = dpb.New(ac.Timeout)
 	}
 
 	acBlob, err := proto.Marshal(reAc)
@@ -218,6 +218,12 @@ func buildCommand(ac *Action) *repb.Command {
 //   1) If an error occurs before the first operation is returned, or after the final operation is
 //      returned (i.e. the one with op.Done==true), retry by calling Execute again.
 //   2) Otherwise, retry by calling WaitExecution with the last operation name.
+// In addition, we want the retrier to trigger based on certain operation statuses as well as on
+// explicit errors. (The shouldRetry function knows which statuses.) We do this by mapping statuses,
+// if present, to errors inside the closure and then throwing away such "fake" errors outside the
+// closure (if we ran out of retries or if there was never a retrier enabled). The exception is
+// deadline-exceeded statuses, which we never give to the retrier (and hence will always propagate
+// directly to the caller).
 func (c *Client) ExecuteAndWait(ctx context.Context, req *repb.ExecuteRequest) (op *oppb.Operation, err error) {
 	return c.ExecuteAndWaitProgress(ctx, req, nil)
 }
@@ -227,7 +233,8 @@ func (c *Client) ExecuteAndWait(ctx context.Context, req *repb.ExecuteRequest) (
 // The supplied callback function is called for each message received to update the state of
 // the remote action.
 func (c *Client) ExecuteAndWaitProgress(ctx context.Context, req *repb.ExecuteRequest, progress func(metadata *repb.ExecuteOperationMetadata)) (op *oppb.Operation, err error) {
-	wait := false // Should we retry by calling WaitExecution instead of Execute?
+	wait := false    // Should we retry by calling WaitExecution instead of Execute?
+	opError := false // Are we propagating an Operation status as an error for the retrier's benefit?
 	lastOp := &oppb.Operation{}
 	closure := func(ctx context.Context) (e error) {
 		var res regrpc.Execution_ExecuteClient
@@ -251,15 +258,23 @@ func (c *Client) ExecuteAndWaitProgress(ctx context.Context, req *repb.ExecuteRe
 			lastOp = op
 			if progress != nil {
 				metadata := &repb.ExecuteOperationMetadata{}
-				if err := ptypes.UnmarshalAny(op.Metadata, metadata); err == nil {
+				if err := op.Metadata.UnmarshalTo(metadata); err == nil {
 					progress(metadata)
 				}
 			}
 		}
+		st := OperationStatus(lastOp)
+		if st != nil {
+			opError = true
+			if st.Code() == codes.DeadlineExceeded {
+				return nil
+			}
+			return st.Err()
+		}
 		return nil
 	}
 	err = c.Retrier.Do(ctx, func() error { return c.CallWithTimeout(ctx, "Execute", closure) })
-	if err != nil {
+	if err != nil && !opError {
 		if st, ok := status.FromError(err); ok {
 			err = StatusDetailedError(st)
 		}
@@ -285,7 +300,7 @@ func OperationStatus(op *oppb.Operation) *status.Status {
 		return nil
 	}
 	respv2 := &repb.ExecuteResponse{}
-	if err := ptypes.UnmarshalAny(r.Response, respv2); err != nil {
+	if err := r.Response.UnmarshalTo(respv2); err != nil {
 		return nil
 	}
 	if s, ok := status.FromError(status.FromProto(respv2.Status).Err()); ok {

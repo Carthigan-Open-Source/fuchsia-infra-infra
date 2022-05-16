@@ -358,7 +358,12 @@ func (t *BackOffTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if err := backoff.RetryNotify(roundTripOp, backOffClient, notifyFunc); err == nil || err == permanentErr {
 		return resp, nil
 	} else if err == retryableErr {
-		sklog.Warningf("Final attempt got error status code %d in spite of exponential backoff while making the HTTP %s request to %s", resp.StatusCode, req.Method, req.URL)
+		// resp can be nil if the first request timed out
+		code := "<timeout>"
+		if resp != nil {
+			code = strconv.Itoa(resp.StatusCode)
+		}
+		sklog.Warningf("Final attempt got error status code %s in spite of exponential backoff while making the HTTP %s request to %s", code, req.Method, req.URL)
 		return resp, nil
 	} else {
 		sklog.Warningf("Final attempt failed in spite of exponential backoff for HTTP %s request to %s: %s", req.Method, req.URL, err)
@@ -615,6 +620,8 @@ func Healthz(h http.Handler) http.Handler {
 			w.WriteHeader(http.StatusOK)
 			return
 		} else if r.URL.Path == "/healthz" {
+			// We do not need to log this or use any of our other handling logic. A simple
+			// 200 return is all we need.
 			w.WriteHeader(http.StatusOK)
 			return
 		} else {
@@ -625,10 +632,9 @@ func Healthz(h http.Handler) http.Handler {
 }
 
 // ReadyHandleFunc can be used to set up a ready-handler used to check
-// whether a service is ready. Simply returns 'ready'.
+// whether a service is ready. Simply returns a StatusOK
 func ReadyHandleFunc(w http.ResponseWriter, r *http.Request) {
-	_, err := w.Write([]byte("ready"))
-	util.LogErr(err)
+	w.WriteHeader(http.StatusOK)
 }
 
 // RunHealthCheckServer is a helper function which runs an HTTP server which

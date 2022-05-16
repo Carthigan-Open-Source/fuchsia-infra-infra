@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,7 +17,6 @@ import (
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/filemetadata"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/uploadinfo"
-	"github.com/golang/protobuf/proto"
 	"github.com/klauspost/compress/zstd"
 	syncpool "github.com/mostynb/zstdpool-syncpool"
 	"github.com/pborman/uuid"
@@ -26,6 +24,8 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	log "github.com/golang/glog"
@@ -803,7 +803,7 @@ func (c *Client) makeBatches(ctx context.Context, dgs []digest.Digest, optimizeS
 }
 
 func marshalledFieldSize(size int64) int64 {
-	return 1 + int64(proto.SizeVarint(uint64(size))) + size
+	return 1 + int64(protowire.SizeVarint(uint64(size))) + size
 }
 
 func marshalledRequestSize(d digest.Digest) int64 {
@@ -816,7 +816,7 @@ func marshalledRequestSize(d digest.Digest) int64 {
 	// limit for incoming messages.
 	digestSize := marshalledFieldSize(int64(len(d.Hash)))
 	if d.Size > 0 {
-		digestSize += 1 + int64(proto.SizeVarint(uint64(d.Size)))
+		digestSize += 1 + int64(protowire.SizeVarint(uint64(d.Size)))
 	}
 	reqSize := marshalledFieldSize(digestSize)
 	if d.Size > 0 {
@@ -915,7 +915,7 @@ func NewCompressedWriteBuffer(w io.Writer) (io.WriteCloser, chan error, error) {
 		if err != nil {
 			// Because WriteTo returned early, the pipe writers still
 			// have to go somewhere or they'll block execution.
-			io.Copy(ioutil.Discard, r)
+			io.Copy(io.Discard, r)
 		}
 		// DecoderWrapper.Close moves the decoder back to the Pool.
 		decoderW.Close()
@@ -1000,11 +1000,15 @@ func (c *Client) readBlobStreamed(ctx context.Context, d digest.Digest, offset, 
 			errD := <-done
 			close(done)
 
-			if err != nil && errC != nil {
+			if err == nil && errC != nil {
 				err = errC
+			} else if errC != nil {
+				log.Errorf("Failed to close writer: %v", errC)
 			}
-			if err != nil && errD != nil {
-				err = fmt.Errorf("Failed to finalize writing downloaded data downstream: %v", err)
+			if err == nil && errD != nil {
+				err = errD
+			} else if errD != nil {
+				log.Errorf("Failed to finalize writing blob: %v", errD)
 			}
 		}()
 
@@ -1020,7 +1024,7 @@ func (c *Client) readBlobStreamed(ctx context.Context, d digest.Digest, offset, 
 		return stats, err
 	}
 	if wt.n != sz {
-		return stats, fmt.Errorf("partial read of digest %s returned %d bytes", wt.dg, sz)
+		return stats, fmt.Errorf("partial read of digest %s returned %d bytes, expected %d bytes", d, wt.n, sz)
 	}
 
 	// Incomplete reads only, since we can't reliably calculate hash without the full blob
@@ -1302,7 +1306,11 @@ func (c *Client) downloadOutputs(ctx context.Context, outs map[string]*TreeOutpu
 			Digest:       output.Digest,
 			IsExecutable: output.IsExecutable,
 		}
-		if err := cache.Update(path, md); err != nil {
+		absPath := path
+		if !filepath.IsAbs(absPath) {
+			absPath = filepath.Join(outDir, absPath)
+		}
+		if err := cache.Update(absPath, md); err != nil {
 			return fullStats, err
 		}
 	}
@@ -1336,7 +1344,7 @@ func copyFile(srcOutDir, dstOutDir, from, to string, mode os.FileMode) error {
 	defer s.Close()
 
 	dst := filepath.Join(dstOutDir, to)
-	t, err := os.OpenFile(dst, os.O_RDWR|os.O_CREATE, mode)
+	t, err := os.OpenFile(dst, os.O_RDWR|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -1448,7 +1456,7 @@ func (c *Client) downloadBatch(ctx context.Context, batch []digest.Digest, reqs 
 			// We only report it to the first client to prevent double accounting.
 			r.wait <- &downloadResponse{
 				stats: stats,
-				err:   ioutil.WriteFile(filepath.Join(r.outDir, r.output.Path), data, perm),
+				err:   os.WriteFile(filepath.Join(r.outDir, r.output.Path), data, perm),
 			}
 			if i == 0 {
 				// Prevent races by not writing to the original stats.
@@ -1647,7 +1655,7 @@ func (c *Client) downloadNonUnified(ctx context.Context, outDir string, outputs 
 					if out.IsExecutable {
 						perm = c.ExecutableMode
 					}
-					if err := ioutil.WriteFile(filepath.Join(outDir, out.Path), data, perm); err != nil {
+					if err := os.WriteFile(filepath.Join(outDir, out.Path), data, perm); err != nil {
 						return err
 					}
 					statsMu.Lock()

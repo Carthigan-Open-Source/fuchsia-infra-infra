@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,13 +15,14 @@ import (
 	"time"
 
 	log "github.com/golang/glog"
-	"github.com/golang/protobuf/proto"
 	"github.com/klauspost/compress/zstd"
 	"github.com/pborman/uuid"
 	"github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/support/bundler"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/cache"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
@@ -617,7 +617,7 @@ func (u *uploader) visitRegularFile(ctx context.Context, absPath string, info os
 
 	if info.Size() <= u.Config.SmallFileThreshold {
 		// This file is small enough to buffer it entirely.
-		contents, err := ioutil.ReadAll(f)
+		contents, err := io.ReadAll(f)
 		if err != nil {
 			return nil, err
 		}
@@ -831,7 +831,7 @@ func (item *uploadItem) ReadAll() ([]byte, error) {
 		return nil, err
 	}
 	defer r.Close()
-	return ioutil.ReadAll(r)
+	return io.ReadAll(r)
 }
 
 // scheduleCheck schedules a blob presence check on the server. If it fails,
@@ -1047,7 +1047,7 @@ func (u *uploader) stream(ctx context.Context, item *uploadItem, updateCacheStat
 	})
 }
 
-func (u *uploader) streamFromReader(ctx context.Context, r io.Reader, digest *repb.Digest, compressed, updateCacheStats bool) error {
+func (u *uploader) streamFromReader(ctx context.Context, r io.Reader, digest *repb.Digest, compressed, updateCacheStats bool) (rerr error) {
 	ctx, cancel, withTimeout := withPerCallTimeout(ctx, u.Config.ByteStreamWrite.Timeout)
 	defer cancel()
 
@@ -1055,7 +1055,11 @@ func (u *uploader) streamFromReader(ctx context.Context, r io.Reader, digest *re
 	if err != nil {
 		return err
 	}
-	defer stream.CloseSend()
+	defer func() {
+		if _, err := stream.CloseAndRecv(); rerr == nil && err != io.EOF {
+			rerr = err
+		}
+	}()
 
 	req := &bspb.WriteRequest{}
 	if compressed {
@@ -1199,7 +1203,7 @@ func dirNameRelFast(relPath string) string {
 }
 
 func marshalledFieldSize(size int64) int64 {
-	return 1 + int64(proto.SizeVarint(uint64(size))) + size
+	return 1 + int64(protowire.SizeVarint(uint64(size))) + size
 }
 
 func marshalledRequestSize(d *repb.Digest) int64 {
@@ -1212,7 +1216,7 @@ func marshalledRequestSize(d *repb.Digest) int64 {
 	// limit for incoming messages.
 	digestSize := marshalledFieldSize(int64(len(d.Hash)))
 	if d.SizeBytes > 0 {
-		digestSize += 1 + int64(proto.SizeVarint(uint64(d.SizeBytes)))
+		digestSize += 1 + int64(protowire.SizeVarint(uint64(d.SizeBytes)))
 	}
 	reqSize := marshalledFieldSize(digestSize)
 	if d.SizeBytes > 0 {

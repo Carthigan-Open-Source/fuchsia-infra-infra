@@ -7,9 +7,9 @@ import (
 	"fmt"
 
 	log "github.com/golang/glog"
-	"github.com/golang/protobuf/proto"
 	"github.com/pborman/uuid"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 )
@@ -33,7 +33,7 @@ type ContextMetadata struct {
 	ToolVersion string
 }
 
-// LogContextInfof(ctx, x, ...) is equivalent to log.V(x).Infof(...) except it
+// LogContextInfof is equivalent to log.V(x).Infof(...) except it
 // also logs context metadata, if available.
 func LogContextInfof(ctx context.Context, v log.Level, format string, args ...interface{}) {
 	if log.V(v) {

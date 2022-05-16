@@ -49,8 +49,10 @@ func (x xattributeAccessor) getXAttr(path string, name string) ([]byte, error) {
 }
 
 var (
+	// XattrDigestName is the xattr name for the object digest.
 	XattrDigestName string
-	XattrAccess     xattributeAccessorInterface = xattributeAccessor{}
+	// XattrAccess is the object to control access of XattrDigestName.
+	XattrAccess xattributeAccessorInterface = xattributeAccessor{}
 )
 
 // Error returns the error message.
@@ -109,15 +111,13 @@ func Compute(filename string) *Metadata {
 			return md
 		}
 		xattrValue, err := XattrAccess.getXAttr(filename, XattrDigestName)
-		if err != nil {
-			md.Err = &FileError{Err: err}
+		if err == nil {
+			md.Digest = digest.Digest{
+				Hash: string(xattrValue),
+				Size: file.Size(),
+			}
 			return md
 		}
-		md.Digest = digest.Digest{
-			Hash: string(xattrValue),
-			Size: file.Size(),
-		}
-		return md
 	}
 	md.Digest, md.Err = digest.NewFromFile(filename)
 	return md
