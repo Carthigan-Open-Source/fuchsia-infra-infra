@@ -11,6 +11,7 @@ import (
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
+	"golang.org/x/exp/constraints"
 	"google.golang.org/api/iterator"
 )
 
@@ -59,4 +60,15 @@ func runQuery[T any](ctx context.Context, client *bigquery.Client, query string,
 	}
 
 	return rows, nil
+}
+
+func average[T constraints.Signed](nums []T) float64 {
+	if len(nums) == 0 {
+		panic("average of empty slice")
+	}
+	var sum T
+	for _, num := range nums {
+		sum += num
+	}
+	return float64(sum) / float64(len(nums))
 }

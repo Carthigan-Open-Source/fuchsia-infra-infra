@@ -203,6 +203,7 @@ func (c *culpritCmd) main() error {
 			fmt.Printf("%2d. (%3d%%) %s\n", i+1, suspect.score(), suspect.gerritURL())
 			fmt.Printf("    %s\n", strings.Split(suspect.CommitInfo.Message, "\n")[0])
 			fmt.Printf("    %v\n", suspect.features())
+			fmt.Println()
 		}
 	}
 	return nil
@@ -295,10 +296,10 @@ func (c *culpritCmd) diagnoseCluster(ctx context.Context, sig failureSignature, 
 			return nil, err
 		}
 		suspect := suspectCommit{
-			CommitInfo:              commit,
-			GerritChange:            gerritChange,
-			FirstCIFailureDistances: make(map[string]int),
-			TagMatchesTest:          hasMatchingTag(commit.Message, sig.FailedTest),
+			CommitInfo:         commit,
+			GerritChange:       gerritChange,
+			BlamelistDistances: make(map[string]int),
+			TagMatchesTest:     hasMatchingTag(commit.Message, sig.FailedTest),
 		}
 		if baseCommitPosition > 0 {
 			suspect.CommitPosition = baseCommitPosition - i
@@ -326,6 +327,18 @@ func (c *culpritCmd) diagnoseCluster(ctx context.Context, sig failureSignature, 
 			}
 		}
 		return err
+	})
+
+	eg.Go(func() error {
+		results, err := getNearbyTestResults(ctx, c.bqClient, sig, windowEnd)
+		if err != nil {
+			return err
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		return calculateBlamelistDistances(results, suspects)
 	})
 
 	if err := eg.Wait(); err != nil {

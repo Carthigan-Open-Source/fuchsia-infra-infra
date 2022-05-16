@@ -9,6 +9,7 @@ import (
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/proto/git"
+	"golang.org/x/exp/maps"
 )
 
 // suspectCommit represents a commit that is being considered as a potential
@@ -25,7 +26,7 @@ type suspectCommit struct {
 	// containing this commit that passed before the first failed build.
 	// If the first failure was *before* the commit landed, the value will be
 	// negative.
-	FirstCIFailureDistances map[string]int
+	BlamelistDistances map[string]int
 }
 
 func (c *suspectCommit) gerritURL() string {
@@ -73,6 +74,11 @@ func (c *suspectCommit) features() []culpritFeature {
 		tagMatchesScore = 100
 	}
 	return []culpritFeature{
+		{
+			name:   "blamelist distances",
+			score:  scoreBlamelistDistances(maps.Values(c.BlamelistDistances)),
+			weight: 4,
+		},
 		{
 			name:   "test affected by change",
 			score:  affectedScore,
