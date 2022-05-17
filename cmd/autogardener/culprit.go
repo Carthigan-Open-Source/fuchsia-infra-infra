@@ -6,8 +6,9 @@ package main
 
 import (
 	"context"
-	"flag"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/signal"
@@ -36,7 +37,7 @@ import (
 
 func cmdCulprit(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "culprit [build ids]",
+		UsageLine: "culprit [flags] BUILD_ID [BUILD_ID]...",
 		ShortDesc: "Find culprit changes for CI breakages",
 		LongDesc:  "Find culprit changes for CI breakages",
 		CommandRun: func() subcommands.CommandRun {
@@ -49,8 +50,9 @@ func cmdCulprit(authOpts auth.Options) *subcommands.Command {
 
 type culpritCmd struct {
 	commonFlags
-	buildIDs []int64
+	jsonOutputFile string
 
+	buildIDs      []int64
 	bqClient      *bigquery.Client
 	bbClient      buildbucketpb.BuildsClient
 	rdbClient     resultpb.ResultDBClient
@@ -61,31 +63,29 @@ type culpritCmd struct {
 
 func (c *culpritCmd) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
+	c.Flags.StringVar(
+		&c.jsonOutputFile,
+		"json-output",
+		"",
+		"Path to which to write output JSON. Use '-' for stdout Use '-' for stdout.")
 }
 
-func (c *culpritCmd) parseArgs() error {
+func (c *culpritCmd) parseArgs(args []string) error {
 	if err := c.commonFlags.Parse(); err != nil {
 		return err
 	}
-	// First positional argument is the subcommand name.
-	if flag.NArg() < 2 {
-		flag.Usage()
-		return fmt.Errorf("One or more positional arguments are required")
-	}
-
-	rawBuildIDs := flag.Args()[1:]
-	for _, rawBuildID := range rawBuildIDs {
+	for _, rawBuildID := range args {
 		buildID, err := strconv.ParseInt(strings.TrimPrefix(rawBuildID, "b"), 10, 64)
 		if err != nil {
-			return fmt.Errorf("positional build ID must be an integer or a valid build URL")
+			return fmt.Errorf("positional argument %q is not an integer or a valid build URL", rawBuildID)
 		}
 		c.buildIDs = append(c.buildIDs, buildID)
 	}
 	return nil
 }
 
-func (c *culpritCmd) Run(a subcommands.Application, _ []string, _ subcommands.Env) int {
-	if err := c.parseArgs(); err != nil {
+func (c *culpritCmd) Run(a subcommands.Application, args []string, _ subcommands.Env) int {
+	if err := c.parseArgs(args); err != nil {
 		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
 		return 1
 	}
@@ -186,9 +186,12 @@ func (c *culpritCmd) main() error {
 		return err
 	}
 
+	var outputLines []string
+
+	var jsonOutput culpritOutput
+
 	for signature, suspects := range results {
-		fmt.Println()
-		fmt.Println(signature.FailedTest)
+		outputLines = append(outputLines, "## "+signature.FailedTest, "")
 
 		functools.SortBy(suspects, func(c suspectCommit) int {
 			return -1 * c.score()
@@ -197,15 +200,58 @@ func (c *culpritCmd) main() error {
 			suspects = suspects[:10]
 		}
 
+		var outputSuspects []outputSuspect
+
 		// Only show the top N suspects.
-		// TODO: emit JSON instead of plain text.
 		for i, suspect := range suspects[:10] {
-			fmt.Printf("%2d. (%3d%%) %s\n", i+1, suspect.score(), suspect.gerritURL())
-			fmt.Printf("    %s\n", strings.Split(suspect.CommitInfo.Message, "\n")[0])
-			fmt.Printf("    %v\n", suspect.features())
-			fmt.Println()
+			outputLines = append(outputLines, fmt.Sprintf("%2d. (%3d%%) %s", i+1, suspect.score(), suspect.gerritURL()))
+			outputLines = append(outputLines, "    "+suspect.commitSummary())
+
+			outputSuspects = append(outputSuspects, outputSuspect{
+				suspectCommit: suspect,
+				GerritURL:     suspect.gerritURL(),
+				CommitSummary: suspect.commitSummary(),
+				Score:         suspect.score(),
+				Features:      suspect.features(),
+			})
 		}
+
+		outputLines = append(outputLines, "")
+
+		jsonOutput.Clusters = append(jsonOutput.Clusters, outputCluster{
+			Signature: signature,
+			Suspects:  outputSuspects,
+		})
 	}
+
+	markdownOutput := strings.Join(outputLines, "\n")
+	if c.jsonOutputFile == "" {
+		fmt.Println(markdownOutput)
+		return nil
+	}
+	jsonOutput.MarkdownOutput = markdownOutput
+
+	rawJSON, err := json.MarshalIndent(jsonOutput, "", "  ")
+	rawJSON = append(rawJSON, '\n')
+	if err != nil {
+		return err
+	}
+
+	var f io.Writer
+	if c.jsonOutputFile == "-" {
+		f = os.Stdout
+	} else {
+		f, err := os.Create(c.jsonOutputFile)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+	}
+
+	if _, err := f.Write(rawJSON); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -452,4 +498,25 @@ func parseGerritChangeURL(changeURL string) (*buildbucketpb.GerritChange, error)
 		Change:   int64(changeNum),
 		Patchset: int64(patchset),
 	}, nil
+}
+
+type culpritOutput struct {
+	// Human-readable markdown output.
+	MarkdownOutput string `json:"markdown_output"`
+
+	Clusters []outputCluster
+}
+
+type outputCluster struct {
+	Signature failureSignature `json:"signature"`
+	Suspects  []outputSuspect  `json:"suspects"`
+}
+
+type outputSuspect struct {
+	suspectCommit
+
+	GerritURL     string           `json:"gerrit_url"`
+	CommitSummary string           `json:"commit_summary"`
+	Score         int              `json:"score"`
+	Features      []culpritFeature `json:"features"`
 }

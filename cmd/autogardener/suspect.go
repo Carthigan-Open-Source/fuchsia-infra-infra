@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/proto/git"
@@ -15,18 +16,18 @@ import (
 // suspectCommit represents a commit that is being considered as a potential
 // culprit.
 type suspectCommit struct {
-	CommitInfo     *git.Commit
-	GerritChange   *buildbucketpb.GerritChange
-	CommitPosition int
-	AffectedTest   bool
+	CommitInfo     *git.Commit                 `json:"-"`
+	GerritChange   *buildbucketpb.GerritChange `json:"-"`
+	CommitPosition int                         `json:"commit_position"`
+	AffectedTest   bool                        `json:"affected_test"`
 	// TODO(olivernewman): Only consider tags that appear in a small subset of
 	// test names. Tags like "test" or "fuchsia" should not be considered.
-	TagMatchesTest bool
+	TagMatchesTest bool `json:"tag_matches_test"`
 	// For each CI builder where the test is failing, the number of builds
 	// containing this commit that passed before the first failed build.
 	// If the first failure was *before* the commit landed, the value will be
 	// negative.
-	BlamelistDistances map[string]int
+	BlamelistDistances map[string]int `json:"blamelist_distances"`
 }
 
 func (c *suspectCommit) gerritURL() string {
@@ -38,26 +39,30 @@ func (c *suspectCommit) gerritURL() string {
 	)
 }
 
+func (c *suspectCommit) commitSummary() string {
+	return strings.Split(c.CommitInfo.Message, "\n")[0]
+}
+
 // score computes the 0-100 culprit score of the change, where a higher number
 // means the commit is more likely to be the cause of the failure mode in
 // question.
 func (c *suspectCommit) score() int {
 	var total, possible int
 	for _, feature := range c.features() {
-		if feature.score < 0 || feature.score > 100 {
+		if feature.Score < 0 || feature.Score > 100 {
 			fmt.Printf("warning: score is out of range for change %s: %+v\n", c.gerritURL(), feature)
-			if feature.score < 0 {
-				feature.score = 0
-			} else if feature.score > 100 {
-				feature.score = 100
+			if feature.Score < 0 {
+				feature.Score = 0
+			} else if feature.Score > 100 {
+				feature.Score = 100
 			}
 		}
 		// TODO: also take into account how rare it is for a suspect commit to
 		// have a high score for this feature. We might want to lower the
 		// weighting for features where many suspects are determined to have the
 		// same score.
-		total += feature.score * feature.weight
-		possible += 100 * feature.weight
+		total += feature.Score * feature.Weight
+		possible += 100 * feature.Weight
 	}
 	return (100 * total) / possible
 }
@@ -75,19 +80,19 @@ func (c *suspectCommit) features() []culpritFeature {
 	}
 	return []culpritFeature{
 		{
-			name:   "blamelist distances",
-			score:  scoreBlamelistDistances(maps.Values(c.BlamelistDistances)),
-			weight: 4,
+			Name:   "blamelist distances",
+			Score:  scoreBlamelistDistances(maps.Values(c.BlamelistDistances)),
+			Weight: 4,
 		},
 		{
-			name:   "test affected by change",
-			score:  affectedScore,
-			weight: 3,
+			Name:   "test affected by change",
+			Score:  affectedScore,
+			Weight: 3,
 		},
 		{
-			name:   "commit tag matches test name",
-			score:  tagMatchesScore,
-			weight: 1,
+			Name:   "commit tag matches test name",
+			Score:  tagMatchesScore,
+			Weight: 1,
 		},
 	}
 }

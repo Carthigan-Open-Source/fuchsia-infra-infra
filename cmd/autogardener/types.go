@@ -14,8 +14,8 @@ import (
 //
 // A single build might have multiple failure signatures.
 type failureSignature struct {
-	FailedTest    string
-	FailureReason string
+	FailedTest    string `json:"failed_test"`
+	FailureReason string `json:"failure_reason"`
 	// TODO(olivernewman): also cluster by build summary text as a fallback.
 }
 
@@ -38,7 +38,7 @@ func (b buildResult) integrationRevisionCount() (int, bool) {
 // culpritFeature represents a numerical feature used to estimate a potential
 // culprit change's likelihood of causing a given failure mode.
 type culpritFeature struct {
-	name   string
-	score  int
-	weight int
+	Name   string `json:"name"`
+	Score  int    `json:"score"`
+	Weight int    `json:"weight"`
 }
