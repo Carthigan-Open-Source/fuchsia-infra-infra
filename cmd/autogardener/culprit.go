@@ -237,18 +237,19 @@ func (c *culpritCmd) main() error {
 		return err
 	}
 
-	var f io.Writer
+	var outputWriter io.Writer
 	if c.jsonOutputFile == "-" {
-		f = os.Stdout
+		outputWriter = os.Stdout
 	} else {
 		f, err := os.Create(c.jsonOutputFile)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
+		outputWriter = f
 	}
 
-	if _, err := f.Write(rawJSON); err != nil {
+	if _, err := outputWriter.Write(rawJSON); err != nil {
 		return err
 	}
 
