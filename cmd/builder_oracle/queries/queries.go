@@ -119,6 +119,9 @@ WITH
         AS pending_duration_nanos,
       request.root_task_id,
       CONCAT(c.externality, '_', TO_MACHINE(c)) AS device_type,
+      CAST(
+        (SELECT SUM(expiration) FROM c.request.task_slices) * 1000 * 1000 * 1000
+        AS BIGINT) AS expiration_nanos,
     FROM swarming_all AS c
     WHERE
       c.create_time >= @StartTime
@@ -139,7 +142,8 @@ WITH
       t.duration_nanos AS task_duration_nanos,
       t.pending_duration_nanos,
       t.device_type,
-    FROM build_info AS b
+      t.expiration_nanos,
+      FROM build_info AS b
     INNER JOIN task_info_all AS t
       ON t.root_task_id = b.task_id
     ORDER BY b.create_time_nanos, t.duration_nanos ASC
@@ -180,6 +184,9 @@ WITH
         AS pending_duration_nanos,
       request.root_task_id,
       TO_MACHINE(c) AS device_type,
+      CAST(
+        (SELECT SUM(expiration) FROM c.request.task_slices) * 1000 * 1000 * 1000
+        AS BIGINT) AS expiration_nanos,
     FROM swarming_all AS c
     WHERE
       c.create_time >= @StartTime
@@ -198,6 +205,7 @@ WITH
       t.duration_nanos AS task_duration_nanos,
       t.device_type,
       t.root_task_id,
+      t.expiration_nanos,
     FROM build_info AS b
     JOIN task_info_all AS t
       ON t.root_task_id = b.task_id
@@ -209,23 +217,26 @@ WITH
         STRUCT(
           avg_tasks AS avg_tasks,
           avg_task_duration AS avg_task_duration,
-          device_type AS device_type)) AS device_footprints
+          device_type AS device_type,
+          expiration_nanos AS expiration_nanos)) AS device_footprints
     FROM
       (
         SELECT
-          CAST(avg(num_tasks) AS int) AS avg_tasks,
+          ROUND(avg(num_tasks)) AS avg_tasks,
           ROUND(avg(avg_task_duration)) AS avg_task_duration,
           builder,
           device_type,
+          ROUND(avg(expiration_nanos)) as expiration_nanos,
         FROM
           (
             SELECT
               builder,
               root_task_id,
               device_type,
-              avg(build_duration_nanos) AS build_duration,
+              AVG(build_duration_nanos) AS build_duration,
               COUNT(*) AS num_tasks,
-              avg(task_duration_nanos) AS avg_task_duration,
+              AVG(task_duration_nanos) AS avg_task_duration,
+              ROUND(AVG(expiration_nanos)) AS expiration_nanos,
             FROM device_testing_tasks
             GROUP BY builder, root_task_id, device_type
           )

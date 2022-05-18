@@ -35,6 +35,7 @@ func TestSimulate(t *testing.T) {
 					DeviceType:          "a",
 					AverageTasks:        1,
 					AverageTaskDuration: 1 * time.Minute,
+					Expiration:          300 * time.Minute,
 				},
 			},
 		},
@@ -48,6 +49,7 @@ func TestSimulate(t *testing.T) {
 					DeviceType:          "b",
 					AverageTasks:        1,
 					AverageTaskDuration: 1 * time.Minute,
+					Expiration:          300 * time.Minute,
 				},
 			},
 		},
@@ -77,6 +79,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 				// releases the bot at 170s
 				{
@@ -86,6 +89,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 			},
 			expected: map[string]DeviceStatistics{
@@ -111,6 +115,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           false,
+					Expiration:      300 * time.Minute,
 				},
 				{
 					Builder:         "builder_b",
@@ -119,6 +124,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 				{
 					Builder:         "builder_b",
@@ -127,6 +133,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 			},
 			expected: map[string]DeviceStatistics{
@@ -152,6 +159,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 				{
 					Builder:         "builder_b",
@@ -160,6 +168,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           false,
+					Expiration:      300 * time.Minute,
 				},
 				{
 					Builder:         "builder_b",
@@ -168,6 +177,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           false,
+					Expiration:      300 * time.Minute,
 				},
 			},
 			expected: map[string]DeviceStatistics{
@@ -193,6 +203,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 			},
 			expected: map[string]DeviceStatistics{
@@ -218,6 +229,7 @@ func TestSimulate(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "external_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 			},
 			expected: map[string]DeviceStatistics{
@@ -270,6 +282,7 @@ func TestProcessCiTriggers(t *testing.T) {
 					DeviceType:          "a",
 					AverageTasks:        1,
 					AverageTaskDuration: 1 * time.Minute,
+					Expiration:          300 * time.Minute,
 				},
 			},
 		},
@@ -283,6 +296,7 @@ func TestProcessCiTriggers(t *testing.T) {
 					DeviceType:          "b",
 					AverageTasks:        1,
 					AverageTaskDuration: 30 * time.Second,
+					Expiration:          300 * time.Minute,
 				},
 			},
 		},
@@ -319,10 +333,11 @@ func TestProcessCiTriggers(t *testing.T) {
 				{
 					Builder:         "builder_a",
 					CreateTime:      currTime,
-					Duration:        1 * time.Minute,
-					PendingDuration: 0,
 					DeviceType:      "internal_a",
+					Duration:        1 * time.Minute,
+					Expiration:      300 * time.Minute,
 					IsTry:           false,
+					PendingDuration: 0,
 				},
 			},
 			expectedCiTriggers: map[string]time.Time{
@@ -376,6 +391,7 @@ func TestProcessCqAttempts(t *testing.T) {
 					DeviceType:          "a",
 					AverageTasks:        1,
 					AverageTaskDuration: 1 * time.Minute,
+					Expiration:          300 * time.Minute,
 				},
 			},
 		},
@@ -389,6 +405,7 @@ func TestProcessCqAttempts(t *testing.T) {
 					DeviceType:          "b",
 					AverageTasks:        1,
 					AverageTaskDuration: 30 * time.Second,
+					Expiration:          300 * time.Minute,
 				},
 			},
 		},
@@ -434,6 +451,7 @@ func TestProcessCqAttempts(t *testing.T) {
 					PendingDuration: 0,
 					DeviceType:      "external_b",
 					IsTry:           true,
+					Expiration:      300 * time.Minute,
 				},
 			},
 			expectedCommitQueueAttempts: []types.CommitQueueAttempt{},

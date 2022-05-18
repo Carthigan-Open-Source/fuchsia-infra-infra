@@ -19,6 +19,7 @@ type TestingTask struct {
 	CreateTime      time.Time     `json:"create_time_nanos"`
 	DeviceType      string        `json:"device_type"`
 	Duration        time.Duration `json:"task_duration_nanos"`
+	Expiration      time.Duration `json:"expiration_nanos"`
 	IsTry           bool          `json:"is_try"`
 	PendingDuration time.Duration `json:"pending_duration_nanos"`
 }
@@ -37,6 +38,7 @@ type BuilderDeviceFootprint struct {
 	AverageTaskDuration time.Duration `json:"avg_task_duration"`
 	AverageTasks        int           `json:"avg_tasks"`
 	DeviceType          string        `json:"device_type"`
+	Expiration          time.Duration `json:"expiration_nanos"`
 }
 
 // CommitQueueAttempt is a record of an attempt to verify a change for a particular project.

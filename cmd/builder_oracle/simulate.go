@@ -419,19 +419,19 @@ func (c *simulateCmd) printPendingDeltas(
 ) {
 	fmt.Println(dt)
 	fmt.Printf(
-		"PendingMean:  (before -> after) %.2f -> %.2f | delta: %.2f\n",
+		"PendingMean:  (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
 		baseline.PendingMean.Seconds(),
 		proposed.PendingMean.Seconds(),
 		(proposed.PendingMean - baseline.PendingMean).Seconds(),
 	)
 	fmt.Printf(
-		"PendingP75:   (before -> after) %.2f -> %.2f | delta: %.2f\n",
+		"PendingP75:   (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
 		baseline.PendingP75.Seconds(),
 		proposed.PendingP75.Seconds(),
 		(proposed.PendingP75 - baseline.PendingP75).Seconds(),
 	)
 	fmt.Printf(
-		"PendingP99:   (before -> after) %.2f -> %.2f | delta: %.2f\n",
+		"PendingP99:   (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
 		baseline.PendingP99.Seconds(),
 		proposed.PendingP99.Seconds(),
 		(proposed.PendingP99 - baseline.PendingP99).Seconds(),
@@ -472,6 +472,7 @@ type Simulator struct {
 	cqAdd              []string                        // builders added to cq
 	cqRemove           []string                        // builders removed from cq
 	StepResults        []types.StepStatus              // debug logging for observing the simulation in detail
+	expiredTasks       []types.TestingTask             // tasks that were pending for longer than their expiration timeout
 	finishedTasks      []types.TestingTask             // tasks which have completed
 	runningTasks       []types.TestingTask             // tasks that are using a bot and have not completed
 	waitingTasks       []types.TestingTask             // tasks that are waiting for an available bot
@@ -496,7 +497,6 @@ func (s *Simulator) simulate() SimulateResults {
 	s.initVars()
 
 	for s.currTime = s.startTime; s.currTime.Before(s.endTime); s.currTime = s.currTime.Add(s.timestepIncrement) {
-
 		// Check if any bots have finished their tasks and recovery period and
 		// make them available.
 		s.recoverBots()
@@ -544,7 +544,7 @@ func (s *Simulator) simulate() SimulateResults {
 	uniqueBuildersByBot := map[string][]string{}
 	BotStats := map[string]DeviceStatistics{}
 
-	for _, task := range s.finishedTasks {
+	for _, task := range append(s.finishedTasks, s.expiredTasks...) {
 		pendingTimesByBots[task.DeviceType] = append(pendingTimesByBots[task.DeviceType], task.PendingDuration)
 		if !slices.Contains(uniqueBuildersByBot[task.DeviceType], task.Builder) {
 			uniqueBuildersByBot[task.DeviceType] = append(uniqueBuildersByBot[task.DeviceType], task.Builder)
@@ -579,6 +579,7 @@ func (s *Simulator) simulate() SimulateResults {
 // initVars is a helper that initializes working variables before simulate() calls.
 func (s *Simulator) initVars() {
 	s.timestepIncrement = 5 * time.Second
+	s.expiredTasks = []types.TestingTask{}
 	s.finishedTasks = []types.TestingTask{}
 	s.runningTasks = []types.TestingTask{}
 	s.waitingTasks = []types.TestingTask{}
@@ -642,8 +643,15 @@ func (s *Simulator) processFinishedTasks() {
 func (s *Simulator) processWaitingTasks() {
 	var updatedWaitingTasks []types.TestingTask
 	for _, task := range s.waitingTasks {
+
+		// Remove this task if it is pending over its configured expiration time.
+		if task.PendingDuration > task.Expiration {
+			s.expiredTasks = append(s.expiredTasks, task)
+			continue
+		}
+
 		if !s.baseline {
-			// Drop the task if it is proposed for removal in ci/cqRemove
+			// Drop the task if it is proposed for removal in ci/cqRemove.
 			if task.IsTry && len(s.cqRemove) > 0 {
 				if slices.Contains(s.cqRemove, task.Builder) {
 					continue
@@ -688,10 +696,11 @@ func (s *Simulator) processCITriggers() {
 					task := types.TestingTask{
 						Builder:         builder,
 						CreateTime:      s.currTime,
-						Duration:        deviceFootprint.AverageTaskDuration,
-						PendingDuration: 0,
 						DeviceType:      "internal_" + deviceFootprint.DeviceType,
+						Duration:        deviceFootprint.AverageTaskDuration,
+						Expiration:      deviceFootprint.Expiration,
 						IsTry:           false,
+						PendingDuration: 0,
 					}
 					s.waitingTasks = append(s.waitingTasks, task)
 				}
@@ -721,10 +730,11 @@ func (s *Simulator) processCQAttempts() {
 					task := types.TestingTask{
 						Builder:         builder,
 						CreateTime:      s.currTime,
-						Duration:        deviceFootprint.AverageTaskDuration,
-						PendingDuration: 0,
 						DeviceType:      externality + deviceFootprint.DeviceType,
+						Duration:        deviceFootprint.AverageTaskDuration,
+						Expiration:      deviceFootprint.Expiration,
 						IsTry:           true,
+						PendingDuration: 0,
 					}
 					s.waitingTasks = append(s.waitingTasks, task)
 				}
