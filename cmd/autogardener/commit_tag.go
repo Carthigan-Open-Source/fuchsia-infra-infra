@@ -34,6 +34,14 @@ var (
 // hasMatchingTag determines whether the test name contains any of the given
 // commit message's bracket-delimited tags as a substring.
 func hasMatchingTag(commitMessage, testName string) bool {
+	// Ignore tefmocheck failures, which are generally log signatures that only
+	// rarely contain keywords that meaningfully correspond to commit tags.
+	// This is a bit of a hack, we should ideally have some more general test
+	// tag in ResultDB to indicate that this tefmocheck failures are not regular
+	// tests.
+	if strings.HasPrefix(testName, "testing_failure_mode") {
+		return false
+	}
 	firstLine := strings.Split(commitMessage, "\n")[0]
 	tagMatches := commitTagRegex.FindAllStringSubmatch(firstLine, -1)
 	for _, match := range tagMatches {

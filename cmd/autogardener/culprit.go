@@ -191,7 +191,12 @@ func (c *culpritCmd) main() error {
 	var jsonOutput culpritOutput
 
 	for signature, suspects := range results {
-		outputLines = append(outputLines, "## "+signature.FailedTest, "")
+		outputLines = append(outputLines, "### "+signature.FailedTest, "")
+
+		// Filter out suspects with a score of zero.
+		suspects = functools.Filter(suspects, func(c suspectCommit) bool {
+			return c.score() > 0
+		})
 
 		functools.SortBy(suspects, func(c suspectCommit) int {
 			return -1 * c.score()
@@ -216,6 +221,9 @@ func (c *culpritCmd) main() error {
 			})
 		}
 
+		if len(suspects) == 0 {
+			outputLines = append(outputLines, "No suspect commits identified.")
+		}
 		outputLines = append(outputLines, "")
 
 		jsonOutput.Clusters = append(jsonOutput.Clusters, outputCluster{
