@@ -208,7 +208,7 @@ func (c *culpritCmd) main() error {
 		var outputSuspects []outputSuspect
 
 		// Only show the top N suspects.
-		for i, suspect := range suspects[:10] {
+		for i, suspect := range suspects {
 			outputLines = append(outputLines, fmt.Sprintf("%2d. (%3d%%) %s", i+1, suspect.score(), suspect.gerritURL()))
 			outputLines = append(outputLines, "    "+suspect.commitSummary())
 
