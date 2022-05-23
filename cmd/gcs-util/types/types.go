@@ -16,7 +16,7 @@ type Upload struct {
 
 	// Contents contains the contents to upload to Destination. This field
 	// will only be used if Source is empty.
-	Contents []byte
+	Contents []byte `json:"contents"`
 
 	// Destination is the path to upload to relative to a GCS bucket and
 	// namespace.
@@ -28,11 +28,10 @@ type Upload struct {
 	// Deduplicate gives a collision strategy. If true, then an upload should
 	// not fail in the event of a collision, allowing for deduplication of, for
 	// example, content-addressed uploads.
+	//
+	// If false, use the per-build namespace. When not deduplicating, it is an
+	// error for the caller to use the same destination more than once.
 	Deduplicate bool `json:"deduplicate"`
-
-	// Shared determines whether the object will be uploaded to a shared
-	// namespace. If false, use the per-build namespace.
-	Shared bool `json:"shared"`
 
 	// Recursive determines whether to recursively upload all files in Source if
 	// Source is a directory.
@@ -47,5 +46,5 @@ type Upload struct {
 
 	// TarHeader tells whether or not to compress with tar and contains the
 	// associated header.
-	TarHeader *tar.Header
+	TarHeader *tar.Header `json:"tar_header"`
 }

@@ -402,7 +402,6 @@ func dirToFiles(ctx context.Context, dir types.Upload) ([]types.Upload, error) {
 			Source:      filepath.Join(dir.Source, path),
 			Destination: filepath.Join(dir.Destination, path),
 			Deduplicate: dir.Deduplicate,
-			Shared:      dir.Shared,
 			Signed:      dir.Signed,
 		})
 	}
@@ -448,8 +447,9 @@ func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int
 	upload := func() {
 		defer wg.Done()
 		for upload := range uploads {
-			// Files which are not shared are uploaded to the builds namespace.
-			if !upload.Shared {
+			// Files which are not deduplicated are uploaded to the builds
+			// namespace.
+			if !upload.Deduplicate {
 				upload.Destination = path.Join(buildsNamespaceDir, upload.Destination)
 			}
 			exists, attrs, err := dest.objectExistsAt(ctx, upload.Destination)
