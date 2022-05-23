@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io/ioutil"
 	"os"
-	"path"
 	"time"
 
 	"cloud.google.com/go/storage"
@@ -85,7 +84,7 @@ func PrivateKey(keyPath string) (ed25519.PrivateKey, error) {
 }
 
 // PublicKeyUpload returns an Upload representing the public key used for release builds.
-func PublicKeyUpload(namespace string, publicKey ed25519.PublicKey) (*types.Upload, error) {
+func PublicKeyUpload(publicKey ed25519.PublicKey) (*types.Upload, error) {
 	if len(publicKey) == 0 {
 		return nil, fmt.Errorf("nil public key provided")
 	}
@@ -105,7 +104,7 @@ func PublicKeyUpload(namespace string, publicKey ed25519.PublicKey) (*types.Uplo
 		return nil, fmt.Errorf("failed to encode public key: %w", err)
 	}
 	return &types.Upload{
-		Destination: path.Join(namespace, releasePubkeyFilename),
+		Destination: releasePubkeyFilename,
 		Contents:    data.Bytes(),
 	}, nil
 }

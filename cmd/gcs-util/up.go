@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/md5"
 	"encoding/json"
 	"errors"
@@ -151,6 +152,14 @@ func (c *upCmd) main() error {
 	if err != nil {
 		return fmt.Errorf("failed to get private key: %w", err)
 	}
+	if pkey != nil {
+		publicKey, err := lib.PublicKeyUpload(pkey.Public().(ed25519.PublicKey))
+		if err != nil {
+			return err
+		}
+		files = append(files, *publicKey)
+	}
+
 	files, err = lib.Sign(files, pkey)
 	if err != nil {
 		return err

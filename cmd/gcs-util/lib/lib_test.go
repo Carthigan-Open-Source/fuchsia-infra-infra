@@ -78,7 +78,7 @@ func TestSign(t *testing.T) {
 }
 
 func TestPublicKeyUpload(t *testing.T) {
-	upload, err := PublicKeyUpload("namespace", []byte{})
+	upload, err := PublicKeyUpload([]byte{})
 	if err == nil {
 		t.Errorf("nil public key should err")
 	}
@@ -91,16 +91,15 @@ func TestPublicKeyUpload(t *testing.T) {
 		t.Errorf("failed to generate key: %v", err)
 	}
 
-	upload, err = PublicKeyUpload("namespace", pkey.Public().(ed25519.PublicKey))
+	upload, err = PublicKeyUpload(pkey.Public().(ed25519.PublicKey))
 	if err != nil {
 		t.Errorf("failed to derive public key: %v", err)
 	}
 	if upload == nil || len(upload.Contents) == 0 {
 		t.Errorf("got empty pubkey data")
 	}
-	expectedDest := filepath.Join("namespace", releasePubkeyFilename)
-	if upload.Destination != expectedDest {
-		t.Errorf("incorrect destination; got: %s, expected: %s", upload.Destination, expectedDest)
+	if upload.Destination != releasePubkeyFilename {
+		t.Errorf("incorrect destination; got: %s, expected: %s", upload.Destination, releasePubkeyFilename)
 	}
 	block, _ := pem.Decode(upload.Contents)
 	if block.Bytes == nil {
