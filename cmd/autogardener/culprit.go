@@ -203,6 +203,18 @@ func (c *culpritCmd) main() error {
 			suspects = suspects[:10]
 		}
 
+		// If all the remaining suspects have the same score, that indicates low
+		// confidence in each individual suspect since we can't distinguish
+		// between suspects. It's also just not very helpful to print a ranking
+		// of suspects where each one has the same score.
+		uniqueScores := make(map[int]struct{})
+		for _, suspect := range suspects {
+			uniqueScores[suspect.score()] = struct{}{}
+		}
+		if len(uniqueScores) <= 1 {
+			suspects = nil
+		}
+
 		var outputSuspects []outputSuspect
 
 		// Only show the top N suspects.
