@@ -41,7 +41,7 @@ func TestLatestCommit(t *testing.T) {
 			Log: []*git.Commit{{Id: "foobar"}},
 		}
 		mockGitilesClient.EXPECT().Log(gomock.Any(), &req).Return(&resp, nil)
-		mockGitilesClientWrapper := gitilesClientWrapper{
+		mockGitilesClientWrapper := Client{
 			client:  mockGitilesClient,
 			project: test.project,
 		}
@@ -91,7 +91,7 @@ func TestLog(t *testing.T) {
 			Log: test.expected,
 		}
 		mockGitilesClient.EXPECT().Log(gomock.Any(), &req).Return(&resp, nil)
-		mockGitilesClientWrapper := gitilesClientWrapper{
+		mockGitilesClientWrapper := Client{
 			client:  mockGitilesClient,
 			project: test.project,
 		}
@@ -137,7 +137,7 @@ func TestDownloadFile(t *testing.T) {
 			Contents: test.expected,
 		}
 		mockGitilesClient.EXPECT().DownloadFile(gomock.Any(), &req).Return(&resp, nil)
-		mockGitilesClientWrapper := gitilesClientWrapper{
+		mockGitilesClientWrapper := Client{
 			client:  mockGitilesClient,
 			project: test.project,
 		}

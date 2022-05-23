@@ -56,7 +56,7 @@ func TestGetChange(t *testing.T) {
 			},
 		}
 		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -104,7 +104,7 @@ func TestCreateChange(t *testing.T) {
 		// Client returns a successful ChangeInfo response.
 		resp := gerritpb.ChangeInfo{Number: int64(123456)}
 		mockGerritClient.EXPECT().CreateChange(gomock.Any(), &req).Return(&resp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -149,7 +149,7 @@ func TestFailedCreateChange(t *testing.T) {
 		}
 		// Client returns an error upon CreateChange call.
 		mockGerritClient.EXPECT().CreateChange(gomock.Any(), &req).Return(nil, fmt.Errorf("failed to create change"))
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -191,7 +191,7 @@ func TestEditFile(t *testing.T) {
 		}
 		// Client returns an empty, non-error response after editing file.
 		mockGerritClient.EXPECT().ChangeEditFileContent(gomock.Any(), &req).Return(&emptypb.Empty{}, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -230,7 +230,7 @@ func TestFailedEditFile(t *testing.T) {
 		}
 		// Client returns an error.
 		mockGerritClient.EXPECT().ChangeEditFileContent(gomock.Any(), &req).Return(nil, fmt.Errorf("failed to edit file"))
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -263,7 +263,7 @@ func TestPublishEdits(t *testing.T) {
 		}
 		// Client returns an empty, non-error response after publishing eidts.
 		mockGerritClient.EXPECT().ChangeEditPublish(gomock.Any(), &req).Return(&emptypb.Empty{}, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -305,7 +305,7 @@ func TestSetCQLabel(t *testing.T) {
 		reviewResp := gerritpb.ReviewResult{Labels: map[string]int32{commitQueueLabel: int32(1)}}
 		// Client returns a ReviewResult which has CQ+1.
 		mockGerritClient.EXPECT().SetReview(gomock.Any(), &reviewReq).Return(&reviewResp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -347,7 +347,7 @@ func TestRejectedSetCQLabel(t *testing.T) {
 		reviewResp := gerritpb.ReviewResult{Labels: map[string]int32{}}
 		// Client returns a ReviewResult which has no labels.
 		mockGerritClient.EXPECT().SetReview(gomock.Any(), &reviewReq).Return(&reviewResp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -389,7 +389,7 @@ func TestInvalidSetCQLabel(t *testing.T) {
 		reviewResp := gerritpb.ReviewResult{Labels: map[string]int32{commitQueueLabel: int32(0)}}
 		// Client returns a ReviewResult which has the wrong label value.
 		mockGerritClient.EXPECT().SetReview(gomock.Any(), &reviewReq).Return(&reviewResp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -427,7 +427,7 @@ func TestCheckCQCompletion(t *testing.T) {
 		}
 		// Client returns an finished CQ response.
 		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -465,7 +465,7 @@ func TestUnfinishedCheckCQCompletion(t *testing.T) {
 		}
 		// Client returns an unfinished CQ response.
 		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}
@@ -504,7 +504,7 @@ func TestAbandonChange(t *testing.T) {
 		}
 		resp := gerritpb.ChangeInfo{}
 		mockGerritClient.EXPECT().AbandonChange(gomock.Any(), &req).Return(&resp, test.err)
-		mockGerritClientWrapper := gerritClientWrapper{
+		mockGerritClientWrapper := Client{
 			client:  mockGerritClient,
 			project: test.project,
 		}

@@ -32,24 +32,24 @@ func (e noSuchCommittishError) IsInfraFailure() bool {
 	return false
 }
 
-// gitilesClientWrapper provides utilities for interacting with a Gitiles project.
-type gitilesClientWrapper struct {
+// Client provides utilities for interacting with a Gitiles project.
+type Client struct {
 	client  gitilespb.GitilesClient
 	project string
 	host    string
 }
 
 // NewClient returns a gitilesClientWrapper for a host and project.
-func NewClient(host, project string, httpClient *http.Client) (*gitilesClientWrapper, error) {
+func NewClient(host, project string, httpClient *http.Client) (*Client, error) {
 	client, err := gitiles.NewRESTClient(httpClient, host, true)
 	if err != nil {
 		return nil, err
 	}
-	return &gitilesClientWrapper{client: client, project: project, host: host}, nil
+	return &Client{client: client, project: project, host: host}, nil
 }
 
 // LatestCommit resolves a ref to a revision.
-func (c *gitilesClientWrapper) LatestCommit(ctx context.Context, ref string) (string, error) {
+func (c *Client) LatestCommit(ctx context.Context, ref string) (string, error) {
 	log, err := c.Log(ctx, ref, 1)
 	if err != nil {
 		return "", err
@@ -58,7 +58,7 @@ func (c *gitilesClientWrapper) LatestCommit(ctx context.Context, ref string) (st
 }
 
 // Log returns a slice of commits of length `numCommits` starting from `committish`.
-func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCommits int32) ([]*git.Commit, error) {
+func (c *Client) Log(ctx context.Context, committish string, numCommits int32) ([]*git.Commit, error) {
 	url := fmt.Sprintf("%s/%s/+/%s", c.host, c.project, committish)
 	req := &gitilespb.LogRequest{
 		Project:    c.project,
@@ -90,7 +90,7 @@ func (c *gitilesClientWrapper) Log(ctx context.Context, committish string, numCo
 }
 
 // DownloadFile returns the contents of the file at `path` and `ref`.
-func (c *gitilesClientWrapper) DownloadFile(ctx context.Context, path, ref string) (string, error) {
+func (c *Client) DownloadFile(ctx context.Context, path, ref string) (string, error) {
 	resp, err := c.client.DownloadFile(ctx, &gitilespb.DownloadFileRequest{
 		Project:    c.project,
 		Committish: ref,

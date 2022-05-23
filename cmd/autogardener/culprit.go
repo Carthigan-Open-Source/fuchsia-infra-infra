@@ -56,9 +56,7 @@ type culpritCmd struct {
 	bqClient      *bigquery.Client
 	bbClient      buildbucketpb.BuildsClient
 	rdbClient     resultpb.ResultDBClient
-	gitilesClient interface {
-		Log(ctx context.Context, committish string, numCommits int32) ([]*git.Commit, error)
-	}
+	gitilesClient *gitiles.Client
 }
 
 func (c *culpritCmd) Init(defaultAuthOpts auth.Options) {

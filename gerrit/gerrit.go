@@ -31,23 +31,23 @@ var extraTransientRPCCodes = []codes.Code{
 	codes.AlreadyExists,
 }
 
-// gerritClientWrapper provides utilities for interacting with a Gerrit project.
-type gerritClientWrapper struct {
+// Client provides utilities for interacting with a Gerrit project.
+type Client struct {
 	client  gerritpb.GerritClient
 	project string
 }
 
 // NewClient returns a gerritClientWrapper for a host and project.
-func NewClient(host, project string, httpClient *http.Client) (*gerritClientWrapper, error) {
+func NewClient(host, project string, httpClient *http.Client) (*Client, error) {
 	client, err := gerrit.NewRESTClient(httpClient, host, true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize gerrit client: %w", err)
 	}
-	return &gerritClientWrapper{client: client, project: project}, nil
+	return &Client{client: client, project: project}, nil
 }
 
 // GetChange gets info for a Gerrit change.
-func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64, opts ...gerritpb.QueryOption) (*gerritpb.ChangeInfo, error) {
+func (c *Client) GetChange(ctx context.Context, changeNum int64, opts ...gerritpb.QueryOption) (*gerritpb.ChangeInfo, error) {
 	var resp *gerritpb.ChangeInfo
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		var err error
@@ -63,7 +63,7 @@ func (c *gerritClientWrapper) GetChange(ctx context.Context, changeNum int64, op
 }
 
 // CreateChange creates an empty Gerrit change.
-func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCommit, ref string) (*gerritpb.ChangeInfo, error) {
+func (c *Client) CreateChange(ctx context.Context, subject, baseCommit, ref string) (*gerritpb.ChangeInfo, error) {
 	var resp *gerritpb.ChangeInfo
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		var err error
@@ -82,7 +82,7 @@ func (c *gerritClientWrapper) CreateChange(ctx context.Context, subject, baseCom
 }
 
 // EditFile edits a single file for a Gerrit change.
-func (c *gerritClientWrapper) EditFile(ctx context.Context, changeNum int64, filepath, content string) error {
+func (c *Client) EditFile(ctx context.Context, changeNum int64, filepath, content string) error {
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		_, err := c.client.ChangeEditFileContent(ctx, &gerritpb.ChangeEditFileContentRequest{
 			Number:   changeNum,
@@ -98,7 +98,7 @@ func (c *gerritClientWrapper) EditFile(ctx context.Context, changeNum int64, fil
 }
 
 // PublishEdits publishes all pending edits on a Gerrit change.
-func (c *gerritClientWrapper) PublishEdits(ctx context.Context, changeNum int64) error {
+func (c *Client) PublishEdits(ctx context.Context, changeNum int64) error {
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		_, err := c.client.ChangeEditPublish(ctx, &gerritpb.ChangeEditPublishRequest{
 			Number:  changeNum,
@@ -112,7 +112,7 @@ func (c *gerritClientWrapper) PublishEdits(ctx context.Context, changeNum int64)
 }
 
 // SetCQLabel sets the CQ+1/2 label on a Gerrit change.
-func (c *gerritClientWrapper) SetCQLabel(ctx context.Context, changeNum int64, dryRun bool) error {
+func (c *Client) SetCQLabel(ctx context.Context, changeNum int64, dryRun bool) error {
 	cqValue := int32(2)
 	if dryRun {
 		cqValue = int32(1)
@@ -145,7 +145,7 @@ func (c *gerritClientWrapper) SetCQLabel(ctx context.Context, changeNum int64, d
 }
 
 // CheckCQCompletion checks if a Gerrit change's CQ label is unset.
-func (c *gerritClientWrapper) CheckCQCompletion(ctx context.Context, changeNum int64) error {
+func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64) error {
 	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_LABELS)
 	if err != nil {
 		return fmt.Errorf("failed to get change: %w", err)
@@ -164,7 +164,7 @@ func (c *gerritClientWrapper) CheckCQCompletion(ctx context.Context, changeNum i
 // AbandonChange abandons a Gerrit change.
 //
 // It succeeds if the change is already abandoned.
-func (c *gerritClientWrapper) AbandonChange(ctx context.Context, changeNum int64) error {
+func (c *Client) AbandonChange(ctx context.Context, changeNum int64) error {
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		_, err := c.client.AbandonChange(ctx, &gerritpb.AbandonChangeRequest{
 			Number:  changeNum,
