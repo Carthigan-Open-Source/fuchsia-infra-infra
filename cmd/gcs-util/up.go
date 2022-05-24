@@ -404,10 +404,7 @@ func dirToFiles(ctx context.Context, dir types.Upload) ([]types.Upload, error) {
 			}
 		}
 	}
-	if os.IsNotExist(err) {
-		logging.Debugf(ctx, "%s does not exist; skipping upload", dir.Source)
-		return nil, nil
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	for _, path := range paths {
