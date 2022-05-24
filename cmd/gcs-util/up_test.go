@@ -203,26 +203,6 @@ func TestUploading(t *testing.T) {
 		}
 	})
 
-	t.Run("non-existent or empty sources are skipped", func(t *testing.T) {
-		dir := t.TempDir()
-		sink := newMemSink()
-		ctx := context.Background()
-		nonexistentFile := types.Upload{Source: filepath.Join(dir, "nonexistent")}
-		if err := uploadFiles(ctx, []types.Upload{nonexistentFile}, sink, 1, ""); err != nil {
-			t.Fatal(err)
-		}
-		if len(sink.contents) > 0 {
-			t.Fatal("sink should be empty")
-		}
-		// Now check that uploading an empty files list also does not result in an error.
-		if err := uploadFiles(ctx, []types.Upload{}, sink, 1, ""); err != nil {
-			t.Fatal(err)
-		}
-		if len(sink.contents) > 0 {
-			t.Fatal("sink should be empty")
-		}
-	})
-
 	t.Run("deduped objects are uploaded in objs_to_upload.txt", func(t *testing.T) {
 		actual := map[string][]byte{
 			"a":       []byte("one"),

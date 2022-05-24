@@ -133,6 +133,10 @@ func (c *upCmd) main() error {
 	// Flatten any directories in the manifest to files.
 	files := []types.Upload{}
 	for _, upload := range manifest {
+		if len(upload.Source) == 0 {
+			files = append(files, upload)
+			continue
+		}
 		fileInfo, err := os.Stat(upload.Source)
 		if err != nil {
 			return err
@@ -431,12 +435,6 @@ func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int
 			if len(f.Source) != 0 {
 				fileInfo, err := os.Stat(f.Source)
 				if err != nil {
-					// The associated artifacts might not actually have been
-					// created, which is valid.
-					if os.IsNotExist(err) {
-						logging.Infof(ctx, "%s does not exist; skipping upload", f.Source)
-						continue
-					}
 					errs <- err
 					return
 				}
