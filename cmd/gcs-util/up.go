@@ -162,11 +162,10 @@ func (c *upCmd) main() error {
 			return err
 		}
 		files = append(files, *publicKey)
-	}
-
-	files, err = lib.Sign(files, pkey)
-	if err != nil {
-		return err
+		files, err = lib.Sign(files, pkey)
+		if err != nil {
+			return err
+		}
 	}
 
 	authenticator := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.parsedAuthOpts)
