@@ -29,8 +29,9 @@ type Upload struct {
 	// not fail in the event of a collision, allowing for deduplication of, for
 	// example, content-addressed uploads.
 	//
-	// If false, use the per-build namespace. When not deduplicating, it is an
-	// error for the caller to use the same destination more than once.
+	// If false, use the namespace provided via the command line. When not
+	// deduplicating, it is an error for the caller to use the same destination
+	// more than once.
 	Deduplicate bool `json:"deduplicate"`
 
 	// Recursive determines whether to recursively upload all files in Source if
