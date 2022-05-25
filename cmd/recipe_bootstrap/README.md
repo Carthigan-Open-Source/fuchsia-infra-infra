@@ -7,7 +7,7 @@ The tool implements the
 [luciexe protocol](https://pkg.go.dev/go.chromium.org/luci/luciexe). Fuchsia
 Buildbucket builders which require recipe versioning should configure the tool
 as their executable. See the
-[lucicfg documentation](https://chromium.googlesource.com/infra/luci/luci-go/+/master/lucicfg/doc/#luci.executable)
+[lucicfg documentation](https://chromium.googlesource.com/infra/luci/luci-go/+/main/lucicfg/doc/#luci.executable)
 for more information.
 
 ## Behavior

@@ -74,7 +74,7 @@ type NewIssueResponse struct {
 }
 
 // Available "can" values in the Monorail api. Reference:
-// https://chromium.googlesource.com/infra/infra/+/master/appengine/monorail/doc/api.md
+// https://chromium.googlesource.com/infra/infra/+/main/appengine/monorail/doc/api.md
 type CannedQuery int
 
 const (
