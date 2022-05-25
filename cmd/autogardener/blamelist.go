@@ -127,6 +127,7 @@ func getNearbyTestResults(
 }
 
 type nearbyTestResult struct {
+	// Absolute builder name, in the form "project/bucket/builder".
 	Builder        string
 	Failed         bool
 	CommitPosition int
@@ -145,9 +146,13 @@ resultdb AS (
 	SELECT
 		*,
 		IF(exported.id LIKE 'build-%', CAST(SUBSTR(exported.id, 7) AS INT64), NULL) AS build_id,
-		(SELECT value FROM UNNEST(variant) WHERE key = 'builder' LIMIT 1) AS builder,
-		(SELECT value FROM UNNEST(variant) WHERE key = 'bucket' LIMIT 1) AS bucket,
-	FROM fuchsia-infra.resultdb.ci
+	FROM (
+		SELECT * FROM fuchsia-infra.resultdb.ci
+		UNION ALL
+		# Dev builder test results are kept in a separate table since the data
+		# may be garbage, but the blamelists are very often still useful.
+		SELECT * FROM fuchsia-infra.resultdb.dev
+	)
 	WHERE
 		test_id = @test_id
 		AND partition_time > @earliest_time
@@ -166,7 +171,13 @@ buildbucket AS (
 	FROM cr-buildbucket.fuchsia.builds
 )
 SELECT
-	b.builder.builder AS builder,
+	CONCAT(
+		b.builder.project,
+		"/",
+		b.builder.bucket,
+		"/",
+		b.builder.builder
+	) AS Builder,
 	NOT r.expected AS Failed,
 	b.commit_position AS CommitPosition,
 FROM
