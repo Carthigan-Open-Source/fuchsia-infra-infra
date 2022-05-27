@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"go.fuchsia.dev/infra/cmd/builder_oracle/types"
-	"go.fuchsia.dev/infra/flagutil"
 )
 
 func TestSimulate(t *testing.T) {
@@ -105,26 +104,30 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can remove runs using cqRemove",
 			cmd: &simulateCmd{
-				cqRemove: flagutil.RepeatedStringValue{"builder_b"},
+				cqRemove: []cqRemoveBuilder{
+					{
+						builder: "builder_b",
+					},
+				},
 			},
 			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime,
-					Duration:        10 * time.Minute,
-					PendingDuration: 0,
 					DeviceType:      "internal_b",
-					IsTry:           false,
+					Duration:        10 * time.Minute,
 					Expiration:      300 * time.Minute,
+					IsTry:           false,
+					PendingDuration: 0,
 				},
 				{
 					Builder:         "builder_b",
 					CreateTime:      startTime,
 					Duration:        10 * time.Minute,
-					PendingDuration: 0,
 					DeviceType:      "internal_b",
 					IsTry:           true,
 					Expiration:      300 * time.Minute,
+					PendingDuration: 0,
 				},
 				{
 					Builder:         "builder_b",
@@ -149,8 +152,11 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can remove runs using ciRemove",
 			cmd: &simulateCmd{
-				ciRemove: flagutil.RepeatedStringValue{"builder_b"},
-			},
+				ciRemove: []ciRemoveBuilder{
+					{
+						builder: "builder_b",
+					},
+				}},
 			taskRuns: []types.TestingTask{
 				{
 					Builder:         "builder_b",
@@ -193,7 +199,11 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can add runs using ciAdd",
 			cmd: &simulateCmd{
-				ciAdd: flagutil.RepeatedStringValue{"builder_b"},
+				ciAdd: []ciAddBuilder{
+					{
+						builder: "builder_b",
+					},
+				},
 			},
 			taskRuns: []types.TestingTask{
 				{
@@ -219,7 +229,12 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can add runs using cqAdd",
 			cmd: &simulateCmd{
-				cqAdd: flagutil.RepeatedStringValue{"builder_b"},
+				cqAdd: []cqAddBuilder{
+					{
+						builder:     "builder_b",
+						configGroup: "fuchsia-fuchsia",
+					},
+				},
 			},
 			taskRuns: []types.TestingTask{
 				{
@@ -412,14 +427,21 @@ func TestProcessCqAttempts(t *testing.T) {
 	}
 	testCases := []struct {
 		name                        string
-		cqAdd                       []string
+		cqAdd                       []cqAddBuilder
 		commitQueueAttempts         []types.CommitQueueAttempt
 		expectedWaitingTasks        []types.TestingTask
 		expectedCommitQueueAttempts []types.CommitQueueAttempt
 	}{
 		{
-			name:  "Enqueues no subtasks if there aren't any CommitQueueAttempts with appropriate timestamp",
-			cqAdd: []string{"builder_a", "builder_b"},
+			name: "Enqueues no subtasks if there aren't any CommitQueueAttempts with appropriate timestamp",
+			cqAdd: []cqAddBuilder{
+				{
+					builder: "builder_a",
+				},
+				{
+					builder: "builder_b",
+				},
+			},
 			commitQueueAttempts: []types.CommitQueueAttempt{
 				{
 					StartTime:   currTime.Add(30 * time.Second),
@@ -435,8 +457,13 @@ func TestProcessCqAttempts(t *testing.T) {
 			},
 		},
 		{
-			name:  "Enqueues subtasks to waitingTasks if there is a CommitQueueAttempt with an appropriate timestamp",
-			cqAdd: []string{"builder_b"},
+			name: "Enqueues subtasks to waitingTasks if there is a CommitQueueAttempt with an appropriate timestamp",
+			cqAdd: []cqAddBuilder{
+				{
+					builder:     "builder_b",
+					configGroup: "fuchsia-fuchsia",
+				},
+			},
 			commitQueueAttempts: []types.CommitQueueAttempt{
 				{
 					StartTime:   currTime.Add(-30 * time.Second),

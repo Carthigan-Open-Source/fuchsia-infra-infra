@@ -22,6 +22,7 @@ type TestingTask struct {
 	Expiration      time.Duration `json:"expiration_nanos"`
 	IsTry           bool          `json:"is_try"`
 	PendingDuration time.Duration `json:"pending_duration_nanos"`
+	Project         string        `json:"project"`
 }
 
 // BuilderProfile is a collection of statistics about a builder.
@@ -31,6 +32,7 @@ type BuilderProfile struct {
 	FlakeRate            float32                  `json:"flake_rate"`
 	DeviceFootprints     []BuilderDeviceFootprint `json:"device_footprints"`
 	NumBuilds            int                      `json:"num_builds"`
+	Project              string                   `json:"project"`
 }
 
 // BuilderDeviceFootprint is the average device usage of a builder.

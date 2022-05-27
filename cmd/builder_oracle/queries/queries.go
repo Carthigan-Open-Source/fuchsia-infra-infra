@@ -88,6 +88,7 @@ WITH
     SELECT
       b.builder.builder
         AS builder,
+      b.input.gitiles_commit.project AS project,
       b.builder.bucket AS bucket,
       b.id,
       b.create_time AS create_time_nanos,
@@ -136,6 +137,7 @@ WITH
   device_testing_tasks AS (
     SELECT
       b.builder,
+      b.project,
       b.create_time_nanos,
       b.is_try,
       b.duration_nanos AS build_duration_nanos,
@@ -249,7 +251,8 @@ WITH
       builder.builder AS builder,
       COUNT(*) AS total_runs,
       ROUND(AVG(TIMESTAMP_DIFF(end_time, start_time, MICROSECOND) * 1000))
-        AS runtime_nanos
+        AS runtime_nanos,
+      input.gitiles_commit.project AS project,
     FROM cr-buildbucket.fuchsia.builds
     WHERE
       builder.builder NOT LIKE '%-subbuild'
@@ -260,12 +263,13 @@ WITH
       AND EXTRACT(
         DAYOFWEEK FROM create_time AT TIME ZONE 'America/Los_Angeles')
         IN (2, 3, 4, 5, 6)
-    GROUP BY builder
+    GROUP BY builder, project
   ),
   commit_stats AS (
     SELECT
       builder.builder AS builder,
       input.gitiles_commit.id,
+      input.gitiles_commit.project AS project,
       COUNTIF(status = 'FAILURE') AS failures,
       COUNTIF(status = 'SUCCESS') AS passes
     FROM cr-buildbucket.fuchsia.builds
@@ -273,29 +277,33 @@ WITH
       create_time > @StartTime
       AND create_time < @EndTime
       AND NOT input.gitiles_commit.id IS NULL
-    GROUP BY builder, input.gitiles_commit.id
+    GROUP BY builder, input.gitiles_commit.id, project
     ORDER BY failures DESC
   ),
   flake_stats AS (
     SELECT
       builder,
+      project,
       SUM(CASE WHEN failures != 0 AND passes != 0 THEN failures END) AS flakes
     FROM commit_stats
-    GROUP BY builder
+    GROUP BY builder, project
     ORDER BY flakes
   ),
   builder_stats_all AS (
     SELECT
       builder_stats.builder,
+      builder_stats.project,
       ROUND(IFNULL(flakes, 0) / total_runs, 4) AS flake_rate,
       total_runs,
       runtime_nanos,
     FROM builder_stats
     INNER JOIN flake_stats
       ON builder_stats.builder = flake_stats.builder
+      AND builder_stats.project = flake_stats.project
   )
 SELECT
   builder_stats_all.builder,
+  builder_stats_all.project,
   total_runs as num_builds,
   flake_rate,
   runtime_nanos as avg_build_duration,

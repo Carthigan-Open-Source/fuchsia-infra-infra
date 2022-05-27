@@ -59,22 +59,12 @@ github.com/beorn7/perks/quantile
 # github.com/cenkalti/backoff v2.2.1+incompatible
 ## explicit
 github.com/cenkalti/backoff
-# github.com/census-instrumentation/opencensus-proto v0.3.0
-## explicit
 # github.com/cespare/xxhash/v2 v2.1.2
 ## explicit; go 1.11
 github.com/cespare/xxhash/v2
-# github.com/cncf/udpa/go v0.0.0-20220112060539-c52dc94e7fbe
-## explicit; go 1.11
-# github.com/cncf/xds/go v0.0.0-20220511222645-42e9329d8a3a
-## explicit; go 1.11
 # github.com/danjacques/gofslock v0.0.0-20220131014315-6e321f4509c8
 ## explicit; go 1.0
 github.com/danjacques/gofslock/fslock
-# github.com/envoyproxy/go-control-plane v0.10.2-0.20220325020618-49ff273808a1
-## explicit; go 1.16
-# github.com/envoyproxy/protoc-gen-validate v0.6.7
-## explicit; go 1.12
 # github.com/fiorix/go-web v1.0.1-0.20150221144011-5b593f1e8966
 ## explicit
 github.com/fiorix/go-web/autogzip
@@ -287,6 +277,7 @@ go.chromium.org/luci/common/system/terminal
 go.chromium.org/luci/config
 go.chromium.org/luci/config/validation
 go.chromium.org/luci/config/vars
+go.chromium.org/luci/cv/api/config/v2
 go.chromium.org/luci/grpc/discovery
 go.chromium.org/luci/grpc/grpcutil
 go.chromium.org/luci/grpc/prpc
@@ -303,6 +294,7 @@ go.chromium.org/luci/lucictx
 go.chromium.org/luci/luciexe
 go.chromium.org/luci/luciexe/exe
 go.chromium.org/luci/resultdb/proto/v1
+go.chromium.org/luci/scheduler/appengine/messages
 go.chromium.org/luci/server/auth/delegation/messages
 go.chromium.org/luci/server/router
 go.chromium.org/luci/swarming/proto/api
@@ -554,5 +546,3 @@ google.golang.org/protobuf/types/known/fieldmaskpb
 google.golang.org/protobuf/types/known/structpb
 google.golang.org/protobuf/types/known/timestamppb
 google.golang.org/protobuf/types/known/wrapperspb
-# gopkg.in/yaml.v3 v3.0.0-20210107192922-496545a6307b
-## explicit
