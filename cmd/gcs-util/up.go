@@ -409,6 +409,7 @@ func dirToFiles(ctx context.Context, dir types.Upload) ([]types.Upload, error) {
 		files = append(files, types.Upload{
 			Source:      filepath.Join(dir.Source, path),
 			Destination: filepath.Join(dir.Destination, path),
+			Compress:    dir.Compress,
 			Deduplicate: dir.Deduplicate,
 			Signed:      dir.Signed,
 		})
