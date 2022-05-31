@@ -6,12 +6,42 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"time"
 
 	"cloud.google.com/go/bigquery"
-
 	"go.fuchsia.dev/infra/functools"
 )
+
+//go:embed queries/nearby_test_results.sql
+var nearbyTestResultsQuery string
+
+type nearbyTestResult struct {
+	// Absolute builder name, in the form "project/bucket/builder".
+	Builder        string
+	Failed         bool
+	CommitPosition int
+}
+
+func getNearbyTestResults(
+	ctx context.Context,
+	bqClient *bigquery.Client,
+	sig failureSignature,
+	windowEnd time.Time,
+) ([]nearbyTestResult, error) {
+	return runQuery[nearbyTestResult](ctx, bqClient, nearbyTestResultsQuery,
+		map[string]any{
+			"test_id": sig.FailedTest,
+			// Use a smaller window to decrease the likelihood of treating
+			// failures from separate old breakages as the first failure of the
+			// current breakage.
+			"earliest_time": windowEnd.Add(-20 * time.Hour),
+			"latest_time":   windowEnd,
+			// TODO(olivernewman): don't hardcode this.
+			"repo": "turquoise-internal.googlesource.com/integration",
+		},
+	)
+}
 
 // calculateBlamelistDistances computes, for each builder with a certain failure
 // mode, the number of builds between each suspect commit and the first build
@@ -105,90 +135,3 @@ func scoreBlamelistDistances(distances []int) int {
 	}
 	return int(score)
 }
-
-func getNearbyTestResults(
-	ctx context.Context,
-	bqClient *bigquery.Client,
-	sig failureSignature,
-	windowEnd time.Time,
-) ([]nearbyTestResult, error) {
-	return runQuery[nearbyTestResult](ctx, bqClient, nearbyTestResultsQuery,
-		map[string]any{
-			"test_id": sig.FailedTest,
-			// Use a smaller window to decrease the likelihood of treating
-			// failures from separate old breakages as the first failure of the
-			// current breakage.
-			"earliest_time": windowEnd.Add(-20 * time.Hour),
-			"latest_time":   windowEnd,
-			// TODO(olivernewman): don't hardcode this.
-			"repo": "turquoise-internal.googlesource.com/integration",
-		},
-	)
-}
-
-type nearbyTestResult struct {
-	// Absolute builder name, in the form "project/bucket/builder".
-	Builder        string
-	Failed         bool
-	CommitPosition int
-}
-
-// nearbyTestResultsQuery returns CI builds within a time window on which a
-// given test ran.
-//
-// TODO(olivernewman): Because this query returns only builds where the test
-// ran, the blamelist analysis won't be correct for tefmocheck tests, which
-// don't appear in the test results when they pass.*Any* commits in or before
-// the first failure will be considered to have a distance of 1.
-const nearbyTestResultsQuery = `
-WITH
-resultdb AS (
-	SELECT
-		*,
-		IF(exported.id LIKE 'build-%', CAST(SUBSTR(exported.id, 7) AS INT64), NULL) AS build_id,
-	FROM (
-		SELECT * FROM fuchsia-infra.resultdb.ci
-		UNION ALL
-		# Dev builder test results are kept in a separate table since the data
-		# may be garbage, but the blamelists are very often still useful.
-		SELECT * FROM fuchsia-infra.resultdb.dev
-	)
-	WHERE
-		test_id = @test_id
-		AND partition_time > @earliest_time
-		AND partition_time < @latest_time
-),
-buildbucket AS (
-	SELECT
-		*,
-		CAST(
-			CAST(
-				JSON_QUERY(output.properties, "$.integration-revision-count")
-				AS FLOAT64
-			) AS INT64
-		) AS commit_position,
-		CONCAT(input.gitiles_commit.host, "/", input.gitiles_commit.project) AS repo,
-	FROM cr-buildbucket.fuchsia.builds
-)
-SELECT
-	CONCAT(
-		b.builder.project,
-		"/",
-		b.builder.bucket,
-		"/",
-		b.builder.builder
-	) AS Builder,
-	NOT r.expected AS Failed,
-	b.commit_position AS CommitPosition,
-FROM
-	resultdb AS r
-	JOIN (
-		SELECT *
-		FROM buildbucket
-		WHERE commit_position IS NOT NULL
-	) AS b
-	ON b.id = r.build_id
-WHERE
-	b.repo = @repo
-ORDER BY b.start_time DESC
-`

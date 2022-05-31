@@ -6,11 +6,15 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"time"
 
 	"cloud.google.com/go/bigquery"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 )
+
+//go:embed queries/affected_test_results.sql
+var affectedTestResultsQuery string
 
 type changeAffectingTest struct {
 	Change     *buildbucketpb.GerritChange
@@ -33,35 +37,3 @@ func getChangesAffectingTest(
 		},
 	)
 }
-
-// Given a ResultDB test ID, returns a list of changes within the time window
-// that affected that test, based on build graph analysis.
-const affectedTestResultsQuery = `
-WITH
-resultdb AS (
-	SELECT
-		*,
-		IF(exported.id LIKE 'build-%', CAST(SUBSTR(exported.id, 7) AS INT64), NULL) AS build_id,
-		(SELECT value = "true" FROM UNNEST(tags) WHERE key = 'affected' LIMIT 1) AS affected,
-	FROM fuchsia-infra.resultdb.try
-),
-buildbucket AS (
-	SELECT
-		*,
-		input.gerrit_changes[OFFSET(0)] AS change,
-	FROM cr-buildbucket.fuchsia.builds
-	WHERE ARRAY_LENGTH(input.gerrit_changes) > 0
-)
-SELECT
-	r.status AS TestStatus,
-	b.change AS Change,
-FROM
-	resultdb AS r
-	JOIN buildbucket AS b
-	ON b.id = r.build_id
-WHERE
-	r.test_id = @test_id
-	AND affected
-	AND r.partition_time > @earliest_time
-	AND r.partition_time < @latest_time
-`
