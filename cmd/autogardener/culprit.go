@@ -189,8 +189,6 @@ func (c *culpritCmd) main() error {
 	var jsonOutput culpritOutput
 
 	for signature, suspects := range results {
-		outputLines = append(outputLines, "### "+signature.FailedTest, "")
-
 		// Filter out suspects with a score of zero.
 		suspects = functools.Filter(suspects, func(c suspectCommit) bool {
 			return c.score() > 0
@@ -215,6 +213,14 @@ func (c *culpritCmd) main() error {
 			suspects = nil
 		}
 
+		// Don't bother emitting markdown output for failure modes with no
+		// suspects. It just adds noise to the output.
+		if len(suspects) == 0 {
+			continue
+		}
+
+		outputLines = append(outputLines, "### "+signature.FailedTest, "")
+
 		var outputSuspects []outputSuspect
 
 		// Only show the top N suspects.
@@ -231,9 +237,6 @@ func (c *culpritCmd) main() error {
 			})
 		}
 
-		if len(suspects) == 0 {
-			outputLines = append(outputLines, "No suspect commits identified.")
-		}
 		outputLines = append(outputLines, "")
 
 		jsonOutput.Clusters = append(jsonOutput.Clusters, outputCluster{
