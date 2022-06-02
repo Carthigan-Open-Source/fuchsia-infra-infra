@@ -6,9 +6,11 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
 	"golang.org/x/exp/maps"
 )
@@ -16,10 +18,18 @@ import (
 // suspectCommit represents a commit that is being considered as a potential
 // culprit.
 type suspectCommit struct {
-	CommitInfo     *git.Commit                 `json:"-"`
-	GerritChange   *buildbucketpb.GerritChange `json:"-"`
-	CommitPosition int                         `json:"commit_position"`
-	AffectedTest   bool                        `json:"affected_test"`
+	// Signature of the failure mode for which this commit is a suspect. This is
+	// only attached to each suspectCommit so that `features()` can access it
+	// features that depend on the details of the failure mode.
+	signature failureSignature `json:"-"`
+
+	CommitInfo   *git.Commit                 `json:"-"`
+	GerritChange *buildbucketpb.GerritChange `json:"-"`
+	// ChangeInfo is only set after filtering down the list of commits to
+	// high-probability suspects, so it cannot be assumed to be set.
+	ChangeInfo     *gerritpb.ChangeInfo `json:"-"`
+	CommitPosition int                  `json:"commit_position"`
+	AffectedTest   bool                 `json:"affected_test"`
 	// TODO(olivernewman): Only consider tags that appear in a small subset of
 	// test names. Tags like "test" or "fuchsia" should not be considered.
 	TagMatchesTest bool `json:"tag_matches_test"`
@@ -28,6 +38,34 @@ type suspectCommit struct {
 	// If the first failure was *before* the commit landed, the value will be
 	// negative.
 	BlamelistDistances map[string]int `json:"blamelist_distances"`
+}
+
+func (c *suspectCommit) changedFiles() []string {
+	if c.ChangeInfo == nil {
+		return nil
+	}
+
+	// TODO(olivernewman): Get the path to each project in the checkout using a
+	// roller commit message footer. We shouldn't be hardcoding this mapping
+	// here.
+	projectMap := map[string]string{
+		"fuchsia":     "",
+		"experiences": "src/experiences",
+	}
+	projectDir, ok := projectMap[c.ChangeInfo.Project]
+	if !ok {
+		projectDir = c.ChangeInfo.Project
+	}
+
+	var files []string
+	revision := c.ChangeInfo.Revisions[c.ChangeInfo.CurrentRevision]
+	for file := range revision.Files {
+		if projectDir != "" {
+			file = path.Join(projectDir, file)
+		}
+		files = append(files, file)
+	}
+	return files
 }
 
 func (c *suspectCommit) gerritURL() string {
@@ -78,7 +116,7 @@ func (c *suspectCommit) features() []culpritFeature {
 	if c.TagMatchesTest {
 		tagMatchesScore = 100
 	}
-	return []culpritFeature{
+	res := []culpritFeature{
 		{
 			Name:   "blamelist distances",
 			Score:  scoreBlamelistDistances(maps.Values(c.BlamelistDistances)),
@@ -95,4 +133,12 @@ func (c *suspectCommit) features() []culpritFeature {
 			Weight: 1,
 		},
 	}
+	if c.ChangeInfo != nil {
+		res = append(res, culpritFeature{
+			Name:   "changed file proximity",
+			Score:  scoreChangedFileProximity(c.changedFiles(), c.signature.TestGNLabel),
+			Weight: 4,
+		})
+	}
+	return res
 }

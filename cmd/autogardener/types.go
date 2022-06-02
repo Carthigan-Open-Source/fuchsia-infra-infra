@@ -16,6 +16,15 @@ import (
 type failureSignature struct {
 	FailedTest    string `json:"failed_test"`
 	FailureReason string `json:"failure_reason"`
+
+	// TestGNLabel is the GN label of the failed test. It might be empty.
+	//
+	// TODO(olivernewman): GN label is just metadata and shouldn't be used for
+	// clustering. Figure out a way to avoid considering the GN label when
+	// grouping failed builds by failure mode; if a test gets moved from one GN
+	// label to another we shouldn't consider that a separate test.
+	TestGNLabel string `json:"gn_label"`
+
 	// TODO(olivernewman): also cluster by build summary text as a fallback.
 }
 

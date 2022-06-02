@@ -24,6 +24,7 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/grpc/prpc"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
@@ -32,6 +33,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"go.fuchsia.dev/infra/functools"
+	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 )
 
@@ -57,6 +59,7 @@ type culpritCmd struct {
 	bbClient      buildbucketpb.BuildsClient
 	rdbClient     resultpb.ResultDBClient
 	gitilesClient *gitiles.Client
+	gerritClient  *gerritMultiClient
 }
 
 func (c *culpritCmd) Init(defaultAuthOpts auth.Options) {
@@ -135,6 +138,11 @@ func (c *culpritCmd) initClients(ctx context.Context) error {
 		Host: "results.api.cr.dev",
 	})
 
+	c.gerritClient = &gerritMultiClient{
+		authClient: authClient,
+		clients:    make(map[gerritClientKey]*gerrit.Client),
+	}
+
 	return nil
 }
 
@@ -189,30 +197,6 @@ func (c *culpritCmd) main() error {
 	var jsonOutput culpritOutput
 
 	for signature, suspects := range results {
-		// Filter out suspects with a score of zero.
-		suspects = functools.Filter(suspects, func(c suspectCommit) bool {
-			return c.score() > 0
-		})
-
-		functools.SortBy(suspects, func(c suspectCommit) int {
-			return -1 * c.score()
-		})
-		if len(suspects) > 10 {
-			suspects = suspects[:10]
-		}
-
-		// If all the remaining suspects have the same score, that indicates low
-		// confidence in each individual suspect since we can't distinguish
-		// between suspects. It's also just not very helpful to print a ranking
-		// of suspects where each one has the same score.
-		uniqueScores := make(map[int]struct{})
-		for _, suspect := range suspects {
-			uniqueScores[suspect.score()] = struct{}{}
-		}
-		if len(uniqueScores) <= 1 {
-			suspects = nil
-		}
-
 		// Don't bother emitting markdown output for failure modes with no
 		// suspects. It just adds noise to the output.
 		if len(suspects) == 0 {
@@ -231,6 +215,7 @@ func (c *culpritCmd) main() error {
 			outputSuspects = append(outputSuspects, outputSuspect{
 				suspectCommit: suspect,
 				GerritURL:     suspect.gerritURL(),
+				ChangedFiles:  suspect.changedFiles(),
 				CommitSummary: suspect.commitSummary(),
 				Score:         suspect.score(),
 				Features:      suspect.features(),
@@ -364,6 +349,7 @@ func (c *culpritCmd) diagnoseCluster(ctx context.Context, sig failureSignature, 
 			return nil, err
 		}
 		suspect := suspectCommit{
+			signature:          sig,
 			CommitInfo:         commit,
 			GerritChange:       gerritChange,
 			BlamelistDistances: make(map[string]int),
@@ -413,6 +399,66 @@ func (c *culpritCmd) diagnoseCluster(ctx context.Context, sig failureSignature, 
 		return nil, err
 	}
 
+	// Filter out suspects with a score of zero.
+	suspects = functools.Filter(suspects, func(c suspectCommit) bool {
+		return c.score() > 0
+	})
+
+	functools.SortBy(suspects, func(c suspectCommit) int {
+		return -1 * c.score()
+	})
+	if len(suspects) > 10 {
+		suspects = suspects[:10]
+	}
+
+	// Some data sources are expensive to query, so we only use them as
+	// additional data after the initial filtering has been done using cheaper data sources.
+	eg, _ = errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		// The Gerrit API doesn't include changed files for the most recent
+		// revision by default, so we must explicitly request them.
+		opts := []gerritpb.QueryOption{
+			gerritpb.QueryOption_ALL_FILES,
+			gerritpb.QueryOption_CURRENT_REVISION,
+		}
+		gerritEG, _ := errgroup.WithContext(ctx)
+		for i, suspect := range suspects {
+			// Make copies of the variables that can be safely used in the closure.
+			i, suspect := i, suspect
+			gerritEG.Go(func() error {
+				changeInfo, err := c.gerritClient.getChange(ctx, suspect.GerritChange, opts...)
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				suspects[i].ChangeInfo = changeInfo
+				mu.Unlock()
+				return nil
+			})
+		}
+		return gerritEG.Wait()
+	})
+
+	if err := eg.Wait(); err != nil {
+		return nil, err
+	}
+
+	// If all the remaining suspects have the same score, that indicates low
+	// confidence in each individual suspect since we can't distinguish
+	// between suspects. It's also just not very helpful to print a ranking
+	// of suspects where each one has the same score.
+	uniqueScores := make(map[int]struct{})
+	for _, suspect := range suspects {
+		uniqueScores[suspect.score()] = struct{}{}
+	}
+	if len(uniqueScores) <= 1 {
+		suspects = nil
+	}
+
+	functools.SortBy(suspects, func(c suspectCommit) int {
+		return -1 * c.score()
+	})
+
 	return suspects, nil
 }
 
@@ -434,6 +480,11 @@ func clusterFailureModes(buildResults []buildResult) map[failureSignature][]buil
 		for _, test := range br.FailedTests {
 			sig := failureSignature{
 				FailedTest: test.TestId,
+			}
+			for _, tag := range test.Tags {
+				if tag.Key == "gn_label" {
+					sig.TestGNLabel = tag.Value
+				}
 			}
 			if test.FailureReason != nil {
 				sig.FailureReason = test.FailureReason.PrimaryErrorMessage
@@ -498,7 +549,7 @@ func parseGerritChangeURL(changeURL string) (*buildbucketpb.GerritChange, error)
 	path := strings.TrimPrefix(u.Path, "/c/")
 	project, changeNumStr, ok := strings.Cut(path, "/+/")
 	if !ok {
-		return nil, fmt.Errorf("malformed Reviewed-on URL: %q", changeURL)
+		return nil, fmt.Errorf("malformed gerrit URL: %q", changeURL)
 	}
 
 	var patchset int
@@ -538,6 +589,7 @@ type outputSuspect struct {
 	suspectCommit
 
 	GerritURL     string           `json:"gerrit_url"`
+	ChangedFiles  []string         `json:"changed_files,omitempty"`
 	CommitSummary string           `json:"commit_summary"`
 	Score         int              `json:"score"`
 	Features      []culpritFeature `json:"features"`

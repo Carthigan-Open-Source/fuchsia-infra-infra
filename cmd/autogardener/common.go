@@ -62,7 +62,7 @@ func runQuery[T any](ctx context.Context, client *bigquery.Client, query string,
 	return rows, nil
 }
 
-func average[T constraints.Signed](nums []T) float64 {
+func average[T constraints.Float | constraints.Integer](nums []T) float64 {
 	if len(nums) == 0 {
 		panic("average of empty slice")
 	}
