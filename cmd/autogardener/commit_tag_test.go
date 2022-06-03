@@ -23,4 +23,12 @@ func TestHasMatchingTag(t *testing.T) {
 			t.Errorf("Expected matching tag, but got no match")
 		}
 	})
+
+	t.Run("ignores separators", func(t *testing.T) {
+		commitMsg := "[foo-bar] Do something"
+		m := hasMatchingTag(commitMsg, "integration_foo_bar_test")
+		if !m {
+			t.Errorf("Expected matching tag, but got no match")
+		}
+	})
 }

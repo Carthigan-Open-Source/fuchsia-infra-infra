@@ -34,6 +34,12 @@ var (
 // hasMatchingTag determines whether the test name contains any of the given
 // commit message's bracket-delimited tags as a substring.
 func hasMatchingTag(commitMessage, testName string) bool {
+	separator := "_"
+
+	// Convert all hyphens to underscores so that we don't ignore matches just
+	// because of differing separators.
+	testName = strings.ReplaceAll(testName, "-", separator)
+
 	// Ignore tefmocheck failures, which are generally log signatures that only
 	// rarely contain keywords that meaningfully correspond to commit tags.
 	// This is a bit of a hack, we should ideally have some more general test
@@ -46,6 +52,10 @@ func hasMatchingTag(commitMessage, testName string) bool {
 	tagMatches := commitTagRegex.FindAllStringSubmatch(firstLine, -1)
 	for _, match := range tagMatches {
 		tag := match[1]
+		// Standardize separators.
+		for _, c := range []string{" ", "-"} {
+			tag = strings.ReplaceAll(tag, c, separator)
+		}
 		if slices.Contains(ignoreList, tag) {
 			continue
 		}
