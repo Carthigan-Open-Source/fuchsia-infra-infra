@@ -135,9 +135,6 @@ bracket-enclosed text. These are the instantiated templates in a build file.
 
     public_deps = [
       "//bundles:amlogic_hw_dependent_tests",
-      "//garnet/packages/prod:cmdutils",
-      "//garnet/packages/prod:scenic",
-      "//garnet/packages/testing:run_test_component",
       "//src/developer/memory/monitor",    ...
 ```
 
