@@ -28,6 +28,7 @@ import (
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/grpc/prpc"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
+	"golang.org/x/exp/maps"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -196,7 +197,19 @@ func (c *culpritCmd) main() error {
 
 	var jsonOutput culpritOutput
 
-	for signature, suspects := range results {
+	// Sort results by confidence in the first suspect, so that failure modes
+	// with lower culprit confidence are less prominent, since they're more
+	// likely to not be actionable.
+	sortedSignatures := maps.Keys(results)
+	functools.SortBy(sortedSignatures, func(sig failureSignature) int {
+		if len(results[sig]) == 0 {
+			return 0
+		}
+		return -results[sig][0].score()
+	})
+
+	for _, signature := range sortedSignatures {
+		suspects := results[signature]
 		// Don't bother emitting markdown output for failure modes with no
 		// suspects. It just adds noise to the output.
 		if len(suspects) == 0 {
