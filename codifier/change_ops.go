@@ -5,7 +5,9 @@
 package codifier
 
 import (
+	"fmt"
 	"log"
+	"regexp"
 	"strings"
 )
 
@@ -37,6 +39,34 @@ func (p *Proc) Append(addition string) *Proc {
 		return nil
 	}
 	p.replacement += addition
+	return p
+}
+
+func (p *Proc) SetValue(key, value string) *Proc {
+	if p == nil {
+		log.Println("  SetValue() error: nil receiver")
+		return nil
+	}
+	v, err := getValue(p.replacement, key)
+	if err != nil {
+		fmt.Printf("  SetValue() error: %v", err)
+		return nil
+	}
+	if v == "" {
+		reStr := "(?s)^([^{]*{)(.*})$"
+		r, err := regexp.Compile(reStr)
+		if err != nil {
+			log.Fatalf("SetValue(): could not compile regex (%q): %v", reStr, err)
+		}
+		p.replacement = r.ReplaceAllString(p.replacement, fmt.Sprintf("$1 %s = %s $2", key, value))
+	} else {
+		reStr := fmt.Sprintf(`(?s)(.*%s\s*=\s*)['"]?[_\-\p{L}\p{N}\p{S}]+['"]?(.*)$`, key)
+		r, err := regexp.Compile(reStr)
+		if err != nil {
+			log.Fatalf("SetValue(): could not compile regex (%q): %v", reStr, err)
+		}
+		p.replacement = r.ReplaceAllString(p.replacement, fmt.Sprintf("$1%s$2", value))
+	}
 	return p
 }
 
