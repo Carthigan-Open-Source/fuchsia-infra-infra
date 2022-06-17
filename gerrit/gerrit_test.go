@@ -439,6 +439,64 @@ func TestCheckCQCompletion(t *testing.T) {
 	}
 }
 
+func TestCQDryRunPassed(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		message   string
+		expectErr bool
+		expected  bool
+	}{
+		{
+			message:   passedDryRunMessage,
+			expectErr: false,
+			expected:  true,
+		},
+		{
+			message:   failedDryRunMessage,
+			expectErr: false,
+			expected:  false,
+		},
+		{
+			message:   "some other message",
+			expectErr: true,
+			expected:  false,
+		},
+	}
+	changeNum := int64(123456)
+	for _, test := range tests {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
+		req := gerritpb.GetChangeRequest{
+			Number:  changeNum,
+			Options: []gerritpb.QueryOption{gerritpb.QueryOption_MESSAGES},
+		}
+		resp := gerritpb.ChangeInfo{
+			Messages: []*gerritpb.ChangeMessageInfo{
+				{Message: "not the most recent message"},
+				{Message: test.message},
+			},
+		}
+		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
+		mockGerritClientWrapper := Client{
+			client:  mockGerritClient,
+			project: "test-project",
+		}
+		ctx := context.Background()
+		passed, err := mockGerritClientWrapper.CQDryRunPassed(ctx, changeNum)
+		if test.expectErr {
+			if err == nil {
+				t.Fatalf("expected err, got nil")
+			}
+		} else if err != nil {
+			t.Fatalf("got unexpected err: %v", err)
+		}
+		if passed != test.expected {
+			t.Fatalf("expected %t, got %t", test.expected, passed)
+		}
+	}
+}
+
 func TestUnfinishedCheckCQCompletion(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"go.chromium.org/luci/common/api/gerrit"
 	"go.chromium.org/luci/common/errors"
@@ -19,6 +20,10 @@ import (
 )
 
 const commitQueueLabel = "Commit-Queue"
+
+// A substring of the message that CQ posts to CLs that pass the dry run.
+const passedDryRunMessage = "Dry run: This CL passed the CQ dry run."
+const failedDryRunMessage = "Dry run: Failed builds"
 
 // Extra RPC codes for which we should retry requests. These aren't always
 // transient so they may result in some spurious retries, but the cost of
@@ -159,6 +164,34 @@ func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64) error {
 		return errors.New(fmt.Sprintf("%s label is still set", commitQueueLabel), transient.Tag)
 	}
 	return nil
+}
+
+// CQDryRunPassed returns true iff a Gerrit change's dry run was successful.
+// Assumes that CQ has already finished.
+// TODO(atyfto): Rename to CV terminology.
+func (c *Client) CQDryRunPassed(ctx context.Context, changeNum int64) (bool, error) {
+	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_MESSAGES)
+	if err != nil {
+		return false, fmt.Errorf("failed to get change: %w", err)
+	}
+	// Unfortunately the only way to determine whether the dry run has passed or
+	// failed is to check whether CQ's most recent dry run message has a
+	// specific string.
+	m := changeInfo.Messages[len(changeInfo.Messages)-1].Message
+	// TODO(atyfto): Ignore messages which were not set by CQ. This requires the
+	// "tag" field to be included in
+	// https://pkg.go.dev/go.chromium.org/luci/common/proto/gerrit#ChangeMessageInfo.
+	if strings.Contains(m, passedDryRunMessage) {
+		return true, nil
+	}
+	if strings.Contains(m, failedDryRunMessage) {
+		return false, nil
+	}
+	// If we're here, the most recent message is either not a message set by CQ,
+	// or CQ has not set the pass/fail message yet. In the latter case, this may
+	// be a transient state where CQ has finished but CQ has not yet posted the
+	// message.
+	return false, errors.New(fmt.Sprintf("CQ has not set the pass/fail comment"), transient.Tag)
 }
 
 // AbandonChange abandons a Gerrit change.
