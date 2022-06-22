@@ -573,7 +573,11 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	}
 
 	if c.veryVerbose {
-		reportSimulationDifferences(availableBots, baseline.StepResults, proposed.StepResults)
+		reportSimulationDifferences(
+			availableBots,
+			baseline.StepResults,
+			proposed.StepResults,
+		)
 	}
 
 	c.reportRecommendation(
@@ -622,11 +626,20 @@ func (c *simulateCmd) reportRecommendation(
 				baseline.BotStats[dt].AvailableCapacityPercent,
 			)
 			fmt.Println("Builders using this device:")
-			sort.Strings(baseline.BotStats[dt].Builders)
-			for _, builder := range baseline.BotStats[dt].Builders {
-				fmt.Println("     " + builder)
+			builders := maps.Keys(baseline.BotStats[dt].Builders)
+			sort.Strings(builders)
+			max := maxlen(builders)
+			for _, builder := range builders {
+				// For pretty formatting to line up the output
+				buf := strings.Repeat(" ", max-len(builder))
+				fmt.Printf(
+					"  %s%s | %0.2fs\n",
+					builder,
+					buf,
+					baseline.BotStats[dt].Builders[builder].Minutes(),
+				)
 			}
-			fmt.Print("\n")
+			fmt.Println("")
 		}
 		return
 	}
@@ -718,6 +731,22 @@ func (c *simulateCmd) reportRecommendation(
 				proposed.BotStats[dt],
 				botstat,
 			)
+			fmt.Println("Builders using this device:")
+			builders := maps.Keys(botstat.Builders)
+			sort.Strings(builders)
+			max := maxlen(builders)
+			for _, builder := range builders {
+				// For pretty formatting to line up the output
+				buf := strings.Repeat(" ", max-len(builder))
+				fmt.Printf(
+					"  %s%s | %0.2fs\n",
+					builder,
+					buf,
+					botstat.Builders[builder].Minutes(),
+				)
+			}
+			fmt.Println("")
+
 		}
 		if deltaAvailableCapacityPercent > 0 {
 			benefitCount++
@@ -795,7 +824,7 @@ type DeviceStatistics struct {
 	PendingP75               time.Duration
 	PendingP99               time.Duration
 	AvailableCapacityPercent float64
-	Builders                 []string
+	Builders                 map[string]time.Duration
 }
 
 type RecoveringBot struct {
@@ -882,14 +911,12 @@ func (s *Simulator) simulate() SimulateResults {
 	// Calculate the mean/p50/p99 pending time for tasks per device type.
 
 	pendingTimesByBots := map[string][]time.Duration{}
-	uniqueBuildersByBot := map[string][]string{}
 	BotStats := map[string]DeviceStatistics{}
+	endedTasks := append(s.finishedTasks, s.expiredTasks...)
 
-	for _, task := range append(s.finishedTasks, s.expiredTasks...) {
+	// Collate the pending times for tasks per device.
+	for _, task := range endedTasks {
 		pendingTimesByBots[task.DeviceType] = append(pendingTimesByBots[task.DeviceType], task.PendingDuration)
-		if !slices.Contains(uniqueBuildersByBot[task.DeviceType], task.Builder) {
-			uniqueBuildersByBot[task.DeviceType] = append(uniqueBuildersByBot[task.DeviceType], task.Builder)
-		}
 	}
 
 	for bot, pt := range pendingTimesByBots {
@@ -907,8 +934,13 @@ func (s *Simulator) simulate() SimulateResults {
 			PendingP75:               p75,
 			PendingP99:               p99,
 			AvailableCapacityPercent: 100 * float64(s.botAvailability[bot]) / float64(s.endTime.Sub(s.startTime)),
-			Builders:                 uniqueBuildersByBot[bot],
+			Builders:                 map[string]time.Duration{},
 		}
+	}
+
+	// Collate the builder usage of each device type.
+	for _, task := range endedTasks {
+		BotStats[task.DeviceType].Builders[task.Builder] += task.Duration
 	}
 
 	return SimulateResults{
@@ -1097,9 +1129,9 @@ func (s *Simulator) processCQAttempts() {
 	}
 }
 
-func maxLength(s map[string]int) int {
+func maxlen(s []string) int {
 	max := 0
-	for str := range s {
+	for _, str := range s {
 		if len(str) > max {
 			max = len(str)
 		}

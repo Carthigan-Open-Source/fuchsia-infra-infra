@@ -16,7 +16,12 @@ func TestSimulate(t *testing.T) {
 	// default test vars
 	startTime := time.Now()
 	endTime := startTime.Add(30 * time.Minute)
-	idleBots := map[string]int{"internal_a": 3, "internal_b": 1, "external_a": 3, "external_b": 1}
+	idleBots := map[string]int{
+		"internal_a": 3,
+		"internal_b": 1,
+		"external_a": 3,
+		"external_b": 1,
+	}
 	commitQueueAttempts := []types.CommitQueueAttempt{
 		{
 			StartTime:   time.Now().Add(30 * time.Second),
@@ -97,7 +102,9 @@ func TestSimulate(t *testing.T) {
 					PendingP75:               15 * time.Second,
 					PendingP99:               15 * time.Second,
 					AvailableCapacityPercent: 90.27777777777777,
-					Builders:                 []string{"builder_b"},
+					Builders: map[string]time.Duration{
+						"builder_b": 20 * time.Second,
+					},
 				},
 			},
 		},
@@ -145,7 +152,9 @@ func TestSimulate(t *testing.T) {
 					PendingP75:               0 * time.Second,
 					PendingP99:               0 * time.Second,
 					AvailableCapacityPercent: 62.22222222222222,
-					Builders:                 []string{"builder_b"},
+					Builders: map[string]time.Duration{
+						"builder_b": 10 * time.Minute,
+					},
 				},
 			},
 		},
@@ -192,7 +201,9 @@ func TestSimulate(t *testing.T) {
 					PendingP75:               0 * time.Second,
 					PendingP99:               0 * time.Second,
 					AvailableCapacityPercent: 62.22222222222222,
-					Builders:                 []string{"builder_b"},
+					Builders: map[string]time.Duration{
+						"builder_b": 10 * time.Minute,
+					},
 				},
 			},
 		},
@@ -222,7 +233,9 @@ func TestSimulate(t *testing.T) {
 					PendingP75:               0 * time.Second,
 					PendingP99:               140 * time.Second,
 					AvailableCapacityPercent: 47.22222222222222,
-					Builders:                 []string{"builder_b"},
+					Builders: map[string]time.Duration{
+						"builder_b": 7 * time.Minute,
+					},
 				},
 			},
 		},
@@ -253,7 +266,9 @@ func TestSimulate(t *testing.T) {
 					PendingP75:               110 * time.Second,
 					PendingP99:               110 * time.Second,
 					AvailableCapacityPercent: 87.5,
-					Builders:                 []string{"builder_b"},
+					Builders: map[string]time.Duration{
+						"builder_b": 2 * time.Minute,
+					},
 				},
 			},
 		},
@@ -367,7 +382,12 @@ func TestProcessCiTriggers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctcopy := map[string]time.Time{}
 			waitingTasks := []types.TestingTask{}
-			idleBots := map[string]int{"internal_a": 1, "internal_b": 0, "external_a": 1, "external_b": 0}
+			idleBots := map[string]int{
+				"internal_a": 1,
+				"internal_b": 0,
+				"external_a": 1,
+				"external_b": 0,
+			}
 
 			for k, v := range tc.ciTriggers {
 				ctcopy[k] = v
