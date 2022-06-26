@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -171,8 +172,15 @@ func (c *runCmd) main(ctx context.Context) error {
 
 	finalContents := overlayFileContents(oldFileContents, newFileContents)
 	for name, contents := range finalContents {
-		if err := ioutil.WriteFile(filepath.Join(c.dir, name), contents, 0o644); err != nil {
+		path := filepath.Join(c.dir, name)
+		// For any files that already exist, they were likely installed using
+		// the CIPD CLI which makes them non-writable. Make each file writable
+		// before attempting to write.
+		if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if err := ioutil.WriteFile(path, contents, 0o600); err != nil {
+			return fmt.Errorf("failed to write: %w", err)
 		}
 	}
 

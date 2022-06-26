@@ -45,7 +45,7 @@ func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplicatio
 		gitiles.OAuthScope,
 	}
 	return &subcommands.DefaultApplication{
-		Name:  "update_test_duration",
+		Name:  "update_test_durations",
 		Title: "Tool for updating test duration data from CIPD.",
 		Commands: []*subcommands.Command{
 			cmdRun(defaultAuthOpts),
