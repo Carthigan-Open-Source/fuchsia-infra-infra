@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
 	"os"
@@ -57,45 +58,57 @@ func cmdSimulate(authOpts auth.Options) *subcommands.Command {
 	}
 }
 
-type ciAddBuilder struct {
-	builder     string
-	project     string
-	batchConfig triggeringPolicy
-	timer       time.Duration
+type CIAddBuilder struct {
+	Builder     string
+	Project     string
+	BatchConfig TriggeringPolicy
+	Timer       time.Duration
 }
 
-type triggeringPolicy struct {
-	maxBatchSize             int64
-	maxConcurrentInvocations int64
+type TriggeringPolicy struct {
+	MaxBatchSize             int64
+	MaxConcurrentInvocations int64
 }
 
-type ciRemoveBuilder struct {
-	builder string
-	project string
+type CIRemoveBuilder struct {
+	Builder string
+	Project string
 }
 
-type cqAddBuilder struct {
-	builder           string
-	configGroup       string
-	project           string
-	fileRegexpExclude []string
-	fileRegexpInclude []string
+type CQAddBuilder struct {
+	Builder           string
+	ConfigGroup       string
+	Project           string
+	FileRegexpExclude []string
+	FileRegexpInclude []string
 }
 
-type cqRemoveBuilder struct {
-	builder     string
-	configGroup string
-	project     string
+type CQRemoveBuilder struct {
+	Builder     string
+	ConfigGroup string
+	Project     string
+}
+
+type SimulateJSONOutput struct {
+	Warnings         int               `json:"warnings"`
+	Benefits         int               `json:"benefits"`
+	CIAddBuilders    []CIAddBuilder    `json:"added_ci_builders"`
+	CIRemoveBuilders []CIRemoveBuilder `json:"removed_ci_builders"`
+	CQAddBuilders    []CQAddBuilder    `json:"added_cq_builders"`
+	CQRemoveBuilders []CQRemoveBuilder `json:"removed_cq_builders"`
+	CLComment        string            `json:"cl_comment"`
 }
 
 type simulateCmd struct {
 	commonFlags
-	ciAdd       []ciAddBuilder
-	ciRemove    []ciRemoveBuilder
-	cqAdd       []cqAddBuilder
-	cqRemove    []cqRemoveBuilder
-	configDirs  flagutil.RepeatedStringValue
-	runBaseline bool
+	ciAdd          []CIAddBuilder
+	ciRemove       []CIRemoveBuilder
+	cqAdd          []CQAddBuilder
+	cqRemove       []CQRemoveBuilder
+	configDirs     flagutil.RepeatedStringValue
+	jsonOutput     SimulateJSONOutput
+	jsonOutputFile string
+	runBaseline    bool
 }
 
 func (c *simulateCmd) Init(defaultAuthOpts auth.Options) {
@@ -119,6 +132,12 @@ example:
 		"run-baseline",
 		false,
 		"Whether to run the simulation without any proposed changes.",
+	)
+	c.Flags.StringVar(
+		&c.jsonOutputFile,
+		"json-output",
+		"",
+		"Filepath to write json output to. Use '-' for stdout.",
 	)
 }
 
@@ -177,23 +196,34 @@ func (c *simulateCmd) main() error {
 
 // printProposedChanges prints added and removed builders to the console.
 func (c *simulateCmd) printProposedChanges() error {
-	fmt.Println("Added CI Builders:")
-	for _, cia := range c.ciAdd {
-		fmt.Printf("  %s: %s\n", cia.project, cia.builder)
+	if c.jsonOutputFile != "" {
+		c.jsonOutput.CIAddBuilders = c.ciAdd
+		c.jsonOutput.CIRemoveBuilders = c.ciRemove
+		c.jsonOutput.CQAddBuilders = c.cqAdd
+		c.jsonOutput.CQRemoveBuilders = c.cqRemove
+	} else {
+		fmt.Println("Added CI Builders:")
+		for _, cia := range c.ciAdd {
+			fmt.Printf("  %s: %s\n", cia.Project, cia.Builder)
+		}
+
+		fmt.Println("\nRemoved CI Builders:")
+		for _, cir := range c.ciRemove {
+			fmt.Printf("  %s: %s\n", cir.Project, cir.Builder)
+		}
+
+		fmt.Println("\nAdded Presubmit Builders:")
+		for _, cqa := range c.cqAdd {
+			fmt.Printf("  %s: %s\n", cqa.Project, cqa.Builder)
+		}
+
+		fmt.Println("\nRemoved Presubmit Builders:")
+		for _, cqr := range c.cqRemove {
+			fmt.Printf("  %s: %s\n", cqr.Project, cqr.Builder)
+		}
+
+		fmt.Println("")
 	}
-	fmt.Println("\nRemoved CI Builders:")
-	for _, cir := range c.ciRemove {
-		fmt.Printf("  %s: %s\n", cir.project, cir.builder)
-	}
-	fmt.Println("\nAdded Presubmit Builders:")
-	for _, cqa := range c.cqAdd {
-		fmt.Printf("  %s: %s\n", cqa.project, cqa.builder)
-	}
-	fmt.Println("\nRemoved Presubmit Builders:")
-	for _, cqr := range c.cqRemove {
-		fmt.Printf("  %s: %s\n", cqr.project, cqr.builder)
-	}
-	fmt.Println("")
 	return nil
 }
 
@@ -248,10 +278,10 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 				if err != nil {
 					return err
 				}
-				c.cqRemove = append(c.cqRemove, cqRemoveBuilder{
-					builder:     bdef.name,
-					configGroup: cfg.GetName(),
-					project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+				c.cqRemove = append(c.cqRemove, CQRemoveBuilder{
+					Builder:     bdef.name,
+					ConfigGroup: cfg.GetName(),
+					Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 				})
 			}
 		}
@@ -266,12 +296,12 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 				if err != nil {
 					return err
 				}
-				c.cqAdd = append(c.cqAdd, cqAddBuilder{
-					builder:           bdef.name,
-					configGroup:       cfg.GetName(),
-					fileRegexpExclude: b.GetLocationRegexpExclude(),
-					fileRegexpInclude: b.GetLocationRegexp(),
-					project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+				c.cqAdd = append(c.cqAdd, CQAddBuilder{
+					Builder:           bdef.name,
+					ConfigGroup:       cfg.GetName(),
+					FileRegexpExclude: b.GetLocationRegexpExclude(),
+					FileRegexpInclude: b.GetLocationRegexp(),
+					Project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 				})
 			}
 		}
@@ -296,10 +326,10 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					if err != nil {
 						return err
 					}
-					c.cqRemove = append(c.cqRemove, cqRemoveBuilder{
-						builder:     bdef.name,
-						configGroup: cfg.GetName(),
-						project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+					c.cqRemove = append(c.cqRemove, CQRemoveBuilder{
+						Builder:     bdef.name,
+						ConfigGroup: cfg.GetName(),
+						Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 					})
 				}
 			}
@@ -311,12 +341,12 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					if err != nil {
 						return err
 					}
-					c.cqAdd = append(c.cqAdd, cqAddBuilder{
-						builder:           bdef.name,
-						configGroup:       cfg.GetName(),
-						fileRegexpExclude: b.GetLocationRegexpExclude(),
-						fileRegexpInclude: b.GetLocationRegexp(),
-						project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+					c.cqAdd = append(c.cqAdd, CQAddBuilder{
+						Builder:           bdef.name,
+						ConfigGroup:       cfg.GetName(),
+						FileRegexpExclude: b.GetLocationRegexpExclude(),
+						FileRegexpInclude: b.GetLocationRegexp(),
+						Project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 					})
 				}
 			}
@@ -330,19 +360,19 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					}
 					if pb.GetIncludableOnly() && !b.GetIncludableOnly() {
 						// Builder was enabled to trigger.
-						c.cqAdd = append(c.cqAdd, cqAddBuilder{
-							builder:           bdef.name,
-							configGroup:       cfg.GetName(),
-							fileRegexpExclude: b.GetLocationRegexpExclude(),
-							fileRegexpInclude: b.GetLocationRegexp(),
-							project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+						c.cqAdd = append(c.cqAdd, CQAddBuilder{
+							Builder:           bdef.name,
+							ConfigGroup:       cfg.GetName(),
+							FileRegexpExclude: b.GetLocationRegexpExclude(),
+							FileRegexpInclude: b.GetLocationRegexp(),
+							Project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 						})
 					} else if !pb.GetIncludableOnly() && b.GetIncludableOnly() {
 						// Builder was disabled from triggering.
-						c.cqRemove = append(c.cqRemove, cqRemoveBuilder{
-							builder:     bdef.name,
-							configGroup: cfg.GetName(),
-							project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+						c.cqRemove = append(c.cqRemove, CQRemoveBuilder{
+							Builder:     bdef.name,
+							ConfigGroup: cfg.GetName(),
+							Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 						})
 					}
 				}
@@ -379,9 +409,9 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 				continue
 			}
 			for _, t := range trigger.GetTriggers() {
-				c.ciRemove = append(c.ciRemove, ciRemoveBuilder{
-					builder: stripLastNChars(t, 9),
-					project: repoSplit[1],
+				c.ciRemove = append(c.ciRemove, CIRemoveBuilder{
+					Builder: stripLastNChars(t, 9),
+					Project: repoSplit[1],
 				})
 			}
 		}
@@ -395,12 +425,12 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 				continue
 			}
 			for _, t := range trigger.GetTriggers() {
-				c.ciAdd = append(c.ciAdd, ciAddBuilder{
-					builder: stripLastNChars(t, 9),
-					project: repoSplit[1],
-					batchConfig: triggeringPolicy{
-						maxBatchSize:             proposedJobsMap[t].GetTriggeringPolicy().GetMaxBatchSize(),
-						maxConcurrentInvocations: proposedJobsMap[t].GetTriggeringPolicy().GetMaxConcurrentInvocations(),
+				c.ciAdd = append(c.ciAdd, CIAddBuilder{
+					Builder: stripLastNChars(t, 9),
+					Project: repoSplit[1],
+					BatchConfig: TriggeringPolicy{
+						MaxBatchSize:             proposedJobsMap[t].GetTriggeringPolicy().GetMaxBatchSize(),
+						MaxConcurrentInvocations: proposedJobsMap[t].GetTriggeringPolicy().GetMaxConcurrentInvocations(),
 					},
 				})
 			}
@@ -427,9 +457,9 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 			// Find BuilderTriggers removed by proposed changes.
 			for b := range baselineBuilderTriggersMap {
 				if _, ok := proposedBuilderTriggersMap[b]; !ok {
-					c.ciRemove = append(c.ciRemove, ciRemoveBuilder{
-						builder: stripLastNChars(b, 9),
-						project: repoSplit[1],
+					c.ciRemove = append(c.ciRemove, CIRemoveBuilder{
+						Builder: stripLastNChars(b, 9),
+						Project: repoSplit[1],
 					})
 				}
 			}
@@ -437,12 +467,12 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 			// Find BuilderTriggers added by proposed changes.
 			for p := range proposedBuilderTriggersMap {
 				if _, ok := baselineBuilderTriggersMap[p]; !ok {
-					c.ciAdd = append(c.ciAdd, ciAddBuilder{
-						builder: stripLastNChars(p, 9),
-						project: repoSplit[1],
-						batchConfig: triggeringPolicy{
-							maxBatchSize:             proposedJobsMap[p].GetTriggeringPolicy().GetMaxBatchSize(),
-							maxConcurrentInvocations: proposedJobsMap[p].GetTriggeringPolicy().GetMaxConcurrentInvocations(),
+					c.ciAdd = append(c.ciAdd, CIAddBuilder{
+						Builder: stripLastNChars(p, 9),
+						Project: repoSplit[1],
+						BatchConfig: TriggeringPolicy{
+							MaxBatchSize:             proposedJobsMap[p].GetTriggeringPolicy().GetMaxBatchSize(),
+							MaxConcurrentInvocations: proposedJobsMap[p].GetTriggeringPolicy().GetMaxConcurrentInvocations(),
 						},
 					})
 				}
@@ -603,6 +633,31 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		builderProfileMap,
 	)
 
+	if c.jsonOutputFile != "" {
+		// Write output to json
+		rawJSON, err := json.MarshalIndent(c.jsonOutput, "", "    ")
+		rawJSON = append(rawJSON, '\n')
+		if err != nil {
+			return err
+		}
+
+		var f io.WriteCloser
+		if c.jsonOutputFile == "-" {
+			f = os.Stdout
+		} else {
+			f, err = os.Create(c.jsonOutputFile)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+		}
+		if _, err := f.Write(rawJSON); err != nil {
+			return err
+		}
+	} else {
+		fmt.Println(c.jsonOutput.CLComment)
+	}
+
 	return nil
 }
 
@@ -617,6 +672,8 @@ func (c *simulateCmd) reportRecommendation(
 
 	dts := maps.Keys(availableBots)
 	sort.Strings(dts)
+
+	outputLines := []string{}
 
 	// Special case if someone invokes simulate with no builder changes.
 	if len(c.cqAdd)+len(c.ciAdd)+len(c.ciRemove)+len(c.cqRemove) == 0 {
@@ -677,13 +734,13 @@ func (c *simulateCmd) reportRecommendation(
 	}
 	addedBuilders := []addedBuilder{}
 	for _, builderChange := range c.ciAdd {
-		ab := addedBuilder{builder: builderChange.builder, isPresubmit: false}
+		ab := addedBuilder{builder: builderChange.Builder, isPresubmit: false}
 		if !slices.Contains(addedBuilders, ab) {
 			addedBuilders = append(addedBuilders, ab)
 		}
 	}
 	for _, builderChange := range c.cqAdd {
-		ab := addedBuilder{builder: builderChange.builder, isPresubmit: true}
+		ab := addedBuilder{builder: builderChange.Builder, isPresubmit: true}
 		if !slices.Contains(addedBuilders, ab) {
 			addedBuilders = append(addedBuilders, ab)
 		}
@@ -695,36 +752,41 @@ func (c *simulateCmd) reportRecommendation(
 		profile := builderProfiles[builder.builder]
 		// Raise warning if low count of builds recorded for added builders.
 		if profile.NumBuilds == 0 {
-			fmt.Printf(
+
+			warn := fmt.Sprintf(
 				"WARNING: zero runs detected for added builder %s. Proceed with caution, as impact to infrastructure is unquantified.\n\n",
 				builder.builder,
 			)
+			outputLines = append(outputLines, warn)
 			warningCount++
 		} else if profile.NumBuilds < 10 {
-			fmt.Printf(
+			warn := fmt.Sprintf(
 				"WARNING: added builder %s's profile was based off of a statistically low number of recorded runs, simulation fidelity may be impacted.\n\n",
 				builder.builder,
 			)
+			outputLines = append(outputLines, warn)
 			warningCount++
 		}
 
 		// Raise warning if builder is a long pole.
 		if profile.AverageBuildDuration > projectP90s[profile.Project] {
-			fmt.Printf(
+			warn := fmt.Sprintf(
 				"WARNING: added builder %s is a long pole for the context it is running in at an average runtime of %0.2f seconds.\n\n",
 				builder.builder,
 				profile.AverageBuildDuration.Seconds(),
 			)
+			outputLines = append(outputLines, warn)
 			warningCount++
 		}
 
 		// Raise warning if builder is flaky.
 		if profile.FlakeRate > flakeThreshold && builder.isPresubmit {
-			fmt.Printf(
+			warn := fmt.Sprintf(
 				"WARNING: builder %s added to presubmit has a high flake rate at %.2f%%, this exceeds our recommended flake rate for presubmit.\n\n",
 				builder.builder,
 				100*profile.FlakeRate,
 			)
+			outputLines = append(outputLines, warn)
 			warningCount++
 		}
 	}
@@ -737,40 +799,45 @@ func (c *simulateCmd) reportRecommendation(
 		// Since the pending times are derived from device availability.
 		if deltaAvailableCapacityPercent < 0 {
 			warningCount++
-			fmt.Printf(
+			warn := fmt.Sprintf(
 				"WARNING: Proposed changes reduce the availability of device: %s (details below).\n",
 				dt,
 			)
-			c.printPendingDeltas(
+			outputLines = append(outputLines, warn)
+			outputLines = append(outputLines, c.formatPendingDeltas(
 				dt,
 				proposed.BotStats[dt],
 				botstat,
-			)
-			fmt.Println("Builders using this device:")
+			)...)
+
+			out := fmt.Sprint("Builders using this device:\n")
+			outputLines = append(outputLines, out)
+
 			builders := maps.Keys(botstat.Builders)
 			sort.Strings(builders)
 			max := maxlen(builders)
 			for _, builder := range builders {
 				// For pretty formatting to line up the output
 				buf := strings.Repeat(" ", max-len(builder))
-				fmt.Printf(
+				out := fmt.Sprintf(
 					"  %s%s | %0.2fs\n",
 					builder,
 					buf,
 					botstat.Builders[builder].Minutes(),
 				)
+				outputLines = append(outputLines, out)
 			}
-			fmt.Println("")
+			outputLines = append(outputLines, "\n")
 
 		}
 		if deltaAvailableCapacityPercent > 0 {
 			benefitCount++
-
-			fmt.Printf(
+			benefit := fmt.Sprintf(
 				"This change will improve the pending times for device %s! (details below).\n",
 				dt,
 			)
-			c.printPendingDeltas(
+			outputLines = append(outputLines, benefit)
+			c.formatPendingDeltas(
 				dt,
 				proposed.BotStats[dt],
 				botstat,
@@ -778,16 +845,21 @@ func (c *simulateCmd) reportRecommendation(
 		}
 	}
 
+	c.jsonOutput.Warnings = warningCount
+	c.jsonOutput.Benefits = benefitCount
+
 	if warningCount > 0 {
 		lang := "issues"
 		if warningCount == 1 {
 			lang = "issue"
 		}
-		fmt.Printf(
+		verdict := fmt.Sprintf(
 			"Builder Oracle found %d %s with the proposed builder changes, please review the warning output.\n",
 			warningCount,
 			lang,
 		)
+		outputLines = append(outputLines, verdict)
+		c.jsonOutput.CLComment = strings.Join(outputLines, "")
 	} else if benefitCount > 0 {
 		fmt.Println("Congratulations, these changes made improvements to bot availability, examine the benefits in the output above.")
 	} else {
@@ -795,38 +867,50 @@ func (c *simulateCmd) reportRecommendation(
 	}
 }
 
-// printPendingDeltas is a function that prints the change in pendingTimes for
-// the proposed change.
-func (c *simulateCmd) printPendingDeltas(
+// formatPendingDeltas is a function that formats the change in pendingTimes for
+// the proposed change into a human-readable string.
+func (c *simulateCmd) formatPendingDeltas(
 	dt string,
 	proposed DeviceStatistics,
 	baseline DeviceStatistics,
-) {
-	fmt.Println(dt)
-	fmt.Printf(
+) []string {
+	ret := []string{}
+	out := fmt.Sprintf("%s\n", dt)
+	ret = append(ret, out)
+
+	out = fmt.Sprintf(
 		"PendingMean:  (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
 		baseline.PendingMean.Seconds(),
 		proposed.PendingMean.Seconds(),
 		(proposed.PendingMean - baseline.PendingMean).Seconds(),
 	)
-	fmt.Printf(
+	ret = append(ret, out)
+
+	out = fmt.Sprintf(
 		"PendingP75:   (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
 		baseline.PendingP75.Seconds(),
 		proposed.PendingP75.Seconds(),
 		(proposed.PendingP75 - baseline.PendingP75).Seconds(),
 	)
-	fmt.Printf(
+	ret = append(ret, out)
+
+	out = fmt.Sprintf(
 		"PendingP99:   (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
 		baseline.PendingP99.Seconds(),
 		proposed.PendingP99.Seconds(),
 		(proposed.PendingP99 - baseline.PendingP99).Seconds(),
 	)
-	fmt.Printf(
+	ret = append(ret, out)
+
+	out = fmt.Sprintf(
 		"Availability: (before -> after) %.2f%% -> %.2f%% | delta: %.2f%%\n\n",
 		baseline.AvailableCapacityPercent,
 		proposed.AvailableCapacityPercent,
 		proposed.AvailableCapacityPercent-baseline.AvailableCapacityPercent,
 	)
+	ret = append(ret, out)
+
+	return ret
 }
 
 type SimulateResults struct {
@@ -852,10 +936,10 @@ type Simulator struct {
 	cqAttempts         []types.CommitQueueAttempt      // working copy of originalCqAttempts
 	originalCqAttempts []types.CommitQueueAttempt      // incoming presubmit verification requests
 	recoveringBots     []RecoveringBot                 // bots that are performing maintenance between tasks
-	ciAdd              []ciAddBuilder                  // builders added to ci
-	ciRemove           []ciRemoveBuilder               // builders removed from ci
-	cqAdd              []cqAddBuilder                  // builders added to cq
-	cqRemove           []cqRemoveBuilder               // builders removed from cq
+	ciAdd              []CIAddBuilder                  // builders added to ci
+	ciRemove           []CIRemoveBuilder               // builders removed from ci
+	cqAdd              []CQAddBuilder                  // builders added to cq
+	cqRemove           []CQRemoveBuilder               // builders removed from cq
 	StepResults        []types.StepStatus              // debug logging for observing the simulation in detail
 	expiredTasks       []types.TestingTask             // tasks that were pending for longer than their expiration timeout
 	finishedTasks      []types.TestingTask             // tasks which have completed
@@ -984,7 +1068,7 @@ func (s *Simulator) initVars() {
 	// fidelity.
 	s.ciTriggers = map[string]time.Time{}
 	for _, builderChange := range s.ciAdd {
-		s.ciTriggers[builderChange.builder] = s.startTime
+		s.ciTriggers[builderChange.Builder] = s.startTime
 	}
 	s.taskRuns = s.originalTaskRuns
 	s.cqAttempts = s.originalCqAttempts
@@ -1059,13 +1143,13 @@ func (s *Simulator) processWaitingTasks() {
 func (s *Simulator) shouldRemoveTask(task types.TestingTask) bool {
 	if task.IsTry {
 		for _, builderChange := range s.cqRemove {
-			if task.Project == builderChange.project && task.Builder == builderChange.builder {
+			if task.Project == builderChange.Project && task.Builder == builderChange.Builder {
 				return true
 			}
 		}
 	} else {
 		for _, builderChange := range s.ciRemove {
-			if task.Project == builderChange.project && task.Builder == builderChange.builder {
+			if task.Project == builderChange.Project && task.Builder == builderChange.Builder {
 				return true
 			}
 		}
@@ -1123,12 +1207,12 @@ func (s *Simulator) processCQAttempts() {
 			externality = "external_"
 		}
 		for _, builderChange := range s.cqAdd {
-			if cqAttempt.ConfigGroup == builderChange.configGroup {
+			if cqAttempt.ConfigGroup == builderChange.ConfigGroup {
 				// Trigger all subtasks in profile.
-				for _, deviceFootprint := range s.builderProfiles[builderChange.builder].DeviceFootprints {
+				for _, deviceFootprint := range s.builderProfiles[builderChange.Builder].DeviceFootprints {
 					for i := 0; i < deviceFootprint.AverageTasks; i++ {
 						task := types.TestingTask{
-							Builder:         builderChange.builder,
+							Builder:         builderChange.Builder,
 							CreateTime:      s.currTime,
 							DeviceType:      externality + deviceFootprint.DeviceType,
 							Duration:        deviceFootprint.AverageTaskDuration,

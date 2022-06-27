@@ -111,9 +111,9 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can remove runs using cqRemove",
 			cmd: &simulateCmd{
-				cqRemove: []cqRemoveBuilder{
+				cqRemove: []CQRemoveBuilder{
 					{
-						builder: "builder_b",
+						Builder: "builder_b",
 					},
 				},
 			},
@@ -161,9 +161,9 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can remove runs using ciRemove",
 			cmd: &simulateCmd{
-				ciRemove: []ciRemoveBuilder{
+				ciRemove: []CIRemoveBuilder{
 					{
-						builder: "builder_b",
+						Builder: "builder_b",
 					},
 				}},
 			taskRuns: []types.TestingTask{
@@ -210,9 +210,9 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can add runs using ciAdd",
 			cmd: &simulateCmd{
-				ciAdd: []ciAddBuilder{
+				ciAdd: []CIAddBuilder{
 					{
-						builder: "builder_b",
+						Builder: "builder_b",
 					},
 				},
 			},
@@ -242,10 +242,10 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "Can add runs using cqAdd",
 			cmd: &simulateCmd{
-				cqAdd: []cqAddBuilder{
+				cqAdd: []CQAddBuilder{
 					{
-						builder:     "builder_b",
-						configGroup: "fuchsia-fuchsia",
+						Builder:     "builder_b",
+						ConfigGroup: "fuchsia-fuchsia",
 					},
 				},
 			},
@@ -447,19 +447,19 @@ func TestProcessCqAttempts(t *testing.T) {
 	}
 	testCases := []struct {
 		name                        string
-		cqAdd                       []cqAddBuilder
+		cqAdd                       []CQAddBuilder
 		commitQueueAttempts         []types.CommitQueueAttempt
 		expectedWaitingTasks        []types.TestingTask
 		expectedCommitQueueAttempts []types.CommitQueueAttempt
 	}{
 		{
 			name: "Enqueues no subtasks if there aren't any CommitQueueAttempts with appropriate timestamp",
-			cqAdd: []cqAddBuilder{
+			cqAdd: []CQAddBuilder{
 				{
-					builder: "builder_a",
+					Builder: "builder_a",
 				},
 				{
-					builder: "builder_b",
+					Builder: "builder_b",
 				},
 			},
 			commitQueueAttempts: []types.CommitQueueAttempt{
@@ -478,10 +478,10 @@ func TestProcessCqAttempts(t *testing.T) {
 		},
 		{
 			name: "Enqueues subtasks to waitingTasks if there is a CommitQueueAttempt with an appropriate timestamp",
-			cqAdd: []cqAddBuilder{
+			cqAdd: []CQAddBuilder{
 				{
-					builder:     "builder_b",
-					configGroup: "fuchsia-fuchsia",
+					Builder:     "builder_b",
+					ConfigGroup: "fuchsia-fuchsia",
 				},
 			},
 			commitQueueAttempts: []types.CommitQueueAttempt{
