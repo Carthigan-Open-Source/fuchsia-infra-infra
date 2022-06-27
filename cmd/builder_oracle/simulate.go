@@ -24,6 +24,7 @@ import (
 	schedulerpb "go.chromium.org/luci/scheduler/appengine/messages"
 	"go.fuchsia.dev/infra/cmd/builder_oracle/queries"
 	"go.fuchsia.dev/infra/cmd/builder_oracle/types"
+	"go.fuchsia.dev/infra/flagutil"
 	"golang.org/x/exp/maps"
 	"golang.org/x/exp/slices"
 	"google.golang.org/api/iterator"
@@ -45,8 +46,7 @@ const secretBotStash = 0.2
 
 func cmdSimulate(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "simulate -baseline-configs /path/to/configdir " +
-			"-proposed-configs /path/to/configdir",
+		UsageLine: "simulate -config path/to/baseline,path/to/proposed",
 		ShortDesc: "Simulate builder configuration changes.",
 		LongDesc:  simulateLongDesc,
 		CommandRun: func() subcommands.CommandRun {
@@ -90,33 +90,35 @@ type cqRemoveBuilder struct {
 
 type simulateCmd struct {
 	commonFlags
-	ciAdd           []ciAddBuilder
-	ciRemove        []ciRemoveBuilder
-	cqAdd           []cqAddBuilder
-	cqRemove        []cqRemoveBuilder
-	baselineConfigs string
-	proposedConfigs string
+	ciAdd       []ciAddBuilder
+	ciRemove    []ciRemoveBuilder
+	cqAdd       []cqAddBuilder
+	cqRemove    []cqRemoveBuilder
+	configDirs  flagutil.RepeatedStringValue
+	runBaseline bool
 }
 
 func (c *simulateCmd) Init(defaultAuthOpts auth.Options) {
-	descs := map[string]string{
-		"baseline-configs": "A relative path to a directory containing all " +
-			"lucicfg generated config files currently in tree.",
-		"proposed-configs": "A relative path to a directory containing all " +
-			"lucicfg generated config files in the proposed change.",
-	}
+	cfg_desc := `
+Repeated flag, a comma-separated string of paths to the baseline and
+corresponding proposed config directories. These directories are
+expected to contain lucicfg generated files which will be parsed to
+determine what changes (if any) were made.
+
+example:
+	-config baseline/fuchsia,proposed/fuchsia
+	-config baseline/turquoise,proposed/turquoise`
 	c.commonFlags.Init(defaultAuthOpts)
-	c.Flags.StringVar(
-		&c.baselineConfigs,
-		"baseline-configs",
-		"./baseline_configs/",
-		descs["baseline-configs"],
+	c.Flags.Var(
+		&c.configDirs,
+		"config",
+		cfg_desc,
 	)
-	c.Flags.StringVar(
-		&c.proposedConfigs,
-		"proposed-configs",
-		"./proposed_configs/",
-		descs["proposed-configs"],
+	c.Flags.BoolVar(
+		&c.runBaseline,
+		"run-baseline",
+		false,
+		"Whether to run the simulation without any proposed changes.",
 	)
 }
 
@@ -199,23 +201,28 @@ func (c *simulateCmd) printProposedChanges() error {
 // in the CL and adds them to the appropriate buckets for use in the simulation.
 func (c *simulateCmd) readConfigs() error {
 	// Fetch the contents of the baseline and proposed configs.
-	baseline, err := readLuciConfigs(c.baselineConfigs)
-	if err != nil {
-		return err
-	}
-	proposed, err := readLuciConfigs(c.proposedConfigs)
-	if err != nil {
-		return err
-	}
+	for _, commaSepString := range c.configDirs {
+		dirSlice := strings.Split(commaSepString, ",")
 
-	if err := c.parseCQChanges(baseline.commitQueueConfig, proposed.commitQueueConfig); err != nil {
-		return err
-	}
+		// Guard against bad inputs.
+		if len(dirSlice) != 2 {
+			return fmt.Errorf(
+				"Bad Input: -config flag input\n got: %s \nwant: <path>,<path>",
+				commaSepString,
+			)
+		}
 
-	if err := c.parseCIChanges(baseline.luciSchedulerConfig, proposed.luciSchedulerConfig); err != nil {
-		return err
-	}
+		baseline := readLuciConfigs(dirSlice[0])
+		proposed := readLuciConfigs(dirSlice[1])
 
+		if err := c.parseCQChanges(baseline.commitQueueConfig, proposed.commitQueueConfig); err != nil {
+			return err
+		}
+
+		if err := c.parseCIChanges(baseline.luciSchedulerConfig, proposed.luciSchedulerConfig); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -447,6 +454,14 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 
 // Query strings are defined in queries.go for ease of readability.
 func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client) error {
+
+	// If there are no changes to simulate and we aren't running baseline
+	// return early.
+	numChanges := len(c.ciAdd) + len(c.cqAdd) + len(c.ciRemove) + len(c.cqRemove)
+	if numChanges == 0 && !c.runBaseline {
+		return nil
+	}
+
 	pst, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
 		return err
@@ -1170,20 +1185,23 @@ type LuciConfigurationFiles struct {
 	luciSchedulerConfig *schedulerpb.ProjectConfig
 }
 
-func readLuciConfigs(path string) (LuciConfigurationFiles, error) {
+func readLuciConfigs(path string) LuciConfigurationFiles {
 	commitQueueConfig := &cvpb.Config{}
 	luciSchedulerConfig := &schedulerpb.ProjectConfig{}
+
+	// Rather than erroring out if we don't find the file or it's improperly
+	// written, we print out the error and continue, this is due to a lack
+	// of guarantee that lucicfg directories will contain all expected files.
 	if err := readTextprotoFile(filepath.Join(path, "commit-queue.cfg"), commitQueueConfig); err != nil {
-		return LuciConfigurationFiles{}, err
+		log.Print(err)
 	}
 	if err := readTextprotoFile(filepath.Join(path, "luci-scheduler.cfg"), luciSchedulerConfig); err != nil {
-		return LuciConfigurationFiles{}, err
+		log.Print(err)
 	}
 	return LuciConfigurationFiles{
 		commitQueueConfig:   commitQueueConfig,
 		luciSchedulerConfig: luciSchedulerConfig,
-	}, nil
-
+	}
 }
 
 func readTextprotoFile(path string, msg proto.Message) error {
