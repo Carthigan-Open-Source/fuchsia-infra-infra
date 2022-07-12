@@ -136,6 +136,7 @@ WITH
   ),
   device_testing_tasks AS (
     SELECT
+      b.bucket,
       b.builder,
       b.project,
       b.create_time_nanos,

@@ -59,6 +59,7 @@ func cmdSimulate(authOpts auth.Options) *subcommands.Command {
 }
 
 type CIAddBuilder struct {
+	Bucket      string
 	Builder     string
 	Project     string
 	BatchConfig TriggeringPolicy
@@ -71,11 +72,13 @@ type TriggeringPolicy struct {
 }
 
 type CIRemoveBuilder struct {
+	Bucket  string
 	Builder string
 	Project string
 }
 
 type CQAddBuilder struct {
+	Bucket            string
 	Builder           string
 	ConfigGroup       string
 	Project           string
@@ -84,6 +87,7 @@ type CQAddBuilder struct {
 }
 
 type CQRemoveBuilder struct {
+	Bucket      string
 	Builder     string
 	ConfigGroup string
 	Project     string
@@ -204,22 +208,22 @@ func (c *simulateCmd) printProposedChanges() error {
 	} else {
 		fmt.Println("Added CI Builders:")
 		for _, cia := range c.ciAdd {
-			fmt.Printf("  %s: %s\n", cia.Project, cia.Builder)
+			fmt.Printf("  %s : %s : %s\n", cia.Project, cia.Bucket, cia.Builder)
 		}
 
 		fmt.Println("\nRemoved CI Builders:")
 		for _, cir := range c.ciRemove {
-			fmt.Printf("  %s: %s\n", cir.Project, cir.Builder)
+			fmt.Printf("  %s : %s : %s\n", cir.Project, cir.Bucket, cir.Builder)
 		}
 
 		fmt.Println("\nAdded Presubmit Builders:")
 		for _, cqa := range c.cqAdd {
-			fmt.Printf("  %s: %s\n", cqa.Project, cqa.Builder)
+			fmt.Printf("  %s : %s : %s\n", cqa.Project, cqa.Bucket, cqa.Builder)
 		}
 
 		fmt.Println("\nRemoved Presubmit Builders:")
 		for _, cqr := range c.cqRemove {
-			fmt.Printf("  %s: %s\n", cqr.Project, cqr.Builder)
+			fmt.Printf("  %s : %s : %s\n", cqr.Project, cqr.Bucket, cqr.Builder)
 		}
 
 		fmt.Println("")
@@ -297,6 +301,7 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					return err
 				}
 				c.cqAdd = append(c.cqAdd, CQAddBuilder{
+					Bucket:            bdef.bucket,
 					Builder:           bdef.name,
 					ConfigGroup:       cfg.GetName(),
 					FileRegexpExclude: b.GetLocationRegexpExclude(),
@@ -327,6 +332,7 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 						return err
 					}
 					c.cqRemove = append(c.cqRemove, CQRemoveBuilder{
+						Bucket:      bdef.bucket,
 						Builder:     bdef.name,
 						ConfigGroup: cfg.GetName(),
 						Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
@@ -342,6 +348,7 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 						return err
 					}
 					c.cqAdd = append(c.cqAdd, CQAddBuilder{
+						Bucket:            bdef.bucket,
 						Builder:           bdef.name,
 						ConfigGroup:       cfg.GetName(),
 						FileRegexpExclude: b.GetLocationRegexpExclude(),
@@ -361,6 +368,7 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					if pb.GetIncludableOnly() && !b.GetIncludableOnly() {
 						// Builder was enabled to trigger.
 						c.cqAdd = append(c.cqAdd, CQAddBuilder{
+							Bucket:            bdef.bucket,
 							Builder:           bdef.name,
 							ConfigGroup:       cfg.GetName(),
 							FileRegexpExclude: b.GetLocationRegexpExclude(),
@@ -370,6 +378,7 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					} else if !pb.GetIncludableOnly() && b.GetIncludableOnly() {
 						// Builder was disabled from triggering.
 						c.cqRemove = append(c.cqRemove, CQRemoveBuilder{
+							Bucket:      bdef.bucket,
 							Builder:     bdef.name,
 							ConfigGroup: cfg.GetName(),
 							Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
@@ -389,12 +398,18 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 	baselineMap := map[string]*schedulerpb.Trigger{}
 	proposedMap := map[string]*schedulerpb.Trigger{}
 	proposedJobsMap := map[string]*schedulerpb.Job{}
+	baselineJobsMap := map[string]*schedulerpb.Job{}
+
 	for _, trigger := range baseline.GetTrigger() {
 		baselineMap[trigger.Id] = trigger
 	}
 
 	for _, trigger := range proposed.GetTrigger() {
 		proposedMap[trigger.Id] = trigger
+	}
+
+	for _, job := range baseline.GetJob() {
+		baselineJobsMap[job.Id] = job
 	}
 
 	for _, job := range proposed.GetJob() {
@@ -409,8 +424,10 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 				continue
 			}
 			for _, t := range trigger.GetTriggers() {
+				bkt := baselineJobsMap[t].GetBuildbucket().GetBucket()
 				c.ciRemove = append(c.ciRemove, CIRemoveBuilder{
-					Builder: stripLastNChars(t, 9),
+					Bucket:  bkt,
+					Builder: parseCIBuilderName(t, bkt),
 					Project: repoSplit[1],
 				})
 			}
@@ -425,8 +442,10 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 				continue
 			}
 			for _, t := range trigger.GetTriggers() {
+				bkt := proposedJobsMap[t].GetBuildbucket().GetBucket()
 				c.ciAdd = append(c.ciAdd, CIAddBuilder{
-					Builder: stripLastNChars(t, 9),
+					Bucket:  bkt,
+					Builder: parseCIBuilderName(t, bkt),
 					Project: repoSplit[1],
 					BatchConfig: TriggeringPolicy{
 						MaxBatchSize:             proposedJobsMap[t].GetTriggeringPolicy().GetMaxBatchSize(),
@@ -457,8 +476,10 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 			// Find BuilderTriggers removed by proposed changes.
 			for b := range baselineBuilderTriggersMap {
 				if _, ok := proposedBuilderTriggersMap[b]; !ok {
+					bkt := baselineJobsMap[b].GetBuildbucket().GetBucket()
 					c.ciRemove = append(c.ciRemove, CIRemoveBuilder{
-						Builder: stripLastNChars(b, 9),
+						Bucket:  bkt,
+						Builder: parseCIBuilderName(b, bkt),
 						Project: repoSplit[1],
 					})
 				}
@@ -467,8 +488,10 @@ func (c *simulateCmd) parseCIChanges(baseline, proposed *schedulerpb.ProjectConf
 			// Find BuilderTriggers added by proposed changes.
 			for p := range proposedBuilderTriggersMap {
 				if _, ok := baselineBuilderTriggersMap[p]; !ok {
+					bkt := proposedJobsMap[p].GetBuildbucket().GetBucket()
 					c.ciAdd = append(c.ciAdd, CIAddBuilder{
-						Builder: stripLastNChars(p, 9),
+						Bucket:  bkt,
+						Builder: parseCIBuilderName(p, bkt),
 						Project: repoSplit[1],
 						BatchConfig: TriggeringPolicy{
 							MaxBatchSize:             proposedJobsMap[p].GetTriggeringPolicy().GetMaxBatchSize(),
@@ -698,7 +721,7 @@ func (c *simulateCmd) reportRecommendation(
 				baseline.BotStats[dt].AvailableCapacityPercent,
 			)
 			fmt.Println("Builders using this device:")
-			builders := maps.Keys(baseline.BotStats[dt].Builders)
+			builders := maps.Keys(proposed.BotStats[dt].Builders)
 			sort.Strings(builders)
 			max := maxlen(builders)
 			for _, builder := range builders {
@@ -708,7 +731,7 @@ func (c *simulateCmd) reportRecommendation(
 					"  %s%s | %0.2fs\n",
 					builder,
 					buf,
-					baseline.BotStats[dt].Builders[builder].Minutes(),
+					proposed.BotStats[dt].Builders[builder].Minutes(),
 				)
 			}
 			fmt.Println("")
@@ -854,12 +877,15 @@ func (c *simulateCmd) reportRecommendation(
 			lang = "issue"
 		}
 		verdict := fmt.Sprintf(
-			"Builder Oracle found %d %s with the proposed builder changes, please review the warning output.\n",
+			"Builder Oracle found %d %s with the proposed builder changes, please review the warning output.\n\n",
 			warningCount,
 			lang,
 		)
-		outputLines = append(outputLines, verdict)
-		c.jsonOutput.CLComment = strings.Join(outputLines, "")
+		outputLines = append([]string{verdict}, outputLines...)
+		clComment := "```\n"
+		clComment += strings.Join(outputLines, "")
+		clComment += "\n```"
+		c.jsonOutput.CLComment = clComment
 	} else if benefitCount > 0 {
 		fmt.Println("Congratulations, these changes made improvements to bot availability, examine the benefits in the output above.")
 	} else {
@@ -1143,13 +1169,19 @@ func (s *Simulator) processWaitingTasks() {
 func (s *Simulator) shouldRemoveTask(task types.TestingTask) bool {
 	if task.IsTry {
 		for _, builderChange := range s.cqRemove {
-			if task.Project == builderChange.Project && task.Builder == builderChange.Builder {
+			sameProject := task.Project == builderChange.Project
+			sameBuilder := task.Builder == builderChange.Builder
+			sameBucket := task.Bucket == builderChange.Bucket
+			if sameProject && sameBuilder && sameBucket {
 				return true
 			}
 		}
 	} else {
 		for _, builderChange := range s.ciRemove {
-			if task.Project == builderChange.Project && task.Builder == builderChange.Builder {
+			sameProject := task.Project == builderChange.Project
+			sameBuilder := task.Builder == builderChange.Builder
+			sameBucket := task.Bucket == builderChange.Bucket
+			if sameProject && sameBuilder && sameBucket {
 				return true
 			}
 		}
@@ -1258,6 +1290,20 @@ func parseBuilderDef(input string) (builderDef, error) {
 		bucket:      strSplit[1],
 		name:        strSplit[2],
 	}, nil
+}
+
+func parseCIBuilderName(name string, bucket string) string {
+	// Strip the last 9 chars, the hash suffix.
+	res := name[0:(len(name) - 9)]
+
+	// If the first characters of the builder are the same as the bucket, strip
+	// them. This is because when there are two triggers with the same name,
+	// the bucket gets prepended to differentiate them.
+	if bucket+"-" == name[0:(len(bucket)+1)] {
+		res = res[len(bucket)+1:]
+	}
+
+	return res
 }
 
 func percentile(d []time.Duration, p int) time.Duration {
@@ -1399,8 +1445,4 @@ func runQuery(
 	}
 
 	return json.Unmarshal(jsonRows, &ptr)
-}
-
-func stripLastNChars(str string, chars int) string {
-	return str[0:(len(str) - chars)]
 }

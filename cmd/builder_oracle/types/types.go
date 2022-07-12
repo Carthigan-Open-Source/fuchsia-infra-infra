@@ -15,6 +15,7 @@ type DeviceCount struct {
 
 // TestingTask is a builder testing subtask.
 type TestingTask struct {
+	Bucket          string        `json:"bucket"`
 	Builder         string        `json:"builder"`
 	CreateTime      time.Time     `json:"create_time_nanos"`
 	DeviceType      string        `json:"device_type"`
