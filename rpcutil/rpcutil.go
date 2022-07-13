@@ -19,7 +19,7 @@ import (
 
 // Exposed so that it can be overridden by unit tests to avoid sleeping during
 // tests.
-var retryDelay = 15 * time.Second
+var retryDelay = 2 * time.Second
 
 // Max number of times to try a request.
 const maxAttempts = 4
