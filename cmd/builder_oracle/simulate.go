@@ -656,8 +656,24 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		builderProfileMap,
 	)
 
+	// Always print to stdout the full output.
+	if c.jsonOutputFile != "-" {
+		fmt.Println(c.jsonOutput.CLComment)
+	}
+
+	// If there are too many warnings, abbreviate the CL comment.
+	if c.jsonOutput.Warnings > 20 {
+		c.jsonOutput.CLComment = fmt.Sprintf(
+			"Builder Oracle has found %d issues with the proposed changes, check the stdout of the \"simulate proposed builder changes\" step for full details.",
+			c.jsonOutput.Warnings,
+		)
+	}
+
+	// Add escape characters to format CL comment.
+	c.jsonOutput.CLComment = "```" + c.jsonOutput.CLComment + "```"
+
 	if c.jsonOutputFile != "" {
-		// Write output to json
+		// Write output to json.
 		rawJSON, err := json.MarshalIndent(c.jsonOutput, "", "    ")
 		rawJSON = append(rawJSON, '\n')
 		if err != nil {
@@ -677,8 +693,6 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		if _, err := f.Write(rawJSON); err != nil {
 			return err
 		}
-	} else {
-		fmt.Println(c.jsonOutput.CLComment)
 	}
 
 	return nil
@@ -696,7 +710,11 @@ func (c *simulateCmd) reportRecommendation(
 	dts := maps.Keys(availableBots)
 	sort.Strings(dts)
 
-	outputLines := []string{}
+	availabilityWarnings := []string{}
+	zeroRunWarnings := []string{}
+	lowRunWarnings := []string{}
+	longPoleWarnings := []string{}
+	flakeRateWarnings := []string{}
 
 	// Special case if someone invokes simulate with no builder changes.
 	if len(c.cqAdd)+len(c.ciAdd)+len(c.ciRemove)+len(c.cqRemove) == 0 {
@@ -725,7 +743,7 @@ func (c *simulateCmd) reportRecommendation(
 			sort.Strings(builders)
 			max := maxlen(builders)
 			for _, builder := range builders {
-				// For pretty formatting to line up the output
+				// For pretty formatting to line up the output.
 				buf := strings.Repeat(" ", max-len(builder))
 				fmt.Printf(
 					"  %s%s | %0.2fs\n",
@@ -771,45 +789,46 @@ func (c *simulateCmd) reportRecommendation(
 
 	warningCount := 0
 	benefitCount := 0
+
 	for _, builder := range addedBuilders {
 		profile := builderProfiles[builder.builder]
 		// Raise warning if low count of builds recorded for added builders.
 		if profile.NumBuilds == 0 {
 
 			warn := fmt.Sprintf(
-				"WARNING: zero runs detected for added builder %s. Proceed with caution, as impact to infrastructure is unquantified.\n\n",
+				"WARNING: zero runs detected for added builder %s. Proceed with caution, as impact to infrastructure is unquantified.\n",
 				builder.builder,
 			)
-			outputLines = append(outputLines, warn)
+			zeroRunWarnings = append(zeroRunWarnings, warn)
 			warningCount++
 		} else if profile.NumBuilds < 10 {
 			warn := fmt.Sprintf(
-				"WARNING: added builder %s's profile was based off of a statistically low number of recorded runs, simulation fidelity may be impacted.\n\n",
+				"WARNING: added builder %s's profile was based off of a statistically low number of recorded runs, simulation fidelity may be impacted.\n",
 				builder.builder,
 			)
-			outputLines = append(outputLines, warn)
+			lowRunWarnings = append(lowRunWarnings, warn)
 			warningCount++
 		}
 
 		// Raise warning if builder is a long pole.
 		if profile.AverageBuildDuration > projectP90s[profile.Project] {
 			warn := fmt.Sprintf(
-				"WARNING: added builder %s is a long pole for the context it is running in at an average runtime of %0.2f seconds.\n\n",
+				"WARNING: added builder %s is a long pole for the context it is running in at an average runtime of %0.2f seconds.\n",
 				builder.builder,
 				profile.AverageBuildDuration.Seconds(),
 			)
-			outputLines = append(outputLines, warn)
+			longPoleWarnings = append(longPoleWarnings, warn)
 			warningCount++
 		}
 
 		// Raise warning if builder is flaky.
 		if profile.FlakeRate > flakeThreshold && builder.isPresubmit {
 			warn := fmt.Sprintf(
-				"WARNING: builder %s added to presubmit has a high flake rate at %.2f%%, this exceeds our recommended flake rate for presubmit.\n\n",
+				"WARNING: builder %s added to presubmit has a high flake rate at %.2f%%, this exceeds our recommended flake rate for presubmit.\n",
 				builder.builder,
 				100*profile.FlakeRate,
 			)
-			outputLines = append(outputLines, warn)
+			flakeRateWarnings = append(flakeRateWarnings, warn)
 			warningCount++
 		}
 	}
@@ -823,18 +842,18 @@ func (c *simulateCmd) reportRecommendation(
 		if deltaAvailableCapacityPercent < 0 {
 			warningCount++
 			warn := fmt.Sprintf(
-				"WARNING: Proposed changes reduce the availability of device: %s (details below).\n",
+				"WARNING: Proposed changes reduce the availability of device: %s (details below).",
 				dt,
 			)
-			outputLines = append(outputLines, warn)
-			outputLines = append(outputLines, c.formatPendingDeltas(
+			availabilityWarnings = append(availabilityWarnings, warn)
+			availabilityWarnings = append(availabilityWarnings, c.formatPendingDeltas(
 				dt,
 				proposed.BotStats[dt],
 				botstat,
 			)...)
 
-			out := fmt.Sprint("Builders using this device:\n")
-			outputLines = append(outputLines, out)
+			out := fmt.Sprint("Builders using this device:")
+			availabilityWarnings = append(availabilityWarnings, out)
 
 			builders := maps.Keys(botstat.Builders)
 			sort.Strings(builders)
@@ -843,23 +862,23 @@ func (c *simulateCmd) reportRecommendation(
 				// For pretty formatting to line up the output
 				buf := strings.Repeat(" ", max-len(builder))
 				out := fmt.Sprintf(
-					"  %s%s | %0.2fs\n",
+					"  %s%s | %0.2fs",
 					builder,
 					buf,
 					botstat.Builders[builder].Minutes(),
 				)
-				outputLines = append(outputLines, out)
+				availabilityWarnings = append(availabilityWarnings, out)
 			}
-			outputLines = append(outputLines, "\n")
+			availabilityWarnings = append(availabilityWarnings, "\n")
 
 		}
 		if deltaAvailableCapacityPercent > 0 {
 			benefitCount++
 			benefit := fmt.Sprintf(
-				"This change will improve the pending times for device %s! (details below).\n",
+				"This change will improve the pending times for device %s! (details below).",
 				dt,
 			)
-			outputLines = append(outputLines, benefit)
+			availabilityWarnings = append(availabilityWarnings, benefit)
 			c.formatPendingDeltas(
 				dt,
 				proposed.BotStats[dt],
@@ -877,14 +896,17 @@ func (c *simulateCmd) reportRecommendation(
 			lang = "issue"
 		}
 		verdict := fmt.Sprintf(
-			"Builder Oracle found %d %s with the proposed builder changes, please review the warning output.\n\n",
+			"Builder Oracle found %d %s with the proposed builder changes, please review the warning output.\n",
 			warningCount,
 			lang,
 		)
-		outputLines = append([]string{verdict}, outputLines...)
-		clComment := "```\n"
-		clComment += strings.Join(outputLines, "")
-		clComment += "\n```"
+		outputLines := []string{verdict}
+		outputLines = append(outputLines, availabilityWarnings...)
+		outputLines = append(outputLines, longPoleWarnings...)
+		outputLines = append(outputLines, flakeRateWarnings...)
+		outputLines = append(outputLines, lowRunWarnings...)
+		outputLines = append(outputLines, zeroRunWarnings...)
+		clComment := strings.Join(outputLines, "\n")
 		c.jsonOutput.CLComment = clComment
 	} else if benefitCount > 0 {
 		fmt.Println("Congratulations, these changes made improvements to bot availability, examine the benefits in the output above.")
@@ -905,7 +927,7 @@ func (c *simulateCmd) formatPendingDeltas(
 	ret = append(ret, out)
 
 	out = fmt.Sprintf(
-		"PendingMean:  (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
+		"PendingMean:  (before -> after) %.2fs -> %.2fs | delta: %.2fs",
 		baseline.PendingMean.Seconds(),
 		proposed.PendingMean.Seconds(),
 		(proposed.PendingMean - baseline.PendingMean).Seconds(),
@@ -913,7 +935,7 @@ func (c *simulateCmd) formatPendingDeltas(
 	ret = append(ret, out)
 
 	out = fmt.Sprintf(
-		"PendingP75:   (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
+		"PendingP75:   (before -> after) %.2fs -> %.2fs | delta: %.2fs",
 		baseline.PendingP75.Seconds(),
 		proposed.PendingP75.Seconds(),
 		(proposed.PendingP75 - baseline.PendingP75).Seconds(),
@@ -921,7 +943,7 @@ func (c *simulateCmd) formatPendingDeltas(
 	ret = append(ret, out)
 
 	out = fmt.Sprintf(
-		"PendingP99:   (before -> after) %.2fs -> %.2fs | delta: %.2fs\n",
+		"PendingP99:   (before -> after) %.2fs -> %.2fs | delta: %.2fs",
 		baseline.PendingP99.Seconds(),
 		proposed.PendingP99.Seconds(),
 		(proposed.PendingP99 - baseline.PendingP99).Seconds(),
@@ -929,7 +951,7 @@ func (c *simulateCmd) formatPendingDeltas(
 	ret = append(ret, out)
 
 	out = fmt.Sprintf(
-		"Availability: (before -> after) %.2f%% -> %.2f%% | delta: %.2f%%\n\n",
+		"Availability: (before -> after) %.2f%% -> %.2f%% | delta: %.2f%%\n",
 		baseline.AvailableCapacityPercent,
 		proposed.AvailableCapacityPercent,
 		proposed.AvailableCapacityPercent-baseline.AvailableCapacityPercent,
