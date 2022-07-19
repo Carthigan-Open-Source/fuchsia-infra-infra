@@ -46,6 +46,7 @@ AS (
 `
 
 // AvgTaskRuntime is a query that fetches the average runtime for builder subtasks.
+// To run an example of this query: go/bo-avg-task-runtime
 var AvgTaskRuntime string = `
 SELECT
   CAST(avg(TIMESTAMP_DIFF(end_time, start_time, MICROSECOND)) AS Integer)
@@ -56,10 +57,10 @@ WHERE
   AND create_time <= @EndTime
   AND create_time IS NOT NULL
   AND bot.pools[OFFSET(0)] LIKE 'fuchsia.tests%'
-
 `
 
 // BotCounts is a query that fetches counts of distinct machine ids during specified timeframe.
+// To run an example of this query: go/bo-bot-counts
 var BotCounts string = HelperFunctions + `
 WITH
   bot_events_all AS (
@@ -82,6 +83,7 @@ GROUP BY device_type
 `
 
 // TestingTasks is a query that fetches builder subtasks over the specified timeframe.
+// To run an example of this query: go/bo-testing-tasks
 var TestingTasks string = HelperFunctions + `
 WITH
   build_info AS (
@@ -155,6 +157,7 @@ SELECT * FROM device_testing_tasks
 `
 
 // BuilderTestingTaskProfiles is a query that fetches the average machine footprint of a builder.
+// To run an example of this query: go/bo-builder-testing-task-profiles
 var BuilderTestingTaskProfiles = HelperFunctions + `
 WITH
   build_info AS (
@@ -335,6 +338,7 @@ GROUP BY builder
 
 // CommitQueueAttempts is a query that fetches all CQ attempts during the period of interest
 // The results will be used to trigger builders that have been added to CQ
+// To run an example of this query: go/bo-commit-queue-attempts
 var CommitQueueAttempts = `
 SELECT
   start_time,
