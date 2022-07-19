@@ -30,7 +30,7 @@ type TestingTask struct {
 type BuilderProfile struct {
 	AverageBuildDuration time.Duration            `json:"avg_build_duration"`
 	Builder              string                   `json:"builder"`
-	FlakeRate            float32                  `json:"flake_rate"`
+	NumFlakes            int                      `json:"num_flakes"`
 	DeviceFootprints     []BuilderDeviceFootprint `json:"device_footprints"`
 	NumBuilds            int                      `json:"num_builds"`
 	Project              string                   `json:"project"`

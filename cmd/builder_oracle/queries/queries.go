@@ -147,7 +147,7 @@ WITH
       t.device_type,
       t.expiration_nanos,
       FROM build_info AS b
-    INNER JOIN task_info_all AS t
+    LEFT JOIN task_info_all AS t
       ON t.root_task_id = b.task_id
     ORDER BY b.create_time_nanos, t.duration_nanos ASC
   )
@@ -166,8 +166,8 @@ WITH
     FROM
       cr-buildbucket.fuchsia.builds AS b
     WHERE
-      b.create_time >= @StartTime
-      AND b.create_time <= @EndTime
+      b.create_time > @StartTime
+      AND b.create_time < @EndTime
       AND EXTRACT(HOUR FROM b.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -192,8 +192,8 @@ WITH
         AS BIGINT) AS expiration_nanos,
     FROM swarming_all AS c
     WHERE
-      c.create_time >= @StartTime
-      AND c.create_time <= @EndTime
+      c.create_time > @StartTime
+      AND c.create_time < @EndTime
       AND EXTRACT(HOUR FROM c.create_time AT TIME ZONE 'America/Los_Angeles')
         IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
       AND EXTRACT(
@@ -229,7 +229,7 @@ WITH
           ROUND(avg(avg_task_duration)) AS avg_task_duration,
           builder,
           device_type,
-          ROUND(avg(expiration_nanos)) as expiration_nanos,
+          ROUND(avg(expiration_nanos)) AS expiration_nanos,
         FROM
           (
             SELECT
@@ -253,7 +253,11 @@ WITH
       COUNT(*) AS total_runs,
       ROUND(AVG(TIMESTAMP_DIFF(end_time, start_time, MICROSECOND) * 1000))
         AS runtime_nanos,
-      input.gitiles_commit.project AS project,
+      IF(
+        ARRAY_LENGTH(input.gerrit_changes) > 0,
+        input.gerrit_changes[OFFSET(0)].project,
+        input.gitiles_commit.project
+        ) AS project,
     FROM cr-buildbucket.fuchsia.builds
     WHERE
       builder.builder NOT LIKE '%-subbuild'
@@ -269,49 +273,64 @@ WITH
   commit_stats AS (
     SELECT
       builder.builder AS builder,
-      input.gitiles_commit.id,
-      input.gitiles_commit.project AS project,
+      builder.bucket AS bucket,
+      IF(
+        ARRAY_LENGTH(input.gerrit_changes) > 0,
+        input.gerrit_changes[OFFSET(0)].project,
+        input.gitiles_commit.project
+      ) AS project,
+      IF(
+        ARRAY_LENGTH(input.gerrit_changes) > 0,
+        CONCAT(CAST(input.gerrit_changes[OFFSET(0)].change AS string), ':', CAST(input.gerrit_changes[OFFSET(0)].patchset AS string)),
+        input.gitiles_commit.id
+      ) AS id,
       COUNTIF(status = 'FAILURE') AS failures,
       COUNTIF(status = 'SUCCESS') AS passes
     FROM cr-buildbucket.fuchsia.builds
     WHERE
       create_time > @StartTime
       AND create_time < @EndTime
-      AND NOT input.gitiles_commit.id IS NULL
-    GROUP BY builder, input.gitiles_commit.id, project
+      AND EXTRACT(HOUR FROM create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (9, 10, 11, 12, 13, 14, 15, 16, 17)
+      AND EXTRACT(
+        DAYOFWEEK FROM create_time AT TIME ZONE 'America/Los_Angeles')
+        IN (2, 3, 4, 5, 6)
+    GROUP BY builder, id, project, bucket
     ORDER BY failures DESC
   ),
   flake_stats AS (
     SELECT
       builder,
       project,
+      bucket,
       SUM(CASE WHEN failures != 0 AND passes != 0 THEN failures END) AS flakes
     FROM commit_stats
-    GROUP BY builder, project
-    ORDER BY flakes
+    GROUP BY builder, project, bucket
+    ORDER BY flakes DESC
   ),
   builder_stats_all AS (
     SELECT
       builder_stats.builder,
       builder_stats.project,
-      ROUND(IFNULL(flakes, 0) / total_runs, 4) AS flake_rate,
+      IFNULL(flakes, 0) as flakes,
       total_runs,
       runtime_nanos,
     FROM builder_stats
     INNER JOIN flake_stats
-      ON builder_stats.builder = flake_stats.builder
-      AND builder_stats.project = flake_stats.project
+      ON
+        builder_stats.builder = flake_stats.builder
+        AND builder_stats.project = flake_stats.project
   )
 SELECT
   builder_stats_all.builder,
-  builder_stats_all.project,
-  total_runs as num_builds,
-  flake_rate,
-  runtime_nanos as avg_build_duration,
-  device_footprints.device_footprints
+  SUM(total_runs) AS num_builds,
+  SUM(flakes) as num_flakes,
+  ROUND(AVG(runtime_nanos)) AS avg_build_duration,
+  ANY_VALUE(device_footprints.device_footprints) as device_footprints
 FROM builder_stats_all
 LEFT JOIN device_footprints
   ON builder_stats_all.builder = device_footprints.builder
+GROUP BY builder
 `
 
 // CommitQueueAttempts is a query that fetches all CQ attempts during the period of interest

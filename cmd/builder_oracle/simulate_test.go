@@ -31,7 +31,7 @@ func TestSimulate(t *testing.T) {
 	builderProfiles := map[string]types.BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
-			FlakeRate:            0.02,
+			NumFlakes:            2,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
 			DeviceFootprints: []types.BuilderDeviceFootprint{
@@ -45,7 +45,7 @@ func TestSimulate(t *testing.T) {
 		},
 		"builder_b": {
 			Builder:              "builder_b",
-			FlakeRate:            0.00,
+			NumFlakes:            2,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
 			DeviceFootprints: []types.BuilderDeviceFootprint{
@@ -304,7 +304,7 @@ func TestProcessCiTriggers(t *testing.T) {
 	builderProfiles := map[string]types.BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
-			FlakeRate:            0.02,
+			NumFlakes:            2,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
 			DeviceFootprints: []types.BuilderDeviceFootprint{
@@ -318,7 +318,7 @@ func TestProcessCiTriggers(t *testing.T) {
 		},
 		"builder_b": {
 			Builder:              "builder_b",
-			FlakeRate:            0.00,
+			NumFlakes:            2,
 			NumBuilds:            100,
 			AverageBuildDuration: 4 * time.Minute,
 			DeviceFootprints: []types.BuilderDeviceFootprint{
@@ -418,7 +418,7 @@ func TestProcessCqAttempts(t *testing.T) {
 	builderProfiles := map[string]types.BuilderProfile{
 		"builder_a": {
 			Builder:              "builder_a",
-			FlakeRate:            0.02,
+			NumFlakes:            2,
 			NumBuilds:            100,
 			AverageBuildDuration: 5 * time.Minute,
 			DeviceFootprints: []types.BuilderDeviceFootprint{
@@ -432,7 +432,7 @@ func TestProcessCqAttempts(t *testing.T) {
 		},
 		"builder_b": {
 			Builder:              "builder_b",
-			FlakeRate:            0.00,
+			NumFlakes:            0,
 			NumBuilds:            100,
 			AverageBuildDuration: 4 * time.Minute,
 			DeviceFootprints: []types.BuilderDeviceFootprint{

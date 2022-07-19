@@ -670,7 +670,7 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	}
 
 	// Add escape characters to format CL comment.
-	c.jsonOutput.CLComment = "```" + c.jsonOutput.CLComment + "```"
+	c.jsonOutput.CLComment = "```\n" + c.jsonOutput.CLComment + "```"
 
 	if c.jsonOutputFile != "" {
 		// Write output to json.
@@ -822,11 +822,12 @@ func (c *simulateCmd) reportRecommendation(
 		}
 
 		// Raise warning if builder is flaky.
-		if profile.FlakeRate > flakeThreshold && builder.isPresubmit {
+		flakeRate := float32(profile.NumFlakes) / float32(profile.NumBuilds)
+		if flakeRate > flakeThreshold && builder.isPresubmit {
 			warn := fmt.Sprintf(
 				"WARNING: builder %s added to presubmit has a high flake rate at %.2f%%, this exceeds our recommended flake rate for presubmit.\n",
 				builder.builder,
-				100*profile.FlakeRate,
+				100*flakeRate,
 			)
 			flakeRateWarnings = append(flakeRateWarnings, warn)
 			warningCount++
