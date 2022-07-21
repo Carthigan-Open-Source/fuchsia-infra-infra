@@ -120,12 +120,7 @@ type download struct {
 }
 
 func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, artifactsCli artifactsClient) error {
-	// If cmd.source is an archive, it will have an extension like .tgz or .tar.gz.
-	// Otherwise, we assume it to be a directory in the artifacts bucket.
-	// getStorageBucket will retrieve the appropriate bucket based on whether the source
-	// is an archive or not.
-	fetchArchive := filepath.Ext(cmd.source) != ""
-	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build, fetchArchive)
+	bucket, err := getStorageBucket(ctx, buildsCli, cmd.build)
 	if err != nil {
 		return err
 	}

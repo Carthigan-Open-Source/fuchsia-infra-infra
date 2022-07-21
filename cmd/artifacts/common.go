@@ -19,15 +19,12 @@ import (
 // Cloud storage bucket to upload artifacts to.
 const bucketPropertyName = "artifact_gcs_bucket"
 
-// TODO(fxb/45302): Remove once no longer in use.
-const archiveBucketPropertyName = "gcs_bucket"
-
 // buildsClient sends RPCs to a BuildBucket server.
 type buildsClient interface {
 	GetBuild(context.Context, *buildbucketpb.GetBuildRequest, ...grpc.CallOption) (*buildbucketpb.Build, error)
 }
 
-func getStorageBucket(ctx context.Context, client buildsClient, build string, withArchives bool) (string, error) {
+func getStorageBucket(ctx context.Context, client buildsClient, build string) (string, error) {
 	buildID, err := strconv.ParseInt(build, 10, 64)
 	if err != nil {
 		return "", err
@@ -47,13 +44,9 @@ func getStorageBucket(ctx context.Context, client buildsClient, build string, wi
 		return "", fmt.Errorf("build %s not found", build)
 	}
 
-	propertyName := bucketPropertyName
-	if withArchives {
-		propertyName = archiveBucketPropertyName
-	}
-	prop, ok := response.Output.Properties.Fields[propertyName]
+	prop, ok := response.Output.Properties.Fields[bucketPropertyName]
 	if !ok {
-		return "", fmt.Errorf("no output property %q found for build %q", propertyName, build)
+		return "", fmt.Errorf("no output property %q found for build %q", bucketPropertyName, build)
 	}
 
 	return prop.GetStringValue(), nil

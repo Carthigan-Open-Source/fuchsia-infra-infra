@@ -121,7 +121,7 @@ func TestGetStorageBucket(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bucket, err := getStorageBucket(context.Background(), &tt.mock, tt.input, false)
+			bucket, err := getStorageBucket(context.Background(), &tt.mock, tt.input)
 			if err != nil != tt.expectErr {
 				if err == nil {
 					t.Error("wanted an error but got nil")
