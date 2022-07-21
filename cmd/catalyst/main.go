@@ -150,6 +150,11 @@ func main() {
 	}
 	// Get the path to the botfile, if one exists.
 	botfilePath := os.Getenv("SWARMING_BOT_FILE")
+	// Erase the path to the botfile to soft transition this functionality
+	// to botanist.
+	if err := os.Setenv("SWARMING_BOT_FILE", ""); err != nil {
+		log.Printf("failed to clear swarming bot file env var: %s", err)
+	}
 	exitCode, err := execute(ctx, subcmdArgs, botfilePath)
 	if err != nil {
 		log.Printf("Exit code: %d, Err: %s\n", exitCode, err)
