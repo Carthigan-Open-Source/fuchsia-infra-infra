@@ -512,7 +512,8 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 	// return early.
 	numChanges := len(c.ciAdd) + len(c.cqAdd) + len(c.ciRemove) + len(c.cqRemove)
 	if numChanges == 0 && !c.runBaseline {
-		return nil
+		fmt.Println("No changes detected, exiting early.")
+		return c.outputJSON()
 	}
 
 	pst, err := time.LoadLocation("America/Los_Angeles")
@@ -656,6 +657,11 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		builderProfileMap,
 	)
 
+	return c.outputJSON()
+}
+
+// outputJSON is a function that writes the performed analysis to a JSON file.
+func (c *simulateCmd) outputJSON() error {
 	// Always print to stdout the full output.
 	if c.jsonOutputFile != "-" {
 		fmt.Println(c.jsonOutput.CLComment)
@@ -669,8 +675,10 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 		)
 	}
 
-	// Add escape characters to format CL comment.
-	c.jsonOutput.CLComment = "```\n" + c.jsonOutput.CLComment + "```"
+	if c.jsonOutput.CLComment != "" {
+		// Add escape characters to format CL comment.
+		c.jsonOutput.CLComment = "```\n" + c.jsonOutput.CLComment + "```"
+	}
 
 	if c.jsonOutputFile != "" {
 		// Write output to json.
@@ -694,7 +702,6 @@ func (c *simulateCmd) runSimulation(ctx context.Context, client *bigquery.Client
 			return err
 		}
 	}
-
 	return nil
 }
 
