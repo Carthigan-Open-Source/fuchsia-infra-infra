@@ -447,12 +447,22 @@ func TestCQDryRunPassed(t *testing.T) {
 		expected  bool
 	}{
 		{
-			message:   passedDryRunMessage,
+			message:   passedDryRunMessages[0],
 			expectErr: false,
 			expected:  true,
 		},
 		{
-			message:   failedDryRunMessage,
+			message:   passedDryRunMessages[1],
+			expectErr: false,
+			expected:  true,
+		},
+		{
+			message:   failedDryRunMessages[0],
+			expectErr: false,
+			expected:  false,
+		},
+		{
+			message:   failedDryRunMessages[1],
 			expectErr: false,
 			expected:  false,
 		},

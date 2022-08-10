@@ -21,9 +21,15 @@ import (
 
 const commitQueueLabel = "Commit-Queue"
 
-// A substring of the message that CQ posts to CLs that pass the dry run.
-const passedDryRunMessage = "Dry run: This CL passed the CQ dry run."
-const failedDryRunMessage = "Dry run: Failed builds"
+// Possible messages that CV posts to CLs that pass/fail a dry run.
+var passedDryRunMessages = []string{
+	"Dry run: This CL passed the CQ dry run.",
+	"This CL has passed the run",
+}
+var failedDryRunMessages = []string{
+	"Dry run: Failed builds",
+	"This CL has failed the run",
+}
 
 // Extra RPC codes for which we should retry requests. These aren't always
 // transient so they may result in some spurious retries, but the cost of
@@ -181,11 +187,15 @@ func (c *Client) CQDryRunPassed(ctx context.Context, changeNum int64) (bool, err
 	// TODO(atyfto): Ignore messages which were not set by CQ. This requires the
 	// "tag" field to be included in
 	// https://pkg.go.dev/go.chromium.org/luci/common/proto/gerrit#ChangeMessageInfo.
-	if strings.Contains(m, passedDryRunMessage) {
-		return true, nil
+	for _, passedMsg := range passedDryRunMessages {
+		if strings.Contains(m, passedMsg) {
+			return true, nil
+		}
 	}
-	if strings.Contains(m, failedDryRunMessage) {
-		return false, nil
+	for _, failedMsg := range failedDryRunMessages {
+		if strings.Contains(m, failedMsg) {
+			return false, nil
+		}
 	}
 	// If we're here, the most recent message is either not a message set by CQ,
 	// or CQ has not set the pass/fail message yet. In the latter case, this may
