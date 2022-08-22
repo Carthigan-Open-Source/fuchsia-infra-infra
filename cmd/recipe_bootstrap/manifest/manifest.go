@@ -8,7 +8,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"io/ioutil"
 )
 
 type manifest struct {
@@ -29,7 +28,7 @@ type projectDef struct {
 
 // Resolve the recipes project given a manifest input.
 func ResolveRecipesProject(r io.Reader, remote string) (*projectDef, error) {
-	bytes, err := ioutil.ReadAll(r)
+	bytes, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("could not read input")
 	}

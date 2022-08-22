@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	"go.chromium.org/luci/auth"
-	"go.chromium.org/luci/buildbucket/proto"
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/grpc/prpc"
 
 	"go.chromium.org/luci/auth/client/authcli"

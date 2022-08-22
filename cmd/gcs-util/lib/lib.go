@@ -13,7 +13,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"time"
 
@@ -38,7 +37,7 @@ func Sign(uploads []types.Upload, privateKey ed25519.PrivateKey) ([]types.Upload
 		if !uploads[i].Signed {
 			continue
 		}
-		data, err := ioutil.ReadFile(uploads[i].Source)
+		data, err := os.ReadFile(uploads[i].Source)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -63,7 +62,7 @@ func PrivateKey(keyPath string) (ed25519.PrivateKey, error) {
 		return nil, nil
 	}
 
-	pemData, err := ioutil.ReadFile(keyPath)
+	pemData, err := os.ReadFile(keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read pkey: %w", err)
 	}

@@ -5,7 +5,7 @@
 package main_test
 
 import (
-	"io/ioutil"
+	"io"
 	"net/http"
 	"strconv"
 	"testing"
@@ -88,7 +88,7 @@ func expectCreationSuccess(inputURL string, expectedURL string, t *testing.T) {
 	if err != nil {
 		t.Error("failed to parse Content-Length", err)
 	}
-	actualContent, err := ioutil.ReadAll(req.Body)
+	actualContent, err := io.ReadAll(req.Body)
 	if err != nil {
 		t.Error("failed to read request body", err)
 	}

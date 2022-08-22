@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"io/ioutil"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path"
@@ -121,7 +121,7 @@ func (c *upCmd) main() error {
 	ctx = logging.SetLevel(ctx, c.logLevel)
 	ctx = gologger.StdConfig.Use(ctx)
 
-	jsonInput, err := ioutil.ReadFile(c.manifestPath)
+	jsonInput, err := os.ReadFile(c.manifestPath)
 	if err != nil {
 		return err
 	}
@@ -391,8 +391,8 @@ func dirToFiles(ctx context.Context, dir types.Upload) ([]types.Upload, error) {
 			return nil
 		})
 	} else {
-		var entries []os.FileInfo
-		entries, err = ioutil.ReadDir(dir.Source)
+		var entries []fs.DirEntry
+		entries, err = os.ReadDir(dir.Source)
 		if err == nil {
 			for _, fi := range entries {
 				if fi.IsDir() {
@@ -419,7 +419,7 @@ func dirToFiles(ctx context.Context, dir types.Upload) ([]types.Upload, error) {
 
 func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int, namespace string) error {
 	if j <= 0 {
-		return fmt.Errorf("Concurrency factor j must be a positive number")
+		return fmt.Errorf("concurrency factor j must be a positive number")
 	}
 
 	uploads := make(chan types.Upload, j)

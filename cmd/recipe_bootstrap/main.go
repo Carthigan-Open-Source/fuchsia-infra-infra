@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -147,7 +147,7 @@ func checkoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 	if err != nil {
 		return "", err
 	}
-	integrationDir, err := ioutil.TempDir(cwd, "integration-checkout")
+	integrationDir, err := os.MkdirTemp(cwd, "integration-checkout")
 	if err != nil {
 		return integrationDir, err
 	}
@@ -304,7 +304,7 @@ func readVersionedProperties(ctx context.Context, integrationDir string, builder
 	}
 	for _, f := range possiblePropertyFiles {
 		absPath := filepath.Join(generatedDirForBuilder(integrationDir, builder), f.path)
-		contents, err := ioutil.ReadFile(absPath)
+		contents, err := os.ReadFile(absPath)
 		if err != nil {
 			if os.IsNotExist(err) {
 				// If one file doesn't exist, fall back to a less modern format.
@@ -390,7 +390,7 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 // used to run the recipes (whether they were downloaded from CAS or from Git)
 // as a luciexe, along with the deserialized build.proto.
 func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *buildbucketpb.Build, error) {
-	data, err := ioutil.ReadAll(os.Stdin)
+	data, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read build.proto from stdin: %w", err)
 	}
@@ -442,7 +442,7 @@ func execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	recipesDir, err := ioutil.TempDir(cwd, "recipes")
+	recipesDir, err := os.MkdirTemp(cwd, "recipes")
 	if err != nil {
 		return err
 	}

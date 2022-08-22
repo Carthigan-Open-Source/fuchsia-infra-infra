@@ -7,7 +7,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"io/ioutil"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -30,7 +30,7 @@ func TestWriteOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		b, err := ioutil.ReadFile(outputPath)
+		b, err := os.ReadFile(outputPath)
 		if err != nil {
 			t.Fatal(err)
 		}

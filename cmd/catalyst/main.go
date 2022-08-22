@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"io/ioutil"
 	"log"
 	"os"
 	"os/exec"
@@ -78,7 +77,7 @@ func runSubprocess(ctx context.Context, command []string) int {
 
 func runBeforeTaskCmds(ctx context.Context, botfilePath string) (int, error) {
 	if botfilePath != "" {
-		data, err := ioutil.ReadFile(botfilePath)
+		data, err := os.ReadFile(botfilePath)
 		if err != nil {
 			return failureExitCode, err
 		}

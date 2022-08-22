@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
+	"os"
 
 	"github.com/maruel/subcommands"
 
@@ -45,7 +45,7 @@ func (c *budgetsRun) Parse() error {
 }
 
 func (c *budgetsRun) main() error {
-	jsonInput, err := ioutil.ReadFile(c.binarySizesJSONInput)
+	jsonInput, err := os.ReadFile(c.binarySizesJSONInput)
 	if err != nil {
 		return err
 	}

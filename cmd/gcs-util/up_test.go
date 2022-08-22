@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/ioutil"
 	"os"
 	"path"
 	"path/filepath"
@@ -71,7 +70,7 @@ func (s *memSink) write(ctx context.Context, upload *types.Upload) error {
 	} else {
 		reader = bytes.NewBuffer(upload.Contents)
 	}
-	content, err := ioutil.ReadAll(reader)
+	content, err := io.ReadAll(reader)
 	if err != nil {
 		return err
 	}
@@ -105,7 +104,7 @@ func newDirWithContents(t *testing.T, contents map[string][]byte) string {
 		if err := os.MkdirAll(path.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := ioutil.WriteFile(p, content, 0o400); err != nil {
+		if err := os.WriteFile(p, content, 0o400); err != nil {
 			t.Fatalf("failed to write %q at %q: %v", content, p, err)
 		}
 	}

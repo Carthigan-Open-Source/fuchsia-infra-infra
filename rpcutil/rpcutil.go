@@ -33,7 +33,8 @@ const maxAttempts = 4
 //
 // TODO(olivernewman): Once we're on Go 1.18, use generics to have this function
 // pass through the callback's return value, which will help simplify callsites:
-//   RequestWithRetries[T any](Context, func() (T, error), ...codes.Code) (T, error)
+//
+//	RequestWithRetries[T any](Context, func() (T, error), ...codes.Code) (T, error)
 func RequestWithRetries(ctx context.Context, f func() error, extraTransientCodes ...codes.Code) error {
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{

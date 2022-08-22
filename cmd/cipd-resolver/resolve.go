@@ -138,24 +138,24 @@ type cipdResolver struct {
 // ensure mutual interoperability.
 //
 // Given a set of CIPD package names, it resolves a set of tags T such that:
-// 1. For every package in `strictPackages`, there exists an instance I, with
-//    all the tags in T, which *at some point* in had `ref` attached to it (we
-//    can't guarantee that it *currently* has `ref` attached because the ref may
-//    be moved to a different instance at any moment).
-// 2. For each package P in `flexiblePackages`, there exists an instance I that has
-//    all the tags in T, although `ref` may not currently point to I or exist on
-//    any instance of P. If `strictPackages` is empty, then at least one package
-//    in `flexiblePackages` (the "anchor" package) will have an instance with
-//    all the tags in T and having had `ref` attached at some point.
-// 3. T uniquely identifies a set of package instances; i.e. each tag in T
-//    points to the same instance for each package. This is important so that a
-//    roller calling this tool can check to see if the currently pinned version
-//    of a set of packages is up-to-date just by checking to see if it's present
-//    in the set of resolved tags.
-// 4. T is the newest of all such sets of tags (as determined by the timestamps
-//    at which the tags are registered), which ensures that a roller using this
-//    tool will always roll to the latest possible version of a set of packages,
-//    and won't stall on an older version.
+//  1. For every package in `strictPackages`, there exists an instance I, with
+//     all the tags in T, which *at some point* in had `ref` attached to it (we
+//     can't guarantee that it *currently* has `ref` attached because the ref may
+//     be moved to a different instance at any moment).
+//  2. For each package P in `flexiblePackages`, there exists an instance I that has
+//     all the tags in T, although `ref` may not currently point to I or exist on
+//     any instance of P. If `strictPackages` is empty, then at least one package
+//     in `flexiblePackages` (the "anchor" package) will have an instance with
+//     all the tags in T and having had `ref` attached at some point.
+//  3. T uniquely identifies a set of package instances; i.e. each tag in T
+//     points to the same instance for each package. This is important so that a
+//     roller calling this tool can check to see if the currently pinned version
+//     of a set of packages is up-to-date just by checking to see if it's present
+//     in the set of resolved tags.
+//  4. T is the newest of all such sets of tags (as determined by the timestamps
+//     at which the tags are registered), which ensures that a roller using this
+//     tool will always roll to the latest possible version of a set of packages,
+//     and won't stall on an older version.
 //
 // resolve returns a slice of tags corresponding to T, sorted in approximately
 // chronological order (oldest first). A client may safely pin all the packages

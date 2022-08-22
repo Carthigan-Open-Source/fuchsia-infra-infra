@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"strings"
 
@@ -97,7 +96,7 @@ func (c *queryCmd) main() error {
 		return err
 	}
 
-	queryBytes, err := ioutil.ReadFile(c.inputPath)
+	queryBytes, err := os.ReadFile(c.inputPath)
 	if err != nil {
 		return err
 	}

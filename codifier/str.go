@@ -40,7 +40,6 @@ func flattenString(s string, l int) string {
 // Example Usage: This function is useful for adding import lines: The scope is
 // the file contents, the key is the function that requires the import, the
 // location is the import keyword, and the line is the import line.
-//
 func addIfNeeded(scope, key, location, line string) (string, error) {
 	if strings.Contains(scope, line) {
 		log.Printf("  addIfNeeded(): line %q already present", line)

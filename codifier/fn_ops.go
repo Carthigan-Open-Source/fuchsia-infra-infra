@@ -20,7 +20,9 @@ type fnForDoFnWith func(string, string) (string, []string, map[string]interface{
 // DoFn applies the given function to the replacement string, allowing
 // developers to write their own modification functions. For example, if the
 // function were:
-//   f := func(i string) (string, error) { return i + "bar", nil }
+//
+//	f := func(i string) (string, error) { return i + "bar", nil }
+//
 // Then p.DoFn(f) would append "bar" to the existing p.replacement.
 func (p *Proc) DoFn(fn fnForDoFn) *Proc {
 	if p == nil {

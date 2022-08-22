@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
 )
@@ -121,7 +120,7 @@ func (p *Proc) read(reader io.Reader) *Proc {
 		log.Println("  read() error: nil reader")
 		return nil
 	}
-	content, err := ioutil.ReadAll(reader)
+	content, err := io.ReadAll(reader)
 	if err != nil {
 		log.Printf("  read() read err: %s", err)
 		return nil

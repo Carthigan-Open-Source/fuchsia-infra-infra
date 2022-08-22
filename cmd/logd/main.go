@@ -4,7 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -81,7 +81,7 @@ func execute(ctx context.Context, logsToPersist []string) error {
 						return nil
 					}
 					if event.Op&fsnotify.Write == fsnotify.Write {
-						data, err := ioutil.ReadAll(logFile)
+						data, err := io.ReadAll(logFile)
 						if err != nil {
 							return err
 						}

@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
 	"path/filepath"
@@ -133,7 +132,7 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 
 	var sourceList []download
 	if cmd.srcsFile != "" {
-		sourceFiles, err := ioutil.ReadFile(cmd.srcsFile)
+		sourceFiles, err := os.ReadFile(cmd.srcsFile)
 		if err != nil {
 			return fmt.Errorf("failed to read src file %s: %w", cmd.srcsFile, err)
 		}

@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -143,7 +143,7 @@ func CreateUploadRequest(catapultURL string, data string) (*http.Request, error)
 }
 
 func uploadData(ctx context.Context, catapultURL string, filepath string, timeout time.Duration, authOpts auth.Options) error {
-	requestBody, err := ioutil.ReadFile(filepath)
+	requestBody, err := os.ReadFile(filepath)
 	if err != nil {
 		return err
 	}
@@ -190,7 +190,7 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 		// We don't need to use the body, but we must still read and close it to
 		// ensure it's safe to reuse the same client if we retry.
 		defer response.Body.Close()
-		body, err := ioutil.ReadAll(response.Body)
+		body, err := io.ReadAll(response.Body)
 		if err != nil {
 			return err
 		}

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"log"
 	"os"
 	"strings"
@@ -219,7 +218,7 @@ func (c *ciRun) main() error {
 	}
 
 	// Read binary sizes JSON input.
-	jsonInput, err := ioutil.ReadFile(c.binarySizesJSONInput)
+	jsonInput, err := os.ReadFile(c.binarySizesJSONInput)
 	if err != nil {
 		return err
 	}

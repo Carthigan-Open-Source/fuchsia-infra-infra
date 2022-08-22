@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"testing"
 
@@ -250,7 +249,7 @@ func appendAll(slices ...[]test) []test {
 }
 
 func TestMarshalDurations(t *testing.T) {
-	dir, err := ioutil.TempDir("/tmp", "test-durations-tests")
+	dir, err := os.MkdirTemp("/tmp", "test-durations-tests")
 	if err != nil {
 		t.Fatalf("Failed to create temporary directory: %v", err)
 	}

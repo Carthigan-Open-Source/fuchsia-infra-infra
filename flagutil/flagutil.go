@@ -13,18 +13,18 @@ import (
 //
 // Example:
 //
-//   type fooCmd struct {
-//       strings flagutil.RepeatedStringValue
-//   }
+//	  type fooCmd struct {
+//	      strings flagutil.RepeatedStringValue
+//	  }
 //
-//   func (c *fooCmd) Init(...) {
-// 	     ...
-//       c.Flags.Var(&c.strings, "s", "Repeated string flag.")
-//   }
+//	  func (c *fooCmd) Init(...) {
+//		     ...
+//	      c.Flags.Var(&c.strings, "s", "Repeated string flag.")
+//	  }
 //
 // The resulting CLI can then be invoked like:
 //
-//   foo -s arg1 -s arg2 -s arg3
+//	foo -s arg1 -s arg2 -s arg3
 //
 // and the resulting value will be []string{"arg1", "arg2", "arg3"}.
 type RepeatedStringValue []string

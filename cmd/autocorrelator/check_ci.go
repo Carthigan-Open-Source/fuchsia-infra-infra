@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"strconv"
 
@@ -183,7 +182,7 @@ func (c *checkCIRun) main() error {
 	}
 
 	// Run the main algorithm.
-	summaryMarkdown, err := ioutil.ReadFile(c.summaryMarkdownPath)
+	summaryMarkdown, err := os.ReadFile(c.summaryMarkdownPath)
 	if err != nil {
 		return fmt.Errorf("could not read summary markdown input: %w", err)
 	}

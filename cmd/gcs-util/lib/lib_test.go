@@ -10,7 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
-	"io/ioutil"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -55,7 +55,7 @@ func TestSign(t *testing.T) {
 		t.Errorf("missing data file should return unmodified uploads; got %v", actual)
 	}
 
-	err = ioutil.WriteFile(dataFile, []byte("data"), 0o400)
+	err = os.WriteFile(dataFile, []byte("data"), 0o400)
 	if err != nil {
 		t.Errorf("failed to write data file: %v", err)
 	}

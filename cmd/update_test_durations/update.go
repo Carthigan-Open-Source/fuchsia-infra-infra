@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"math"
 	"os"
 	"path/filepath"
@@ -179,7 +178,7 @@ func (c *runCmd) main(ctx context.Context) error {
 		if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := ioutil.WriteFile(path, contents, 0o600); err != nil {
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
 			return fmt.Errorf("failed to write: %w", err)
 		}
 	}
@@ -335,7 +334,7 @@ func marshalDurations(durations testDurationMap) (map[string][]byte, error) {
 // and returns a mapping from file basename to file contents for all the non-
 // hidden files in the root of the package.
 func previousVersionContents(previousDurationsDir string) (map[string][]byte, error) {
-	files, err := ioutil.ReadDir(previousDurationsDir)
+	files, err := os.ReadDir(previousDurationsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +348,7 @@ func previousVersionContents(previousDurationsDir string) (map[string][]byte, er
 		if strings.HasPrefix(name, ".") || file.IsDir() {
 			continue
 		}
-		b, err := ioutil.ReadFile(filepath.Join(previousDurationsDir, name))
+		b, err := os.ReadFile(filepath.Join(previousDurationsDir, name))
 		if err != nil {
 			return nil, err
 		}

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,7 +72,7 @@ func (a *mockArtifactsClient) GetBuildDir(bucket, buildID string) artifacts.Dire
 }
 
 func createSrcsFile(srcsFileContents []string) (*os.File, error) {
-	f, err := ioutil.TempFile("", "src-file")
+	f, err := os.CreateTemp("", "src-file")
 	if err != nil {
 		return nil, err
 	}

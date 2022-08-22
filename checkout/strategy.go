@@ -28,15 +28,15 @@ type strategy interface {
 // ensures that the patched versions of test inputs are used if they're modified, or
 // fetched from an expected revision if not.
 //
-//   If the build input indicates that the repo at repoURL was modified:
-//     * checkout from patchset if the build input has a Gerrit change.
-//     * checkout from a commit if the build input has Gitiles commit.
+//	If the build input indicates that the repo at repoURL was modified:
+//	  * checkout from patchset if the build input has a Gerrit change.
+//	  * checkout from a commit if the build input has Gitiles commit.
 //
-//   If the build input indicates otherwise:
-//     * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
-//       that there is no build input (nothing to test).
-//     * otherwise checkout at defaultRevision, which can be either a ref (e.g.
-//       refs/heads/main) or a commit hash.
+//	If the build input indicates otherwise:
+//	  * error if there is no Gitiles commit or Gerrit change, to avoid masking the bug
+//	    that there is no build input (nothing to test).
+//	  * otherwise checkout at defaultRevision, which can be either a ref (e.g.
+//	    refs/heads/main) or a commit hash.
 func newStrategy(input *buildbucketpb.Build_Input, repoURL url.URL, defaultRevision string) (strategy, error) {
 	if len(input.GerritChanges) == 0 && input.GitilesCommit == nil {
 		return nil, errors.New("build input has no changes")

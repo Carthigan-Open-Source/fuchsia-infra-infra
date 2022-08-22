@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"math"
 	"net"
@@ -194,7 +193,7 @@ func execute(ctx context.Context, credFile, port, addrsFile string, subCmd []str
 
 	var allowedAddrs []string
 	if allowedAddrsFile != "" {
-		b, err := ioutil.ReadFile(allowedAddrsFile)
+		b, err := os.ReadFile(allowedAddrsFile)
 		if err != nil {
 			return err
 		}
@@ -437,7 +436,7 @@ func httpClient(ctx context.Context, credFile string) (*http.Client, error) {
 			return nil, fmt.Errorf("failed to find default credentials: %w", err)
 		}
 	} else {
-		contents, err := ioutil.ReadFile(credFile)
+		contents, err := os.ReadFile(credFile)
 		if err != nil {
 			return nil, err
 		}
