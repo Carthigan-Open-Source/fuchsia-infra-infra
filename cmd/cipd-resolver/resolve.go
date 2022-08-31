@@ -302,7 +302,7 @@ func (cr *cipdResolver) listTags(ctx context.Context, pkg, version string) (res 
 		if strings.Contains(err.Error(), noSuchRefMessage) || strings.Contains(err.Error(), noSuchTagMessage) {
 			return nil, false, nil
 		}
-		return nil, false, err
+		return nil, false, fmt.Errorf("could not resolve %s@%s: %w", pkg, version, err)
 	}
 
 	opts := &cipd.DescribeInstanceOpts{DescribeTags: true, DescribeRefs: true}
