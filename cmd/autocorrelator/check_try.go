@@ -110,6 +110,11 @@ func (c *checkTryRun) Parse() error {
 func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests, ignoreFailedBuild bool, scrubHeader, scrubFooter string) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
+		// Unfortunately we cannot exclude canceled builds in the query itself,
+		// so we must filter them here.
+		if build.Status == buildbucketpb.Status_CANCELED {
+			continue
+		}
 		changes := build.Input.GerritChanges
 		// A build with no input changes was likely manually triggered using `bb
 		// add`. It may have been triggered on an old commit, in which case it
