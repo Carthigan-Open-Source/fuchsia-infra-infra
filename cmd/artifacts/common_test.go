@@ -63,9 +63,9 @@ func TestGetStorageBucket(t *testing.T) {
 				},
 			},
 		}, {
-			name:      "should err if no build is returned",
-			input:     "123",
-			expectErr: true,
+			name:           "should return default bucket if no build is returned",
+			input:          "123",
+			expectedBucket: defaultStorageBucket,
 			expectedRequest: &buildbucketpb.GetBuildRequest{
 				Id: 123,
 				Fields: &field_mask.FieldMask{
@@ -76,9 +76,9 @@ func TestGetStorageBucket(t *testing.T) {
 				response: nil,
 			},
 		}, {
-			name:      "should err if the RPC fails",
-			input:     "123",
-			expectErr: true,
+			name:           "should return default bucket if the RPC fails",
+			input:          "123",
+			expectedBucket: defaultStorageBucket,
 			expectedRequest: &buildbucketpb.GetBuildRequest{
 				Id: 123,
 				Fields: &field_mask.FieldMask{
