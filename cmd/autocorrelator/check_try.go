@@ -127,6 +127,11 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 		if changeNum == changes[0].Change {
 			continue
 		}
+		// If we find a build with no output properties, it generally cannot be
+		// further analyzed.
+		if build.Output.Properties == nil {
+			continue
+		}
 		// Conditionally ignore builds with unaffected build graph, e.g. when
 		// checking for build failures.
 		if ignoreSkippedBuild {

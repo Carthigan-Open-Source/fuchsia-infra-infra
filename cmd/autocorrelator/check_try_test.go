@@ -174,9 +174,25 @@ func TestCheckTry(t *testing.T) {
 						},
 					},
 				},
-				// This is a CANCELED build which should be ignored.
+				// This has no output properties and should be ignored.
 				{
 					Id:              int64(999992),
+					Status:          buildbucketpb.Status_FAILURE,
+					SummaryMarkdown: "failed for unknown reasons",
+					Input: &buildbucketpb.Build_Input{
+						GerritChanges: []*buildbucketpb.GerritChange{
+							{
+								Change: int64(333333),
+							},
+						},
+					},
+					Output: &buildbucketpb.Build_Output{
+						Properties: nil,
+					},
+				},
+				// This is a CANCELED build which should be ignored.
+				{
+					Id:              int64(999991),
 					Status:          buildbucketpb.Status_CANCELED,
 					SummaryMarkdown: "canceled",
 					Input: &buildbucketpb.Build_Input{
