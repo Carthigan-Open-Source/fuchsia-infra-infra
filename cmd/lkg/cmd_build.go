@@ -58,10 +58,6 @@ func (c *buildRun) main(a subcommands.Application) error {
 	mask := &field_mask.FieldMask{
 		Paths: []string{"builds.*.id"},
 	}
-	// If not filtering by gitiles ref, decrease the search range to 1.
-	if c.gitilesRef == "" {
-		c.searchRange = 1
-	}
 	builds, err := client.GetBuilds(ctx, c.builders, mask, c.searchRange)
 	if err != nil {
 		return fmt.Errorf("failed to query builds: %w", err)
