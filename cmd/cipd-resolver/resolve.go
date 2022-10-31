@@ -128,10 +128,16 @@ type cipdClient interface {
 	DescribeInstance(context.Context, common.Pin, *cipd.DescribeInstanceOpts) (*cipd.InstanceDescription, error)
 }
 
+type cacheKey struct {
+	pkg     string
+	version string
+}
+
 type cipdResolver struct {
 	client  cipdClient
 	ref     string
 	tagName string
+	cache   map[cacheKey]*cipd.InstanceDescription
 }
 
 // resolve finds common tags to which a set of CIPD packages can be pinned to
@@ -293,22 +299,35 @@ func (cr *cipdResolver) filterCommonTags(ctx context.Context, pkgs []string, can
 // tag) of a package. The boolean return value indicates whether an instance
 // with that version exists, and it's up to the caller to decide whether that
 // should be considered an error.
-//
-// TODO(olivernewman): Implement caching of responses from CIPD to avoid
-// redundant requests.
 func (cr *cipdResolver) listTags(ctx context.Context, pkg, version string) (res tagSet, exists bool, err error) {
-	pin, err := cr.client.ResolveVersion(ctx, pkg, version)
-	if err != nil {
-		if strings.Contains(err.Error(), noSuchRefMessage) || strings.Contains(err.Error(), noSuchTagMessage) {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf("could not resolve %s@%s: %w", pkg, version, err)
+	if cr.cache == nil {
+		cr.cache = make(map[cacheKey]*cipd.InstanceDescription)
 	}
+	inst, ok := cr.cache[cacheKey{pkg: pkg, version: version}]
+	if !ok {
+		pin, err := cr.client.ResolveVersion(ctx, pkg, version)
+		if err != nil {
+			if strings.Contains(err.Error(), noSuchRefMessage) || strings.Contains(err.Error(), noSuchTagMessage) {
+				return nil, false, nil
+			}
+			return nil, false, fmt.Errorf("could not resolve %s@%s: %w", pkg, version, err)
+		}
 
-	opts := &cipd.DescribeInstanceOpts{DescribeTags: true, DescribeRefs: true}
-	inst, err := cr.client.DescribeInstance(ctx, pin, opts)
-	if err != nil {
-		return nil, true, err
+		opts := &cipd.DescribeInstanceOpts{DescribeTags: true, DescribeRefs: true}
+		inst, err = cr.client.DescribeInstance(ctx, pin, opts)
+		if err != nil {
+			return nil, true, err
+		}
+
+		// Populate the cache with all of this instance's refs and tags so that
+		// we'll get cache hits even for different tags that point to the same
+		// ref.
+		for _, ref := range inst.Refs {
+			cr.cache[cacheKey{pkg: pkg, version: ref.Ref}] = inst
+		}
+		for _, tag := range inst.Tags {
+			cr.cache[cacheKey{pkg: pkg, version: tag.Tag}] = inst
+		}
 	}
 
 	// Ignore tags that have a name other than `tagName`.
