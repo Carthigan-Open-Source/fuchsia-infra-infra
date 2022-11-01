@@ -249,7 +249,7 @@ func TestResolver(t *testing.T) {
 					},
 				},
 			},
-			wantErr: "failed to resolve an anchor package",
+			wantErr: `none of the versions with the "latest" ref is currently available for all packages`,
 		},
 		{
 			name:     "no common tags with one strict package",
@@ -371,7 +371,7 @@ func TestResolver(t *testing.T) {
 					},
 				},
 			},
-			wantErr: "failed to resolve an anchor package",
+			wantErr: `none of the versions with the "latest" ref is currently available for all packages`,
 		},
 	}
 

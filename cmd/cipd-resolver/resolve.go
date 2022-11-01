@@ -16,6 +16,8 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/common"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/logging/gologger"
 	"golang.org/x/exp/maps"
 	"golang.org/x/exp/slices"
 
@@ -50,7 +52,8 @@ type resolveCmd struct {
 	tagName          string
 	flexiblePackages flagutil.RepeatedStringValue
 	strictPackages   flagutil.RepeatedStringValue
-	outputPath       string
+	jsonOutputPath   string
+	verbose          bool
 }
 
 func (c *resolveCmd) Init(defaultAuthOpts auth.Options) {
@@ -59,6 +62,8 @@ func (c *resolveCmd) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.tagName, "tag", "", "Only tags with this name will be considered.")
 	c.Flags.Var(&c.strictPackages, "strict-pkg", "Strict packages which must all be pinned to the ref.")
 	c.Flags.Var(&c.flexiblePackages, "flexible-pkg", "Flexible packages which need not be pinned to the ref.")
+	c.Flags.StringVar(&c.jsonOutputPath, "json-output", "", "Path to dump output to (defaults to stdout).")
+	c.Flags.BoolVar(&c.verbose, "verbose", false, "Enable verbose output.")
 }
 
 func (c *resolveCmd) parseArgs() error {
@@ -78,21 +83,28 @@ func (c *resolveCmd) parseArgs() error {
 }
 
 func (c *resolveCmd) Run(a subcommands.Application, _ []string, _ subcommands.Env) int {
+	ctx := context.Background()
+	ctx = gologger.StdConfig.Use(ctx)
+
 	if err := c.parseArgs(); err != nil {
-		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
+		logging.Errorf(ctx, "%s: %s\n", a.GetName(), err)
 		return 1
 	}
 
-	if err := c.main(); err != nil {
-		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
+	level := logging.Error
+	if c.verbose {
+		level = logging.Info
+	}
+	ctx = logging.SetLevel(ctx, level)
+
+	if err := c.main(ctx); err != nil {
+		logging.Errorf(ctx, "%s: %s\n", a.GetName(), err)
 		return 1
 	}
 	return 0
 }
 
-func (c *resolveCmd) main() error {
-	ctx := context.Background()
-
+func (c *resolveCmd) main(ctx context.Context) error {
 	authClient, err := auth.NewAuthenticator(ctx, auth.InteractiveLogin, c.parsedAuthOpts).Client()
 	if err != nil {
 		if err == auth.ErrLoginRequired {
@@ -114,7 +126,16 @@ func (c *resolveCmd) main() error {
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
+
+	outWriter := os.Stdout
+	if c.jsonOutputPath != "" {
+		outWriter, err = os.Create(c.jsonOutputPath)
+		if err != nil {
+			return fmt.Errorf("failed to open -output-json file: %w", err)
+		}
+		defer outWriter.Close()
+	}
+	enc := json.NewEncoder(outWriter)
 	enc.SetIndent("", "  ")
 	if tags == nil {
 		// Emit an empty JSON array instead of null.
@@ -197,7 +218,7 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 				// empty set always produces an empty set.
 				strictCommonTags = tags
 			} else {
-				strictCommonTags = strictCommonTags.union(tags)
+				strictCommonTags = strictCommonTags.intersection(tags)
 			}
 
 			if len(strictCommonTags) == 0 {
@@ -228,6 +249,9 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 	// an error if none of them has it attached.
 	onePackageHasRef := false
 
+	// The tags that we've checked as potential candidates.
+	triedTags := newTagSet(nil)
+
 	// If there are no strict packages then we need to choose one of the
 	// flexible packages as the "anchor" to resolve the set of tags that are
 	// currently associated with the ref.
@@ -244,6 +268,14 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 		otherPackages := append([]string{}, flexiblePackages[:i]...)
 		otherPackages = append(otherPackages, flexiblePackages[i+1:]...)
 
+		if len(baseCommonTags.intersection(triedTags)) == len(baseCommonTags) {
+			// We've already checked all these tags, no point in trying them
+			// again. This doesn't save us much time since CIPD responses are
+			// cached, but it's nice to avoid emitting redundant logs.
+			continue
+		}
+		triedTags = triedTags.union(baseCommonTags)
+
 		commonTags, err := cr.filterCommonTags(ctx, otherPackages, baseCommonTags)
 		if err != nil {
 			return nil, err
@@ -258,8 +290,7 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 	}
 
 	return nil, fmt.Errorf(
-		"failed to resolve an anchor package; none of the versions with the "+
-			"%q ref is currently available for all packages", cr.ref)
+		"none of the versions with the %q ref is currently available for all packages", cr.ref)
 }
 
 // filterCommonTags returns a subset S of candidateTags for which there exists
@@ -277,15 +308,15 @@ func (cr *cipdResolver) filterCommonTags(ctx context.Context, pkgs []string, can
 	for _, tagInfo := range allTags {
 		commonTags := candidateTags.copy()
 		for _, pkg := range pkgs {
-			if len(commonTags) == 0 {
-				break
-			}
-
 			tags, _, err := cr.listTags(ctx, pkg, tagInfo.Tag)
 			if err != nil {
 				return nil, err
 			}
-			commonTags = commonTags.union(tags)
+			commonTags = commonTags.intersection(tags)
+			if len(commonTags) == 0 {
+				logging.Infof(ctx, "Rejected candidate tag %q; missing for package %q", tagInfo.Tag, pkg)
+				break
+			}
 		}
 
 		if len(commonTags) > 0 {
@@ -321,7 +352,7 @@ func (cr *cipdResolver) listTags(ctx context.Context, pkg, version string) (res 
 
 		// Populate the cache with all of this instance's refs and tags so that
 		// we'll get cache hits even for different tags that point to the same
-		// ref.
+		// instance.
 		for _, ref := range inst.Refs {
 			cr.cache[cacheKey{pkg: pkg, version: ref.Ref}] = inst
 		}
@@ -351,9 +382,19 @@ func newTagSet(tags []cipd.TagInfo) tagSet {
 	return ss
 }
 
-// union returns a new tagSet that contains only the tags shared by both `ts`
-// and `other`.
+// union returns a new tagSet that contains every tag in `ts` or in
+// `other`.
 func (ts tagSet) union(other tagSet) tagSet {
+	res := ts.copy()
+	for _, v := range other {
+		res.add(v)
+	}
+	return res
+}
+
+// intersection returns a new tagSet that contains only the tags shared by both
+// `ts` and `other`.
+func (ts tagSet) intersection(other tagSet) tagSet {
 	res := newTagSet(nil)
 	for k, v := range ts {
 		if other.contains(k) {
