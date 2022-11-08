@@ -268,12 +268,9 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 		otherPackages := append([]string{}, flexiblePackages[:i]...)
 		otherPackages = append(otherPackages, flexiblePackages[i+1:]...)
 
-		if len(baseCommonTags.intersection(triedTags)) == len(baseCommonTags) {
-			// We've already checked all these tags, no point in trying them
-			// again. This doesn't save us much time since CIPD responses are
-			// cached, but it's nice to avoid emitting redundant logs.
-			continue
-		}
+		// Filter out tags that we've tried already.
+		baseCommonTags = baseCommonTags.difference(triedTags)
+
 		triedTags = triedTags.union(baseCommonTags)
 
 		commonTags, err := cr.filterCommonTags(ctx, otherPackages, baseCommonTags)
@@ -398,6 +395,18 @@ func (ts tagSet) intersection(other tagSet) tagSet {
 	res := newTagSet(nil)
 	for k, v := range ts {
 		if other.contains(k) {
+			res.add(v)
+		}
+	}
+	return res
+}
+
+// difference returns a new tagSet that contains the tags that are present in
+// `ts` but not in `other`.
+func (ts tagSet) difference(other tagSet) tagSet {
+	res := newTagSet(nil)
+	for k, v := range ts {
+		if !other.contains(k) {
 			res.add(v)
 		}
 	}
