@@ -26,6 +26,7 @@ func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplicatio
 		Title: "Tool to compute binary size diffs.",
 		Commands: []*subcommands.Command{
 			cmdCI(defaultAuthOpts),
+			cmdManifest(defaultAuthOpts),
 			authcli.SubcommandInfo(defaultAuthOpts, "whoami", false),
 			authcli.SubcommandLogin(defaultAuthOpts, "login", false),
 			authcli.SubcommandLogout(defaultAuthOpts, "logout", false),
