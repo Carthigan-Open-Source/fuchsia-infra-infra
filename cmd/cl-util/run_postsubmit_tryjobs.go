@@ -1,0 +1,479 @@
+// Copyright 2022 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/url"
+	"path"
+	"strings"
+
+	"github.com/golang/protobuf/proto"
+	"github.com/maruel/subcommands"
+	"go.chromium.org/luci/auth"
+	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
+	cvpb "go.chromium.org/luci/cv/api/config/v2"
+	"golang.org/x/exp/slices"
+
+	"go.fuchsia.dev/infra/buildbucket"
+	"go.fuchsia.dev/infra/gerrit"
+	"go.fuchsia.dev/infra/gitiles"
+	"google.golang.org/genproto/protobuf/field_mask"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
+)
+
+const rptLongDesc = `
+run-postsubmit-tryjobs run all available presubmit tryjobs for a CL that are
+required by postsubmit. Due to a number of reasons
+outlined in go/what-belongs-in-presubmit we can't run all tryjobs on all
+changes by default, so this tool is for allowing automated tooling or humans
+to specify which changes to run all builders for.
+`
+
+const buildbucketHost = "cr-buildbucket.appspot.com"
+
+func cmdRunPostsubmitTryjobs(authOpts auth.Options) *subcommands.Command {
+	return &subcommands.Command{
+		UsageLine: "run-postsubmit-tryjobs <CL URL>",
+		ShortDesc: "Trigger available tryjobs that are required for postsubmit for a CL.",
+		LongDesc:  rptLongDesc,
+		CommandRun: func() subcommands.CommandRun {
+			c := &rptCmd{}
+			c.Init(authOpts)
+			return c
+		},
+	}
+}
+
+type rptCmd struct {
+	commonFlags
+	gerritChangeID    int64
+	gerritPatchset    int64
+	LUCIConfigHost    string
+	LUCIConfigPath    string
+	LUCIConfigProject string
+	force             bool
+	allPresubmit      bool
+	verbose           bool
+}
+
+type LUCIConfigurationFiles struct {
+	commitQueueConfig   *cvpb.Config
+	crBuildBucketConfig *buildbucketpb.BuildbucketCfg
+}
+
+func (c *rptCmd) Init(defaultAuthOpts auth.Options) {
+	c.commonFlags.Init(defaultAuthOpts)
+	c.Flags.Int64Var(
+		&c.gerritChangeID,
+		"gerrit-change-id",
+		0,
+		"The ChangeID of the GerritChange to trigger builders against.",
+	)
+	c.Flags.StringVar(
+		&c.LUCIConfigHost,
+		"luci-config-host",
+		"turquoise-internal.googlesource.com",
+		"Gerrit host for the project containing the LUCI configuration files.",
+	)
+	c.Flags.StringVar(
+		&c.LUCIConfigProject,
+		"luci-config-project",
+		"integration",
+		"Project name containing the LUCI configuration files.",
+	)
+	c.Flags.StringVar(
+		&c.LUCIConfigPath,
+		"luci-config-path",
+		"infra/config/generated/turquoise/luci/",
+		"Path to the LUCI configuration files.",
+	)
+	c.Flags.BoolVar(
+		&c.allPresubmit,
+		"trigger-all-presubmit",
+		false,
+		"Whether to include presubmit builders not tagged for run-postsubmit-tryjobs. Projects outside Fuchsia that have not tagged their builders should enable this flag.",
+	)
+	c.Flags.BoolVar(
+		&c.force,
+		"f",
+		false,
+		"Whether to skip command line confirmation when triggering builders.",
+	)
+	c.Flags.BoolVar(
+		&c.verbose,
+		"v",
+		false,
+		"Whether to print all builders to be run.",
+	)
+}
+
+func (c *rptCmd) Parse(a subcommands.Application, args []string) error {
+	if len(args) != 0 && !strings.HasPrefix(args[0], "-") {
+		// The first positional argument is the changelink, parse it into constituent parts.
+		changeUrl, err := url.Parse(args[0])
+		if err != nil {
+			return err
+		}
+
+		gerritHost, changeID, err := gerrit.ResolveChangeUrl(changeUrl)
+		if err != nil {
+			return err
+		}
+		c.gerritHost = gerritHost
+		c.gerritChangeID = changeID
+	}
+
+	// Set placeholder value for gerritProject if it isn't set at this point.
+	// commonFlags.Parse includes validation for gerritProject to not be null,
+	// but we set it in getChangeDetails.
+	if c.gerritProject == "" {
+		c.gerritProject = "placeholder-project-name"
+	}
+
+	if err := c.commonFlags.Parse(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (c *rptCmd) Run(a subcommands.Application, args []string, _ subcommands.Env) int {
+	if err := c.Parse(a, args); err != nil {
+		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
+		return 1
+	}
+
+	if err := c.main(); err != nil {
+		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
+		return 1
+	}
+	return 0
+}
+
+func (c *rptCmd) main() error {
+	ctx := context.Background()
+
+	buildClient, err := buildbucket.NewBuildsClient(
+		ctx,
+		buildbucketHost,
+		c.commonFlags.parsedAuthOpts,
+	)
+	if err != nil {
+		return err
+	}
+
+	authClient, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.commonFlags.parsedAuthOpts).Client()
+	if err != nil {
+		return fmt.Errorf("failed to get authenticated http client: %w", err)
+	}
+
+	gitilesClient, err := gitiles.NewClient(c.LUCIConfigHost, c.LUCIConfigProject, authClient)
+	if err != nil {
+		return err
+	}
+
+	lucicfg, err := c.getLUCIConfigs(ctx, *gitilesClient)
+	if err != nil {
+		return err
+	}
+
+	gerritClient, err := gerrit.NewClient(c.gerritHost, c.gerritProject, authClient)
+	if err != nil {
+		return err
+	}
+
+	if err = c.getChangeDetails(ctx, *gerritClient); err != nil {
+		return err
+	}
+
+	availablePresubmitBuilders := c.getAvailablePresubmitBuilders(lucicfg)
+
+	triggeredBuilds, err := c.getTriggeredBuildsForChange(ctx, buildClient)
+	if err != nil {
+		return err
+	}
+
+	triggeredBuilds = c.filterFailedBuilders(triggeredBuilds)
+	missingBuilders := c.getMissingBuilders(availablePresubmitBuilders, triggeredBuilds)
+	return c.triggerMissingBuilders(ctx, buildClient, missingBuilders)
+}
+
+// getLUCIConfigs fetches the LUCI configuration files contained at
+// the project specified in c.LUCIConfigProject and c.LUCIConfigPath
+func (c *rptCmd) getLUCIConfigs(ctx context.Context, gitilesClient gitiles.Client) (LUCIConfigurationFiles, error) {
+	fmt.Println("Downloading LUCI configuration files...")
+	// Set non-nil values for the configs.
+	commitQueueConfig := &cvpb.Config{}
+	crBuildBucketConfig := &buildbucketpb.BuildbucketCfg{}
+
+	// The Fuchsia LUCI directory has a fake-commit-queue.cfg file instead, so
+	// we make an exception and route to the Turquoise config file.
+	cqConfigPath := path.Join(c.LUCIConfigPath, "commit-queue.cfg")
+	if c.LUCIConfigPath == "infra/config/generated/fuchsia/luci/" {
+		cqConfigPath = "infra/config/generated/turquoise/luci/commit-queue.cfg"
+	}
+	commitQueueFileContents, err := gitilesClient.DownloadFile(
+		ctx,
+		cqConfigPath,
+		"refs/heads/main",
+	)
+	if err != nil {
+		return LUCIConfigurationFiles{}, err
+	}
+
+	if err := proto.UnmarshalText(commitQueueFileContents, commitQueueConfig); err != nil {
+		return LUCIConfigurationFiles{}, err
+	}
+
+	CrBuildBucketFileContents, err := gitilesClient.DownloadFile(
+		ctx,
+		c.LUCIConfigPath+"cr-buildbucket.cfg",
+		"refs/heads/main",
+	)
+	if err != nil {
+		return LUCIConfigurationFiles{}, err
+	}
+
+	if err = proto.UnmarshalText(CrBuildBucketFileContents, crBuildBucketConfig); err != nil {
+		return LUCIConfigurationFiles{}, err
+	}
+
+	return LUCIConfigurationFiles{
+		commitQueueConfig:   commitQueueConfig,
+		crBuildBucketConfig: crBuildBucketConfig,
+	}, nil
+}
+
+// getChangeDetails queries Gerrit for the target change to determine
+// the ChangeRef, ChangeRepo, Project and Patchset (if not specified)
+func (c *rptCmd) getChangeDetails(ctx context.Context, gerritClient gerrit.Client) error {
+	change, err := gerritClient.GetChange(
+		ctx,
+		c.gerritChangeID,
+		gerritpb.QueryOption_ALL_REVISIONS,
+	)
+	if err != nil {
+		return err
+	}
+
+	c.gerritPatchset = int64(change.Revisions[change.CurrentRevision].Number)
+	c.gerritProject = change.Project
+
+	return nil
+}
+
+// getAvailablePresubmitBuilders parses through available builders in
+// presubmit and if an equivalent builder is required in postsubmit, adds it to
+// the list of builders we check to trigger.
+func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles) []*buildbucketpb.BuilderID {
+	// Throw buckets into a map for cross referencing.
+	crBuildBucketMap := map[string]*buildbucketpb.Bucket{}
+	for _, bucket := range lucicfg.crBuildBucketConfig.GetBuckets() {
+		crBuildBucketMap[bucket.GetName()] = bucket
+	}
+
+	// Find CQ for the target change.
+	configGroups := lucicfg.commitQueueConfig.GetConfigGroups()
+	var availablePresubmitBuilders []*buildbucketpb.BuilderID
+
+	for _, cfg := range configGroups {
+		projectMatch := cfg.GetGerrit()[0].GetProjects()[0].GetName() == c.gerritProject
+		cfgUrl, _ := url.Parse(cfg.GetGerrit()[0].GetUrl())
+		hostMatch := cfgUrl.Host == c.gerritHost
+		if projectMatch && hostMatch {
+			// Add each builder that we see an entry for in
+			// availablePostsubmitBuilders.
+			for _, builder := range cfg.GetVerifiers().GetTryjob().GetBuilders() {
+				builderSplit := strings.Split(builder.GetName(), "/")
+				builderID := &buildbucketpb.BuilderID{
+					Project: builderSplit[0],
+					Bucket:  builderSplit[1],
+					Builder: builderSplit[2],
+				}
+				bucket := crBuildBucketMap[builderSplit[1]]
+				if c.allPresubmit || builderFlaggedForRpt(bucket, builderID) {
+					availablePresubmitBuilders = append(availablePresubmitBuilders, builderID)
+				}
+			}
+		}
+	}
+
+	return availablePresubmitBuilders
+}
+
+// getTriggeredBuildersForChange calls the buildbucket SearchBuilds RPC
+// and reports back all builders that have already triggered against the change.
+func (c *rptCmd) getTriggeredBuildsForChange(ctx context.Context, buildClient buildbucketpb.BuildsClient) ([]*buildbucketpb.Build, error) {
+	// Pull all builds triggered against the CL.
+	resp, err := buildClient.SearchBuilds(
+		ctx,
+		&buildbucketpb.SearchBuildsRequest{
+			Predicate: &buildbucketpb.BuildPredicate{
+				GerritChanges: []*buildbucketpb.GerritChange{
+					{
+						Host:     c.gerritHost,
+						Project:  c.gerritProject,
+						Change:   c.gerritChangeID,
+						Patchset: c.gerritPatchset,
+					},
+				},
+			},
+			Fields: &field_mask.FieldMask{Paths: []string{
+				"builds.*.builder",
+				"builds.*.status",
+			}},
+			PageSize: 1000,
+		},
+	)
+	if err != nil {
+		return []*buildbucketpb.Build{}, err
+	}
+
+	return resp.GetBuilds(), nil
+}
+
+// filterFailedBuilders filters failed builders out of the triggered builders
+// so that they will be re-triggered by run-postsubmit-tryjobs.
+func (c *rptCmd) filterFailedBuilders(triggeredBuilds []*buildbucketpb.Build) []*buildbucketpb.Build {
+	var filteredBuilds []*buildbucketpb.Build
+	for _, build := range triggeredBuilds {
+		if !slices.Contains(
+			[]buildbucketpb.Status{
+				buildbucketpb.Status_FAILURE,
+				buildbucketpb.Status_INFRA_FAILURE,
+			},
+			build.GetStatus(),
+		) {
+			filteredBuilds = append(filteredBuilds, build)
+		}
+	}
+	return filteredBuilds
+}
+
+// getMissingBuilders finds the diff between availablePresubmitBuilders and the
+// builds already triggered by the change.
+func (c *rptCmd) getMissingBuilders(availablePresubmitBuilders []*buildbucketpb.BuilderID, triggeredPresubmitBuilds []*buildbucketpb.Build) []*buildbucketpb.BuilderID {
+	var missingBuilders []*buildbucketpb.BuilderID
+	var triggeredBuilders []string
+	for _, build := range triggeredPresubmitBuilds {
+		triggeredBuilders = append(triggeredBuilders, build.GetBuilder().GetBuilder())
+	}
+
+	// Find which builders haven't been triggered yet.
+	for _, builder := range availablePresubmitBuilders {
+		if !slices.Contains(triggeredBuilders, builder.GetBuilder()) && !builderSliceContains(missingBuilders, builder) {
+			missingBuilders = append(missingBuilders, builder)
+		}
+	}
+
+	return missingBuilders
+}
+
+// triggerMissingBuilders triggers the diff between all builders available
+// and the builders that have already been triggered for the change.
+func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbucketpb.BuildsClient, missingBuilders []*buildbucketpb.BuilderID) error {
+	// Print out list of builders to be triggered for logging.
+	if c.verbose {
+		for _, builder := range missingBuilders {
+			log.Printf("Builder: %s\n", builder.GetBuilder())
+		}
+	}
+
+	// Require command line confirmation.  Automated tools should pass the
+	// -force flag.
+	if !c.force && len(missingBuilders) > 0 {
+		fmt.Printf("You are about to trigger %d builders with an estimated total runtime of %d minutes. Do you wish to proceed? (y/n)\n", len(missingBuilders), len(missingBuilders)*30)
+		confirm := ""
+		fmt.Scanln(&confirm)
+		if confirm != "y" && confirm != "Y" {
+			fmt.Println("Process aborted.")
+			return nil
+		}
+	}
+
+	// Assemble requests into a batch.
+	var requestBatch []*buildbucketpb.BatchRequest_Request
+	for _, builder := range missingBuilders {
+		req := &buildbucketpb.BatchRequest_Request{
+			Request: &buildbucketpb.BatchRequest_Request_ScheduleBuild{
+				ScheduleBuild: &buildbucketpb.ScheduleBuildRequest{
+					Builder: builder,
+					GerritChanges: []*buildbucketpb.GerritChange{
+						{
+							Host:     c.gerritHost,
+							Project:  c.gerritProject,
+							Change:   c.gerritChangeID,
+							Patchset: c.gerritPatchset,
+						},
+					},
+				},
+			},
+		}
+		requestBatch = append(requestBatch, req)
+
+	}
+
+	resp, err := buildClient.Batch(
+		ctx,
+		&buildbucketpb.BatchRequest{
+			Requests: requestBatch,
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	if c.verbose {
+		jsonResp, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return err
+		}
+
+		fmt.Printf(
+			"BatchRequest response: \n%s",
+			jsonResp,
+		)
+	}
+
+	return nil
+}
+
+// slices.Contains doesn't really work with slices of pointers, so this helper
+// performs a low effort check for inclusion.
+func builderSliceContains(slice []*buildbucketpb.BuilderID, builder *buildbucketpb.BuilderID) bool {
+	for _, b := range slice {
+		if b.GetBuilder() == builder.GetBuilder() {
+			return true
+		}
+	}
+	return false
+}
+
+// builderFlaggedForRpt finds a builder within its bucket, parses its properties and
+// returns whether or not it is labelled as `run_postsubmit_tryjobs_include`
+func builderFlaggedForRpt(bucket *buildbucketpb.Bucket, builder *buildbucketpb.BuilderID) bool {
+	for _, b := range bucket.GetSwarming().GetBuilders() {
+		if b.GetName() == builder.GetBuilder() {
+			properties := &structpb.Struct{}
+			protojson.Unmarshal([]byte(b.GetProperties()), properties)
+			if builderTags, ok := properties.GetFields()["$fuchsia/builder_tags"]; ok {
+				if runPostsubmitTryjobsInclude, ok := builderTags.GetStructValue().GetFields()["run_postsubmit_tryjobs_include"]; ok {
+					return runPostsubmitTryjobsInclude.GetBoolValue()
+				} else {
+					return false
+				}
+			} else {
+				return false
+			}
+		}
+	}
+	return false
+}

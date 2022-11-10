@@ -19,16 +19,17 @@ import (
 )
 
 // Version must be updated on functional change (behavior, arguments, supported commands).
-const version = "0.0.6"
+const version = "0.0.7"
 
 func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplication {
-	defaultAuthOpts.Scopes = []string{gitiles.OAuthScope, gerrit.OAuthScope}
+	defaultAuthOpts.Scopes = []string{auth.OAuthScopeEmail, gitiles.OAuthScope, gerrit.OAuthScope}
 	return &subcommands.DefaultApplication{
 		Name:  "cl-util",
 		Title: "Client for manipulating gerrit CLs.",
 		Commands: []*subcommands.Command{
 			cmdCreateCL(defaultAuthOpts),
 			cmdTriggerCQ(defaultAuthOpts),
+			cmdRunPostsubmitTryjobs(defaultAuthOpts),
 			cmdWaitForCQ(defaultAuthOpts),
 			cmdAbandonCL(defaultAuthOpts),
 			authcli.SubcommandInfo(defaultAuthOpts, "whoami", false),
