@@ -194,7 +194,7 @@ func (c *rptCmd) main() error {
 		return err
 	}
 
-	availablePresubmitBuilders := c.getAvailablePresubmitBuilders(lucicfg)
+	availablePresubmitBuilders := c.getAvailablePresubmitBuilders(lucicfg, c.gerritHost, c.gerritProject)
 
 	triggeredBuilds, err := c.getTriggeredBuildsForChange(ctx, buildClient)
 	if err != nil {
@@ -273,11 +273,11 @@ func (c *rptCmd) getChangeDetails(ctx context.Context, gerritClient gerrit.Clien
 // getAvailablePresubmitBuilders parses through available builders in
 // presubmit and if an equivalent builder is required in postsubmit, adds it to
 // the list of builders we check to trigger.
-func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles) []*buildbucketpb.BuilderID {
+func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles, gerritHost string, gerritProject string) []*buildbucketpb.BuilderID {
 	// Throw buckets into a map for cross referencing.
-	crBuildBucketMap := map[string]*buildbucketpb.Bucket{}
+	flaggedBuildersByBucketMap := map[string]map[string]bool{}
 	for _, bucket := range lucicfg.crBuildBucketConfig.GetBuckets() {
-		crBuildBucketMap[bucket.GetName()] = bucket
+		flaggedBuildersByBucketMap[bucket.GetName()] = getBuildersFlaggedForRpt(bucket)
 	}
 
 	// Find CQ for the target change.
@@ -285,12 +285,10 @@ func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles) [
 	var availablePresubmitBuilders []*buildbucketpb.BuilderID
 
 	for _, cfg := range configGroups {
-		projectMatch := cfg.GetGerrit()[0].GetProjects()[0].GetName() == c.gerritProject
+		projectMatch := cfg.GetGerrit()[0].GetProjects()[0].GetName() == gerritProject
 		cfgUrl, _ := url.Parse(cfg.GetGerrit()[0].GetUrl())
-		hostMatch := cfgUrl.Host == c.gerritHost
+		hostMatch := cfgUrl.Host == gerritHost
 		if projectMatch && hostMatch {
-			// Add each builder that we see an entry for in
-			// availablePostsubmitBuilders.
 			for _, builder := range cfg.GetVerifiers().GetTryjob().GetBuilders() {
 				builderSplit := strings.Split(builder.GetName(), "/")
 				builderID := &buildbucketpb.BuilderID{
@@ -298,8 +296,8 @@ func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles) [
 					Bucket:  builderSplit[1],
 					Builder: builderSplit[2],
 				}
-				bucket := crBuildBucketMap[builderSplit[1]]
-				if c.allPresubmit || builderFlaggedForRpt(bucket, builderID) {
+
+				if c.allPresubmit || flaggedBuildersByBucketMap[builderID.Bucket][builderID.Builder] {
 					availablePresubmitBuilders = append(availablePresubmitBuilders, builderID)
 				}
 			}
@@ -457,23 +455,22 @@ func builderSliceContains(slice []*buildbucketpb.BuilderID, builder *buildbucket
 	return false
 }
 
-// builderFlaggedForRpt finds a builder within its bucket, parses its properties and
-// returns whether or not it is labelled as `run_postsubmit_tryjobs_include`
-func builderFlaggedForRpt(bucket *buildbucketpb.Bucket, builder *buildbucketpb.BuilderID) bool {
+// getBuildersFlaggedForRpt finds builders with the `run_postsubmit_tryjobs_include` property.
+func getBuildersFlaggedForRpt(bucket *buildbucketpb.Bucket) map[string]bool {
+	flaggedBuilders := map[string]bool{}
 	for _, b := range bucket.GetSwarming().GetBuilders() {
-		if b.GetName() == builder.GetBuilder() {
-			properties := &structpb.Struct{}
-			protojson.Unmarshal([]byte(b.GetProperties()), properties)
-			if builderTags, ok := properties.GetFields()["$fuchsia/builder_tags"]; ok {
-				if runPostsubmitTryjobsInclude, ok := builderTags.GetStructValue().GetFields()["run_postsubmit_tryjobs_include"]; ok {
-					return runPostsubmitTryjobsInclude.GetBoolValue()
-				} else {
-					return false
-				}
+		properties := &structpb.Struct{}
+		protojson.Unmarshal([]byte(b.GetProperties()), properties)
+		if builderTags, ok := properties.GetFields()["$fuchsia/builder_tags"]; ok {
+			if runPostsubmitTryjobsInclude, ok := builderTags.GetStructValue().GetFields()["run_postsubmit_tryjobs_include"]; ok {
+				flaggedBuilders[b.GetName()] = runPostsubmitTryjobsInclude.GetBoolValue()
 			} else {
-				return false
+				flaggedBuilders[b.GetName()] = false
 			}
+		} else {
+			flaggedBuilders[b.GetName()] = false
 		}
 	}
-	return false
+
+	return flaggedBuilders
 }
