@@ -412,6 +412,8 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 							Patchset: c.gerritPatchset,
 						},
 					},
+					// Slightly below default priority.
+					Priority: 31,
 				},
 			},
 		}
