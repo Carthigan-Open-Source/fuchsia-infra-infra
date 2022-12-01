@@ -378,6 +378,12 @@ func (c *rptCmd) getMissingBuilders(availablePresubmitBuilders []*buildbucketpb.
 // triggerMissingBuilders triggers the diff between all builders available
 // and the builders that have already been triggered for the change.
 func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbucketpb.BuildsClient, missingBuilders []*buildbucketpb.BuilderID) error {
+	// If we have no builders to trigger, return.
+	if len(missingBuilders) == 0 {
+		fmt.Println("No builders found to trigger.")
+		return nil
+	}
+
 	// Print out list of builders to be triggered for logging.
 	if c.verbose {
 		for _, builder := range missingBuilders {
@@ -387,7 +393,7 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 
 	// Require command line confirmation.  Automated tools should pass the
 	// -force flag.
-	if !c.force && len(missingBuilders) > 0 {
+	if !c.force {
 		fmt.Printf("You are about to trigger %d builders with an estimated total runtime of %d minutes. Do you wish to proceed? (y/n)\n", len(missingBuilders), len(missingBuilders)*30)
 		confirm := ""
 		fmt.Scanln(&confirm)
