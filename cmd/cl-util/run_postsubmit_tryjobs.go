@@ -394,12 +394,19 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 	// Require command line confirmation.  Automated tools should pass the
 	// -force flag.
 	if !c.force {
-		fmt.Printf("You are about to trigger %d builders with an estimated total runtime of %d minutes. Do you wish to proceed? (y/n)\n", len(missingBuilders), len(missingBuilders)*30)
+		// The cost has been calculated roughly on average as of 2022 to be $0.57 per builder triggered
+		// GCE Cost: $0.53/h
+		// Orchestrator builder: 0.45h
+		// Subbuild builder: 0.45h
+		// Testing Subtasks: 0.17h
+		fmt.Printf("You are about to trigger %d tryjobs with an estimated cost of $%.2f USD. Additionally, this will likely consume inelastic resources. Do you wish to proceed? (y/n)\n", len(missingBuilders), 0.57*float64(len(missingBuilders)))
 		confirm := ""
 		fmt.Scanln(&confirm)
-		if confirm != "y" && confirm != "Y" {
+		if !slices.Contains([]string{"y", "Y", "yes", "Yes", "YES"}, confirm) {
 			fmt.Println("Process aborted.")
 			return nil
+		} else {
+			fmt.Println("You can skip this confirmation next time by passing the -f flag.")
 		}
 	}
 
