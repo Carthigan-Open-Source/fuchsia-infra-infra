@@ -224,6 +224,26 @@ func (mr *MockBuildsClientMockRecorder) SearchBuilds(ctx, in interface{}, opts .
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchBuilds", reflect.TypeOf((*MockBuildsClient)(nil).SearchBuilds), varargs...)
 }
 
+// SynthesizeBuild mocks base method.
+func (m *MockBuildsClient) SynthesizeBuild(ctx context.Context, in *SynthesizeBuildRequest, opts ...grpc.CallOption) (*Build, error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "SynthesizeBuild", varargs...)
+	ret0, _ := ret[0].(*Build)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SynthesizeBuild indicates an expected call of SynthesizeBuild.
+func (mr *MockBuildsClientMockRecorder) SynthesizeBuild(ctx, in interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SynthesizeBuild", reflect.TypeOf((*MockBuildsClient)(nil).SynthesizeBuild), varargs...)
+}
+
 // UpdateBuild mocks base method.
 func (m *MockBuildsClient) UpdateBuild(ctx context.Context, in *UpdateBuildRequest, opts ...grpc.CallOption) (*Build, error) {
 	m.ctrl.T.Helper()
@@ -242,6 +262,26 @@ func (mr *MockBuildsClientMockRecorder) UpdateBuild(ctx, in interface{}, opts ..
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]interface{}{ctx, in}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateBuild", reflect.TypeOf((*MockBuildsClient)(nil).UpdateBuild), varargs...)
+}
+
+// UpdateBuildTask mocks base method.
+func (m *MockBuildsClient) UpdateBuildTask(ctx context.Context, in *UpdateBuildTaskRequest, opts ...grpc.CallOption) (*Task, error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "UpdateBuildTask", varargs...)
+	ret0, _ := ret[0].(*Task)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateBuildTask indicates an expected call of UpdateBuildTask.
+func (mr *MockBuildsClientMockRecorder) UpdateBuildTask(ctx, in interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateBuildTask", reflect.TypeOf((*MockBuildsClient)(nil).UpdateBuildTask), varargs...)
 }
 
 // MockBuildsServer is a mock of BuildsServer interface.
@@ -357,6 +397,21 @@ func (mr *MockBuildsServerMockRecorder) SearchBuilds(arg0, arg1 interface{}) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchBuilds", reflect.TypeOf((*MockBuildsServer)(nil).SearchBuilds), arg0, arg1)
 }
 
+// SynthesizeBuild mocks base method.
+func (m *MockBuildsServer) SynthesizeBuild(arg0 context.Context, arg1 *SynthesizeBuildRequest) (*Build, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SynthesizeBuild", arg0, arg1)
+	ret0, _ := ret[0].(*Build)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SynthesizeBuild indicates an expected call of SynthesizeBuild.
+func (mr *MockBuildsServerMockRecorder) SynthesizeBuild(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SynthesizeBuild", reflect.TypeOf((*MockBuildsServer)(nil).SynthesizeBuild), arg0, arg1)
+}
+
 // UpdateBuild mocks base method.
 func (m *MockBuildsServer) UpdateBuild(arg0 context.Context, arg1 *UpdateBuildRequest) (*Build, error) {
 	m.ctrl.T.Helper()
@@ -370,4 +425,19 @@ func (m *MockBuildsServer) UpdateBuild(arg0 context.Context, arg1 *UpdateBuildRe
 func (mr *MockBuildsServerMockRecorder) UpdateBuild(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateBuild", reflect.TypeOf((*MockBuildsServer)(nil).UpdateBuild), arg0, arg1)
+}
+
+// UpdateBuildTask mocks base method.
+func (m *MockBuildsServer) UpdateBuildTask(arg0 context.Context, arg1 *UpdateBuildTaskRequest) (*Task, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateBuildTask", arg0, arg1)
+	ret0, _ := ret[0].(*Task)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateBuildTask indicates an expected call of UpdateBuildTask.
+func (mr *MockBuildsServerMockRecorder) UpdateBuildTask(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateBuildTask", reflect.TypeOf((*MockBuildsServer)(nil).UpdateBuildTask), arg0, arg1)
 }

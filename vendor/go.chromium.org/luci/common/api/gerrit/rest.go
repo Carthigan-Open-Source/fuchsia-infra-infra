@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -32,6 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
@@ -150,6 +150,9 @@ func (c *client) GetChange(ctx context.Context, req *gerritpb.GetChangeRequest, 
 	for _, o := range req.Options {
 		params.Add("o", o.String())
 	}
+	if meta := req.GetMeta(); meta != "" {
+		params.Add("meta", meta)
+	}
 
 	var resp changeInfo
 	if _, err := c.call(ctx, "GET", path, params, nil, &resp, opts); err != nil {
@@ -257,6 +260,7 @@ func (c *client) SetReview(ctx context.Context, in *gerritpb.SetReviewRequest, o
 		AddToAttentionSet:                toAttentionSetInputs(in.GetAddToAttentionSet()),
 		RemoveFromAttentionSet:           toAttentionSetInputs(in.GetRemoveFromAttentionSet()),
 		IgnoreAutomaticAttentionSetRules: in.IgnoreAutomaticAttentionSetRules,
+		Reviewers:                        toReviewerInputs(in.GetReviewers()),
 	}
 	if in.Labels != nil {
 		data.Labels = make(map[string]int32)
@@ -264,11 +268,15 @@ func (c *client) SetReview(ctx context.Context, in *gerritpb.SetReviewRequest, o
 			data.Labels[k] = v
 		}
 	}
-	var resp gerritpb.ReviewResult
+	var resp reviewResult
 	if _, err := c.call(ctx, "POST", path, url.Values{}, &data, &resp, opts); err != nil {
 		return nil, errors.Annotate(err, "set review").Err()
 	}
-	return &resp, nil
+	rr, err := resp.ToProto()
+	if err != nil {
+		return nil, errors.Annotate(err, "decoding response").Err()
+	}
+	return rr, nil
 }
 
 func (c *client) AddToAttentionSet(ctx context.Context, req *gerritpb.AttentionSetRequest, opts ...grpc.CallOption) (*gerritpb.AccountInfo, error) {
@@ -290,6 +298,22 @@ func (c *client) SubmitChange(ctx context.Context, req *gerritpb.SubmitChangeReq
 	var data struct{}
 	if _, err := c.call(ctx, "POST", path, url.Values{}, &data, &resp, opts); err != nil {
 		return nil, errors.Annotate(err, "submit change").Err()
+	}
+	return resp.ToProto()
+}
+
+func (c *client) RevertChange(ctx context.Context, req *gerritpb.RevertChangeRequest, opts ...grpc.CallOption) (*gerritpb.ChangeInfo, error) {
+	if err := checkArgs(opts, req); err != nil {
+		return nil, err
+	}
+
+	var resp changeInfo
+	path := fmt.Sprintf("/changes/%s/revert", gerritChangeIDForRouting(req.Number, req.Project))
+	data := map[string]string{
+		"message": req.Message,
+	}
+	if _, err := c.call(ctx, "POST", path, url.Values{}, &data, &resp, opts); err != nil {
+		return nil, errors.Annotate(err, "revert change").Err()
 	}
 	return resp.ToProto()
 }
@@ -434,6 +458,30 @@ func (c *client) GetRefInfo(ctx context.Context, req *gerritpb.RefInfoRequest, o
 	return &resp, nil
 }
 
+func (c *client) GetMetaDiff(ctx context.Context, req *gerritpb.GetMetaDiffRequest, opts ...grpc.CallOption) (*gerritpb.MetaDiff, error) {
+	if err := checkArgs(opts, req); err != nil {
+		return nil, err
+	}
+	changeID := gerritChangeIDForRouting(req.GetNumber(), req.GetProject())
+	path := fmt.Sprintf("/changes/%s/meta_diff", changeID)
+	params := url.Values{}
+	if req.GetOld() != "" {
+		params.Add("old", req.GetOld())
+	}
+	if req.GetMeta() != "" {
+		params.Add("meta", req.GetMeta())
+	}
+	for _, o := range req.Options {
+		params.Add("o", o.String())
+	}
+
+	var resp metaDiff
+	if _, err := c.call(ctx, "GET", path, params, nil, &resp, opts); err != nil {
+		return nil, err
+	}
+	return resp.ToProto()
+}
+
 // call executes a request to Gerrit REST API with JSON input/output.
 // If data is nil, request will be made without a body.
 //
@@ -515,17 +563,18 @@ func (c *client) callRaw(
 	case err == context.DeadlineExceeded:
 		return -1, []byte{}, status.Errorf(codes.DeadlineExceeded, "deadline exceeded")
 	case err == context.Canceled:
-		// TODO(crbug/1240360): Dump the stacktrace to investigate why the error is
-		// context.Canceled while context.DeadlineExceeded is expected. Remove
-		// after the investigation is done.
-		errors.Log(ctx, errors.Annotate(err, "crbug/1240360: gerrit call failed because of canceled context").Err())
+		// TODO(crbug/1289476): Remove this HACK that tries to identify Gerrit
+		// timeout after fixing the bug in the clock package.
+		if deadline, ok := ctx.Deadline(); ok && clock.Now(ctx).After(deadline) {
+			return -1, []byte{}, status.Errorf(codes.DeadlineExceeded, "deadline exceeded")
+		}
 		return -1, []byte{}, status.Errorf(codes.Canceled, "context is cancelled")
 	case err != nil:
 		return -1, []byte{}, status.Errorf(codes.Internal, "failed to execute %s HTTP request: %s", method, err)
 	}
 	defer res.Body.Close()
 
-	body, err := ioutil.ReadAll(res.Body)
+	body, err := io.ReadAll(res.Body)
 	if err != nil {
 		return res.StatusCode, []byte{}, status.Errorf(codes.Internal, "failed to read response: %s", err)
 	}
@@ -550,16 +599,28 @@ func (c *client) callRaw(
 	case http.StatusNotFound:
 		return res.StatusCode, body, status.Errorf(codes.NotFound, "not found")
 
-	case http.StatusConflict:
+	// Both codes are mapped to codes.FailedPrecondition so that apps using
+	// this Gerrit client wouldn't be able to distinguish them by the grpc code.
+	// However,
+	// - http.StatusConflict(409) is returned by mutation Gerrit APIs only, but
+	// - http.StatusPreconditionFailed(412) is returned by the fetch APIs only.
+	//
+	// Hence, apps shouldn't have to distinguish them from
+	// codes.FailedPrecondition. If Gerrit changes the rest APIs so that a
+	// single API can return both of them, then this can be revisited.
+	case http.StatusConflict, http.StatusPreconditionFailed:
 		// Gerrit returns error message in the response body.
-		return res.StatusCode, body, status.Errorf(codes.FailedPrecondition, string(body))
+		return res.StatusCode, body, status.Errorf(codes.FailedPrecondition, "%s", string(body))
 
 	case http.StatusBadRequest:
 		// Gerrit returns error message in the response body.
-		return res.StatusCode, body, status.Errorf(codes.InvalidArgument, string(body))
+		return res.StatusCode, body, status.Errorf(codes.InvalidArgument, "%s", string(body))
+
+	case http.StatusBadGateway:
+		return res.StatusCode, body, status.Errorf(codes.Unavailable, "bad gateway")
 
 	case http.StatusServiceUnavailable:
-		return res.StatusCode, body, status.Errorf(codes.Unavailable, string(body))
+		return res.StatusCode, body, status.Errorf(codes.Unavailable, "%s", string(body))
 
 	default:
 		logging.Errorf(ctx, "gerrit: unexpected HTTP %d response.\nResponse headers: %v\nResponse body: %s",

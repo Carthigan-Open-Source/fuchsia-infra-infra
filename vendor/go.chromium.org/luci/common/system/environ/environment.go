@@ -30,26 +30,31 @@ import (
 // Env contains system environment variables. It preserves each environment
 // variable verbatim (even if invalid).
 //
-// Internally env is represented by a map of environment key to its "KEY=VALUE"
-// value. Note that the value here is the full "KEY=VALUE", not just the VALUE
-// part. This allows us to reconstitute the original environment string slice
-// without reallocating all of its composite strings.
-type Env map[string]string
+// Treat it as a map[...] (i.e. pass by value, but assume this value is
+// actually a reference and the object can be mutated through it).
+//
+// An empty value can be read or cloned, but should not be written to. If you
+// want to get an empty modifiable Env use New(nil).
+type Env struct {
+	// Env is a map of environment key to its "KEY=VALUE" value.
+	//
+	// Note that the value here is the full "KEY=VALUE", not just the VALUE
+	// part. This allows us to reconstitute the original environment string slice
+	// without reallocating all of its composite strings.
+	env map[string]string
+}
 
 var ctxKey = "holds an Env"
 
 // FromCtx returns a copy of the current Env in `ctx`.
 //
 // This is guaranteed to return a non-nil Env (i.e. it's always safe for
-// assignment/manipulation)
+// assignment/manipulation).
 //
-// If no Env has been set with With, this returns `System()`.
+// If no Env has been set with `SetInCtx`, this returns `System()`.
 func FromCtx(ctx context.Context) Env {
 	if cur, ok := ctx.Value(&ctxKey).(Env); ok {
-		if cur != nil {
-			return cur.Clone()
-		}
-		return Env{}
+		return cur.Clone()
 	}
 	return System()
 }
@@ -62,20 +67,14 @@ func (e Env) SetInCtx(ctx context.Context) context.Context {
 
 // System returns an Env instance instantiated with the current os.Environ
 // values.
-//
-// The environment is automatically configured with the local system's case
-// insensitivity.
 func System() Env {
 	return New(os.Environ())
 }
 
 // New instantiates a new Env instance from the supplied set of environment
-// KEY=VALUE strings using LoadSlice.
-//
-// The environment is automatically configured with the local system's case
-// insensitivity.
+// KEY=VALUE strings (e.g. as returned by os.Environ()).
 func New(s []string) Env {
-	e := make(Env, len(s))
+	e := Env{env: make(map[string]string, len(s))}
 	for _, entry := range s {
 		e.SetEntry(entry)
 	}
@@ -94,12 +93,18 @@ func (e Env) Load(m map[string]string) {
 }
 
 // Set sets the supplied environment key and value.
+//
+// Panics if the Env is zero-valued i.e. equals to Env{}. Use New(nil) to create
+// a modifiable empty environment.
 func (e Env) Set(k, v string) { e.SetEntry(Join(k, v)) }
 
 // SetEntry sets the supplied environment to a "KEY[=VALUE]" entry.
+//
+// Panics if the Env is zero-valued i.e. equals to Env{}. Use New(nil) to create
+// a modifiable empty environment.
 func (e Env) SetEntry(entry string) {
-	if e == nil {
-		panic("cannot modify nil Env")
+	if e.env == nil {
+		panic("cannot modify zero Env")
 	}
 
 	// "entry" must be a well-formed "key=value" entry. If it doesn't have an "=",
@@ -109,7 +114,7 @@ func (e Env) SetEntry(entry string) {
 	}
 	k, _ := Split(entry)
 	if len(k) > 0 {
-		e[normalizeKeyCase(k)] = entry
+		e.env[normalizeKeyCase(k)] = entry
 	}
 }
 
@@ -120,8 +125,8 @@ func (e Env) SetEntry(entry string) {
 // empty value, while Remove removes it entirely.
 func (e Env) Remove(k string) bool {
 	k = normalizeKeyCase(k)
-	if _, ok := e[k]; ok {
-		delete(e, k)
+	if _, ok := e.env[k]; ok {
+		delete(e.env, k)
 		return true
 	}
 	return false
@@ -133,7 +138,7 @@ func (e Env) Remove(k string) bool {
 func (e Env) RemoveMatch(fn func(k, v string) bool) {
 	e.iterate(func(realKey, k, v string) error {
 		if fn(k, v) {
-			delete(e, realKey)
+			delete(e.env, realKey)
 		}
 		return nil
 	})
@@ -146,40 +151,44 @@ func (e Env) RemoveMatch(fn func(k, v string) bool) {
 // that if e is case insensitive and there are multiple keys in other that
 // converge on the same case insensitive key, the one that is alphabetically
 // highest will be added.
+//
+// Panics if the Env is zero-valued i.e. equals to Env{}. Use New(nil) to create
+// a modifiable empty environment.
 func (e Env) Update(other Env) {
 	for _, entry := range other.Sorted() {
 		e.SetEntry(entry)
 	}
 }
 
-// Get returns the environment value for the supplied key.
+// Lookup retrieves the value of the environment variable named by the key.
 //
-// If the value is defined, ok will be true and v will be set to its value (note
-// that this can be empty if the environment has an empty value). If the value
-// is not defined, ok will be false.
-func (e Env) Get(k string) (v string, ok bool) {
+// If the variable is present in the environment the value (which may be empty)
+// is returned and the boolean is true. Otherwise the returned value will be
+// empty and the boolean will be false.
+func (e Env) Lookup(k string) (v string, ok bool) {
 	// NOTE: "v" is initially the combined "key=value" entry, and will need to be
 	// split.
-	if v, ok = e[normalizeKeyCase(k)]; ok {
+	if v, ok = e.env[normalizeKeyCase(k)]; ok {
 		_, v = splitEntryGivenKey(k, v)
 	}
 	return
 }
 
-// GetEmpty is the same as Get, except that instead of returning a separate
-// boolean indicating the presence of a key, it will return an empty string if
-// the key is missing.
-func (e Env) GetEmpty(k string) string {
-	v, _ := e.Get(k)
+// Get retrieves the value of the environment variable named by the key.
+//
+// It returns the value, which will be empty if the variable is not present.
+// To distinguish between an empty value and an unset value, use Lookup.
+func (e Env) Get(k string) string {
+	v, _ := e.Lookup(k)
 	return v
 }
 
 // Sorted returns the contents of the environment, sorted by key.
 func (e Env) Sorted() []string {
 	var r []string
-	if len(e) > 0 {
-		r = make([]string, 0, len(e))
-		for _, v := range e {
+	if len(e.env) > 0 {
+		r = make([]string, 0, len(e.env))
+		for _, v := range e.env {
 			r = append(r, v)
 		}
 		sort.Strings(r)
@@ -194,11 +203,11 @@ func (e Env) Sorted() []string {
 //
 // If env is either nil or empty, returns nil.
 func (e Env) Map() map[string]string {
-	if len(e) == 0 {
+	if len(e.env) == 0 {
 		return nil
 	}
-	m := make(map[string]string, len(e))
-	for k, entry := range e {
+	m := make(map[string]string, len(e.env))
+	for k, entry := range e.env {
 		ek, ev := splitEntryGivenKey(k, entry)
 		m[ek] = ev
 	}
@@ -206,19 +215,16 @@ func (e Env) Map() map[string]string {
 }
 
 // Len returns the number of environment variables defined in e.
-func (e Env) Len() int { return len(e) }
+func (e Env) Len() int { return len(e.env) }
 
 // Clone creates a new Env instance that is identical to, but independent from,
 // e.
 //
-// If e is nil, returns nil. Otherwise returns a new (perhaps empty) Env.
+// The returned clone is always safe to modify.
 func (e Env) Clone() Env {
-	if e == nil {
-		return nil
-	}
-	clone := make(Env, len(e))
-	for k, v := range e {
-		clone[k] = v
+	clone := Env{env: make(map[string]string, len(e.env))}
+	for k, v := range e.env {
+		clone.env[k] = v
 	}
 	return clone
 }
@@ -231,7 +237,7 @@ func (e Env) Clone() Env {
 // realKey is the real, normalized map key. envKey and envValue are the split
 // map value.
 func (e Env) iterate(cb func(realKey, envKey, envValue string) error) error {
-	for k, v := range e {
+	for k, v := range e.env {
 		envKey, envValue := Split(v)
 		if err := cb(k, envKey, envValue); err != nil {
 			return err

@@ -14,3 +14,8 @@ func GetFloat64Metric(measurement string, tags ...map[string]string) Float64Metr
 func GetFloat64SummaryMetric(measurement string, tags ...map[string]string) Float64SummaryMetric {
 	return defaultClient.GetFloat64SummaryMetric(measurement, tags...)
 }
+
+// GetBoolMetric returns a BoolMetric instance using the default client.
+func GetBoolMetric(measurement string, tags ...map[string]string) BoolMetric {
+	return defaultClient.GetBoolMetric(measurement, tags...)
+}

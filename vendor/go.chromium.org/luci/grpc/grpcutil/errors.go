@@ -18,7 +18,6 @@ import (
 	"context"
 	"net/http"
 
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -26,78 +25,50 @@ import (
 	"go.chromium.org/luci/common/retry/transient"
 )
 
-var (
-	// Errf falls through to status.Errorf, with the notable exception that it isn't
-	// named "Errorf" and, consequently, won't trigger "go vet" misuse errors.
-	Errf = status.Errorf
-
-	// OK is an empty grpc.OK status error.
-	OK = Errf(codes.OK, "")
-
-	// Canceled is an empty grpc.Canceled error.
-	Canceled = Errf(codes.Canceled, "")
-
-	// Unknown is an empty grpc.Unknown error.
-	Unknown = Errf(codes.Unknown, "")
-
-	// InvalidArgument is an empty grpc.InvalidArgument error.
-	InvalidArgument = Errf(codes.InvalidArgument, "")
-
-	// DeadlineExceeded is an empty grpc.DeadlineExceeded error.
-	DeadlineExceeded = Errf(codes.DeadlineExceeded, "")
-
-	// NotFound is an empty grpc.NotFound error.
-	NotFound = Errf(codes.NotFound, "")
-
-	// AlreadyExists is an empty grpc.AlreadyExists error.
-	AlreadyExists = Errf(codes.AlreadyExists, "")
-
-	// PermissionDenied is an empty grpc.PermissionDenied error.
-	PermissionDenied = Errf(codes.PermissionDenied, "")
-
-	// Unauthenticated is an empty grpc.Unauthenticated error.
-	Unauthenticated = Errf(codes.Unauthenticated, "")
-
-	// ResourceExhausted is an empty grpc.ResourceExhausted error.
-	ResourceExhausted = Errf(codes.ResourceExhausted, "")
-
-	// FailedPrecondition is an empty grpc.FailedPrecondition error.
-	FailedPrecondition = Errf(codes.FailedPrecondition, "")
-
-	// Aborted is an empty grpc.Aborted error.
-	Aborted = Errf(codes.Aborted, "")
-
-	// OutOfRange is an empty grpc.OutOfRange error.
-	OutOfRange = Errf(codes.OutOfRange, "")
-
-	// Unimplemented is an empty grpc.Unimplemented error.
-	Unimplemented = Errf(codes.Unimplemented, "")
-
-	// Internal is an empty grpc.Internal error.
-	Internal = Errf(codes.Internal, "")
-
-	// Unavailable is an empty grpc.Unavailable error.
-	Unavailable = Errf(codes.Unavailable, "")
-
-	// DataLoss is an empty grpc.DataLoss error.
-	DataLoss = Errf(codes.DataLoss, "")
-)
-
 // WrapIfTransient wraps the supplied gRPC error with a transient wrapper if
-// it has a transient gRPC code, as determined by IsTransientCode.
+// its gRPC code is transient as determined by IsTransientCode.
 //
 // If the supplied error is nil, nil will be returned.
 //
-// Note that non-gRPC errors will have code grpc.Unknown, which is considered
+// Note that non-gRPC errors will have code codes.Unknown, which is considered
 // transient, and be wrapped. This function should only be used on gRPC errors.
+//
+// Also note that codes.DeadlineExceeded is not considered a transient error,
+// since it is often non-retriable (e.g. if the root context has expired, no
+// amount of retries will resolve codes.DeadlineExceeded error).
 func WrapIfTransient(err error) error {
 	if err == nil {
 		return nil
 	}
 
 	if IsTransientCode(Code(err)) {
-		err = transient.Tag.Apply(err)
+		return transient.Tag.Apply(err)
 	}
+
+	return err
+}
+
+// WrapIfTransientOr wraps the supplied gRPC error with a transient wrapper if
+// its gRPC code is transient as determined by IsTransientCode or matches any
+// of given `extra` codes.
+//
+// See WrapIfTransient for other caveats.
+func WrapIfTransientOr(err error, extra ...codes.Code) error {
+	if err == nil {
+		return nil
+	}
+
+	code := Code(err)
+	if IsTransientCode(code) {
+		return transient.Tag.Apply(err)
+	}
+
+	for _, c := range extra {
+		if code == c {
+			return transient.Tag.Apply(err)
+		}
+	}
+
 	return err
 }
 
@@ -148,7 +119,7 @@ var codeToStatus = map[codes.Code]int{
 	codes.OK:                 http.StatusOK,
 	codes.Canceled:           499,
 	codes.InvalidArgument:    http.StatusBadRequest,
-	codes.DataLoss:           http.StatusGone,
+	codes.DataLoss:           http.StatusInternalServerError,
 	codes.Internal:           http.StatusInternalServerError,
 	codes.Unknown:            http.StatusInternalServerError,
 	codes.DeadlineExceeded:   http.StatusGatewayTimeout,
@@ -165,7 +136,8 @@ var codeToStatus = map[codes.Code]int{
 }
 
 // CodeStatus maps gRPC codes to HTTP status codes.
-// Falls back to http.StatusInternalServerError.
+//
+// Falls back to http.StatusInternalServerError if the code is unrecognized.
 func CodeStatus(code codes.Code) int {
 	if status, ok := codeToStatus[code]; ok {
 		return status
@@ -175,7 +147,7 @@ func CodeStatus(code codes.Code) int {
 
 // Code returns the gRPC code for a given error.
 //
-// In addition to the functionality of grpc.Code, this will unwrap any wrapped
+// In addition to the functionality of status.Code, this will unwrap any wrapped
 // errors before asking for its code.
 //
 // If the error is a MultiError containing more than one type of error code,
@@ -200,17 +172,11 @@ func Code(err error) codes.Code {
 		}
 		return code
 	}
-	// TODO(nodir): use status.FromError
-	return grpc.Code(errors.Unwrap(err))
+	return status.Code(errors.Unwrap(err))
 }
 
-// ToGRPCErr is a shorthand for Errf(Code(err), "%s", err)
-func ToGRPCErr(err error) error {
-	return Errf(Code(err), "%s", err)
-}
-
-// IsTransientCode returns true if a given gRPC code is associated with a
-// transient gRPC error type.
+// IsTransientCode returns true if a given gRPC code is codes.Internal,
+// codes.Unknown or codes.Unavailable.
 func IsTransientCode(code codes.Code) bool {
 	switch code {
 	case codes.Internal, codes.Unknown, codes.Unavailable:
@@ -234,17 +200,16 @@ func IsTransientCode(code codes.Code) bool {
 //     defer func() { err = grpcutil.GRPCifyAndLogErr(c, err) }()
 //     ...
 //   }
-func GRPCifyAndLogErr(c context.Context, err error) error {
+func GRPCifyAndLogErr(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
 	if _, yep := status.FromError(err); yep {
 		return err
 	}
-	grpcErr := ToGRPCErr(err)
-	code := grpc.Code(grpcErr)
+	code := Code(err)
 	if code == codes.Internal || code == codes.Unknown {
-		errors.Log(c, err)
+		errors.Log(ctx, err)
 	}
-	return grpcErr
+	return status.Error(code, err.Error())
 }

@@ -17,7 +17,9 @@ package pkg
 import (
 	"encoding/json"
 	"io"
-	"io/ioutil"
+
+	"go.chromium.org/luci/cipd/common/cipderr"
+	"go.chromium.org/luci/common/errors"
 )
 
 const (
@@ -38,7 +40,11 @@ type Manifest struct {
 	PackageName   string      `json:"package_name"`
 	VersionFile   string      `json:"version_file,omitempty"` // where to put JSON with info about deployed package
 	InstallMode   InstallMode `json:"install_mode,omitempty"` // how to install: "copy" or "symlink"
-	Files         []FileInfo  `json:"files,omitempty"`        // present only in deployed manifests
+
+	// The following fields are present only in deployed manifests:
+
+	ActualInstallMode InstallMode `json:"actual_install_mode,omitempty"` // how this specific package was actually installed
+	Files             []FileInfo  `json:"files,omitempty"`
 }
 
 // FileInfo describes a file that was extracted from a CIPD package.
@@ -96,20 +102,26 @@ type VersionFile struct {
 }
 
 // ReadManifest reads and decodes manifest JSON from io.Reader.
-func ReadManifest(r io.Reader) (manifest Manifest, err error) {
-	blob, err := ioutil.ReadAll(r)
-	if err == nil {
-		err = json.Unmarshal(blob, &manifest)
+func ReadManifest(r io.Reader) (Manifest, error) {
+	blob, err := io.ReadAll(r)
+	if err != nil {
+		return Manifest{}, errors.Annotate(err, "reading manifest file").Tag(cipderr.IO).Err()
 	}
-	return
+	var manifest Manifest
+	if err := json.Unmarshal(blob, &manifest); err != nil {
+		return Manifest{}, errors.Annotate(err, "parsing manifest").Tag(cipderr.BadArgument).Err()
+	}
+	return manifest, nil
 }
 
 // WriteManifest encodes and writes manifest JSON to io.Writer.
 func WriteManifest(m *Manifest, w io.Writer) error {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return err
+		return errors.Annotate(err, "serializing manifest").Tag(cipderr.BadArgument).Err()
 	}
-	_, err = w.Write(data)
-	return err
+	if _, err = w.Write(data); err != nil {
+		return errors.Annotate(err, "writing manifest file").Tag(cipderr.IO).Err()
+	}
+	return nil
 }

@@ -172,9 +172,17 @@ type Server struct {
 	// invoke handler to complete the RPC.
 	UnaryServerInterceptor grpc.UnaryServerInterceptor
 
-	// EnableCompression tells the Server to respect "Accept-Encoding: gzip"
-	// request header. If false (default), responses are never compressed.
-	EnableCompression bool
+	// EnableResponseCompression allows the server to compress responses if they
+	// are larger than a certain threshold.
+	//
+	// If false (default), responses are never compressed.
+	//
+	// If true and the client sends "Accept-Encoding: gzip" (default for all Go
+	// clients), responses larger than a certain threshold will be compressed.
+	//
+	// The request compression is configured independently on the client. The
+	// server always accepts compressed requests.
+	EnableResponseCompression bool
 
 	mu        sync.RWMutex
 	services  map[string]*service
@@ -270,7 +278,7 @@ func (s *Server) authenticate() router.Middleware {
 				code = codes.Unauthenticated
 			}
 		}
-		writeError(c.Context, c.Writer, withCode(err, code), format)
+		writeError(c.Context, c.Writer, status.Error(code, err.Error()), format)
 	}
 }
 
@@ -330,7 +338,7 @@ func (s *Server) handlePOST(c *router.Context) {
 		return
 	}
 
-	writeMessage(c.Context, c.Writer, res.out, res.fmt, s.EnableCompression && res.acceptsGZip)
+	writeMessage(c.Context, c.Writer, res.out, res.fmt, s.EnableResponseCompression && res.acceptsGZip)
 }
 
 func (s *Server) handleOPTIONS(c *router.Context) {
@@ -391,13 +399,13 @@ func (s *Server) call(c *router.Context, service *service, method grpc.MethodDes
 
 	methodCtx, cancelFunc, err := parseHeader(c.Context, c.Request.Header, c.Request.Host)
 	if err != nil {
-		r.err = withStatus(err, http.StatusBadRequest)
+		r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad request headers: %s", err)
 		return
 	}
 	defer cancelFunc()
 
 	if r.acceptsGZip, err = acceptsGZipResponse(c.Request.Header); err != nil {
-		r.err = withStatus(err, http.StatusBadRequest)
+		r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad Accept headers: %s", err)
 		return
 	}
 
@@ -405,7 +413,7 @@ func (s *Server) call(c *router.Context, service *service, method grpc.MethodDes
 
 	out, err := method.Handler(service.impl, methodCtx, func(in interface{}) error {
 		if in == nil {
-			return grpcutil.Errf(codes.Internal, "input message is nil")
+			return status.Errorf(codes.Internal, "input message is nil")
 		}
 		// Do not collapse it to one line. There is implicit err type conversion.
 		if perr := readMessage(c.Request, in.(proto.Message), s.HackFixFieldMasksForJSON); perr != nil {

@@ -1,5 +1,5 @@
-# cloud.google.com/go v0.101.1
-## explicit; go 1.15
+# cloud.google.com/go v0.107.0
+## explicit; go 1.19
 cloud.google.com/go
 cloud.google.com/go/civil
 cloud.google.com/go/internal
@@ -9,35 +9,47 @@ cloud.google.com/go/internal/optional
 cloud.google.com/go/internal/trace
 cloud.google.com/go/internal/uid
 cloud.google.com/go/internal/version
-# cloud.google.com/go/bigquery v1.32.0
-## explicit; go 1.15
+# cloud.google.com/go/bigquery v1.44.0
+## explicit; go 1.19
 cloud.google.com/go/bigquery
 cloud.google.com/go/bigquery/internal
-# cloud.google.com/go/compute v1.6.1
-## explicit; go 1.15
+# cloud.google.com/go/compute v1.14.0
+## explicit; go 1.19
+cloud.google.com/go/compute/internal
+# cloud.google.com/go/compute/metadata v0.2.2
+## explicit; go 1.19
 cloud.google.com/go/compute/metadata
-# cloud.google.com/go/iam v0.3.0
-## explicit; go 1.15
+# cloud.google.com/go/iam v0.8.0
+## explicit; go 1.19
 cloud.google.com/go/iam
-# cloud.google.com/go/logging v1.4.2
-## explicit; go 1.11
+cloud.google.com/go/iam/apiv1/iampb
+# cloud.google.com/go/logging v1.6.1
+## explicit; go 1.19
 cloud.google.com/go/logging
 cloud.google.com/go/logging/apiv2
+cloud.google.com/go/logging/apiv2/loggingpb
 cloud.google.com/go/logging/internal
-# cloud.google.com/go/storage v1.22.0
-## explicit; go 1.15
+# cloud.google.com/go/longrunning v0.3.0
+## explicit; go 1.19
+cloud.google.com/go/longrunning
+cloud.google.com/go/longrunning/autogen
+cloud.google.com/go/longrunning/autogen/longrunningpb
+# cloud.google.com/go/storage v1.28.1
+## explicit; go 1.19
 cloud.google.com/go/storage
 cloud.google.com/go/storage/internal
 cloud.google.com/go/storage/internal/apiv2
-# github.com/Microsoft/go-winio v0.5.2
-## explicit; go 1.13
+cloud.google.com/go/storage/internal/apiv2/stubs
+# github.com/Microsoft/go-winio v0.6.0
+## explicit; go 1.17
 github.com/Microsoft/go-winio
+github.com/Microsoft/go-winio/internal/socket
 github.com/Microsoft/go-winio/pkg/guid
-# github.com/bazelbuild/remote-apis v0.0.0-20220510175640-3b4b64021035
+# github.com/bazelbuild/remote-apis v0.0.0-20221109204407-3a21deee813d
 ## explicit; go 1.12
 github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2
 github.com/bazelbuild/remote-apis/build/bazel/semver
-# github.com/bazelbuild/remote-apis-sdks v0.0.0-20220429154201-6c8489803a6f
+# github.com/bazelbuild/remote-apis-sdks v0.0.0-20221114180157-e62cf9b8696a
 ## explicit; go 1.17
 github.com/bazelbuild/remote-apis-sdks/go/api/command
 github.com/bazelbuild/remote-apis-sdks/go/pkg/actas
@@ -59,7 +71,7 @@ github.com/beorn7/perks/quantile
 # github.com/cenkalti/backoff v2.2.1+incompatible
 ## explicit
 github.com/cenkalti/backoff
-# github.com/cespare/xxhash/v2 v2.1.2
+# github.com/cespare/xxhash/v2 v2.2.0
 ## explicit; go 1.11
 github.com/cespare/xxhash/v2
 # github.com/danjacques/gofslock v0.0.0-20220131014315-6e321f4509c8
@@ -68,7 +80,7 @@ github.com/danjacques/gofslock/fslock
 # github.com/fiorix/go-web v1.0.1-0.20150221144011-5b593f1e8966
 ## explicit
 github.com/fiorix/go-web/autogzip
-# github.com/fsnotify/fsnotify v1.5.4
+# github.com/fsnotify/fsnotify v1.6.0
 ## explicit; go 1.16
 github.com/fsnotify/fsnotify
 # github.com/golang-collections/collections v0.0.0-20130729185459-604e922904d3
@@ -93,7 +105,7 @@ github.com/golang/protobuf/ptypes/duration
 github.com/golang/protobuf/ptypes/struct
 github.com/golang/protobuf/ptypes/timestamp
 github.com/golang/protobuf/ptypes/wrappers
-# github.com/google/go-cmp v0.5.8
+# github.com/google/go-cmp v0.5.9
 ## explicit; go 1.13
 github.com/google/go-cmp/cmp
 github.com/google/go-cmp/cmp/cmpopts
@@ -107,17 +119,16 @@ github.com/google/subcommands
 # github.com/google/uuid v1.3.0
 ## explicit
 github.com/google/uuid
-# github.com/googleapis/gax-go/v2 v2.4.0
-## explicit; go 1.15
+# github.com/googleapis/enterprise-certificate-proxy v0.2.1
+## explicit; go 1.19
+github.com/googleapis/enterprise-certificate-proxy/client
+github.com/googleapis/enterprise-certificate-proxy/client/util
+# github.com/googleapis/gax-go/v2 v2.7.0
+## explicit; go 1.19
 github.com/googleapis/gax-go/v2
 github.com/googleapis/gax-go/v2/apierror
 github.com/googleapis/gax-go/v2/apierror/internal/proto
 github.com/googleapis/gax-go/v2/internal
-# github.com/googleapis/go-type-adapters v1.0.0
-## explicit; go 1.11
-github.com/googleapis/go-type-adapters/adapters
-# github.com/gopherjs/gopherjs v0.0.0-20211111143520-d0d5ecc1a356
-## explicit; go 1.17
 # github.com/gorilla/mux v1.8.0
 ## explicit; go 1.12
 github.com/gorilla/mux
@@ -127,8 +138,8 @@ github.com/hashicorp/errwrap
 # github.com/hashicorp/go-multierror v1.1.1
 ## explicit; go 1.13
 github.com/hashicorp/go-multierror
-# github.com/jcgregorio/logger v0.1.2
-## explicit
+# github.com/jcgregorio/logger v0.1.3
+## explicit; go 1.18
 github.com/jcgregorio/logger
 # github.com/jcgregorio/slog v0.0.0-20190423190439-e6f2d537f900
 ## explicit
@@ -136,8 +147,8 @@ github.com/jcgregorio/slog
 # github.com/julienschmidt/httprouter v1.3.0
 ## explicit; go 1.7
 github.com/julienschmidt/httprouter
-# github.com/klauspost/compress v1.15.4
-## explicit; go 1.16
+# github.com/klauspost/compress v1.15.13
+## explicit; go 1.17
 github.com/klauspost/compress
 github.com/klauspost/compress/flate
 github.com/klauspost/compress/fse
@@ -151,7 +162,7 @@ github.com/klauspost/compress/zstd/internal/xxhash
 # github.com/maruel/subcommands v1.1.1
 ## explicit; go 1.13
 github.com/maruel/subcommands
-# github.com/matttproud/golang_protobuf_extensions v1.0.2-0.20181231171920-c182affec369
+# github.com/matttproud/golang_protobuf_extensions v1.0.4
 ## explicit; go 1.9
 github.com/matttproud/golang_protobuf_extensions/pbutil
 # github.com/mitchellh/go-homedir v1.1.0
@@ -169,39 +180,37 @@ github.com/pborman/uuid
 # github.com/pkg/errors v0.9.1
 ## explicit
 github.com/pkg/errors
-# github.com/pkg/xattr v0.4.7
+# github.com/pkg/xattr v0.4.9
 ## explicit; go 1.14
 github.com/pkg/xattr
-# github.com/prometheus/client_golang v1.12.2
-## explicit; go 1.13
+# github.com/prometheus/client_golang v1.14.0
+## explicit; go 1.17
 github.com/prometheus/client_golang/prometheus
 github.com/prometheus/client_golang/prometheus/internal
 github.com/prometheus/client_golang/prometheus/promhttp
-# github.com/prometheus/client_model v0.2.0
+# github.com/prometheus/client_model v0.3.0
 ## explicit; go 1.9
 github.com/prometheus/client_model/go
-# github.com/prometheus/common v0.34.0
-## explicit; go 1.15
+# github.com/prometheus/common v0.39.0
+## explicit; go 1.17
 github.com/prometheus/common/expfmt
 github.com/prometheus/common/internal/bitbucket.org/ww/goautoneg
 github.com/prometheus/common/model
-# github.com/prometheus/procfs v0.7.3
-## explicit; go 1.13
+# github.com/prometheus/procfs v0.8.0
+## explicit; go 1.17
 github.com/prometheus/procfs
 github.com/prometheus/procfs/internal/fs
 github.com/prometheus/procfs/internal/util
 # github.com/rogpeppe/go-internal v1.8.1
 ## explicit; go 1.16
-# github.com/smartystreets/assertions v1.2.1
-## explicit; go 1.17
 # github.com/texttheater/golang-levenshtein v1.0.1
 ## explicit; go 1.13
 github.com/texttheater/golang-levenshtein/levenshtein
 # github.com/zeebo/bencode v1.0.0
 ## explicit
 github.com/zeebo/bencode
-# go.chromium.org/luci v0.0.0-20220514041301-b1b9d37900fa
-## explicit; go 1.17
+# go.chromium.org/luci v0.0.0-20221214164903-c8639b445356
+## explicit; go 1.19
 go.chromium.org/luci/auth
 go.chromium.org/luci/auth/authctx
 go.chromium.org/luci/auth/client/authcli
@@ -214,10 +223,12 @@ go.chromium.org/luci/auth/integration/internal/localsrv
 go.chromium.org/luci/auth/integration/localauth
 go.chromium.org/luci/auth/integration/localauth/rpcs
 go.chromium.org/luci/auth/internal
+go.chromium.org/luci/auth/loginsessionspb
 go.chromium.org/luci/buildbucket/proto
 go.chromium.org/luci/buildbucket/protoutil
 go.chromium.org/luci/cipd/api/cipd/v1
 go.chromium.org/luci/cipd/client/cipd
+go.chromium.org/luci/cipd/client/cipd/configpb
 go.chromium.org/luci/cipd/client/cipd/deployer
 go.chromium.org/luci/cipd/client/cipd/digests
 go.chromium.org/luci/cipd/client/cipd/ensure
@@ -228,10 +239,15 @@ go.chromium.org/luci/cipd/client/cipd/internal/retry
 go.chromium.org/luci/cipd/client/cipd/pkg
 go.chromium.org/luci/cipd/client/cipd/platform
 go.chromium.org/luci/cipd/client/cipd/plugin
+go.chromium.org/luci/cipd/client/cipd/plugin/host
+go.chromium.org/luci/cipd/client/cipd/plugin/plugins
+go.chromium.org/luci/cipd/client/cipd/plugin/plugins/admission
+go.chromium.org/luci/cipd/client/cipd/plugin/protocol
 go.chromium.org/luci/cipd/client/cipd/reader
 go.chromium.org/luci/cipd/client/cipd/template
 go.chromium.org/luci/cipd/client/cipd/ui
 go.chromium.org/luci/cipd/common
+go.chromium.org/luci/cipd/common/cipderr
 go.chromium.org/luci/cipd/version
 go.chromium.org/luci/client/casclient
 go.chromium.org/luci/client/versioncli
@@ -281,8 +297,6 @@ go.chromium.org/luci/cv/api/config/v2
 go.chromium.org/luci/grpc/discovery
 go.chromium.org/luci/grpc/grpcutil
 go.chromium.org/luci/grpc/prpc
-go.chromium.org/luci/hacks/osx_clock_gettime_fix
-go.chromium.org/luci/hacks/osx_crypto_rand_entropy
 go.chromium.org/luci/hardcoded/chromeinfra
 go.chromium.org/luci/logdog/api/logpb
 go.chromium.org/luci/logdog/client/butlerlib/bootstrap
@@ -300,7 +314,7 @@ go.chromium.org/luci/server/router
 go.chromium.org/luci/swarming/proto/api
 go.chromium.org/luci/tokenserver/api
 go.chromium.org/luci/tokenserver/api/minter/v1
-# go.opencensus.io v0.23.0
+# go.opencensus.io v0.24.0
 ## explicit; go 1.13
 go.opencensus.io
 go.opencensus.io/internal
@@ -319,7 +333,7 @@ go.opencensus.io/trace
 go.opencensus.io/trace/internal
 go.opencensus.io/trace/propagation
 go.opencensus.io/trace/tracestate
-# go.skia.org/infra v0.0.0-20220513201515-461c7e7610c4
+# go.skia.org/infra v0.0.0-20221214152117-f9adb7ab099d
 ## explicit; go 1.18
 go.skia.org/infra/go/httputils
 go.skia.org/infra/go/luciauth
@@ -330,15 +344,18 @@ go.skia.org/infra/go/sklog/sklogimpl
 go.skia.org/infra/go/sklog/stdlogging
 go.skia.org/infra/go/timer
 go.skia.org/infra/go/util
-# golang.org/x/crypto v0.0.0-20220513210258-46612604a0f9
+# golang.org/x/crypto v0.4.0
 ## explicit; go 1.17
 golang.org/x/crypto/ssh/terminal
-# golang.org/x/exp v0.0.0-20220428152302-39d4317da171
+# golang.org/x/exp v0.0.0-20221212164502-fae10dda9338
 ## explicit; go 1.18
 golang.org/x/exp/constraints
 golang.org/x/exp/maps
 golang.org/x/exp/slices
-# golang.org/x/net v0.0.0-20220513224357-95641704303c
+# golang.org/x/mod v0.7.0
+## explicit; go 1.17
+golang.org/x/mod/semver
+# golang.org/x/net v0.4.0
 ## explicit; go 1.17
 golang.org/x/net/context
 golang.org/x/net/context/ctxhttp
@@ -348,8 +365,8 @@ golang.org/x/net/http2/hpack
 golang.org/x/net/idna
 golang.org/x/net/internal/timeseries
 golang.org/x/net/trace
-# golang.org/x/oauth2 v0.0.0-20220411215720-9780585627b5
-## explicit; go 1.11
+# golang.org/x/oauth2 v0.3.0
+## explicit; go 1.17
 golang.org/x/oauth2
 golang.org/x/oauth2/authhandler
 golang.org/x/oauth2/google
@@ -357,34 +374,51 @@ golang.org/x/oauth2/google/internal/externalaccount
 golang.org/x/oauth2/internal
 golang.org/x/oauth2/jws
 golang.org/x/oauth2/jwt
-# golang.org/x/sync v0.0.0-20220513210516-0976fa681c29
+# golang.org/x/sync v0.1.0
 ## explicit
 golang.org/x/sync/errgroup
 golang.org/x/sync/semaphore
-# golang.org/x/sys v0.0.0-20220513210249-45d2b4557a2a
+# golang.org/x/sys v0.3.0
 ## explicit; go 1.17
+golang.org/x/sys/execabs
 golang.org/x/sys/internal/unsafeheader
 golang.org/x/sys/plan9
 golang.org/x/sys/unix
 golang.org/x/sys/windows
-# golang.org/x/term v0.0.0-20220411215600-e5f449aeb171
+# golang.org/x/term v0.3.0
 ## explicit; go 1.17
 golang.org/x/term
-# golang.org/x/text v0.3.7
+# golang.org/x/text v0.5.0
 ## explicit; go 1.17
 golang.org/x/text/secure/bidirule
 golang.org/x/text/transform
 golang.org/x/text/unicode/bidi
 golang.org/x/text/unicode/norm
-# golang.org/x/time v0.0.0-20220411224347-583f2d630306
+# golang.org/x/time v0.3.0
 ## explicit
 golang.org/x/time/rate
-# golang.org/x/xerrors v0.0.0-20220411194840-2f41105eb62f
-## explicit; go 1.11
+# golang.org/x/tools v0.4.0
+## explicit; go 1.18
+golang.org/x/tools/cmd/stringer
+golang.org/x/tools/go/gcexportdata
+golang.org/x/tools/go/internal/packagesdriver
+golang.org/x/tools/go/packages
+golang.org/x/tools/internal/event
+golang.org/x/tools/internal/event/core
+golang.org/x/tools/internal/event/keys
+golang.org/x/tools/internal/event/label
+golang.org/x/tools/internal/gcimporter
+golang.org/x/tools/internal/gocommand
+golang.org/x/tools/internal/packagesinternal
+golang.org/x/tools/internal/pkgbits
+golang.org/x/tools/internal/typeparams
+golang.org/x/tools/internal/typesinternal
+# golang.org/x/xerrors v0.0.0-20220907171357-04be3eba64a2
+## explicit; go 1.17
 golang.org/x/xerrors
 golang.org/x/xerrors/internal
-# google.golang.org/api v0.79.0
-## explicit; go 1.15
+# google.golang.org/api v0.104.0
+## explicit; go 1.19
 google.golang.org/api/bigquery/v2
 google.golang.org/api/compute/v1
 google.golang.org/api/googleapi
@@ -405,7 +439,7 @@ google.golang.org/api/transport/grpc
 google.golang.org/api/transport/http
 google.golang.org/api/transport/http/internal/propagation
 google.golang.org/api/transport/internal/dca
-# google.golang.org/appengine v1.6.7
+# google.golang.org/appengine v1.6.8-0.20220805212354-d981f2f002d3
 ## explicit; go 1.11
 google.golang.org/appengine
 google.golang.org/appengine/internal
@@ -419,8 +453,8 @@ google.golang.org/appengine/internal/socket
 google.golang.org/appengine/internal/urlfetch
 google.golang.org/appengine/socket
 google.golang.org/appengine/urlfetch
-# google.golang.org/genproto v0.0.0-20220505152158-f39f71e6c8f3
-## explicit; go 1.15
+# google.golang.org/genproto v0.0.0-20221207170731-23e4bf6bdc37
+## explicit; go 1.19
 google.golang.org/genproto/googleapis/api
 google.golang.org/genproto/googleapis/api/annotations
 google.golang.org/genproto/googleapis/api/distribution
@@ -435,17 +469,11 @@ google.golang.org/genproto/googleapis/longrunning
 google.golang.org/genproto/googleapis/rpc/code
 google.golang.org/genproto/googleapis/rpc/errdetails
 google.golang.org/genproto/googleapis/rpc/status
-google.golang.org/genproto/googleapis/storage/v2
-google.golang.org/genproto/googleapis/type/color
 google.golang.org/genproto/googleapis/type/date
-google.golang.org/genproto/googleapis/type/datetime
-google.golang.org/genproto/googleapis/type/decimal
 google.golang.org/genproto/googleapis/type/expr
-google.golang.org/genproto/googleapis/type/fraction
-google.golang.org/genproto/googleapis/type/month
 google.golang.org/genproto/protobuf/field_mask
-# google.golang.org/grpc v1.46.2
-## explicit; go 1.14
+# google.golang.org/grpc v1.51.0
+## explicit; go 1.17
 google.golang.org/grpc
 google.golang.org/grpc/attributes
 google.golang.org/grpc/backoff
@@ -506,7 +534,7 @@ google.golang.org/grpc/serviceconfig
 google.golang.org/grpc/stats
 google.golang.org/grpc/status
 google.golang.org/grpc/tap
-# google.golang.org/protobuf v1.28.0
+# google.golang.org/protobuf v1.28.1
 ## explicit; go 1.11
 google.golang.org/protobuf/encoding/protojson
 google.golang.org/protobuf/encoding/prototext

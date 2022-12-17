@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,11 +25,6 @@ import (
 )
 
 const (
-	PROJECT_CHROMIUM      = "chromium"
-	BUG_PROJECT_DEFAULT   = PROJECT_CHROMIUM
-	BUG_PROJECT_BUGANIZER = "buganizer"
-	BUGS_PATTERN          = `^(?:BUG=|Bug:)\s*((?:b\/|\w+\:)?\d*(?:\s*(?:,|\s)\s*(?:b\/|\w+\:)?\d*)*)\s*$`
-
 	// time.RFC3339Nano only uses as many sub-second digits are required to
 	// represent the time, which makes it unsuitable for sorting. This
 	// format ensures that all 9 nanosecond digits are used, padding with
@@ -44,8 +38,6 @@ const (
 )
 
 var (
-	bugsRegex = regexp.MustCompile(BUGS_PATTERN)
-
 	timeUnixZero = time.Unix(0, 0).UTC()
 )
 
@@ -270,8 +262,8 @@ func CopyString(s string) string {
 type CleanupFunc func()
 
 // Close wraps an io.Closer and logs an error if one is returned. When
-// manipulating files prefer util.WithReadFile or util.WithCreateFile over
-// util.Close, as they handle closing automatically.
+// manipulating the file, prefer util.WithReadFile over util.Close, as
+// it handles closing automatically.
 func Close(c io.Closer) {
 	if err := c.Close(); err != nil {
 		// Don't start the stacktrace here, but at the caller's location
@@ -512,38 +504,6 @@ func ChunkIterParallelPool(ctx context.Context, length, chunkSize, poolSize int,
 	}
 	close(chunkChannel)
 	return skerr.Wrap(g.Wait())
-}
-
-// BugsFromCommitMsg parses BUG= tags from a commit message and returns them.
-func BugsFromCommitMsg(msg string) map[string][]string {
-	rv := map[string][]string{}
-	for _, line := range strings.Split(msg, "\n") {
-		m := bugsRegex.FindAllStringSubmatch(line, -1)
-		for _, match := range m {
-			for _, s := range match[1:] {
-				for _, field := range strings.Fields(s) {
-					bugs := strings.Split(field, ",")
-					for _, b := range bugs {
-						b = strings.TrimSpace(b)
-						split := strings.SplitN(strings.Trim(b, " "), ":", 2)
-						project := BUG_PROJECT_DEFAULT
-						bug := split[0]
-						if len(split) > 1 {
-							project = split[0]
-							bug = split[1]
-						} else if strings.HasPrefix(bug, "b/") {
-							project = BUG_PROJECT_BUGANIZER
-							bug = strings.TrimPrefix(bug, "b/")
-						}
-						if bug != "" {
-							rv[project] = append(rv[project], bug)
-						}
-					}
-				}
-			}
-		}
-	}
-	return rv
 }
 
 // IsDirEmpty checks to see if the specified directory has any contents.
@@ -892,4 +852,26 @@ func IsLocal() bool {
 	// in Swarming and in Kubernetes, but those would have no effect because
 	// the default is false.
 	return false
+}
+
+// FirstNonEmpty returns the first of its args that is not "". It is useful when a certain value
+// would be preferred if present but others are available as fallbacks. If all of its args are "",
+// returns "".
+func FirstNonEmpty(args ...string) string {
+	a := ""
+	for _, a = range args {
+		if a != "" {
+			return a
+		}
+	}
+	return a
+}
+
+// SplitLines returns a slice of the lines of s, split on newline characters. If the input string
+// ends in a single newline, we strip it rather than returning a blank extra line.
+//
+// Note that this currently works only with UNIX-style line breaks, not DOS \r\n ones, though
+// support for those may be added later.
+func SplitLines(s string) []string {
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }

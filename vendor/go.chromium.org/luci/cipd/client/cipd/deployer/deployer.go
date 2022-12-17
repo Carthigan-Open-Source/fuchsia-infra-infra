@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -40,6 +39,7 @@ import (
 	"go.chromium.org/luci/cipd/client/cipd/pkg"
 	"go.chromium.org/luci/cipd/client/cipd/reader"
 	"go.chromium.org/luci/cipd/common"
+	"go.chromium.org/luci/cipd/common/cipderr"
 )
 
 // TODO(vadimsh): How to handle path conflicts between two packages? Currently
@@ -77,11 +77,12 @@ import (
 // ToRedeploy is populated only when CheckDeployed is called in a paranoid mode,
 // and the package needs repairs.
 type DeployedPackage struct {
-	Deployed    bool            // true if the package is deployed (perhaps partially)
-	Pin         common.Pin      // the currently installed pin
-	Subdir      string          // the site subdirectory where the package is installed
-	Manifest    *pkg.Manifest   // instance's manifest, if available
-	InstallMode pkg.InstallMode // validated install mode, if available
+	Deployed          bool            // true if the package is deployed (perhaps partially)
+	Pin               common.Pin      // the currently installed pin
+	Subdir            string          // the site subdirectory where the package is installed
+	Manifest          *pkg.Manifest   // instance's manifest, if available
+	InstallMode       pkg.InstallMode // validated non-empty install mode requested by instance, if available
+	ActualInstallMode pkg.InstallMode // validated non-empty install mode of actual deployment, if available
 
 	// ToRedeploy is a list of files that needs to be reextracted from the
 	// original package and relinked into the site root.
@@ -136,7 +137,7 @@ type Deployer interface {
 	// Due to a historical bug, if inst contains any files which are intended to
 	// be deployed to `.cipd/*`, they will not be extracted and you'll see
 	// warnings logged.
-	DeployInstance(ctx context.Context, subdir string, inst pkg.Instance, maxThreads int) (common.Pin, error)
+	DeployInstance(ctx context.Context, subdir string, inst pkg.Instance, overrideInstallMode pkg.InstallMode, maxThreads int) (common.Pin, error)
 
 	// CheckDeployed checks whether a given package is deployed at the given
 	// subdir.
@@ -172,7 +173,7 @@ type Deployer interface {
 	// 'pin' indicates an instances that is supposed to be installed in the given
 	// subdir. If there's no such package there or its version is different from
 	// the one specified in the pin, returns an error.
-	RepairDeployed(ctx context.Context, subdir string, pin common.Pin, maxThreads int, params RepairParams) error
+	RepairDeployed(ctx context.Context, subdir string, pin common.Pin, overrideInstallMode pkg.InstallMode, maxThreads int, params RepairParams) error
 
 	// FS returns an fs.FileSystem rooted at the deployer root dir.
 	FS() fs.FileSystem
@@ -182,9 +183,12 @@ type Deployer interface {
 func New(root string) Deployer {
 	var err error
 	if root == "" {
-		err = fmt.Errorf("site root path is not provided")
+		err = errors.Reason("site root path is not provided").Tag(cipderr.BadArgument).Err()
 	} else {
 		root, err = filepath.Abs(filepath.Clean(root))
+		if err != nil {
+			err = errors.Annotate(err, "bad site root path").Tag(cipderr.BadArgument).Err()
+		}
 	}
 	if err != nil {
 		return errDeployer{err}
@@ -198,7 +202,7 @@ func New(root string) Deployer {
 
 type errDeployer struct{ err error }
 
-func (d errDeployer) DeployInstance(context.Context, string, pkg.Instance, int) (common.Pin, error) {
+func (d errDeployer) DeployInstance(context.Context, string, pkg.Instance, pkg.InstallMode, int) (common.Pin, error) {
 	return common.Pin{}, d.err
 }
 
@@ -212,7 +216,7 @@ func (d errDeployer) FindDeployed(context.Context) (out common.PinSliceBySubdir,
 
 func (d errDeployer) RemoveDeployed(context.Context, string, string) error { return d.err }
 
-func (d errDeployer) RepairDeployed(context.Context, string, common.Pin, int, RepairParams) error {
+func (d errDeployer) RepairDeployed(context.Context, string, common.Pin, pkg.InstallMode, int, RepairParams) error {
 	return d.err
 }
 
@@ -262,7 +266,7 @@ func (d *description) matches(subdir, pkg string) bool {
 
 // readDescription reads and decodes description JSON from io.Reader.
 func readDescription(r io.Reader) (desc *description, err error) {
-	blob, err := ioutil.ReadAll(r)
+	blob, err := io.ReadAll(r)
 	if err == nil {
 		err = json.Unmarshal(blob, &desc)
 	}
@@ -284,7 +288,7 @@ type deployerImpl struct {
 	fs fs.FileSystem
 }
 
-func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst pkg.Instance, maxThreads int) (pin common.Pin, err error) {
+func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst pkg.Instance, overrideInstallMode pkg.InstallMode, maxThreads int) (pin common.Pin, err error) {
 	if err = common.ValidateSubdir(subdir); err != nil {
 		return common.Pin{}, err
 	}
@@ -292,14 +296,18 @@ func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst p
 	startTS := clock.Now(ctx)
 
 	pin = inst.Pin()
-	logging.Infof(ctx, "Deploying %s into %s(/%s)", pin, d.fs.Root(), subdir)
+	copyOverrideMsg := ""
+	if overrideInstallMode != "" {
+		copyOverrideMsg = fmt.Sprintf(" (%s-mode override)", overrideInstallMode)
+	}
+	logging.Infof(ctx, "Deploying %s into %s(/%s)%s", pin, d.fs.Root(), subdir, copyOverrideMsg)
 
 	// Be paranoid (but not too much).
 	if err = common.ValidatePin(pin, common.AnyHash); err != nil {
 		return common.Pin{}, err
 	}
 	if _, err = d.fs.EnsureDirectory(ctx, filepath.Join(d.fs.Root(), subdir)); err != nil {
-		return common.Pin{}, err
+		return common.Pin{}, errors.Annotate(err, "creating destination subdir").Tag(cipderr.IO).Err()
 	}
 
 	// Extract new version to the .cipd/pkgs/* guts. For "symlink" install mode it
@@ -319,7 +327,7 @@ func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst p
 	// different packages at the same time is still allowed.
 	unlock, err := d.lockPkg(ctx, pkgPath)
 	if err != nil {
-		return common.Pin{}, fmt.Errorf("failed to acquire FS lock: %s", err)
+		return common.Pin{}, errors.Annotate(err, "failed to acquire FS lock").Tag(cipderr.IO).Err()
 	}
 	defer unlock()
 
@@ -336,7 +344,7 @@ func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst p
 
 	// Unzip the package into the final destination inside .cipd/* guts.
 	destPath := filepath.Join(pkgPath, pin.InstanceID)
-	if _, err := reader.ExtractFilesTxn(ctx, files, fs.NewDestination(destPath, d.fs), maxThreads, pkg.WithManifest); err != nil {
+	if _, err := reader.ExtractFilesTxn(ctx, files, fs.NewDestination(destPath, d.fs), maxThreads, pkg.WithManifest, overrideInstallMode); err != nil {
 		return common.Pin{}, err
 	}
 
@@ -354,8 +362,9 @@ func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst p
 	if err != nil {
 		return common.Pin{}, err
 	}
-	installMode, err := pkg.PickInstallMode(newManifest.InstallMode)
-	if err != nil {
+
+	installMode := newManifest.ActualInstallMode
+	if installMode, err = pkg.PickInstallMode(installMode); err != nil {
 		return common.Pin{}, err
 	}
 
@@ -379,7 +388,7 @@ func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst p
 	logging.Infof(ctx, "Moving files to their final destination...")
 	keep, err := d.addToSiteRoot(ctx, subdir, newManifest.Files, installMode, pkgPath, destPath)
 	if err != nil {
-		return common.Pin{}, err
+		return common.Pin{}, errors.Annotate(err, "adding files to the site root").Tag(cipderr.IO).Err()
 	}
 
 	// Mark installed instance as a current one. After this call the package is
@@ -438,9 +447,9 @@ func (d *deployerImpl) DeployInstance(ctx context.Context, subdir string, inst p
 	case err != nil:
 		return common.Pin{}, err
 	case !state.Deployed: // should not happen really...
-		return common.Pin{}, fmt.Errorf("the package is reported as not installed, see logs")
+		return common.Pin{}, errors.Reason("the package is reported as not installed, see logs").Tag(cipderr.IO).Err()
 	case state.Pin.InstanceID != pin.InstanceID:
-		return state.Pin, fmt.Errorf("other instance (%s) was deployed concurrently", state.Pin.InstanceID)
+		return state.Pin, errors.Reason("other instance (%s) was deployed concurrently", state.Pin.InstanceID).Tag(cipderr.Stale).Err()
 	default:
 		return pin, nil
 	}
@@ -494,6 +503,18 @@ func (d *deployerImpl) CheckDeployed(ctx context.Context, subdir, pkgname string
 		if err != nil {
 			return nil, err // this is fatal, the manifest has unrecognized mode
 		}
+		if manifest.ActualInstallMode == "" {
+			// this manifest is from an earlier version of cipd which didn't record
+			// actual install mode; these versions of cipd always used the mode
+			// specified by manifest.InstallMode or the platform default, so
+			// PickInstallMode already did all the work for us.
+			out.ActualInstallMode = out.InstallMode
+		} else {
+			out.ActualInstallMode, err = pkg.PickInstallMode(manifest.ActualInstallMode)
+			if err != nil {
+				return nil, err // this is fatal, the manifest has unrecognized mode
+			}
+		}
 	}
 
 	// Yay, found something in a pretty healthy state.
@@ -511,21 +532,21 @@ func (d *deployerImpl) CheckDeployed(ctx context.Context, subdir, pkgname string
 func (d *deployerImpl) FindDeployed(ctx context.Context) (common.PinSliceBySubdir, error) {
 	// Directories with packages are direct children of .cipd/pkgs/.
 	pkgs := filepath.Join(d.fs.Root(), filepath.FromSlash(packagesDir))
-	infos, err := ioutil.ReadDir(pkgs)
+	entries, err := os.ReadDir(pkgs)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, errors.Annotate(err, "scanning packages directory").Tag(cipderr.IO).Err()
 	}
 
 	found := common.PinMapBySubdir{}
-	for _, info := range infos {
-		if !info.IsDir() {
+	for _, entry := range entries {
+		if !entry.IsDir() {
 			continue
 		}
 		// Read the description and the 'current' link.
-		pkgPath := filepath.Join(pkgs, info.Name())
+		pkgPath := filepath.Join(pkgs, entry.Name())
 		desc, err := d.readDescription(ctx, pkgPath)
 		if err != nil || desc == nil {
 			continue
@@ -570,15 +591,18 @@ func (d *deployerImpl) RemoveDeployed(ctx context.Context, subdir, packageName s
 		// root. We can just remove the guts thus forgetting about the package.
 		logging.Warningf(ctx, "Package %s is partially installed, removing it", packageName)
 	}
-	return d.fs.EnsureDirectoryGone(ctx, deployed.packagePath)
+	if err := d.fs.EnsureDirectoryGone(ctx, deployed.packagePath); err != nil {
+		return errors.Annotate(err, "removing the deployed package directory").Tag(cipderr.IO).Err()
+	}
+	return nil
 }
 
-func (d *deployerImpl) RepairDeployed(ctx context.Context, subdir string, pin common.Pin, maxThreads int, params RepairParams) error {
+func (d *deployerImpl) RepairDeployed(ctx context.Context, subdir string, pin common.Pin, overrideInstallMode pkg.InstallMode, maxThreads int, params RepairParams) error {
 	switch {
 	case len(params.ToRedeploy) != 0 && params.Instance == nil:
-		return errors.Reason("if ToRedeploy is not empty, Instance must be given too").Err()
+		return errors.Reason("if ToRedeploy is not empty, Instance must be given too").Tag(cipderr.BadArgument).Err()
 	case params.Instance != nil && params.Instance.Pin() != pin:
-		return errors.Reason("expecting instance with pin %s, got %s", pin, params.Instance.Pin()).Err()
+		return errors.Reason("expecting instance with pin %s, got %s", pin, params.Instance.Pin()).Tag(cipderr.BadArgument).Err()
 	}
 
 	// Note that we can slightly optimize the repairs of packages in 'copy'
@@ -595,19 +619,24 @@ func (d *deployerImpl) RepairDeployed(ctx context.Context, subdir string, pin co
 	case err != nil:
 		return err
 	case !p.Deployed:
-		return fmt.Errorf("the package %s is not deployed any more, refusing to recover", pin.PackageName)
+		return errors.Reason("the package %s is not deployed any more, refusing to recover", pin.PackageName).Tag(cipderr.Stale).Err()
 	case p.Pin != pin:
-		return fmt.Errorf("expected to find pin %s, got %s, refusing to recover", pin, p.Pin)
+		return errors.Reason("expected to find pin %s, got %s, refusing to recover", pin, p.Pin).Tag(cipderr.Stale).Err()
 	case p.packagePath == "":
 		panic("impossible, packagePath cannot be empty for deployed pkg")
 	case p.instancePath == "":
 		panic("impossible, instancePath cannot be empty for deployed pkg")
 	}
 
+	installMode := p.InstallMode
+	if overrideInstallMode != "" {
+		installMode = overrideInstallMode
+	}
+
 	// See the comment about locking in DeployInstance.
 	unlock, err := d.lockPkg(ctx, p.packagePath)
 	if err != nil {
-		return fmt.Errorf("failed to acquire FS lock: %s", err)
+		return errors.Annotate(err, "failed to acquire FS lock").Tag(cipderr.IO).Err()
 	}
 	defer unlock()
 
@@ -668,7 +697,7 @@ func (d *deployerImpl) RepairDeployed(ctx context.Context, subdir string, pin co
 	if len(repair) != 0 {
 		logging.Infof(ctx, "Repairing %d files...", len(repair))
 		dest := fs.ExistingDestination(p.instancePath, d.fs)
-		if _, err := reader.ExtractFiles(ctx, repair, dest, maxThreads, pkg.WithoutManifest); err != nil {
+		if _, err := reader.ExtractFiles(ctx, repair, dest, maxThreads, pkg.WithoutManifest, overrideInstallMode); err != nil {
 			return err
 		}
 	}
@@ -690,18 +719,18 @@ func (d *deployerImpl) RepairDeployed(ctx context.Context, subdir string, pin co
 		add(name)
 	}
 	logging.Infof(ctx, "Relinking %d files...", len(infos))
-	if _, err := d.addToSiteRoot(ctx, p.Subdir, infos, p.InstallMode, p.packagePath, p.instancePath); err != nil {
-		return err
+	if _, err := d.addToSiteRoot(ctx, p.Subdir, infos, installMode, p.packagePath, p.instancePath); err != nil {
+		return errors.Annotate(err, "adding files to the site root").Tag(cipderr.IO).Err()
 	}
 
 	// Cleanup empty directories left in the guts after files have been moved
 	// away, just like DeployInstance does. Best effort.
-	if p.InstallMode == pkg.InstallModeCopy {
-		removeEmptyTree(p.instancePath, func(string) bool { return true })
+	if installMode == pkg.InstallModeCopy {
+		_, _ = removeEmptyTree(p.instancePath, func(string) bool { return true })
 	}
 
 	if failed {
-		return fmt.Errorf("repair of %s failed, see logs", p.Pin.PackageName)
+		return errors.Reason("repair of %s failed, see logs", p.Pin.PackageName).Tag(cipderr.Stale).Err()
 	}
 	return nil
 }
@@ -709,9 +738,13 @@ func (d *deployerImpl) RepairDeployed(ctx context.Context, subdir string, pin co
 func (d *deployerImpl) TempDir(ctx context.Context, prefix string, mode os.FileMode) (string, error) {
 	dir, err := d.fs.EnsureDirectory(ctx, filepath.Join(d.fs.Root(), fs.SiteServiceDir, "tmp"))
 	if err != nil {
-		return "", err
+		return "", errors.Annotate(err, "creating temp directory").Tag(cipderr.IO).Err()
 	}
-	return fs.TempDir(dir, prefix, mode)
+	tmp, err := fs.TempDir(dir, prefix, mode)
+	if err != nil {
+		return "", errors.Annotate(err, "creating temp directory").Tag(cipderr.IO).Err()
+	}
+	return tmp, nil
 }
 
 func (d *deployerImpl) FS() fs.FileSystem {
@@ -734,7 +767,9 @@ func (f *symlinkFile) ModTime() time.Time             { return time.Time{} }
 func (f *symlinkFile) Symlink() bool                  { return true }
 func (f *symlinkFile) SymlinkTarget() (string, error) { return f.target, nil }
 func (f *symlinkFile) WinAttrs() fs.WinAttrs          { return 0 }
-func (f *symlinkFile) Open() (io.ReadCloser, error)   { return nil, fmt.Errorf("can't open a symlink") }
+func (f *symlinkFile) Open() (io.ReadCloser, error) {
+	return nil, errors.Reason("can't open a symlink").Tag(cipderr.IO).Err()
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // Utility methods.
@@ -787,8 +822,7 @@ func (d *deployerImpl) packagePath(ctx context.Context, subdir, pkg string, allo
 	rel := filepath.FromSlash(packagesDir)
 	abs, err := d.fs.RootRelToAbs(rel)
 	if err != nil {
-		logging.Errorf(ctx, "Can't get absolute path of %q: %s", rel, err)
-		return "", err
+		return "", errors.Annotate(err, "resolving absolute path of %q", rel).Tag(cipderr.IO).Err()
 	}
 
 	seenNumbers, curPkgs := d.resolveValidPackageDirs(ctx, abs)
@@ -802,8 +836,7 @@ func (d *deployerImpl) packagePath(ctx context.Context, subdir, pkg string, allo
 
 	// We didn't find one, so we have to make one.
 	if _, err := d.fs.EnsureDirectory(ctx, abs); err != nil {
-		logging.Errorf(ctx, "Cannot ensure packages directory: %s", err)
-		return "", err
+		return "", errors.Annotate(err, "creating packages directory").Tag(cipderr.IO).Err()
 	}
 
 	// Take the last 2 components from the pkg path.
@@ -818,16 +851,14 @@ func (d *deployerImpl) packagePath(ctx context.Context, subdir, pkg string, allo
 	// 0777 allows umask to take effect
 	tmpDir, err := d.TempDir(ctx, prefix, 0777)
 	if err != nil {
-		logging.Errorf(ctx, "Cannot create new pkg tempdir: %s", err)
-		return "", err
+		return "", errors.Annotate(err, "creating new package temp dir").Tag(cipderr.IO).Err()
 	}
 	defer d.fs.EnsureDirectoryGone(ctx, tmpDir)
 	err = d.fs.EnsureFile(ctx, filepath.Join(tmpDir, descriptionName), func(f *os.File) error {
 		return writeDescription(&description{Subdir: subdir, PackageName: pkg}, f)
 	})
 	if err != nil {
-		logging.Errorf(ctx, "Cannot create new pkg description.json: %s", err)
-		return "", err
+		return "", errors.Annotate(err, "creating new package description.json").Tag(cipderr.IO).Err()
 	}
 
 	// Now we have to find a suitable index folder for it.
@@ -860,8 +891,7 @@ func (d *deployerImpl) packagePath(ctx context.Context, subdir, pkg string, allo
 		// happens on Windows instead of ENOTEMPTY, see the following explanation:
 		// https://github.com/golang/go/issues/14527#issuecomment-189755676
 		case !fs.IsNotEmpty(err) && !fs.IsAccessDenied(err):
-			logging.Errorf(ctx, "Unknown error while creating pkg dir %s: %s", pkgPath, err)
-			return "", err
+			return "", errors.Annotate(err, "unknown error when creating pkg dir %q", pkgPath).Tag(cipderr.IO).Err()
 		}
 
 		// os.Rename failed with ENOTEMPTY, that means that another client wrote
@@ -877,8 +907,7 @@ func (d *deployerImpl) packagePath(ctx context.Context, subdir, pkg string, allo
 		// another slot a bit later, to give a chance for the concurrent writers to
 		// proceed too.
 		if err := waiter(); err != nil {
-			logging.Errorf(ctx, "Unable to find valid index for package %q in %s!", pkg, abs)
-			return "", fmt.Errorf("unable to find valid index for package %q in %s", pkg, abs)
+			return "", errors.Annotate(err, "unable to find valid index for package %q in %s", pkg, abs).Tag(cipderr.IO).Err()
 		}
 	}
 }
@@ -938,7 +967,7 @@ func (b byLenThenAlpha) Less(i, j int) bool {
 // Duplicate detection always prefers the folder with the shortest path name
 // that sorts alphabetically earlier.
 func (d *deployerImpl) resolveValidPackageDirs(ctx context.Context, pkgsAbsDir string) (numbered numSet, all map[description]string) {
-	files, err := ioutil.ReadDir(pkgsAbsDir)
+	files, err := os.ReadDir(pkgsAbsDir)
 	if err != nil && !os.IsNotExist(err) {
 		logging.Errorf(ctx, "Can't read packages dir %q: %s", pkgsAbsDir, err)
 		return
@@ -951,7 +980,7 @@ func (d *deployerImpl) resolveValidPackageDirs(ctx context.Context, pkgsAbsDir s
 		description, err := d.readDescription(ctx, fullPkgPath)
 		if description == nil || err != nil {
 			if err == nil {
-				err = fmt.Errorf("missing description.json and current instance")
+				err = errors.Reason("missing description.json and current instance").Err()
 			}
 			logging.Warningf(ctx, "removing junk directory: %q (%s)", fullPkgPath, err)
 			if err := d.fs.EnsureDirectoryGone(ctx, fullPkgPath); err != nil {
@@ -996,7 +1025,7 @@ func (d *deployerImpl) getCurrentInstanceID(packageDir string) (string, error) {
 	var err error
 	if runtime.GOOS == "windows" {
 		var bytes []byte
-		bytes, err = ioutil.ReadFile(filepath.Join(packageDir, currentTxt))
+		bytes, err = os.ReadFile(filepath.Join(packageDir, currentTxt))
 		if err == nil {
 			current = strings.TrimSpace(string(bytes))
 		}
@@ -1007,11 +1036,10 @@ func (d *deployerImpl) getCurrentInstanceID(packageDir string) (string, error) {
 		if os.IsNotExist(err) {
 			return "", nil
 		}
-		return "", err
+		return "", errors.Annotate(err, "reading the current instance ID").Tag(cipderr.IO).Err()
 	}
 	if err = common.ValidateInstanceID(current, common.AnyHash); err != nil {
-		return "", fmt.Errorf(
-			"pointer to currently installed instance doesn't look like a valid instance id: %s", err)
+		return "", errors.Annotate(err, "pointer to currently installed instance doesn't look like a valid instance ID").Tag(cipderr.IO).Err()
 	}
 	return current, nil
 }
@@ -1023,12 +1051,18 @@ func (d *deployerImpl) setCurrentInstanceID(ctx context.Context, packageDir, ins
 	if err := common.ValidateInstanceID(instanceID, common.AnyHash); err != nil {
 		return err
 	}
+	var err error
 	if runtime.GOOS == "windows" {
-		return fs.EnsureFile(
+		err = fs.EnsureFile(
 			ctx, d.fs, filepath.Join(packageDir, currentTxt),
 			strings.NewReader(instanceID))
+	} else {
+		err = d.fs.EnsureSymlink(ctx, filepath.Join(packageDir, currentSymlink), instanceID)
 	}
-	return d.fs.EnsureSymlink(ctx, filepath.Join(packageDir, currentSymlink), instanceID)
+	if err != nil {
+		return errors.Annotate(err, "writing the current instance ID").Tag(cipderr.IO).Err()
+	}
+	return nil
 }
 
 // readDescription reads the package description.json given a path to a package
@@ -1092,7 +1126,7 @@ func (d *deployerImpl) readManifest(ctx context.Context, instanceDir string) (pk
 	manifestPath := filepath.Join(instanceDir, filepath.FromSlash(pkg.ManifestName))
 	r, err := os.Open(manifestPath)
 	if err != nil {
-		return pkg.Manifest{}, err
+		return pkg.Manifest{}, errors.Annotate(err, "opening manifest file").Tag(cipderr.IO).Err()
 	}
 	defer r.Close()
 	manifest, err := pkg.ReadManifest(r)
@@ -1103,7 +1137,7 @@ func (d *deployerImpl) readManifest(ctx context.Context, instanceDir string) (pk
 	// from actual files on disk.
 	if len(manifest.Files) == 0 {
 		if manifest.Files, err = scanPackageDir(ctx, instanceDir); err != nil {
-			return pkg.Manifest{}, err
+			return pkg.Manifest{}, errors.Annotate(err, "scanning package directory").Tag(cipderr.IO).Err()
 		}
 	}
 	return manifest, nil
@@ -1125,7 +1159,7 @@ func (d *deployerImpl) readManifest(ctx context.Context, instanceDir string) (pk
 func (d *deployerImpl) addToSiteRoot(ctx context.Context, subdir string, files []pkg.FileInfo, installMode pkg.InstallMode, pkgDir, srcDir string) (*pathTree, error) {
 	caseSens, err := d.fs.CaseSensitive()
 	if err != nil {
-		return nil, err
+		return nil, errors.Annotate(err, "checking file system case sensitivity").Tag(cipderr.IO).Err()
 	}
 
 	// Build a set of all added paths (including intermediary directories). It

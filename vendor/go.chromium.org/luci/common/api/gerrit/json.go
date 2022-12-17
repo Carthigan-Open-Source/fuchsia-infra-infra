@@ -73,6 +73,7 @@ type changeInfo struct {
 	ChangeID  string                    `json:"change_id"`
 	Reviewers map[string][]*accountInfo `json:"reviewers"`
 	Hashtags  []string                  `json:"hashtags"`
+	Subject   string                    `json:"subject"`
 
 	// json.Unmarshal cannot convert enum string to value,
 	// so this field is handled specially in ToProto.
@@ -87,6 +88,7 @@ type changeInfo struct {
 
 	Created     Timestamp `json:"created"`
 	Updated     Timestamp `json:"updated"`
+	Submitted   Timestamp `json:"submitted"`
 	Submittable bool      `json:"submittable,omitempty"`
 	IsPrivate   bool      `json:"is_private,omitempty"`
 	MetaRevID   string    `json:"meta_rev_id,omitempty"`
@@ -106,14 +108,16 @@ func (ci *changeInfo) ToProto() (*gerritpb.ChangeInfo, error) {
 		Owner:              ci.Owner.ToProto(),
 		Project:            ci.Project,
 		Ref:                branchToRef(ci.Branch),
+		Subject:            ci.Subject,
 		Status:             gerritpb.ChangeStatus(gerritpb.ChangeStatus_value[ci.Status]),
 		Hashtags:           ci.Hashtags,
 		CurrentRevision:    ci.CurrentRevision,
 		Submittable:        ci.Submittable,
 		IsPrivate:          ci.IsPrivate,
-		MetaRevID:          ci.MetaRevID,
+		MetaRevId:          ci.MetaRevID,
 		Created:            timestamppb.New(ci.Created.Time),
 		Updated:            timestamppb.New(ci.Updated.Time),
+		Submitted:          timestamppb.New(ci.Submitted.Time),
 		RevertOf:           ci.RevertOf,
 		CherryPickOfChange: ci.CherryPickOfChange,
 	}
@@ -248,6 +252,7 @@ type changeMessageInfo struct {
 	RealAuthor *accountInfo `json:"real_author"`
 	Date       Timestamp    `json:"date"`
 	Message    string       `json:"message"`
+	Tag        string       `json:"tag"`
 }
 
 func (cmi *changeMessageInfo) ToProto() *gerritpb.ChangeMessageInfo {
@@ -260,6 +265,7 @@ func (cmi *changeMessageInfo) ToProto() *gerritpb.ChangeMessageInfo {
 		RealAuthor: cmi.RealAuthor.ToProto(),
 		Date:       timestamppb.New(cmi.Date.Time),
 		Message:    cmi.Message,
+		Tag:        cmi.Tag,
 	}
 }
 
@@ -301,6 +307,7 @@ func (fi *fileInfo) ToProto() *gerritpb.FileInfo {
 type revisionInfo struct {
 	Kind        string               `json:"kind"`
 	Number      int                  `json:"_number"`
+	Uploader    *accountInfo         `json:"uploader"`
 	Ref         string               `json:"ref"`
 	Created     Timestamp            `json:"created"`
 	Description string               `json:"description"`
@@ -311,6 +318,7 @@ type revisionInfo struct {
 func (ri *revisionInfo) ToProto() *gerritpb.RevisionInfo {
 	ret := &gerritpb.RevisionInfo{
 		Number:      int32(ri.Number),
+		Uploader:    ri.Uploader.ToProto(),
 		Ref:         ri.Ref,
 		Created:     timestamppb.New(ri.Created.Time),
 		Description: ri.Description,
@@ -330,14 +338,27 @@ func (ri *revisionInfo) ToProto() *gerritpb.RevisionInfo {
 	return ret
 }
 
+// https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#git-person-info
+type gitPersonInfo struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func (g *gitPersonInfo) ToProto() *gerritpb.GitPersonInfo {
+	return &gerritpb.GitPersonInfo{
+		Name:  g.Name,
+		Email: g.Email,
+	}
+}
+
 // https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#commit-info
 type commitInfo struct {
-	Commit    string        `json:"commit"`
-	Parents   []*commitInfo `json:"parents"`
-	Author    AccountInfo   `json:"author"`
-	Committer AccountInfo   `json:"committer"`
-	Subject   string        `json:"subject"`
-	Message   string        `json:"message"`
+	Commit    string         `json:"commit"`
+	Parents   []*commitInfo  `json:"parents"`
+	Author    *gitPersonInfo `json:"author"`
+	Committer *gitPersonInfo `json:"committer"`
+	Subject   string         `json:"subject"`
+	Message   string         `json:"message"`
 }
 
 func (c *commitInfo) ToProto() *gerritpb.CommitInfo {
@@ -349,6 +370,7 @@ func (c *commitInfo) ToProto() *gerritpb.CommitInfo {
 		Id:      c.Commit,
 		Parents: parents,
 		Message: c.Message,
+		Author:  c.Author.ToProto(),
 		// TODO(tandrii): support other fields once added.
 	}
 }
@@ -361,7 +383,10 @@ type relatedChangeAndCommitInfo struct {
 	Number          int64      `json:"_change_number"`
 	Patchset        int64      `json:"_revision_number"`
 	CurrentPatchset int64      `json:"_current_revision_number"`
-	Status          string     `json:"status"`
+
+	// json.Unmarshal cannot convert enum string to value,
+	// so this field is handled specially in ToProto.
+	Status string `json:"status"`
 }
 
 func (r *relatedChangeAndCommitInfo) ToProto() *gerritpb.GetRelatedChangesResponse_ChangeAndCommit {
@@ -371,6 +396,7 @@ func (r *relatedChangeAndCommitInfo) ToProto() *gerritpb.GetRelatedChangesRespon
 		Patchset:        r.Patchset,
 		CurrentPatchset: r.CurrentPatchset,
 		Commit:          r.Commit.ToProto(),
+		Status:          gerritpb.ChangeStatus(gerritpb.ChangeStatus_value[r.Status]),
 	}
 }
 
@@ -498,6 +524,7 @@ type reviewInput struct {
 	AddToAttentionSet                []*attentionSetInput `json:"add_to_attention_set,omitempty"`
 	RemoveFromAttentionSet           []*attentionSetInput `json:"remove_from_attention_set,omitempty"`
 	IgnoreAutomaticAttentionSetRules bool                 `json:"ignore_automatic_attention_set_rules,omitempty"`
+	Reviewers                        []*reviewerInput     `json:"reviewers,omitempty"`
 }
 
 type notifyInfo struct {
@@ -576,6 +603,52 @@ func toAttentionSetInputs(in []*gerritpb.AttentionSetInput) []*attentionSetInput
 		out[i] = toAttentionSetInput(x)
 	}
 	return out
+}
+
+type reviewerInput struct {
+	Reviewer string `json:"reviewer"`
+	State    string `json:"state,omitempty"`
+}
+
+func toReviewerInputs(in []*gerritpb.ReviewerInput) []*reviewerInput {
+	if len(in) == 0 {
+		return nil
+	}
+
+	out := make([]*reviewerInput, len(in))
+	for i, x := range in {
+		out[i] = &reviewerInput{
+			Reviewer: x.Reviewer,
+			State:    enumToString(int32(x.State.Number()), gerritpb.ReviewerInput_State_name),
+		}
+	}
+	return out
+}
+
+type reviewResult struct {
+	Labels    map[string]int32              `json:"labels,omitempty"`
+	Reviewers map[string]*addReviewerResult `json:"reviewers,omitempty"`
+}
+
+func (rr *reviewResult) ToProto() (*gerritpb.ReviewResult, error) {
+	result := &gerritpb.ReviewResult{
+		Labels: rr.Labels,
+	}
+	if len(rr.Reviewers) == 0 {
+		return result, nil
+	}
+
+	reviewers := make(map[string]*gerritpb.AddReviewerResult, len(rr.Reviewers))
+	for i, x := range rr.Reviewers {
+		reviewerDetails, err := x.ToProto()
+		if err != nil {
+			return nil, err
+		}
+		reviewers[i] = reviewerDetails
+	}
+	result.Reviewers = reviewers
+
+	return result, nil
 }
 
 type projectInfo struct {
@@ -667,4 +740,35 @@ func (ei *submitRequirementExpressionInfo) ToProto() *gerritpb.SubmitRequirement
 		FailingAtoms: ei.FailingAtoms,
 		ErrorMessage: ei.ErrorMessage,
 	}
+}
+
+type metaDiff struct {
+	Added         *changeInfo `json:"added"`
+	Removed       *changeInfo `json:"removed"`
+	OldChangeInfo *changeInfo `json:"old_change_info"`
+	NewChangeInfo *changeInfo `json:"new_change_info"`
+}
+
+func (md *metaDiff) ToProto() (*gerritpb.MetaDiff, error) {
+	var resp gerritpb.MetaDiff
+	var ci *gerritpb.ChangeInfo
+	var err error
+
+	if ci, err = md.Added.ToProto(); err != nil {
+		return nil, err
+	}
+	resp.Added = ci
+	if ci, err = md.Removed.ToProto(); err != nil {
+		return nil, err
+	}
+	resp.Removed = ci
+	if ci, err = md.OldChangeInfo.ToProto(); err != nil {
+		return nil, err
+	}
+	resp.OldChangeInfo = ci
+	if ci, err = md.NewChangeInfo.ToProto(); err != nil {
+		return nil, err
+	}
+	resp.NewChangeInfo = ci
+	return &resp, nil
 }

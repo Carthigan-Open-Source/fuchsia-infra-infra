@@ -20,7 +20,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -95,6 +95,9 @@ func (c *client) Log(ctx context.Context, req *gitiles.LogRequest, opts ...grpc.
 		ref = fmt.Sprintf("%s..%s", req.ExcludeAncestorsOf, req.Committish)
 	}
 	path := fmt.Sprintf("/%s/+log/%s", url.PathEscape(req.Project), url.PathEscape(ref))
+	if req.Path != "" {
+		path = fmt.Sprintf("%s/%s", path, req.Path)
+	}
 	var resp struct {
 		Log  []commit `json:"log"`
 		Next string   `json:"next"`
@@ -304,11 +307,11 @@ func (c *client) getRaw(ctx context.Context, urlPath string, query url.Values) (
 	}
 	r, err := ctxhttp.Get(ctx, c.Client, u)
 	if err != nil {
-		return http.Header{}, nil, status.Errorf(codes.Unknown, err.Error())
+		return http.Header{}, nil, status.Errorf(codes.Unknown, "%s", err)
 	}
 
 	defer r.Body.Close()
-	body, err := ioutil.ReadAll(r.Body)
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return r.Header, nil, status.Errorf(codes.Internal, "could not read response body: %s", err)
 	}
@@ -318,7 +321,7 @@ func (c *client) getRaw(ctx context.Context, urlPath string, query url.Values) (
 		return r.Header, bytes.TrimPrefix(body, jsonPrefix), nil
 
 	case http.StatusBadRequest:
-		return r.Header, body, status.Errorf(codes.InvalidArgument, string(body))
+		return r.Header, body, status.Errorf(codes.InvalidArgument, "%s", string(body))
 
 	case http.StatusForbidden:
 		return r.Header, body, status.Errorf(codes.PermissionDenied, "permission denied")
@@ -329,6 +332,9 @@ func (c *client) getRaw(ctx context.Context, urlPath string, query url.Values) (
 	case http.StatusTooManyRequests:
 		logging.Errorf(ctx, "Gitiles quota error.\nResponse headers: %v\nResponse body: %s", r.Header, body)
 		return r.Header, body, status.Errorf(codes.ResourceExhausted, "insufficient Gitiles quota")
+
+	case http.StatusBadGateway:
+		return r.Header, body, status.Errorf(codes.Unavailable, "bad gateway")
 
 	case http.StatusServiceUnavailable:
 		return r.Header, body, status.Errorf(codes.Unavailable, "service unavailable")

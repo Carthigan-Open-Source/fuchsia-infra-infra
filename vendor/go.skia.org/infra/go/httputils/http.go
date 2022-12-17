@@ -432,6 +432,11 @@ func LoggingGzipRequestResponse(h http.Handler) http.Handler {
 	return autogzip.Handle(LoggingRequestResponse(h))
 }
 
+// GzipRequestResponse is middleware that gzips the response.
+func GzipRequestResponse(h http.Handler) http.Handler {
+	return autogzip.Handle(h)
+}
+
 // LoggingRequestResponse records parts of the request and the response to the logs.
 func LoggingRequestResponse(h http.Handler) http.Handler {
 	// Closure to capture the request.
@@ -450,7 +455,8 @@ func LoggingRequestResponse(h http.Handler) http.Handler {
 				http.Error(w, "Error Handing request", http.StatusInternalServerError)
 			}
 		}()
-		defer timer.New(fmt.Sprintf("Request: %s Latency:", r.URL.Path)).Stop()
+
+		defer timer.NewWithMetric(fmt.Sprintf("Request: %s Latency:", r.URL.Path), metrics2.GetFloat64Metric("httputils_latency", map[string]string{"url": r.URL.Path})).Stop()
 		h.ServeHTTP(w, r)
 	}
 
