@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 
@@ -56,12 +58,18 @@ type rptCmd struct {
 	commonFlags
 	gerritChangeID    int64
 	gerritPatchset    int64
+	jsonOutputFile    string
 	LUCIConfigHost    string
 	LUCIConfigPath    string
 	LUCIConfigProject string
+	dryRun            bool
 	force             bool
 	allPresubmit      bool
 	verbose           bool
+}
+
+type BuildersToTrigger struct {
+	Builders []string `json:"builders"`
 }
 
 type LUCIConfigurationFiles struct {
@@ -113,6 +121,18 @@ func (c *rptCmd) Init(defaultAuthOpts auth.Options) {
 		false,
 		"Whether to print all builders to be run.",
 	)
+	c.Flags.StringVar(
+		&c.jsonOutputFile,
+		"json-output",
+		"",
+		"Filepath to write json output to. Use '-' for stdout.",
+	)
+	c.Flags.BoolVar(
+		&c.dryRun,
+		"dry-run",
+		false,
+		"Whether to actually trigger the builders or just print out which builders would have been triggered.",
+	)
 }
 
 func (c *rptCmd) Parse(a subcommands.Application, args []string) error {
@@ -159,6 +179,10 @@ func (c *rptCmd) Run(a subcommands.Application, args []string, _ subcommands.Env
 }
 
 func (c *rptCmd) main() error {
+	if !c.verbose {
+		log.SetOutput(io.Discard)
+	}
+
 	ctx := context.Background()
 
 	buildClient, err := buildbucket.NewBuildsClient(
@@ -209,7 +233,7 @@ func (c *rptCmd) main() error {
 // getLUCIConfigs fetches the LUCI configuration files contained at
 // the project specified in c.LUCIConfigProject and c.LUCIConfigPath
 func (c *rptCmd) getLUCIConfigs(ctx context.Context, gitilesClient gitiles.Client) (LUCIConfigurationFiles, error) {
-	fmt.Println("Downloading LUCI configuration files...")
+	log.Println("Downloading LUCI configuration files...")
 	// Set non-nil values for the configs.
 	commitQueueConfig := &cvpb.Config{}
 	crBuildBucketConfig := &buildbucketpb.BuildbucketCfg{}
@@ -380,20 +404,17 @@ func (c *rptCmd) getMissingBuilders(availablePresubmitBuilders []*buildbucketpb.
 func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbucketpb.BuildsClient, missingBuilders []*buildbucketpb.BuilderID) error {
 	// If we have no builders to trigger, return.
 	if len(missingBuilders) == 0 {
-		fmt.Println("No builders found to trigger.")
+		log.Println("No builders found to trigger.")
 		return nil
 	}
 
 	// Print out list of builders to be triggered for logging.
-	if c.verbose {
-		for _, builder := range missingBuilders {
-			log.Printf("Builder: %s\n", builder.GetBuilder())
-		}
+	for _, builder := range missingBuilders {
+		log.Printf("Builder: %s\n", builder.GetBuilder())
 	}
 
-	// Require command line confirmation.  Automated tools should pass the
-	// -force flag.
-	if !c.force {
+	// Require command line confirmation.  Automated tools should pass the -f flag.
+	if !(c.force || c.dryRun) {
 		// The cost has been calculated roughly on average as of 2022 to be $0.57 per builder triggered
 		// GCE Cost: $0.53/h
 		// Orchestrator builder: 0.45h
@@ -412,6 +433,7 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 
 	// Assemble requests into a batch.
 	var requestBatch []*buildbucketpb.BatchRequest_Request
+	var triggeredBuilders []string
 	for _, builder := range missingBuilders {
 		req := &buildbucketpb.BatchRequest_Request{
 			Request: &buildbucketpb.BatchRequest_Request_ScheduleBuild{
@@ -430,30 +452,65 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 				},
 			},
 		}
+		triggeredBuilders = append(triggeredBuilders, builder.Builder)
 		requestBatch = append(requestBatch, req)
 
 	}
 
-	resp, err := buildClient.Batch(
-		ctx,
-		&buildbucketpb.BatchRequest{
-			Requests: requestBatch,
-		},
-	)
-	if err != nil {
-		return err
-	}
+	if !c.dryRun {
+		resp, err := buildClient.Batch(
+			ctx,
+			&buildbucketpb.BatchRequest{
+				Requests: requestBatch,
+			},
+		)
+		if err != nil {
+			return err
+		}
 
-	if c.verbose {
 		jsonResp, err := json.MarshalIndent(resp, "", "  ")
 		if err != nil {
 			return err
 		}
 
-		fmt.Printf(
+		log.Printf(
 			"BatchRequest response: \n%s",
 			jsonResp,
 		)
+	}
+
+	if c.jsonOutputFile != "" {
+		// Assemble builder data into easy to consume json output.
+		jsonOutput := &BuildersToTrigger{
+			Builders: triggeredBuilders,
+		}
+
+		// Marshal output to json.
+		var rawJSON []byte
+		var err error
+		var f io.WriteCloser = os.Stdout
+		if c.jsonOutputFile != "-" {
+			if f, err = os.Create(c.jsonOutputFile); err != nil {
+				return err
+			}
+			defer f.Close()
+		}
+
+		if c.jsonOutputFile == "-" {
+			rawJSON, err = json.MarshalIndent(jsonOutput, "", "    ")
+			rawJSON = append(rawJSON, '\n')
+		} else {
+			rawJSON, err = json.Marshal(jsonOutput)
+			rawJSON = append(rawJSON, '\n')
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if _, err := f.Write(rawJSON); err != nil {
+			return err
+		}
 	}
 
 	return nil
