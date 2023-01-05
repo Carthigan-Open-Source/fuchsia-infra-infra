@@ -284,6 +284,8 @@ go.chromium.org/luci/common/retry/transient
 go.chromium.org/luci/common/runtime/goroutine
 go.chromium.org/luci/common/runtime/paniccatcher
 go.chromium.org/luci/common/runtime/profiling
+go.chromium.org/luci/common/sync/dispatcher
+go.chromium.org/luci/common/sync/dispatcher/buffer
 go.chromium.org/luci/common/sync/parallel
 go.chromium.org/luci/common/sync/promise
 go.chromium.org/luci/common/system/environ
@@ -306,6 +308,7 @@ go.chromium.org/luci/logdog/common/types
 go.chromium.org/luci/logdog/common/viewer
 go.chromium.org/luci/lucictx
 go.chromium.org/luci/luciexe
+go.chromium.org/luci/luciexe/build
 go.chromium.org/luci/luciexe/exe
 go.chromium.org/luci/resultdb/proto/v1
 go.chromium.org/luci/scheduler/appengine/messages
