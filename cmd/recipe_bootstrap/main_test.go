@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -102,8 +101,8 @@ func TestResolveBuildProperties(t *testing.T) {
 			}
 			integrationDir := t.TempDir()
 			propertiesPath := filepath.Join(
-				generatedDirForBuilder(integrationDir, builder), "properties",
-				builder.Bucket, builder.Builder+".json")
+				integrationDir,
+				propertiesFileForBuilder(builder))
 			jsonProps, err := json.Marshal(test.versionedProperties)
 			if err != nil {
 				t.Fatal(err)
@@ -126,153 +125,32 @@ func TestResolveBuildProperties(t *testing.T) {
 }
 
 func TestReadVersionedProperties(t *testing.T) {
-	t.Parallel()
-
 	builder := &buildbucketpb.BuilderID{
 		Project: "fuchsia", Bucket: "ci", Builder: "bldr",
 	}
 
-	tests := []struct {
-		name string
-		// Mock files in integration.git (mapping from path to contents), with
-		// paths relative to the `generated` subdir corresponding to the
-		// builder's project.
-		files            map[string]string
-		expectProperties map[string]interface{}
-		expectErr        bool
-	}{
-		{
-			name: "properties json file",
-			files: map[string]string{
-				"properties/ci/bldr.json": `{"foo": "bar"}`,
-			},
-			expectProperties: map[string]interface{}{
-				"foo": "bar",
-			},
+	props := map[string]interface{}{
+		"nested_map": map[string]interface{}{
+			"server": "url",
 		},
-		{
-			name: "bucket proto file",
-			files: map[string]string{
-				"builders/ci/bldr.textproto": `
-					swarming {
-						builders {
-							properties:
-							'{'
-							'  "nested_map": {'
-							'    "server": "url"'
-							'  },'
-							'  "number": 1234,'
-							'  "bool": true'
-							'}'
-						}
-					}`,
-			},
-			expectProperties: map[string]interface{}{
-				"nested_map": map[string]interface{}{
-					"server": "url",
-				},
-				"number": float64(1234),
-				"bool":   true,
-			},
-		},
-		{
-			name: "bucket proto file with old-style path",
-			files: map[string]string{
-				"for_review_only/buildbucket/ci/bldr.textproto": `
-					swarming {
-						builders {
-							properties:
-							'{'
-							'  "nested_map": {'
-							'    "server": "url"'
-							'  },'
-							'  "number": 1234,'
-							'  "bool": true'
-							'}'
-						}
-					}`,
-			},
-			expectProperties: map[string]interface{}{
-				"nested_map": map[string]interface{}{
-					"server": "url",
-				},
-				"number": float64(1234),
-				"bool":   true,
-			},
-		},
-		{
-			name: "bucket proto file with multiple builders",
-			files: map[string]string{
-				"builders/ci/bldr.textproto": `
-					swarming {
-						builders {
-							properties: '{"mock_property": ""}'
-						}
-						builders {
-							properties: '{"mock_property": ""}'
-						}
-					}`,
-			},
-			expectErr: true,
-		},
-		{
-			name: "empty bucket proto file",
-			files: map[string]string{
-				"builders/ci/bldr.textproto": ``,
-			},
-			expectErr: true,
-		},
-		{
-			name:      "no property file present",
-			files:     map[string]string{},
-			expectErr: true,
-		},
-		{
-			name: "prefers JSON files to other property file formats",
-			files: map[string]string{
-				"properties/ci/bldr.json": `{"foo": "json_property"}`,
-				"builders/ci/bldr.textproto": `
-					swarming {
-						builders {
-							properties: '{"foo": "builders_proto_property"}'
-						}
-					}`,
-				"for_review_only/buildbucket/ci/bldr.textproto": `
-					swarming {
-						builders {
-							properties: '{"foo": "for_review_only_proto_property"}'
-						}
-					}`,
-			},
-			expectProperties: map[string]interface{}{
-				"foo": "json_property",
-			},
-		},
+		"number": float64(1234),
+		"bool":   true,
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
-			integrationDir := t.TempDir()
-			projectDir := generatedDirForBuilder(integrationDir, builder)
-			for relPath, contents := range test.files {
-				absPath := filepath.Join(
-					append([]string{projectDir}, strings.Split(relPath, "/")...)...)
-				writeFile(t, absPath, []byte(contents))
-			}
-			properties, err := readVersionedProperties(ctx, integrationDir, builder)
-			if err != nil {
-				if !test.expectErr {
-					t.Fatal(err)
-				}
-				return
-			} else if test.expectErr {
-				t.Fatalf("expected error, got nil")
-			}
 
-			if diff := cmp.Diff(test.expectProperties, properties.AsMap()); diff != "" {
-				t.Errorf("readVersionedProperties(): output differs (-want, +got):\n%s", diff)
-			}
-		})
+	integrationDir := t.TempDir()
+
+	writeFile(
+		t,
+		filepath.Join(integrationDir, propertiesFileForBuilder(builder)),
+		mustMarshalJSON(t, props))
+
+	got, err := readVersionedProperties(context.Background(), integrationDir, builder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if diff := cmp.Diff(props, got.AsMap()); diff != "" {
+		t.Errorf("readVersionedProperties() output differs (-want, +got):\n%s", diff)
 	}
 }
 
@@ -284,4 +162,12 @@ func writeFile(t *testing.T, path string, contents []byte) {
 	if err := os.WriteFile(path, contents, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func mustMarshalJSON(t *testing.T, obj interface{}) []byte {
+	res, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }
