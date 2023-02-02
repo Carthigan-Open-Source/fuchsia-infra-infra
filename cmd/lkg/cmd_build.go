@@ -62,7 +62,7 @@ func (c *buildRun) main(a subcommands.Application) error {
 	if err != nil {
 		return fmt.Errorf("failed to query builds: %w", err)
 	}
-	bid, err := getLastKnownGood(builds, c.gitilesRef, func(build *buildbucketpb.Build) interface{} {
+	bid, err := getLastKnownGood(builds, c.gitilesRef, func(build *buildbucketpb.Build) any {
 		return build.Id
 	})
 	if err != nil {

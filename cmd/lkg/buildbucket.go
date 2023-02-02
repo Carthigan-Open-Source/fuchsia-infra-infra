@@ -67,10 +67,10 @@ func (c *buildbucketClientWrapper) GetBuilds(ctx context.Context, builders []*bu
 }
 
 // accessorFunc accesses a value from a Build.
-type accessorFunc func(*buildbucketpb.Build) interface{}
+type accessorFunc func(*buildbucketpb.Build) any
 
 // getLastKnownGood gets the latest common attribute from the input slices of builds.
-func getLastKnownGood(builds [][]*buildbucketpb.Build, gitilesRef string, f accessorFunc) (interface{}, error) {
+func getLastKnownGood(builds [][]*buildbucketpb.Build, gitilesRef string, f accessorFunc) (any, error) {
 	if len(builds) == 0 {
 		return nil, errors.New("input builds is of length 0")
 	}

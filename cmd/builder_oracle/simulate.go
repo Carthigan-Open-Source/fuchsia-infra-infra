@@ -1445,7 +1445,7 @@ func runQuery(
 	ctx context.Context,
 	client *bigquery.Client,
 	query string,
-	params []bigquery.QueryParameter, ptr interface{},
+	params []bigquery.QueryParameter, ptr any,
 ) error {
 	q := client.Query(query)
 	q.Parameters = params

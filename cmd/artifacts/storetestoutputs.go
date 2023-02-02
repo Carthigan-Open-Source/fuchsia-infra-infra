@@ -79,7 +79,7 @@ func (cmd *StoreTestOutputsCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&cmd.testEnv, "testenv", "", "A canonical name for the test environment")
 }
 
-func (cmd *StoreTestOutputsCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+func (cmd *StoreTestOutputsCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	opts, err := cmd.authFlags.Options()
 	if err != nil {
 		log.Println(err)

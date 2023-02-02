@@ -15,13 +15,13 @@ func TestParseBinarySizes(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		raw       map[string]interface{}
+		raw       map[string]any
 		expected  BinarySizes
 		expectErr bool
 	}{
 		{
 			name: "two components",
-			raw: map[string]interface{}{
+			raw: map[string]any{
 				"componentA":             float64(30),
 				"componentA.budget":      float64(50),
 				"componentA.creepBudget": float64(10),
@@ -47,7 +47,7 @@ func TestParseBinarySizes(t *testing.T) {
 		},
 		{
 			name: "unexpected non-float64",
-			raw: map[string]interface{}{
+			raw: map[string]any{
 				"componentA":             "30",
 				"componentA.creepBudget": float64(10),
 				"componentA.owner":       "owner@componentA.dev",
@@ -57,7 +57,7 @@ func TestParseBinarySizes(t *testing.T) {
 		},
 		{
 			name: "missing budget",
-			raw: map[string]interface{}{
+			raw: map[string]any{
 				"componentA":             float64(30),
 				"componentA.creepBudget": float64(10),
 				"componentA.owner":       "owner@componentA.dev",
@@ -67,7 +67,7 @@ func TestParseBinarySizes(t *testing.T) {
 		},
 		{
 			name: "missing creep budget",
-			raw: map[string]interface{}{
+			raw: map[string]any{
 				"componentA":        float64(30),
 				"componentA.budget": float64(50),
 				"componentA.owner":  "owner@componentA.dev",

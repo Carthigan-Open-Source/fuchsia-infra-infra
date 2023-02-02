@@ -78,7 +78,7 @@ func (cmd *CopyCommand) SetFlags(f *flag.FlagSet) {
 	f.BoolVar(&cmd.verbose, "v", false, "Whether to print verbose logs.")
 }
 
-func (cmd *CopyCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+func (cmd *CopyCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	if err := cmd.validateAndExecute(ctx); err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure

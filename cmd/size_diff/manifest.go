@@ -68,7 +68,7 @@ func (c *manifestRun) main() error {
 	}
 
 	var assembly_manifest_url string
-	exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+	exe.ParseProperties(build.Output.Properties, map[string]any{
 		"assembly_manifest_url": &assembly_manifest_url,
 	})
 

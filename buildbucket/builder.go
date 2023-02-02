@@ -38,7 +38,7 @@ func (b *BuilderIDFlag) Set(input string) error {
 }
 
 // Get returns the parsed flag value. The output can be cast as a buildbucketpb.BuilderID.
-func (b BuilderIDFlag) Get() interface{} {
+func (b BuilderIDFlag) Get() any {
 	return &buildbucketpb.BuilderID{
 		Project: b.project,
 		Bucket:  b.bucket,

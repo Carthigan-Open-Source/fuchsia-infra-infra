@@ -130,7 +130,7 @@ func TestGetStorageBucket(t *testing.T) {
 				}
 			}
 
-			compare := func(kind string, expected, actual interface{}) {
+			compare := func(kind string, expected, actual any) {
 				if !reflect.DeepEqual(expected, actual) {
 					t.Errorf("expected %s:\n%+v\nbut got:\n%+v", kind, expected, actual)
 				}

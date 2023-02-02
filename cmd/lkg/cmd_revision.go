@@ -63,7 +63,7 @@ func (c *revisionRun) main(a subcommands.Application) error {
 		return fmt.Errorf("failed to query builds: %w", err)
 	}
 	// Pass an accessorFunc which returns a build's revision.
-	revision, err := getLastKnownGood(builds, c.gitilesRef, func(build *buildbucketpb.Build) interface{} {
+	revision, err := getLastKnownGood(builds, c.gitilesRef, func(build *buildbucketpb.Build) any {
 		// Skip manually triggered builds, which do not have a gitiles commit.
 		if build.Input.GitilesCommit == nil {
 			return nil

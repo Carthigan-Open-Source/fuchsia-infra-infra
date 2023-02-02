@@ -19,25 +19,25 @@ func TestGetStringInputProperty(t *testing.T) {
 
 	tests := []struct {
 		name          string
-		props         map[string]interface{}
+		props         map[string]any
 		expectedValue string
 		expectErr     bool
 	}{
 		{
 			name: "valid string",
-			props: map[string]interface{}{
+			props: map[string]any{
 				"string": "foo",
 			},
 			expectedValue: "foo",
 		},
 		{
 			name:          "unset",
-			props:         map[string]interface{}{},
+			props:         map[string]any{},
 			expectedValue: "",
 		},
 		{
 			name: "invalid value",
-			props: map[string]interface{}{
+			props: map[string]any{
 				"string": 123,
 			},
 			expectErr: true,
@@ -67,25 +67,25 @@ func TestGetBoolInputProperty(t *testing.T) {
 
 	tests := []struct {
 		name          string
-		props         map[string]interface{}
+		props         map[string]any
 		expectedValue bool
 		expectErr     bool
 	}{
 		{
 			name: "valid bool",
-			props: map[string]interface{}{
+			props: map[string]any{
 				"bool": true,
 			},
 			expectedValue: true,
 		},
 		{
 			name:          "unset",
-			props:         map[string]interface{}{},
+			props:         map[string]any{},
 			expectedValue: false,
 		},
 		{
 			name: "invalid value",
-			props: map[string]interface{}{
+			props: map[string]any{
 				"bool": 123,
 			},
 			expectErr: true,
@@ -115,21 +115,21 @@ func TestSetInputProperty(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		props     map[string]interface{}
+		props     map[string]any
 		key       string
-		value     interface{}
+		value     any
 		expectErr bool
 	}{
 		{
 			name:  "string value",
-			props: map[string]interface{}{},
+			props: map[string]any{},
 			key:   "foo",
 			value: "bar",
 		},
 		{
 			name: "overwrite nested value",
-			props: map[string]interface{}{
-				"foo": map[string]interface{}{
+			props: map[string]any{
+				"foo": map[string]any{
 					"foo": "",
 				},
 			},
@@ -170,7 +170,7 @@ func TestGetProtoInputProperty(t *testing.T) {
 	tests := []struct {
 		name  string
 		key   string
-		props map[string]interface{}
+		props map[string]any
 		// We somewhat arbitrarily choose CASReference as the proto message for
 		// testing this general-purpose function because it contains a good mix
 		// of field types, and it's a type that we actually care about reading
@@ -180,7 +180,7 @@ func TestGetProtoInputProperty(t *testing.T) {
 		{
 			name: "property missing",
 			key:  "prop",
-			props: map[string]interface{}{
+			props: map[string]any{
 				"foo": "bar",
 			},
 			expected: &apipb.CASReference{},
@@ -188,10 +188,10 @@ func TestGetProtoInputProperty(t *testing.T) {
 		{
 			name: "property set",
 			key:  "prop",
-			props: map[string]interface{}{
-				"prop": map[string]interface{}{
+			props: map[string]any{
+				"prop": map[string]any{
 					"cas_instance": "cas_instance_name",
-					"digest": map[string]interface{}{
+					"digest": map[string]any{
 						"hash": "abc123",
 						// jsonpb serializes int64 to string.
 						"size_bytes": "587",
@@ -224,7 +224,7 @@ func TestGetProtoInputProperty(t *testing.T) {
 
 // buildWithProperties returns a Build proto object with the given input
 // properties.
-func buildWithProperties(t *testing.T, props map[string]interface{}) *buildbucketpb.Build {
+func buildWithProperties(t *testing.T, props map[string]any) *buildbucketpb.Build {
 	t.Helper()
 	structProps, err := structpb.NewStruct(props)
 	if err != nil {

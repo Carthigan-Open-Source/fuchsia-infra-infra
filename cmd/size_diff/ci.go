@@ -85,8 +85,8 @@ func (c *ciRun) main() error {
 		}
 	}
 
-	var rawCIBinarySizes map[string]interface{}
-	exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+	var rawCIBinarySizes map[string]any
+	exe.ParseProperties(build.Output.Properties, map[string]any{
 		"binary_sizes": &rawCIBinarySizes,
 	})
 	if len(rawCIBinarySizes) == 0 {
@@ -102,7 +102,7 @@ func (c *ciRun) main() error {
 	if err != nil {
 		return err
 	}
-	var rawBinarySizes map[string]interface{}
+	var rawBinarySizes map[string]any
 	if err := json.Unmarshal(jsonInput, &rawBinarySizes); err != nil {
 		return err
 	}

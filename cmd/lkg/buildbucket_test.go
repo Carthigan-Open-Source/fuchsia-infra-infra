@@ -20,7 +20,7 @@ func mockBuild(revision string) *buildbucketpb.Build {
 	}
 }
 
-func revisionAccessor(build *buildbucketpb.Build) interface{} {
+func revisionAccessor(build *buildbucketpb.Build) any {
 	return build.Input.GitilesCommit.Id
 }
 
@@ -30,7 +30,7 @@ func TestGetLastKnownGoodRevision(t *testing.T) {
 		builds      [][]*buildbucketpb.Build
 		gitilesRef  string
 		f           accessorFunc
-		expected    interface{}
+		expected    any
 		expectedErr bool
 	}{
 		{

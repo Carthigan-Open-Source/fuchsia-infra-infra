@@ -81,6 +81,6 @@ func (b *builders) Set(val string) error {
 }
 
 // Get retrieves the flag value.
-func (b builders) Get() interface{} {
+func (b builders) Get() any {
 	return []*buildbucketpb.BuilderID(b)
 }

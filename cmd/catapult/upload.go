@@ -71,7 +71,7 @@ func (cmd *UploadCommand) SetFlags(flags *flag.FlagSet) {
 		"(required) The URL to upload to. Must have the format 'scheme://host[:port]'")
 }
 
-func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+func (cmd *UploadCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	if f.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "missing input file")
 		return subcommands.ExitFailure
@@ -153,7 +153,7 @@ func uploadData(ctx context.Context, catapultURL string, filepath string, timeou
 	// example, when parsing a dynamic schema such as Catapult's
 	// HistogramSet).
 	// TODO(kjharland): use json.Valid after fuchsia's go is updated to v1.10
-	var ignored interface{}
+	var ignored any
 	if err := json.Unmarshal(requestBody, &ignored); err != nil {
 		return fmt.Errorf("input is not valid JSON: %w", err)
 	}

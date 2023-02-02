@@ -319,7 +319,7 @@ func logSuccessfulCommentPost(resp []byte) error {
 	return nil
 }
 
-func post(client *http.Client, dst string, request interface{}, callback func(r []byte) error) error {
+func post(client *http.Client, dst string, request any, callback func(r []byte) error) error {
 	b := &bytes.Buffer{}
 	e := json.NewEncoder(b)
 	if err := e.Encode(request); err != nil {

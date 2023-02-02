@@ -21,31 +21,31 @@ func TestResolveBuildProperties(t *testing.T) {
 
 	tests := []struct {
 		name                string
-		inputProperties     map[string]interface{}
-		versionedProperties map[string]interface{}
-		expectProperties    map[string]interface{}
+		inputProperties     map[string]any
+		versionedProperties map[string]any
+		expectProperties    map[string]any
 		expectErr           bool
 	}{
 		{
 			name:            "passes through versioned properties",
-			inputProperties: map[string]interface{}{},
-			versionedProperties: map[string]interface{}{
+			inputProperties: map[string]any{},
+			versionedProperties: map[string]any{
 				"foo": "bar",
 			},
-			expectProperties: map[string]interface{}{
+			expectProperties: map[string]any{
 				"foo": "bar",
 			},
 		},
 		{
 			name: "request properties override versioned properties",
-			inputProperties: map[string]interface{}{
+			inputProperties: map[string]any{
 				"foo": "request_value",
 			},
-			versionedProperties: map[string]interface{}{
+			versionedProperties: map[string]any{
 				"foo": "versioned_value",
 				"bar": "baz",
 			},
-			expectProperties: map[string]interface{}{
+			expectProperties: map[string]any{
 				"foo": "request_value",
 				"bar": "baz",
 			},
@@ -55,16 +55,16 @@ func TestResolveBuildProperties(t *testing.T) {
 			// versioned value should always override the value in the build
 			// input.
 			name: "versioned recipe property overrides request property",
-			inputProperties: map[string]interface{}{
+			inputProperties: map[string]any{
 				"foo":    "request_foo",
 				"recipe": "request_recipe",
 			},
-			versionedProperties: map[string]interface{}{
+			versionedProperties: map[string]any{
 				"foo":    "versioned_foo",
 				"bar":    "versioned_bar",
 				"recipe": "versioned_recipe",
 			},
-			expectProperties: map[string]interface{}{
+			expectProperties: map[string]any{
 				"foo":    "request_foo",
 				"bar":    "versioned_bar",
 				"recipe": "versioned_recipe",
@@ -74,11 +74,11 @@ func TestResolveBuildProperties(t *testing.T) {
 			// On the off chance that the versioned properties don't specify a
 			// recipe, we should respect the recipe from the build input.
 			name: "request recipe used if no versioned property",
-			inputProperties: map[string]interface{}{
+			inputProperties: map[string]any{
 				"recipe": "request_recipe",
 			},
-			versionedProperties: map[string]interface{}{},
-			expectProperties: map[string]interface{}{
+			versionedProperties: map[string]any{},
+			expectProperties: map[string]any{
 				"recipe": "request_recipe",
 			},
 		},
@@ -129,8 +129,8 @@ func TestReadVersionedProperties(t *testing.T) {
 		Project: "fuchsia", Bucket: "ci", Builder: "bldr",
 	}
 
-	props := map[string]interface{}{
-		"nested_map": map[string]interface{}{
+	props := map[string]any{
+		"nested_map": map[string]any{
 			"server": "url",
 		},
 		"number": float64(1234),
@@ -164,7 +164,7 @@ func writeFile(t *testing.T, path string, contents []byte) {
 	}
 }
 
-func mustMarshalJSON(t *testing.T, obj interface{}) []byte {
+func mustMarshalJSON(t *testing.T, obj any) []byte {
 	res, err := json.Marshal(obj)
 	if err != nil {
 		t.Fatal(err)

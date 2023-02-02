@@ -14,8 +14,8 @@ import (
 )
 
 // Set input property on Build.Input.Properties.
-func SetInputProperty(build *buildbucketpb.Build, key string, value interface{}) error {
-	return exe.WriteProperties(build.Input.Properties, map[string]interface{}{
+func SetInputProperty(build *buildbucketpb.Build, key string, value any) error {
+	return exe.WriteProperties(build.Input.Properties, map[string]any{
 		key: value,
 	})
 }
@@ -24,7 +24,7 @@ func SetInputProperty(build *buildbucketpb.Build, key string, value interface{})
 // If property was not set, returns empty string and a nil error.
 func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, error) {
 	var val string
-	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
+	if err := exe.ParseProperties(build.Input.Properties, map[string]any{
 		key: &val,
 	}); err != nil {
 		return "", fmt.Errorf("failed to read %s property: %w", key, err)
@@ -37,7 +37,7 @@ func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, err
 // error.
 func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) {
 	var val bool
-	if err := exe.ParseProperties(build.Input.Properties, map[string]interface{}{
+	if err := exe.ParseProperties(build.Input.Properties, map[string]any{
 		key: &val,
 	}); err != nil {
 		return false, fmt.Errorf("failed to read %s property: %w", key, err)

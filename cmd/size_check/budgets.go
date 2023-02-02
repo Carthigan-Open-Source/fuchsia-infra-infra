@@ -49,7 +49,7 @@ func (c *budgetsRun) main() error {
 	if err != nil {
 		return err
 	}
-	var rawBinarySizes map[string]interface{}
+	var rawBinarySizes map[string]any
 	if err := json.Unmarshal(jsonInput, &rawBinarySizes); err != nil {
 		return err
 	}

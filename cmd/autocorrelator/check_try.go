@@ -136,7 +136,7 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 		// checking for build failures.
 		if ignoreSkippedBuild {
 			var skipped bool
-			exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+			exe.ParseProperties(build.Output.Properties, map[string]any{
 				"skipped_because_unaffected": &skipped,
 			})
 			if skipped {
@@ -147,7 +147,7 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 		// for test failures.
 		if ignoreSkippedTests {
 			var noWork bool
-			exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+			exe.ParseProperties(build.Output.Properties, map[string]any{
 				"affected_tests_no_work": &noWork,
 			})
 			if noWork {
@@ -158,7 +158,7 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 		// for test failures.
 		if ignoreFailedBuild {
 			var buildFailed bool
-			exe.ParseProperties(build.Output.Properties, map[string]interface{}{
+			exe.ParseProperties(build.Output.Properties, map[string]any{
 				"failed_to_build": &buildFailed,
 			})
 			if buildFailed {

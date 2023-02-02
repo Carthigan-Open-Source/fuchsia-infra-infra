@@ -108,7 +108,7 @@ func (f *fileEdits) Set(val string) error {
 }
 
 // Get retrieves the flag value.
-func (f fileEdits) Get() interface{} {
+func (f fileEdits) Get() any {
 	return []*fileEdit(f)
 }
 

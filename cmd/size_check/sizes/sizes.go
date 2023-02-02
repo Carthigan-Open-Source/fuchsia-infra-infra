@@ -31,7 +31,7 @@ type ComponentMetadata struct {
 //
 // The binary_sizes schema is defined in
 // https://chromium.googlesource.com/infra/gerrit-plugins/binary-size/+/HEAD/README.md.
-func Parse(raw map[string]interface{}) (BinarySizes, error) {
+func Parse(raw map[string]any) (BinarySizes, error) {
 	casted := make(map[string]int64)
 	for k, v := range raw {
 		if strings.HasSuffix(k, ".owner") {

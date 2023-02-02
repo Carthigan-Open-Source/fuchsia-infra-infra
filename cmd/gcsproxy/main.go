@@ -404,7 +404,7 @@ func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // getLimiter returns the limiter associated with a given address and whether
 // the address is allowed to make requests.
 func (h *redirectHandler) getLimiter(addr string) (*rate.Limiter, bool) {
-	var limiter interface{}
+	var limiter any
 	var ok bool
 	if limiter, ok = h.limiters.Load(addr); !ok {
 		// While the full address may have been in the `-allowed` list, its

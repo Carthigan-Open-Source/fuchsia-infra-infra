@@ -39,7 +39,7 @@ func (cmd *ListCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&cmd.build, "build", "", "the ID of the build that produced the artifacts")
 }
 
-func (cmd *ListCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
+func (cmd *ListCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	if err := cmd.validateAndExecute(ctx); err != nil {
 		log.Println(err)
 		return subcommands.ExitFailure
