@@ -68,7 +68,8 @@ type runCmd struct {
 
 // test is a pairing of a test and builder, along with the number of recorded
 // runs and median duration within the time window. The order of the fields here
-// must be kept in sync with the order of the rows returned by the Dremel query.
+// must be kept in sync with the order of the rows returned by the BigQuery
+// query.
 type test struct {
 	Name string `json:"name"`
 
@@ -138,8 +139,8 @@ func (c *runCmd) Run(a subcommands.Application, args []string, _ subcommands.Env
 	return 0
 }
 
-// updateTestDurations fetches the latest test durations from Dremel and uploads
-// them to CIPD.
+// updateTestDurations fetches the latest test durations from BigQuery and
+// uploads them to CIPD.
 func (c *runCmd) main(ctx context.Context) error {
 	if c.dir == "" {
 		return errors.New("flag -dir is required")
@@ -342,10 +343,13 @@ func previousVersionContents(previousDurationsDir string) (map[string][]byte, er
 	contents := make(map[string][]byte)
 	for _, file := range files {
 		name := file.Name()
-		// Skip hidden files and directories to ensure we only read files that we
-		// care about keeping around in the next version, and not any special files
-		// installed by CIPD itself.
-		if strings.HasPrefix(name, ".") || file.IsDir() {
+		// Delete hidden files and directories to ensure the directory only
+		// contains files that we care about keeping around in the next version,
+		// and not any special files installed by CIPD itself.
+		if strings.HasPrefix(name, ".") {
+			if err := os.RemoveAll(name); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(previousDurationsDir, name))
