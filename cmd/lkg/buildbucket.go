@@ -61,7 +61,14 @@ func (c *buildbucketClientWrapper) GetBuilds(ctx context.Context, builders []*bu
 	}
 	builds := make([][]*buildbucketpb.Build, len(builders))
 	for i, resp := range batchResp.Responses {
-		builds[i] = resp.Response.(*buildbucketpb.BatchResponse_Response_SearchBuilds).SearchBuilds.Builds
+		switch resp.Response.(type) {
+		case *buildbucketpb.BatchResponse_Response_SearchBuilds:
+			builds[i] = resp.Response.(*buildbucketpb.BatchResponse_Response_SearchBuilds).SearchBuilds.Builds
+		case *buildbucketpb.BatchResponse_Response_Error:
+			return nil, fmt.Errorf("got batch response error: %s", resp.GetError().String())
+		default:
+			return nil, fmt.Errorf("unexpected response type: %T", resp.Response)
+		}
 	}
 	return builds, nil
 }
