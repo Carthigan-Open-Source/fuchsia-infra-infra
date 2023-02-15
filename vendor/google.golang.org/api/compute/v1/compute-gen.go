@@ -1,4 +1,4 @@
-// Copyright 2022 Google LLC.
+// Copyright 2023 Google LLC.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -1907,9 +1907,10 @@ func (s *AcceleratorTypesScopedListWarningData) MarshalJSON() ([]byte, error) {
 type AccessConfig struct {
 	// ExternalIpv6: The first IPv6 address of the external IPv6 range
 	// associated with this instance, prefix length is stored in
-	// externalIpv6PrefixLength in ipv6AccessConfig. The field is output
-	// only, an IPv6 address from a subnetwork associated with the instance
-	// will be allocated dynamically.
+	// externalIpv6PrefixLength in ipv6AccessConfig. To use a static
+	// external IP address, it must be unused and in the same region as the
+	// instance's zone. If not specified, GCP will automatically assign an
+	// external IPv6 address from the instance's subnetwork.
 	ExternalIpv6 string `json:"externalIpv6,omitempty"`
 
 	// ExternalIpv6PrefixLength: The prefix length of the external IPv6
@@ -2827,6 +2828,68 @@ func (s *AliasIpRange) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
+// AllocationResourceStatus: [Output Only] Contains output only fields.
+type AllocationResourceStatus struct {
+	// SpecificSkuAllocation: Allocation Properties of this reservation.
+	SpecificSkuAllocation *AllocationResourceStatusSpecificSKUAllocation `json:"specificSkuAllocation,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g.
+	// "SpecificSkuAllocation") to unconditionally include in API requests.
+	// By default, fields with empty or default values are omitted from API
+	// requests. However, any non-pointer, non-interface field appearing in
+	// ForceSendFields will be sent to the server regardless of whether the
+	// field is empty or not. This may be used to include empty fields in
+	// Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "SpecificSkuAllocation") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *AllocationResourceStatus) MarshalJSON() ([]byte, error) {
+	type NoMethod AllocationResourceStatus
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+// AllocationResourceStatusSpecificSKUAllocation: Contains Properties
+// set for the reservation.
+type AllocationResourceStatusSpecificSKUAllocation struct {
+	// SourceInstanceTemplateId: ID of the instance template used to
+	// populate reservation properties.
+	SourceInstanceTemplateId string `json:"sourceInstanceTemplateId,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g.
+	// "SourceInstanceTemplateId") to unconditionally include in API
+	// requests. By default, fields with empty or default values are omitted
+	// from API requests. However, any non-pointer, non-interface field
+	// appearing in ForceSendFields will be sent to the server regardless of
+	// whether the field is empty or not. This may be used to include empty
+	// fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "SourceInstanceTemplateId")
+	// to include in API requests with the JSON null value. By default,
+	// fields with empty values are omitted from API requests. However, any
+	// field with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *AllocationResourceStatusSpecificSKUAllocation) MarshalJSON() ([]byte, error) {
+	type NoMethod AllocationResourceStatusSpecificSKUAllocation
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 type AllocationSpecificSKUAllocationAllocatedInstancePropertiesReservedDisk struct {
 	// DiskSizeGb: Specifies the size of the disk in base-2 GB.
 	DiskSizeGb int64 `json:"diskSizeGb,omitempty,string"`
@@ -2927,6 +2990,17 @@ type AllocationSpecificSKUReservation struct {
 
 	// InstanceProperties: The instance properties for the reservation.
 	InstanceProperties *AllocationSpecificSKUAllocationReservedInstanceProperties `json:"instanceProperties,omitempty"`
+
+	// SourceInstanceTemplate: Specifies the instance template to create the
+	// reservation. If you use this field, you must exclude the
+	// instanceProperties field. This field is optional, and it can be a
+	// full or partial URL. For example, the following are all valid URLs to
+	// an instance template: -
+	// https://www.googleapis.com/compute/v1/projects/project
+	// /global/instanceTemplates/instanceTemplate -
+	// projects/project/global/instanceTemplates/instanceTemplate -
+	// global/instanceTemplates/instanceTemplate
+	SourceInstanceTemplate string `json:"sourceInstanceTemplate,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "AssuredCount") to
 	// unconditionally include in API requests. By default, fields with
@@ -5416,12 +5490,16 @@ type BackendService struct {
 	//   "INVALID_LOAD_BALANCING_SCHEME"
 	LoadBalancingScheme string `json:"loadBalancingScheme,omitempty"`
 
-	// LocalityLbPolicies: A list of locality load balancing policies to be
-	// used in order of preference. Either the policy or the customPolicy
-	// field should be set. Overrides any value set in the localityLbPolicy
-	// field. localityLbPolicies is only supported when the BackendService
-	// is referenced by a URL Map that is referenced by a target gRPC proxy
-	// that has the validateForProxyless field set to true.
+	// LocalityLbPolicies: A list of locality load-balancing policies to be
+	// used in order of preference. When you use localityLbPolicies, you
+	// must set at least one value for either the
+	// localityLbPolicies[].policy or the localityLbPolicies[].customPolicy
+	// field. localityLbPolicies overrides any value set in the
+	// localityLbPolicy field. For an example of how to use this field, see
+	// Define a list of preferred policies. Caution: This field and its
+	// children are intended for use in a service mesh that includes gRPC
+	// clients only. Envoy proxies can't use backend services that have this
+	// configuration.
 	LocalityLbPolicies []*BackendServiceLocalityLoadBalancingPolicyConfig `json:"localityLbPolicies,omitempty"`
 
 	// LocalityLbPolicy: The load balancing algorithm used within the scope
@@ -5473,6 +5551,16 @@ type BackendService struct {
 	// of the requests.
 	//   "ROUND_ROBIN" - This is a simple policy in which each healthy
 	// backend is selected in round robin order. This is the default.
+	//   "WEIGHTED_MAGLEV" - Per-instance weighted Load Balancing via health
+	// check reported weights. If set, the Backend Service must configure a
+	// non legacy HTTP-based Health Check, and health check replies are
+	// expected to contain non-standard HTTP response header field
+	// X-Load-Balancing-Endpoint-Weight to specify the per-instance weights.
+	// If set, Load Balancing is weighted based on the per-instance weights
+	// reported in the last processed health check replies, as long as every
+	// instance either reported a valid weight or had UNAVAILABLE_WEIGHT.
+	// Otherwise, Load Balancing remains equal-weight. This option is only
+	// supported in Network Load Balancing.
 	LocalityLbPolicy string `json:"localityLbPolicy,omitempty"`
 
 	// LogConfig: This field denotes the logging options for the load
@@ -6551,12 +6639,13 @@ type BackendServiceLocalityLoadBalancingPolicyConfigCustomPolicy struct {
 	// understood by a locally installed custom policy implementation.
 	Data string `json:"data,omitempty"`
 
-	// Name: Identifies the custom policy. The value should match the type
-	// the custom implementation is registered with on the gRPC clients. It
-	// should follow protocol buffer message naming conventions and include
-	// the full path (e.g. myorg.CustomLbPolicy). The maximum length is 256
-	// characters. Note that specifying the same custom policy more than
-	// once for a backend is not a valid configuration and will be rejected.
+	// Name: Identifies the custom policy. The value should match the name
+	// of a custom implementation registered on the gRPC clients. It should
+	// follow protocol buffer message naming conventions and include the
+	// full path (for example, myorg.CustomLbPolicy). The maximum length is
+	// 256 characters. Do not specify the same custom policy more than once
+	// for a backend. If you do, the configuration is rejected. For an
+	// example of how to use this field, see Use a custom policy.
 	Name string `json:"name,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Data") to
@@ -6585,12 +6674,11 @@ func (s *BackendServiceLocalityLoadBalancingPolicyConfigCustomPolicy) MarshalJSO
 // BackendServiceLocalityLoadBalancingPolicyConfigPolicy: The
 // configuration for a built-in load balancing policy.
 type BackendServiceLocalityLoadBalancingPolicyConfigPolicy struct {
-	// Name: The name of a locality load balancer policy to be used. The
-	// value should be one of the predefined ones as supported by
-	// localityLbPolicy, although at the moment only ROUND_ROBIN is
-	// supported. This field should only be populated when the customPolicy
-	// field is not used. Note that specifying the same policy more than
-	// once for a backend is not a valid configuration and will be rejected.
+	// Name: The name of a locality load-balancing policy. Valid values
+	// include ROUND_ROBIN and, for Java clients, LEAST_REQUEST. For
+	// information about these values, see the description of
+	// localityLbPolicy. Do not specify the same policy more than once for a
+	// backend. If you do, the configuration is rejected.
 	//
 	// Possible values:
 	//   "INVALID_LB_POLICY"
@@ -6613,6 +6701,16 @@ type BackendServiceLocalityLoadBalancingPolicyConfigPolicy struct {
 	// of the requests.
 	//   "ROUND_ROBIN" - This is a simple policy in which each healthy
 	// backend is selected in round robin order. This is the default.
+	//   "WEIGHTED_MAGLEV" - Per-instance weighted Load Balancing via health
+	// check reported weights. If set, the Backend Service must configure a
+	// non legacy HTTP-based Health Check, and health check replies are
+	// expected to contain non-standard HTTP response header field
+	// X-Load-Balancing-Endpoint-Weight to specify the per-instance weights.
+	// If set, Load Balancing is weighted based on the per-instance weights
+	// reported in the last processed health check replies, as long as every
+	// instance either reported a valid weight or had UNAVAILABLE_WEIGHT.
+	// Otherwise, Load Balancing remains equal-weight. This option is only
+	// supported in Network Load Balancing.
 	Name string `json:"name,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Name") to
@@ -6644,6 +6742,25 @@ type BackendServiceLogConfig struct {
 	// Enable: Denotes whether to enable logging for the load balancer
 	// traffic served by this backend service. The default value is false.
 	Enable bool `json:"enable,omitempty"`
+
+	// OptionalFields: This field can only be specified if logging is
+	// enabled for this backend service and "logConfig.optionalMode" was set
+	// to CUSTOM. Contains a list of optional fields you want to include in
+	// the logs. For example: serverInstance, serverGkeDetails.cluster,
+	// serverGkeDetails.pod.podNamespace
+	OptionalFields []string `json:"optionalFields,omitempty"`
+
+	// OptionalMode: This field can only be specified if logging is enabled
+	// for this backend service. Configures whether all, none or a subset of
+	// optional fields should be added to the reported logs. One of
+	// [INCLUDE_ALL_OPTIONAL, EXCLUDE_ALL_OPTIONAL, CUSTOM]. Default is
+	// EXCLUDE_ALL_OPTIONAL.
+	//
+	// Possible values:
+	//   "CUSTOM" - A subset of optional fields.
+	//   "EXCLUDE_ALL_OPTIONAL" - None optional fields.
+	//   "INCLUDE_ALL_OPTIONAL" - All optional fields.
+	OptionalMode string `json:"optionalMode,omitempty"`
 
 	// SampleRate: This field can only be specified if logging is enabled
 	// for this backend service. The value of the field must be in [0, 1].
@@ -7162,7 +7279,9 @@ type Binding struct {
 	// (https://cloud.google.com/kubernetes-engine/docs/how-to/kubernetes-service-accounts).
 	// For example, `my-project.svc.id.goog[my-namespace/my-kubernetes-sa]`.
 	// * `group:{emailid}`: An email address that represents a Google group.
-	// For example, `admins@example.com`. *
+	// For example, `admins@example.com`. * `domain:{domain}`: The G Suite
+	// domain (primary) that represents all the users of that domain. For
+	// example, `google.com` or `example.com`. *
 	// `deleted:user:{emailid}?uid={uniqueid}`: An email address (plus
 	// unique identifier) representing a user that has been recently
 	// deleted. For example, `alice@example.com?uid=123456789012345678901`.
@@ -7179,9 +7298,7 @@ type Binding struct {
 	// that has been recently deleted. For example,
 	// `admins@example.com?uid=123456789012345678901`. If the group is
 	// recovered, this value reverts to `group:{emailid}` and the recovered
-	// group retains the role in the binding. * `domain:{domain}`: The G
-	// Suite domain (primary) that represents all the users of that domain.
-	// For example, `google.com` or `example.com`.
+	// group retains the role in the binding.
 	Members []string `json:"members,omitempty"`
 
 	// Role: Role that is assigned to the list of `members`, or principals.
@@ -7570,7 +7687,8 @@ type Commitment struct {
 	//
 	// Possible values:
 	//   "ACTIVE"
-	//   "CANCELLED"
+	//   "CANCELLED" - Deprecate CANCELED status. Will use separate status
+	// to differentiate cancel by mergeCud or manual cancellation.
 	//   "CREATING"
 	//   "EXPIRED"
 	//   "NOT_YET_ACTIVE"
@@ -7590,6 +7708,7 @@ type Commitment struct {
 	//   "ACCELERATOR_OPTIMIZED"
 	//   "COMPUTE_OPTIMIZED"
 	//   "COMPUTE_OPTIMIZED_C2D"
+	//   "COMPUTE_OPTIMIZED_C3"
 	//   "GENERAL_PURPOSE"
 	//   "GENERAL_PURPOSE_E2"
 	//   "GENERAL_PURPOSE_N2"
@@ -12073,8 +12192,7 @@ func (s *FirewallPolicyListWarningData) MarshalJSON() ([]byte, error) {
 // matches this condition (allow or deny).
 type FirewallPolicyRule struct {
 	// Action: The Action to perform when the client connection triggers the
-	// rule. Can currently be either "allow" or "deny()" where valid values
-	// for status are 403, 404, and 502.
+	// rule. Valid actions are "allow", "deny" and "goto_next".
 	Action string `json:"action,omitempty"`
 
 	// Description: An optional description for this resource.
@@ -12633,13 +12751,15 @@ type ForwardingRule struct {
 	// traffic. For regional forwarding rules, this target must be in the
 	// same region as the forwarding rule. For global forwarding rules, this
 	// target must be a global load balancing resource. The forwarded
-	// traffic must be of a type appropriate to the target object. For more
-	// information, see the "Target" column in Port specifications
+	// traffic must be of a type appropriate to the target object. - For
+	// load balancers, see the "Target" column in Port specifications
 	// (https://cloud.google.com/load-balancing/docs/forwarding-rule-concepts#ip_address_specifications).
-	// For Private Service Connect forwarding rules that forward traffic to
-	// Google APIs, provide the name of a supported Google API bundle: -
+	// - For Private Service Connect forwarding rules that forward traffic
+	// to Google APIs, provide the name of a supported Google API bundle: -
 	// vpc-sc - APIs that support VPC Service Controls. - all-apis - All
-	// supported Google APIs.
+	// supported Google APIs. - For Private Service Connect forwarding rules
+	// that forward traffic to managed services, the target must be a
+	// service attachment.
 	Target string `json:"target,omitempty"`
 
 	// ServerResponse contains the HTTP response code and headers from the
@@ -13660,6 +13780,7 @@ type GuestOsFeature struct {
 	//   "MULTI_IP_SUBNET"
 	//   "SECURE_BOOT"
 	//   "SEV_CAPABLE"
+	//   "SEV_SNP_CAPABLE"
 	//   "UEFI_COMPATIBLE"
 	//   "VIRTIO_SCSI_MULTIQUEUE"
 	//   "WINDOWS"
@@ -22148,8 +22269,9 @@ type Interconnect struct {
 	// NocContactEmail: Email address to contact the customer NOC for
 	// operations and maintenance notifications regarding this Interconnect.
 	// If specified, this will be used for notifications in addition to all
-	// other forms described, such as Stackdriver logs alerting and Cloud
-	// Notifications.
+	// other forms described, such as Cloud Monitoring logs alerting and
+	// Cloud Notifications. This field is required for users who sign up for
+	// Cloud Interconnect using workforce identity federation.
 	NocContactEmail string `json:"nocContactEmail,omitempty"`
 
 	// OperationalStatus: [Output Only] The current status of this
@@ -22531,7 +22653,7 @@ type InterconnectAttachment struct {
 	Type string `json:"type,omitempty"`
 
 	// VlanTag8021q: The IEEE 802.1Q VLAN tag for this attachment, in the
-	// range 2-4094. Only specified at creation time.
+	// range 2-4093. Only specified at creation time.
 	VlanTag8021q int64 `json:"vlanTag8021q,omitempty"`
 
 	// ServerResponse contains the HTTP response code and headers from the
@@ -29108,7 +29230,10 @@ type NetworkInterface struct {
 	Ipv6AccessType string `json:"ipv6AccessType,omitempty"`
 
 	// Ipv6Address: An IPv6 internal network address for this network
-	// interface.
+	// interface. To use a static internal IP address, it must be unused and
+	// in the same region as the instance's zone. If not specified, GCP will
+	// automatically assign an internal IPv6 address from the instance's
+	// subnetwork.
 	Ipv6Address string `json:"ipv6Address,omitempty"`
 
 	// Kind: [Output Only] Type of the resource. Always
@@ -29133,6 +29258,12 @@ type NetworkInterface struct {
 	// network - projects/project/global/networks/network -
 	// global/networks/default
 	Network string `json:"network,omitempty"`
+
+	// NetworkAttachment: The URL of the network attachment that this
+	// interface should connect to in the following format:
+	// projects/{project_number}/regions/{region_name}/networkAttachments/{ne
+	// twork_attachment_name}.
+	NetworkAttachment string `json:"networkAttachment,omitempty"`
 
 	// NetworkIP: An IPv4 internal IP address to assign to the instance for
 	// this network interface. If not specified by the user, an unused
@@ -36306,6 +36437,7 @@ type Quota struct {
 	//   "N2D_CPUS"
 	//   "N2_CPUS"
 	//   "NETWORKS"
+	//   "NETWORK_ATTACHMENTS"
 	//   "NETWORK_ENDPOINT_GROUPS"
 	//   "NETWORK_FIREWALL_POLICIES"
 	//   "NODE_GROUPS"
@@ -38775,6 +38907,10 @@ type Reservation struct {
 	// The key is defined by user, and the value is resource policy url.
 	// This is to define placement policy with reservation.
 	ResourcePolicies map[string]string `json:"resourcePolicies,omitempty"`
+
+	// ResourceStatus: [Output Only] Status information for Reservation
+	// resource.
+	ResourceStatus *AllocationResourceStatus `json:"resourceStatus,omitempty"`
 
 	// SatisfiesPzs: [Output Only] Reserved for future use.
 	SatisfiesPzs bool `json:"satisfiesPzs,omitempty"`
@@ -43945,7 +44081,12 @@ type SecurityPolicy struct {
 	// internal service policies can be configured to filter HTTP requests
 	// targeting services managed by Traffic Director in a service mesh.
 	// They filter requests before the request is served from the
-	// application. This field can be set only at resource creation time.
+	// application. - CLOUD_ARMOR_NETWORK: Cloud Armor network policies can
+	// be configured to filter packets targeting network load balancing
+	// resources such as backend services, target pools, target instances,
+	// and instances with external IPs. They filter requests before the
+	// request is served from the application. This field can be set only at
+	// resource creation time.
 	//
 	// Possible values:
 	//   "CLOUD_ARMOR"
@@ -44403,18 +44544,19 @@ func (s *SecurityPolicyReference) MarshalJSON() ([]byte, error) {
 // matches this condition (allow or deny).
 type SecurityPolicyRule struct {
 	// Action: The Action to perform when the rule is matched. The following
-	// are the valid actions: - allow: allow access to target. - deny():
-	// deny access to target, returns the HTTP response code specified
-	// (valid values are 403, 404, and 502). - rate_based_ban: limit client
-	// traffic to the configured threshold and ban the client if the traffic
-	// exceeds the threshold. Configure parameters for this action in
-	// RateLimitOptions. Requires rate_limit_options to be set. - redirect:
-	// redirect to a different target. This can either be an internal
-	// reCAPTCHA redirect, or an external URL-based redirect via a 302
-	// response. Parameters for this action can be configured via
-	// redirectOptions. - throttle: limit client traffic to the configured
-	// threshold. Configure parameters for this action in rateLimitOptions.
-	// Requires rate_limit_options to be set for this.
+	// are the valid actions: - allow: allow access to target. -
+	// deny(STATUS): deny access to target, returns the HTTP response code
+	// specified. Valid values for `STATUS` are 403, 404, and 502. -
+	// rate_based_ban: limit client traffic to the configured threshold and
+	// ban the client if the traffic exceeds the threshold. Configure
+	// parameters for this action in RateLimitOptions. Requires
+	// rate_limit_options to be set. - redirect: redirect to a different
+	// target. This can either be an internal reCAPTCHA redirect, or an
+	// external URL-based redirect via a 302 response. Parameters for this
+	// action can be configured via redirectOptions. - throttle: limit
+	// client traffic to the configured threshold. Configure parameters for
+	// this action in rateLimitOptions. Requires rate_limit_options to be
+	// set for this.
 	Action string `json:"action,omitempty"`
 
 	// Description: An optional description of this resource. Provide this
@@ -44671,9 +44813,9 @@ type SecurityPolicyRuleRateLimitOptions struct {
 	// ExceedAction: Action to take for requests that are above the
 	// configured rate limit threshold, to either deny with a specified HTTP
 	// response code, or redirect to a different endpoint. Valid options are
-	// "deny(status)", where valid values for status are 403, 404, 429, and
-	// 502, and "redirect" where the redirect parameters come from
-	// exceedRedirectOptions below.
+	// `deny(STATUS)`, where valid values for `STATUS` are 403, 404, 429,
+	// and 502, and `redirect`, where the redirect parameters come from
+	// `exceedRedirectOptions` below.
 	ExceedAction string `json:"exceedAction,omitempty"`
 
 	// ExceedRedirectOptions: Parameters defining the redirect action that
@@ -46382,8 +46524,8 @@ func (s *SourceDiskEncryptionKey) MarshalJSON() ([]byte, error) {
 // creating the instance template from a source instance.
 type SourceInstanceParams struct {
 	// DiskConfigs: Attached disks configuration. If not provided, defaults
-	// are applied: For boot disk and any other R/W disks, new custom images
-	// will be created from each disk. For read-only disks, they will be
+	// are applied: For boot disk and any other R/W disks, the source images
+	// for each disk will be used. For read-only disks, they will be
 	// attached in read-only mode. Local SSD disks will be created as blank
 	// volumes.
 	DiskConfigs []*DiskInstantiationConfig `json:"diskConfigs,omitempty"`
@@ -56054,7 +56196,7 @@ type VpnGateway struct {
 	// You must always provide an up-to-date fingerprint hash in order to
 	// update or change labels, otherwise the request will fail with error
 	// 412 conditionNotMet. To see the latest fingerprint, make a get()
-	// request to retrieve an VpnGateway.
+	// request to retrieve a VpnGateway.
 	LabelFingerprint string `json:"labelFingerprint,omitempty"`
 
 	// Labels: Labels for this resource. These can only be added or modified
@@ -57690,6 +57832,11 @@ type WafExpressionSetExpression struct {
 	// could also be used to exclude it from the policy in case of false
 	// positive. required
 	Id string `json:"id,omitempty"`
+
+	// Sensitivity: The sensitivity value associated with the WAF rule ID.
+	// This corresponds to the ModSecurity paranoia level, ranging from 1 to
+	// 4. 0 is reserved for opt-in only rules.
+	Sensitivity int64 `json:"sensitivity,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Id") to
 	// unconditionally include in API requests. By default, fields with
@@ -69553,6 +69700,221 @@ func (c *DisksTestIamPermissionsCall) Do(opts ...googleapi.CallOption) (*TestPer
 	//     "https://www.googleapis.com/auth/cloud-platform",
 	//     "https://www.googleapis.com/auth/compute",
 	//     "https://www.googleapis.com/auth/compute.readonly"
+	//   ]
+	// }
+
+}
+
+// method id "compute.disks.update":
+
+type DisksUpdateCall struct {
+	s          *Service
+	project    string
+	zone       string
+	disk       string
+	disk2      *Disk
+	urlParams_ gensupport.URLParams
+	ctx_       context.Context
+	header_    http.Header
+}
+
+// Update: Updates the specified disk with the data included in the
+// request. The update is performed only on selected fields included as
+// part of update-mask. Only the following fields can be modified:
+// user_license.
+//
+// - disk: The disk name for this request.
+// - project: Project ID for this request.
+// - zone: The name of the zone for this request.
+func (r *DisksService) Update(project string, zone string, disk string, disk2 *Disk) *DisksUpdateCall {
+	c := &DisksUpdateCall{s: r.s, urlParams_: make(gensupport.URLParams)}
+	c.project = project
+	c.zone = zone
+	c.disk = disk
+	c.disk2 = disk2
+	return c
+}
+
+// Paths sets the optional parameter "paths":
+func (c *DisksUpdateCall) Paths(paths ...string) *DisksUpdateCall {
+	c.urlParams_.SetMulti("paths", append([]string{}, paths...))
+	return c
+}
+
+// RequestId sets the optional parameter "requestId": An optional
+// request ID to identify requests. Specify a unique request ID so that
+// if you must retry your request, the server will know to ignore the
+// request if it has already been completed. For example, consider a
+// situation where you make an initial request and the request times
+// out. If you make the request again with the same request ID, the
+// server can check if original operation with the same request ID was
+// received, and if so, will ignore the second request. This prevents
+// clients from accidentally creating duplicate commitments. The request
+// ID must be a valid UUID with the exception that zero UUID is not
+// supported ( 00000000-0000-0000-0000-000000000000).
+func (c *DisksUpdateCall) RequestId(requestId string) *DisksUpdateCall {
+	c.urlParams_.Set("requestId", requestId)
+	return c
+}
+
+// UpdateMask sets the optional parameter "updateMask": update_mask
+// indicates fields to be updated as part of this request.
+func (c *DisksUpdateCall) UpdateMask(updateMask string) *DisksUpdateCall {
+	c.urlParams_.Set("updateMask", updateMask)
+	return c
+}
+
+// Fields allows partial responses to be retrieved. See
+// https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
+// for more information.
+func (c *DisksUpdateCall) Fields(s ...googleapi.Field) *DisksUpdateCall {
+	c.urlParams_.Set("fields", googleapi.CombineFields(s))
+	return c
+}
+
+// Context sets the context to be used in this call's Do method. Any
+// pending HTTP request will be aborted if the provided context is
+// canceled.
+func (c *DisksUpdateCall) Context(ctx context.Context) *DisksUpdateCall {
+	c.ctx_ = ctx
+	return c
+}
+
+// Header returns an http.Header that can be modified by the caller to
+// add HTTP headers to the request.
+func (c *DisksUpdateCall) Header() http.Header {
+	if c.header_ == nil {
+		c.header_ = make(http.Header)
+	}
+	return c.header_
+}
+
+func (c *DisksUpdateCall) doRequest(alt string) (*http.Response, error) {
+	reqHeaders := make(http.Header)
+	reqHeaders.Set("x-goog-api-client", "gl-go/"+gensupport.GoVersion()+" gdcl/"+internal.Version)
+	for k, v := range c.header_ {
+		reqHeaders[k] = v
+	}
+	reqHeaders.Set("User-Agent", c.s.userAgent())
+	var body io.Reader = nil
+	body, err := googleapi.WithoutDataWrapper.JSONReader(c.disk2)
+	if err != nil {
+		return nil, err
+	}
+	reqHeaders.Set("Content-Type", "application/json")
+	c.urlParams_.Set("alt", alt)
+	c.urlParams_.Set("prettyPrint", "false")
+	urls := googleapi.ResolveRelative(c.s.BasePath, "projects/{project}/zones/{zone}/disks/{disk}")
+	urls += "?" + c.urlParams_.Encode()
+	req, err := http.NewRequest("PATCH", urls, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = reqHeaders
+	googleapi.Expand(req.URL, map[string]string{
+		"project": c.project,
+		"zone":    c.zone,
+		"disk":    c.disk,
+	})
+	return gensupport.SendRequest(c.ctx_, c.s.client, req)
+}
+
+// Do executes the "compute.disks.update" call.
+// Exactly one of *Operation or error will be non-nil. Any non-2xx
+// status code is an error. Response headers are in either
+// *Operation.ServerResponse.Header or (if a response was returned at
+// all) in error.(*googleapi.Error).Header. Use googleapi.IsNotModified
+// to check whether the returned error was because
+// http.StatusNotModified was returned.
+func (c *DisksUpdateCall) Do(opts ...googleapi.CallOption) (*Operation, error) {
+	gensupport.SetOptions(c.urlParams_, opts...)
+	res, err := c.doRequest("json")
+	if res != nil && res.StatusCode == http.StatusNotModified {
+		if res.Body != nil {
+			res.Body.Close()
+		}
+		return nil, gensupport.WrapError(&googleapi.Error{
+			Code:   res.StatusCode,
+			Header: res.Header,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer googleapi.CloseBody(res)
+	if err := googleapi.CheckResponse(res); err != nil {
+		return nil, gensupport.WrapError(err)
+	}
+	ret := &Operation{
+		ServerResponse: googleapi.ServerResponse{
+			Header:         res.Header,
+			HTTPStatusCode: res.StatusCode,
+		},
+	}
+	target := &ret
+	if err := gensupport.DecodeResponse(target, res); err != nil {
+		return nil, err
+	}
+	return ret, nil
+	// {
+	//   "description": "Updates the specified disk with the data included in the request. The update is performed only on selected fields included as part of update-mask. Only the following fields can be modified: user_license.",
+	//   "flatPath": "projects/{project}/zones/{zone}/disks/{disk}",
+	//   "httpMethod": "PATCH",
+	//   "id": "compute.disks.update",
+	//   "parameterOrder": [
+	//     "project",
+	//     "zone",
+	//     "disk"
+	//   ],
+	//   "parameters": {
+	//     "disk": {
+	//       "description": "The disk name for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?|[1-9][0-9]{0,19}",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "paths": {
+	//       "location": "query",
+	//       "repeated": true,
+	//       "type": "string"
+	//     },
+	//     "project": {
+	//       "description": "Project ID for this request.",
+	//       "location": "path",
+	//       "pattern": "(?:(?:[-a-z0-9]{1,63}\\.)*(?:[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?):)?(?:[0-9]{1,19}|(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?))",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "requestId": {
+	//       "description": "An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. For example, consider a situation where you make an initial request and the request times out. If you make the request again with the same request ID, the server can check if original operation with the same request ID was received, and if so, will ignore the second request. This prevents clients from accidentally creating duplicate commitments. The request ID must be a valid UUID with the exception that zero UUID is not supported ( 00000000-0000-0000-0000-000000000000).",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "updateMask": {
+	//       "description": "update_mask indicates fields to be updated as part of this request.",
+	//       "format": "google-fieldmask",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "zone": {
+	//       "description": "The name of the zone for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?",
+	//       "required": true,
+	//       "type": "string"
+	//     }
+	//   },
+	//   "path": "projects/{project}/zones/{zone}/disks/{disk}",
+	//   "request": {
+	//     "$ref": "Disk"
+	//   },
+	//   "response": {
+	//     "$ref": "Operation"
+	//   },
+	//   "scopes": [
+	//     "https://www.googleapis.com/auth/cloud-platform",
+	//     "https://www.googleapis.com/auth/compute"
 	//   ]
 	// }
 
@@ -139407,6 +139769,221 @@ func (c *RegionDisksTestIamPermissionsCall) Do(opts ...googleapi.CallOption) (*T
 	//     "https://www.googleapis.com/auth/cloud-platform",
 	//     "https://www.googleapis.com/auth/compute",
 	//     "https://www.googleapis.com/auth/compute.readonly"
+	//   ]
+	// }
+
+}
+
+// method id "compute.regionDisks.update":
+
+type RegionDisksUpdateCall struct {
+	s          *Service
+	project    string
+	region     string
+	disk       string
+	disk2      *Disk
+	urlParams_ gensupport.URLParams
+	ctx_       context.Context
+	header_    http.Header
+}
+
+// Update: Update the specified disk with the data included in the
+// request. Update is performed only on selected fields included as part
+// of update-mask. Only the following fields can be modified:
+// user_license.
+//
+// - disk: The disk name for this request.
+// - project: Project ID for this request.
+// - region: The name of the region for this request.
+func (r *RegionDisksService) Update(project string, region string, disk string, disk2 *Disk) *RegionDisksUpdateCall {
+	c := &RegionDisksUpdateCall{s: r.s, urlParams_: make(gensupport.URLParams)}
+	c.project = project
+	c.region = region
+	c.disk = disk
+	c.disk2 = disk2
+	return c
+}
+
+// Paths sets the optional parameter "paths":
+func (c *RegionDisksUpdateCall) Paths(paths ...string) *RegionDisksUpdateCall {
+	c.urlParams_.SetMulti("paths", append([]string{}, paths...))
+	return c
+}
+
+// RequestId sets the optional parameter "requestId": An optional
+// request ID to identify requests. Specify a unique request ID so that
+// if you must retry your request, the server will know to ignore the
+// request if it has already been completed. For example, consider a
+// situation where you make an initial request and the request times
+// out. If you make the request again with the same request ID, the
+// server can check if original operation with the same request ID was
+// received, and if so, will ignore the second request. This prevents
+// clients from accidentally creating duplicate commitments. The request
+// ID must be a valid UUID with the exception that zero UUID is not
+// supported ( 00000000-0000-0000-0000-000000000000).
+func (c *RegionDisksUpdateCall) RequestId(requestId string) *RegionDisksUpdateCall {
+	c.urlParams_.Set("requestId", requestId)
+	return c
+}
+
+// UpdateMask sets the optional parameter "updateMask": update_mask
+// indicates fields to be updated as part of this request.
+func (c *RegionDisksUpdateCall) UpdateMask(updateMask string) *RegionDisksUpdateCall {
+	c.urlParams_.Set("updateMask", updateMask)
+	return c
+}
+
+// Fields allows partial responses to be retrieved. See
+// https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
+// for more information.
+func (c *RegionDisksUpdateCall) Fields(s ...googleapi.Field) *RegionDisksUpdateCall {
+	c.urlParams_.Set("fields", googleapi.CombineFields(s))
+	return c
+}
+
+// Context sets the context to be used in this call's Do method. Any
+// pending HTTP request will be aborted if the provided context is
+// canceled.
+func (c *RegionDisksUpdateCall) Context(ctx context.Context) *RegionDisksUpdateCall {
+	c.ctx_ = ctx
+	return c
+}
+
+// Header returns an http.Header that can be modified by the caller to
+// add HTTP headers to the request.
+func (c *RegionDisksUpdateCall) Header() http.Header {
+	if c.header_ == nil {
+		c.header_ = make(http.Header)
+	}
+	return c.header_
+}
+
+func (c *RegionDisksUpdateCall) doRequest(alt string) (*http.Response, error) {
+	reqHeaders := make(http.Header)
+	reqHeaders.Set("x-goog-api-client", "gl-go/"+gensupport.GoVersion()+" gdcl/"+internal.Version)
+	for k, v := range c.header_ {
+		reqHeaders[k] = v
+	}
+	reqHeaders.Set("User-Agent", c.s.userAgent())
+	var body io.Reader = nil
+	body, err := googleapi.WithoutDataWrapper.JSONReader(c.disk2)
+	if err != nil {
+		return nil, err
+	}
+	reqHeaders.Set("Content-Type", "application/json")
+	c.urlParams_.Set("alt", alt)
+	c.urlParams_.Set("prettyPrint", "false")
+	urls := googleapi.ResolveRelative(c.s.BasePath, "projects/{project}/regions/{region}/disks/{disk}")
+	urls += "?" + c.urlParams_.Encode()
+	req, err := http.NewRequest("PATCH", urls, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = reqHeaders
+	googleapi.Expand(req.URL, map[string]string{
+		"project": c.project,
+		"region":  c.region,
+		"disk":    c.disk,
+	})
+	return gensupport.SendRequest(c.ctx_, c.s.client, req)
+}
+
+// Do executes the "compute.regionDisks.update" call.
+// Exactly one of *Operation or error will be non-nil. Any non-2xx
+// status code is an error. Response headers are in either
+// *Operation.ServerResponse.Header or (if a response was returned at
+// all) in error.(*googleapi.Error).Header. Use googleapi.IsNotModified
+// to check whether the returned error was because
+// http.StatusNotModified was returned.
+func (c *RegionDisksUpdateCall) Do(opts ...googleapi.CallOption) (*Operation, error) {
+	gensupport.SetOptions(c.urlParams_, opts...)
+	res, err := c.doRequest("json")
+	if res != nil && res.StatusCode == http.StatusNotModified {
+		if res.Body != nil {
+			res.Body.Close()
+		}
+		return nil, gensupport.WrapError(&googleapi.Error{
+			Code:   res.StatusCode,
+			Header: res.Header,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer googleapi.CloseBody(res)
+	if err := googleapi.CheckResponse(res); err != nil {
+		return nil, gensupport.WrapError(err)
+	}
+	ret := &Operation{
+		ServerResponse: googleapi.ServerResponse{
+			Header:         res.Header,
+			HTTPStatusCode: res.StatusCode,
+		},
+	}
+	target := &ret
+	if err := gensupport.DecodeResponse(target, res); err != nil {
+		return nil, err
+	}
+	return ret, nil
+	// {
+	//   "description": "Update the specified disk with the data included in the request. Update is performed only on selected fields included as part of update-mask. Only the following fields can be modified: user_license.",
+	//   "flatPath": "projects/{project}/regions/{region}/disks/{disk}",
+	//   "httpMethod": "PATCH",
+	//   "id": "compute.regionDisks.update",
+	//   "parameterOrder": [
+	//     "project",
+	//     "region",
+	//     "disk"
+	//   ],
+	//   "parameters": {
+	//     "disk": {
+	//       "description": "The disk name for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?|[1-9][0-9]{0,19}",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "paths": {
+	//       "location": "query",
+	//       "repeated": true,
+	//       "type": "string"
+	//     },
+	//     "project": {
+	//       "description": "Project ID for this request.",
+	//       "location": "path",
+	//       "pattern": "(?:(?:[-a-z0-9]{1,63}\\.)*(?:[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?):)?(?:[0-9]{1,19}|(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?))",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "region": {
+	//       "description": "The name of the region for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "requestId": {
+	//       "description": "An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. For example, consider a situation where you make an initial request and the request times out. If you make the request again with the same request ID, the server can check if original operation with the same request ID was received, and if so, will ignore the second request. This prevents clients from accidentally creating duplicate commitments. The request ID must be a valid UUID with the exception that zero UUID is not supported ( 00000000-0000-0000-0000-000000000000).",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "updateMask": {
+	//       "description": "update_mask indicates fields to be updated as part of this request.",
+	//       "format": "google-fieldmask",
+	//       "location": "query",
+	//       "type": "string"
+	//     }
+	//   },
+	//   "path": "projects/{project}/regions/{region}/disks/{disk}",
+	//   "request": {
+	//     "$ref": "Disk"
+	//   },
+	//   "response": {
+	//     "$ref": "Operation"
+	//   },
+	//   "scopes": [
+	//     "https://www.googleapis.com/auth/cloud-platform",
+	//     "https://www.googleapis.com/auth/compute"
 	//   ]
 	// }
 

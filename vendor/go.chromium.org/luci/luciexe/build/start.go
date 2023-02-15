@@ -39,11 +39,11 @@ import (
 // You must End the returned State. To automatically map errors and panics to
 // their correct visual representation, End the State like:
 //
-//    var err error
-//    state, ctx := build.Start(ctx, initialBuild, ...)
-//    defer func() { state.End(err) }()
+//	var err error
+//	state, ctx := build.Start(ctx, initialBuild, ...)
+//	defer func() { state.End(err) }()
 //
-//    err = opThatErrsOrPanics(ctx)
+//	err = opThatErrsOrPanics(ctx)
 //
 // NOTE: A panic will still crash the program as usual. This does NOT
 // `recover()` the panic. Please use conventional Go error handling and control
@@ -61,11 +61,10 @@ func Start(ctx context.Context, initial *bbpb.Build, opts ...StartOption) (*Stat
 
 	outputReservationKeys := propModifierReservations.locs.snap()
 
-	ret := &State{
-		buildPb:          initial,
-		logClosers:       map[string]func() error{},
-		outputProperties: make(map[string]*outputPropertyState, len(outputReservationKeys)),
-	}
+	logClosers := map[string]func() error{}
+	outputProps := make(map[string]*outputPropertyState, len(outputReservationKeys))
+	ret := newState(initial, logClosers, outputProps)
+
 	for ns := range outputReservationKeys {
 		ret.outputProperties[ns] = &outputPropertyState{}
 	}

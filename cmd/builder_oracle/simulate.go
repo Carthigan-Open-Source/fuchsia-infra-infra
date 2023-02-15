@@ -77,12 +77,11 @@ type CIRemoveBuilder struct {
 }
 
 type CQAddBuilder struct {
-	Bucket            string
-	Builder           string
-	ConfigGroup       string
-	Project           string
-	FileRegexpExclude []string
-	FileRegexpInclude []string
+	Bucket      string
+	Builder     string
+	ConfigGroup string
+	Project     string
+	// TODO(catduncan): Respect the builder's location_filters.
 }
 
 type CQRemoveBuilder struct {
@@ -300,12 +299,10 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					return err
 				}
 				c.cqAdd = append(c.cqAdd, CQAddBuilder{
-					Bucket:            bdef.bucket,
-					Builder:           bdef.name,
-					ConfigGroup:       cfg.GetName(),
-					FileRegexpExclude: b.GetLocationRegexpExclude(),
-					FileRegexpInclude: b.GetLocationRegexp(),
-					Project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+					Bucket:      bdef.bucket,
+					Builder:     bdef.name,
+					ConfigGroup: cfg.GetName(),
+					Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 				})
 			}
 		}
@@ -347,12 +344,10 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 						return err
 					}
 					c.cqAdd = append(c.cqAdd, CQAddBuilder{
-						Bucket:            bdef.bucket,
-						Builder:           bdef.name,
-						ConfigGroup:       cfg.GetName(),
-						FileRegexpExclude: b.GetLocationRegexpExclude(),
-						FileRegexpInclude: b.GetLocationRegexp(),
-						Project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+						Bucket:      bdef.bucket,
+						Builder:     bdef.name,
+						ConfigGroup: cfg.GetName(),
+						Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 					})
 				}
 			}
@@ -367,12 +362,10 @@ func (c *simulateCmd) parseCQChanges(baseline, proposed *cvpb.Config) error {
 					if pb.GetIncludableOnly() && !b.GetIncludableOnly() {
 						// Builder was enabled to trigger.
 						c.cqAdd = append(c.cqAdd, CQAddBuilder{
-							Bucket:            bdef.bucket,
-							Builder:           bdef.name,
-							ConfigGroup:       cfg.GetName(),
-							FileRegexpExclude: b.GetLocationRegexpExclude(),
-							FileRegexpInclude: b.GetLocationRegexp(),
-							Project:           cfg.GetGerrit()[0].GetProjects()[0].GetName(),
+							Bucket:      bdef.bucket,
+							Builder:     bdef.name,
+							ConfigGroup: cfg.GetName(),
+							Project:     cfg.GetGerrit()[0].GetProjects()[0].GetName(),
 						})
 					} else if !pb.GetIncludableOnly() && b.GetIncludableOnly() {
 						// Builder was disabled from triggering.
