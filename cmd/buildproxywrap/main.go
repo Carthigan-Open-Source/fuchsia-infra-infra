@@ -30,10 +30,6 @@ import (
 	"github.com/golang/glog"
 )
 
-var (
-	socatPath = flag.String("socat", "socat", "Path to the 'socat' tool.")
-)
-
 // wrapCommand runs `command` with environment `env` in a subprocess,
 // and returns its exit code.
 // The `env` environment contains paths to various socket files used
@@ -62,13 +58,19 @@ func errorToExitCode(err error) int {
 	return 2 // Some other error.
 }
 
-// innerMain is the main routine, that returns an exit code from the subprocess.
+// innerMain is the main routine, that returns an error from the subprocess.
 // Separating this function from main() ensures that all defer calls are
 // executed before os.Exit().
 func innerMain(ctx context.Context) error {
+	var socatPath string
+	var socketDir string
+	flag.StringVar(&socatPath, "socat", "socat", "Path to the 'socat' tool.")
+	flag.StringVar(&socketDir, "socket_dir", "", "Temporary directory for sockets.  If empty, this directory will be automatically chosen.  In all cases, this directory will be cleaned up on exit.")
+
 	flag.Parse()
 	command := flag.Args()
 
+	// TODO: un-hardcode.  Read these from a configuration file.
 	relays := []*socketRelay{
 		{
 			name:             "sponge",
@@ -91,16 +93,19 @@ func innerMain(ctx context.Context) error {
 	}
 
 	// Setup a temporary directory for sockets.
-	tempDir, err := os.MkdirTemp("", "bazel_service_proxy.*")
-	if err != nil {
-		return err
+	if socketDir == "" {
+		var err error
+		socketDir, err = os.MkdirTemp("", "bazel_service_proxy.*")
+		if err != nil {
+			return err
+		}
 	}
-	defer os.RemoveAll(tempDir)
+	defer os.RemoveAll(socketDir)
 
 	finished := make(chan int, 0) // sent after wrapped command completes
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	cmdErr := multiRelayWrap(ctx, relays, tempDir, *socatPath, func(env []string) error {
+	cmdErr := multiRelayWrap(ctx, relays, socketDir, socatPath, func(env []string) error {
 		defer func() {
 			close(finished)
 		}()
