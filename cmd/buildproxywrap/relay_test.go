@@ -47,10 +47,10 @@ func TestRunInterruptOnCancel(t *testing.T) {
 func TestMultiRelayWrap(t *testing.T) {
 	t.Run("wrapped command exit zero", func(t *testing.T) {
 		fakeRelay := socketRelay{
-			name:             "foo",
-			socketFileName:   "foo.sock",
-			socketPathEnvVar: "FOO_socket_path",
-			serverAddr:       "foo-service.googleapis.com:443",
+			Name:             "foo",
+			SocketFileName:   "foo.sock",
+			SocketPathEnvVar: "FOO_socket_path",
+			ServerAddr:       "foo-service.googleapis.com:443",
 		}
 
 		ctx := context.Background()
@@ -73,10 +73,10 @@ func TestMultiRelayWrap(t *testing.T) {
 
 	t.Run("wrapped command exit nonzero", func(t *testing.T) {
 		fakeRelay := socketRelay{
-			name:             "bar",
-			socketFileName:   "bar.sock",
-			socketPathEnvVar: "BAR_socket_path",
-			serverAddr:       "bar-service.googleapis.com:443",
+			Name:             "bar",
+			SocketFileName:   "bar.sock",
+			SocketPathEnvVar: "BAR_socket_path",
+			ServerAddr:       "bar-service.googleapis.com:443",
 		}
 
 		ctx := context.Background()

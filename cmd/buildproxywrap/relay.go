@@ -21,13 +21,13 @@ import (
 // socketRelay contains the parameters for operating a single socket relay.
 type socketRelay struct {
 	// Identifier for this relay, used for logging.
-	name string
+	Name string `json:"name"`
 	// Name of socket file (to be created inside a temporary directory).
-	socketFileName string
+	SocketFileName string `json:"socket_file_name"`
 	// Name of environment variable to export, pointing to the socket file.
-	socketPathEnvVar string
+	SocketPathEnvVar string `json:"socket_path_env_var"`
 	// Remote address of server to connect.
-	serverAddr string
+	ServerAddr string `json:"server_address"`
 
 	// Internal fields follow:
 
@@ -38,8 +38,8 @@ type socketRelay struct {
 // initSocketFile establishes a full path to a socket file.
 // The directory 'tempdir' should already exist.
 func (r *socketRelay) initSocketFile(tempDir string) (string, error) {
-	r.socketFileFullPath = filepath.Join(tempDir, r.socketFileName)
-	glog.V(1).Infof("[%s] using socket file %s", r.name, r.socketFileFullPath)
+	r.socketFileFullPath = filepath.Join(tempDir, r.SocketFileName)
+	glog.V(1).Infof("[%s] using socket file %s", r.Name, r.socketFileFullPath)
 	// remove existing socket first
 	err := os.RemoveAll(r.socketFileFullPath)
 	return r.socketFileFullPath, err
@@ -50,8 +50,8 @@ func (r *socketRelay) env() (string, error) {
 	if r.socketFileFullPath == "" {
 		return "", fmt.Errorf("must call initSocketFile() before env().")
 	}
-	env := fmt.Sprintf("%s=%s", r.socketPathEnvVar, r.socketFileFullPath)
-	glog.V(1).Infof("[%s] env %s", r.name, env)
+	env := fmt.Sprintf("%s=%s", r.SocketPathEnvVar, r.socketFileFullPath)
+	glog.V(1).Infof("[%s] env %s", r.Name, env)
 	return env, nil
 }
 
@@ -104,9 +104,9 @@ func (r *socketRelay) run(ctx context.Context, socatPath string) error {
 		socatPath,
 		// For verbose debugging, pass repeated -d options.
 		fmt.Sprintf("UNIX-LISTEN:%s,unlink-early,fork", r.socketFileFullPath),
-		fmt.Sprintf("TCP:%s", r.serverAddr),
+		fmt.Sprintf("TCP:%s", r.ServerAddr),
 	}
-	return runInterruptOnCancel(ctx, fmt.Sprintf("[%s](relay) ", r.name), command...)
+	return runInterruptOnCancel(ctx, fmt.Sprintf("[%s](relay) ", r.Name), command...)
 }
 
 // multiRelayWrap sets up multiple socket relay processes, sets up an
@@ -136,7 +136,7 @@ func multiRelayWrap(ctx context.Context, relays []*socketRelay, tempDir string, 
 		go func() {
 			defer wg.Done()
 			if err := r.run(ctx, socatPath); err != nil {
-				glog.Errorf("[%s] error running relay: %v", r.name, err)
+				glog.Errorf("[%s] error running relay: %v", r.Name, err)
 			}
 		}()
 	}

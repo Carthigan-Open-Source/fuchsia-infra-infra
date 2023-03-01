@@ -2,27 +2,55 @@
 // Use of this source code is governed by a BSD-style license that can
 // found in the LICENSE file.
 
-// buildproxywrap is a command wrapper that starts/stops build service
-// relays around a command that typically involves bazel.
-//
-// Usage: buildproxywrap -- command...
-//
-//	Service      -> Socket file environment
-//	----------------------------------------------------------------------
-//	sponge       -> BAZEL_sponge_socket_path       (for bazel --bes_proxy)
-//	resultstore  -> BAZEL_resultstore_socket_path  (for bazel --bes_proxy)
-//	RBE          -> BAZEL_rbe_socket_path          (for bazel --remote_proxy)
-//
-// Example: run bazel using remote services through a proxy
-//
-//	(assuming that fx bazel responds to the above environment variables)
-//
-//	buildproxywrap -- fx bazel build --config=remote ...
+/**
+buildproxywrap is a command wrapper that starts/stops build service
+relays around a command that typically involves bazel.
+
+Usage: buildproxywrap --cfg FILE -- command...
+
+An example relay configuration file looks like:
+
+[
+  {
+    "name": "sponge",
+    "socket_file_name": "sponge.sock",
+    "socket_path_env_var": "BAZEL_sponge_socket_path",
+    "server_address": "buildeventservice-pa.googleapis.com:443"
+  },
+  {
+    "name": "resultstore",
+    "socket_file_name": "resultstore.sock",
+    "socket_path_env_var": "BAZEL_resultstore_socket_path",
+    "server_address": "buildeventservice.googleapis.com:443"
+  },
+  {
+    "name": "RBE",
+    "socket_file_name": "rbe.sock",
+    "socket_path_env_var": "BAZEL_rbe_socket_path",
+    "server_address": "remotebuildexecution.googleapis.com:443"
+  }
+]
+
+The above configuration will setup:
+	Service      -> Socket file environment
+	----------------------------------------------------------------------
+	sponge       -> BAZEL_sponge_socket_path       (for bazel --bes_proxy)
+	resultstore  -> BAZEL_resultstore_socket_path  (for bazel --bes_proxy)
+	RBE          -> BAZEL_rbe_socket_path          (for bazel --remote_proxy)
+
+Example: run bazel using remote services through a proxy
+
+	(assuming that fx bazel responds to the above environment variables)
+
+	buildproxywrap ... -- fx bazel build --config=remote ...
+**/
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -64,32 +92,25 @@ func errorToExitCode(err error) int {
 func innerMain(ctx context.Context) error {
 	var socatPath string
 	var socketDir string
+	var configFile string
 	flag.StringVar(&socatPath, "socat", "socat", "Path to the 'socat' tool.")
 	flag.StringVar(&socketDir, "socket_dir", "", "Temporary directory for sockets.  If empty, this directory will be automatically chosen.  In all cases, this directory will be cleaned up on exit.")
-
+	flag.StringVar(&configFile, "cfg", "", "Relay configuration file (required).")
 	flag.Parse()
 	command := flag.Args()
 
-	// TODO: un-hardcode.  Read these from a configuration file.
-	relays := []*socketRelay{
-		{
-			name:             "sponge",
-			socketFileName:   "sponge.sock",
-			socketPathEnvVar: "BAZEL_sponge_socket_path",
-			serverAddr:       "buildeventservice-pa.googleapis.com:443",
-		},
-		{
-			name:             "resultstore",
-			socketFileName:   "resultstore.sock",
-			socketPathEnvVar: "BAZEL_resultstore_socket_path",
-			serverAddr:       "buildeventservice.googleapis.com:443",
-		},
-		{
-			name:             "RBE",
-			socketFileName:   "rbe.sock",
-			socketPathEnvVar: "BAZEL_rbe_socket_path",
-			serverAddr:       "remotebuildexecution.googleapis.com:443",
-		},
+	// Load relay configuration.
+	if configFile == "" {
+		return fmt.Errorf("missing required --cfg flag")
+	}
+	cfgData, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+
+	var relays []*socketRelay
+	if err := json.Unmarshal(cfgData, &relays); err != nil {
+		return fmt.Errorf("failed to parse JSON file %s: %v", configFile, err)
 	}
 
 	// Setup a temporary directory for sockets.
