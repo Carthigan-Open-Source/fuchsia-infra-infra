@@ -38,6 +38,12 @@ import (
 	"go.fuchsia.dev/infra/gitiles"
 )
 
+// maxClusterCount is the maximum number of clusters that will be analyzed. If
+// there are a large number of clusters to analyze then they probably have
+// similar underlying causes so it's not useful to analyze each one
+// individually, which would take a really long time.
+const maxClusterCount = 10
+
 func cmdCulprit(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "culprit [flags] BUILD_ID [BUILD_ID]...",
@@ -170,6 +176,17 @@ func (c *culpritCmd) main() error {
 	}
 
 	clusters := clusterFailureModes(buildResults)
+	if len(clusters) > maxClusterCount {
+		// Choose a random maxClusterCount clusters.
+		newClusters := make(map[failureSignature][]buildResult)
+		for k, v := range clusters {
+			newClusters[k] = v
+			if len(newClusters) == maxClusterCount {
+				break
+			}
+		}
+		clusters = newClusters
+	}
 
 	noun := "cluster"
 	if len(clusters) != 1 {
