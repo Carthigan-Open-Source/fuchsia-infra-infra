@@ -77,6 +77,9 @@ func (c *ciRun) main() error {
 		"output.properties.fields.binary_sizes",
 	}
 	build, err := getBuild(ctx, c.commonFlags, fieldMaskPaths1, fieldMaskPaths2)
+	if err != nil {
+		return err
+	}
 	buildLink := fmt.Sprintf("https://%s/build/%d", c.bbHost, build.Id)
 	if build.Status != buildbucketpb.Status_SUCCESS {
 		return buildNotSuccessfulError{
