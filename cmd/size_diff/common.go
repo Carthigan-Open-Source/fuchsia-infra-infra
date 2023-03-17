@@ -96,14 +96,14 @@ func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient
 	return builds[0], nil
 }
 
-// waitForBuildCompletion waits up to 5 minutes for the given build to complete,
-// as CI could be on the cusp of completion.
+// waitForBuildCompletion waits for the given build to complete, as CI could be
+// on the cusp of completion.
 func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildId int64, buildLink string, fieldMaskPaths []string) (*buildbucketpb.Build, error) {
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
 				Delay:   time.Minute,
-				Retries: 10,
+				Retries: 15,
 			},
 			Multiplier: 1,
 		}
