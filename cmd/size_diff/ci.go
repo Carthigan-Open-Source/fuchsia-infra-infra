@@ -21,8 +21,9 @@ import (
 )
 
 // The exit code to emit when the CI build does not have Buildbucket status
-// SUCCESS.
-const buildNotSuccessfulExitCode = 2
+// SUCCESS. Exit code 2 is avoided as this would clobber with the exit code
+// returned upon hitting a panic.
+const buildNotSuccessfulExitCode = 20
 
 type buildNotSuccessfulError struct {
 	msg    string
