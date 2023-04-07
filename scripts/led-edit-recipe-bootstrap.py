@@ -11,10 +11,8 @@ from the root of the infra/infra repo:
     led get-build ... | ./scripts/led-edit-recipe-bootstrap.py | led launch
 """
 
-import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,33 +41,29 @@ def main():
     go_env = {
         "GOOS": {"linux": "linux", "mac": "darwin", "windows": "windows"}[os_dimension],
         "GOARCH": {"x64": "amd64", "arm64": "arm64"}[cpu_dimension],
+        # Don't dynamically link against GLIBC.
+        "CGO_ENABLED": "0",
     }
 
     infra_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
     with tempfile.TemporaryDirectory() as build_dir:
-        # bbagent will only run the executable if it's located at
-        # `kitchen-checkout/luciexe` within the CAS inputs (LUCI team considers
-        # this fragile, so it maybe subject to change). So build
-        # recipe_bootstrap in a directory with that name so we can move the
-        # entire directory into the CAS inputs.
-        luciexe_dir = os.path.join(build_dir, "kitchen-checkout")
-        # `go build` must be run from within the module containing
-        # recipe_bootstrap.
-        os.chdir(os.path.join(infra_dir, "cmd", "recipe_bootstrap"))
         exe_name = "luciexe"
         if os_dimension == "windows":
             exe_name += ".exe"
-        subprocess.run(
-            ["go", "build", "-o", os.path.join(luciexe_dir, exe_name), "."],
+        exe_path = os.path.join(build_dir, exe_name)
+        subprocess.check_call(
+            ["go", "build", "-o", exe_path, "."],
             env={**os.environ, **go_env},
-            check=True,
+            # `go build` must be run from within the module containing
+            # recipe_bootstrap.
+            cwd=os.path.join(infra_dir, "cmd", "recipe_bootstrap"),
         )
 
         # `led edit-isolated` runs a command in a temporary directory that will
         # be used as the job's CAS input.
         subprocess.run(
-            ["led", "edit-isolated", "mv", luciexe_dir, "."],
+            ["led", "edit-isolated", "mv", exe_path, "."],
             input=json.dumps(job),
             text=True,
             check=True,
