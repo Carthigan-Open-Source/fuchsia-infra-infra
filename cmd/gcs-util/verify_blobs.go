@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/maruel/subcommands"
@@ -29,7 +30,9 @@ func cmdVerifyBlobs() *subcommands.Command {
 		ShortDesc: "Verify blobs in an upload manifest.",
 		LongDesc:  "Verify blobs in an upload manifest.",
 		CommandRun: func() subcommands.CommandRun {
-			return &verifyBlobsCmd{}
+			c := &verifyBlobsCmd{}
+			c.Init()
+			return c
 		},
 	}
 }
@@ -91,11 +94,11 @@ type merkleRoot func(blob types.Upload, tool string) (string, error)
 // runBlobfsCompression runs the blobfs-compression tool to get the merkle root
 // of the given blob.
 func runBlobfsCompression(blob types.Upload, tool string) (string, error) {
-	stdout, err := exec.Command(tool, blob.Source).Output()
+	stdout, err := exec.Command(tool, fmt.Sprintf("--calculate_digest=%s", blob.Source)).Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("could not compute merkle root of blob %s: %w", blob.Source, err)
 	}
-	return string(stdout), nil
+	return strings.TrimSuffix(string(stdout), "\n"), nil
 }
 
 // verifyBlobs checks that the merkle root of each blob is equal to its
