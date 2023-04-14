@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -55,7 +56,8 @@ func TestGetBlobs(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			blobs, err := getBlobs(test.manifest)
+			ctx := context.Background()
+			blobs, err := getBlobs(ctx, test.manifest)
 			if err != nil {
 				t.Fatalf("got unexpected error: %s", err)
 			}
@@ -112,7 +114,8 @@ func TestVerifyBlob(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := verifyBlob(test.blob, "tool", test.f)
+			ctx := context.Background()
+			err := verifyBlob(ctx, test.blob, "tool", test.f)
 			if err == nil {
 				if test.expectErr {
 					t.Errorf("expected error, got nil")
@@ -175,7 +178,8 @@ func TestVerifyBlobs(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := verifyBlobs(test.blobs, "tool", test.f, 2)
+			ctx := context.Background()
+			err := verifyBlobs(ctx, test.blobs, "tool", test.f, 2)
 			if err == nil {
 				if test.expectErr {
 					t.Errorf("expected error, got nil")

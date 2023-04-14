@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"sync"
 
 	"github.com/maruel/subcommands"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/logging/gologger"
 
 	"go.fuchsia.dev/infra/cmd/gcs-util/types"
 )
@@ -42,12 +45,14 @@ type verifyBlobsCmd struct {
 	blobfsCompressionPath string
 	manifestPath          string
 	j                     int
+	logLevel              logging.Level
 }
 
 func (c *verifyBlobsCmd) Init() {
 	c.Flags.StringVar(&c.blobfsCompressionPath, "blobfs-compression-path", "", "Path to blobfs-compression tool.")
 	c.Flags.StringVar(&c.manifestPath, "manifest-path", "", "Path to upload manifest.")
 	c.Flags.IntVar(&c.j, "j", 32, "Maximum number of concurrent uploading processes.")
+	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
 }
 
 func (c *verifyBlobsCmd) parseArgs() error {
@@ -74,7 +79,7 @@ func (c *verifyBlobsCmd) Run(a subcommands.Application, _ []string, _ subcommand
 
 // getBlobs returns any Uploads in the input manifest whose destination lies in
 // the canonical namespaces for delivery blobs.
-func getBlobs(manifest []types.Upload) ([]types.Upload, error) {
+func getBlobs(ctx context.Context, manifest []types.Upload) ([]types.Upload, error) {
 	var blobs []types.Upload
 	for _, upload := range manifest {
 		matched, err := filepath.Match(blobNamespacePattern, upload.Destination)
@@ -85,6 +90,7 @@ func getBlobs(manifest []types.Upload) ([]types.Upload, error) {
 			blobs = append(blobs, upload)
 		}
 	}
+	logging.Debugf(ctx, "got %d blobs", len(blobs))
 	return blobs, nil
 }
 
@@ -103,7 +109,7 @@ func runBlobfsCompression(blob types.Upload, tool string) (string, error) {
 
 // verifyBlobs checks that the merkle root of each blob is equal to its
 // filename.
-func verifyBlobs(blobs []types.Upload, tool string, f merkleRoot, j int) error {
+func verifyBlobs(ctx context.Context, blobs []types.Upload, tool string, f merkleRoot, j int) error {
 	if j <= 0 {
 		return fmt.Errorf("concurrency factor j must be a positive number")
 	}
@@ -121,7 +127,7 @@ func verifyBlobs(blobs []types.Upload, tool string, f merkleRoot, j int) error {
 	verify := func() {
 		defer wg.Done()
 		for blob := range toVerify {
-			err := verifyBlob(blob, tool, f)
+			err := verifyBlob(ctx, blob, tool, f)
 			if err != nil {
 				errs <- err
 			}
@@ -145,7 +151,8 @@ func verifyBlobs(blobs []types.Upload, tool string, f merkleRoot, j int) error {
 
 // verifyBlob checks that the merkle root of the blob is equal to the blob's
 // filename.
-func verifyBlob(blob types.Upload, tool string, f merkleRoot) error {
+func verifyBlob(ctx context.Context, blob types.Upload, tool string, f merkleRoot) error {
+	logging.Debugf(ctx, "verifying blob %s", blob.Source)
 	m, err := f(blob, tool)
 	if err != nil {
 		return err
@@ -160,6 +167,10 @@ func verifyBlob(blob types.Upload, tool string, f merkleRoot) error {
 }
 
 func (c *verifyBlobsCmd) main() error {
+	ctx := context.Background()
+	ctx = logging.SetLevel(ctx, c.logLevel)
+	ctx = gologger.StdConfig.Use(ctx)
+
 	jsonInput, err := os.ReadFile(c.manifestPath)
 	if err != nil {
 		return err
@@ -168,9 +179,9 @@ func (c *verifyBlobsCmd) main() error {
 	if err := json.Unmarshal(jsonInput, &manifest); err != nil {
 		return err
 	}
-	blobs, err := getBlobs(manifest)
+	blobs, err := getBlobs(ctx, manifest)
 	if err != nil {
 		return err
 	}
-	return verifyBlobs(blobs, c.blobfsCompressionPath, runBlobfsCompression, c.j)
+	return verifyBlobs(ctx, blobs, c.blobfsCompressionPath, runBlobfsCompression, c.j)
 }
