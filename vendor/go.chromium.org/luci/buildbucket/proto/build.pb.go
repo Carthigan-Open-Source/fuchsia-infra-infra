@@ -1078,7 +1078,7 @@ func (x *Build_Output) GetLogs() []*Log {
 //
 // The info captures the state of the builder at creation time.
 // If any information is updated, all future builds will have the new
-// information, while the the historical builds persist the old infromation.
+// information, while the historical builds persist the old information.
 type Build_BuilderInfo struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -1997,8 +1997,7 @@ type BuildInfra_ResultDB struct {
 	// This can have multiple values to export results to multiple BigQuery
 	// tables, or to support multiple test result predicates.
 	BqExports []*v1.BigQueryExport `protobuf:"bytes,4,rep,name=bq_exports,json=bqExports,proto3" json:"bq_exports,omitempty"`
-	// Specifies if and how to index this build's test results for historical
-	// queries.
+	// Deprecated. Any values specified here are ignored.
 	HistoryOptions *v1.HistoryOptions `protobuf:"bytes,5,opt,name=history_options,json=historyOptions,proto3" json:"history_options,omitempty"`
 }
 
@@ -2556,9 +2555,6 @@ type BuildInfra_Buildbucket_Agent_Source_CIPD struct {
 	// The CIPD package to use for the agent.
 	//
 	// Must end in "/${platform}" with no other CIPD variables.
-	// Will be expanded with CIPD's DescribeBootstrapBundle API
-	// into a full platform -> {hash, size, URL} mapping for TaskBackend
-	// RunTask.
 	//
 	// If using an experimental agent binary, please make sure the package
 	// prefix has been configured here -

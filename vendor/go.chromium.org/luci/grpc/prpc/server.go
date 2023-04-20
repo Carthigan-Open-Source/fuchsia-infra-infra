@@ -17,7 +17,9 @@ package prpc
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -27,11 +29,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/logging"
-	"go.chromium.org/luci/common/retry/transient"
-	"go.chromium.org/luci/grpc/grpcutil"
 	"go.chromium.org/luci/server/router"
 )
 
@@ -56,12 +57,6 @@ var (
 	// exposeHeaders lists the non-standard response headers that are exposed to
 	// client that make cross-origin calls.
 	exposeHeaders = strings.Join([]string{HeaderGRPCCode}, ", ")
-
-	// NoAuthentication can be used in place of an Authenticator to explicitly
-	// specify that your Server will skip authentication.
-	//
-	// Use it with Server.Authenticator or RegisterDefaultAuth.
-	NoAuthentication Authenticator = nullAuthenticator{}
 )
 
 // AccessControlDecision describes how to handle a cross-origin request.
@@ -103,7 +98,8 @@ type AccessControlDecision struct {
 	// Extends the default list of allowed headers, which is: "Accept",
 	// "Authorization", "Content-Type", Origin".
 	//
-	// Use this option if the server's authenticator checks some custom headers.
+	// Use this option if the authentication interceptor checks some custom
+	// headers.
 	AllowHeaders []string
 }
 
@@ -133,15 +129,6 @@ type Override func(*router.Context) bool
 // Server is a pRPC server to serve RPC requests.
 // Zero value is valid.
 type Server struct {
-	// Authenticator, if not nil, specifies how to authenticate requests.
-	//
-	// If nil, the default authenticator set by RegisterDefaultAuth will be used.
-	// If the default authenticator is also nil, all request handlers will panic.
-	//
-	// If you want to disable the authentication (e.g for tests), explicitly set
-	// Authenticator to NoAuthentication.
-	Authenticator Authenticator
-
 	// AccessControl, if not nil, is a callback that is invoked per request to
 	// determine what CORS access control headers, if any, should be added to
 	// the response.
@@ -191,7 +178,7 @@ type Server struct {
 
 type service struct {
 	methods map[string]grpc.MethodDesc
-	impl    interface{}
+	impl    any
 }
 
 // RegisterService registers a service implementation.
@@ -201,7 +188,7 @@ type service struct {
 // and all transitive dependencies.
 //
 // Panics if a service of the same name is already registered.
-func (s *Server) RegisterService(desc *grpc.ServiceDesc, impl interface{}) {
+func (s *Server) RegisterService(desc *grpc.ServiceDesc, impl any) {
 	serv := &service{
 		impl:    impl,
 		methods: make(map[string]grpc.MethodDesc, len(desc.Methods)),
@@ -242,62 +229,16 @@ func (s *Server) RegisterOverride(serviceName, methodName string, fn Override) {
 	s.overrides[serviceName][methodName] = fn
 }
 
-// authenticate forces authentication set by RegisterDefaultAuth.
-func (s *Server) authenticate() router.Middleware {
-	return func(c *router.Context, next router.Handler) {
-		// Allow Authenticator to be replaced at any time before the serving by
-		// delaying reading it as much as possible.
-		a := s.Authenticator
-		if a == nil {
-			a = GetDefaultAuth()
-			if a == nil {
-				panic("prpc: no custom Authenticator was provided and default authenticator was not registered.\n" +
-					"Either explicitly set `Server.Authenticator = NoAuthentication`, or use RegisterDefaultAuth()")
-			}
-		}
-
-		ctx, err := a.AuthenticateHTTP(c.Context, c.Request)
-		if err == nil {
-			c.Context = ctx
-			next(c)
-			return
-		}
-
-		format, perr := responseFormat(c.Request.Header.Get(headerAccept))
-		if perr != nil {
-			writeError(c.Context, c.Writer, perr, FormatBinary)
-			return
-		}
-
-		// Authenticate is allowed to return gRPC-tagger errors, recognize them.
-		code, ok := grpcutil.Tag.In(err)
-		if !ok {
-			if transient.Tag.In(err) {
-				code = codes.Internal
-			} else {
-				code = codes.Unauthenticated
-			}
-		}
-		writeError(c.Context, c.Writer, status.Error(code, err.Error()), format)
-	}
-}
-
 // InstallHandlers installs HTTP handlers at /prpc/:service/:method.
 //
 // See https://godoc.org/go.chromium.org/luci/grpc/prpc#hdr-Protocol
 // for pRPC protocol.
 //
-// The authenticator in 'base' is always replaced by pRPC specific one. For more
-// details about the authentication see Server.Authenticator doc.
+// Assumes incoming requests are not authenticated yet. Authentication should be
+// performed by an interceptor (just like when using a gRPC server).
 func (s *Server) InstallHandlers(r *router.Router, base router.MiddlewareChain) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	rr := r.Subrouter("/prpc/:service/:method")
-	rr.Use(base.Extend(s.authenticate()))
-
-	rr.POST("", nil, s.handlePOST)
-	rr.OPTIONS("", nil, s.handleOPTIONS)
+	r.POST("/prpc/:service/:method", base, s.handlePOST)
+	r.OPTIONS("/prpc/:service/:method", base, s.handleOPTIONS)
 }
 
 // handle handles RPCs.
@@ -411,7 +352,15 @@ func (s *Server) call(c *router.Context, service *service, method grpc.MethodDes
 
 	methodCtx = context.WithValue(methodCtx, &requestContextKey, &requestContext{header: c.Writer.Header()})
 
-	out, err := method.Handler(service.impl, methodCtx, func(in interface{}) error {
+	// Populate peer.Peer if we can manage to parse the address. This may fail
+	// if the server is exposed via a Unix socket, for example.
+	if addr, err := netip.ParseAddrPort(c.Request.RemoteAddr); err == nil {
+		methodCtx = peer.NewContext(methodCtx, &peer.Peer{
+			Addr: net.TCPAddrFromAddrPort(addr),
+		})
+	}
+
+	out, err := method.Handler(service.impl, methodCtx, func(in any) error {
 		if in == nil {
 			return status.Errorf(codes.Internal, "input message is nil")
 		}

@@ -77,7 +77,7 @@ func NewLUCIContextTokenProvider(ctx context.Context, scopes []string, audience 
 	// ProcTokenCache variable in proc_cache.go.
 	//
 	// It is possible (though very unusual), for a single process to use multiple
-	// local auth servers (e.g if it enters a subcontext with another "local_auth"
+	// local auth servers (e.g. if it enters a subcontext with another "local_auth"
 	// value).
 	//
 	// For these reasons we use a digest of localAuth parameters as a cache key.
@@ -188,7 +188,7 @@ func (p *luciContextTokenProvider) RefreshToken(ctx context.Context, prev, base 
 // Note: deadlines and retries are implemented by Authenticator. doRPC should
 // just make a single attempt, and mark an error as transient to trigger a
 // retry, if necessary.
-func (p *luciContextTokenProvider) doRPC(ctx context.Context, method string, req, resp interface{}) error {
+func (p *luciContextTokenProvider) doRPC(ctx context.Context, method string, req, resp any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return err
