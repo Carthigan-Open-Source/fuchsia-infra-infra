@@ -7,12 +7,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/url"
 	"os"
-	"path"
+	"sort"
 	"strings"
 
 	"github.com/golang/protobuf/proto"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/exp/slices"
 
 	"go.fuchsia.dev/infra/buildbucket"
+	"go.fuchsia.dev/infra/flagutil"
 	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 	"google.golang.org/genproto/protobuf/field_mask"
@@ -56,16 +58,18 @@ func cmdRunPostsubmitTryjobs(authOpts auth.Options) *subcommands.Command {
 
 type rptCmd struct {
 	commonFlags
-	gerritChangeID    int64
-	gerritPatchset    int64
-	jsonOutputFile    string
-	LUCIConfigHost    string
-	LUCIConfigPath    string
-	LUCIConfigProject string
-	dryRun            bool
-	force             bool
-	allPresubmit      bool
-	verbose           bool
+	gerritChangeID        int64
+	gerritPatchset        int64
+	jsonOutputFile        string
+	CommitQueueCfgPath    string
+	LUCIConfigHost        string
+	LUCIConfigPath        string
+	LUCIConfigProject     string
+	CrBuildBucketCfgPaths flagutil.RepeatedStringValue
+	dryRun                bool
+	force                 bool
+	allPresubmit          bool
+	verbose               bool
 }
 
 type BuildersToTrigger struct {
@@ -73,8 +77,8 @@ type BuildersToTrigger struct {
 }
 
 type LUCIConfigurationFiles struct {
-	commitQueueConfig   *cvpb.Config
-	crBuildBucketConfig *buildbucketpb.BuildbucketCfg
+	commitQueueConfig    *cvpb.Config
+	crBuildBucketConfigs map[string]*buildbucketpb.BuildbucketCfg
 }
 
 func (c *rptCmd) Init(defaultAuthOpts auth.Options) {
@@ -98,10 +102,15 @@ func (c *rptCmd) Init(defaultAuthOpts auth.Options) {
 		"Project name containing the LUCI configuration files.",
 	)
 	c.Flags.StringVar(
-		&c.LUCIConfigPath,
-		"luci-config-path",
-		"infra/config/generated/turquoise/luci/",
-		"Path to the LUCI configuration files.",
+		&c.CommitQueueCfgPath,
+		"commit-queue-cfg-path",
+		"infra/config/generated/turquoise/luci/commit-queue.cfg",
+		"Path to the LUCI commit-queue.cfg configuration file.",
+	)
+	c.Flags.Var(
+		&c.CrBuildBucketCfgPaths,
+		"cr-buildbucket-cfg-project-path",
+		"One or more comma-separated strings containing a project name and path to a LUCI cr-buildbucket.cfg configuration file. e.g. 'project,path/to/cr-buildbucket.cfg'",
 	)
 	c.Flags.BoolVar(
 		&c.allPresubmit,
@@ -156,6 +165,14 @@ func (c *rptCmd) Parse(a subcommands.Application, args []string) error {
 	// but we set it in getChangeDetails.
 	if c.gerritProject == "" {
 		c.gerritProject = "placeholder-project-name"
+	}
+
+	// Custom vars can't have defaults set so populate here in case it's unset.
+	if len(c.CrBuildBucketCfgPaths) == 0 {
+		c.CrBuildBucketCfgPaths = flagutil.RepeatedStringValue{
+			"turquoise,infra/config/generated/turquoise/luci/cr-buildbucket.cfg",
+			"fuchsia,infra/config/generated/fuchsia/luci/cr-buildbucket.cfg",
+		}
 	}
 
 	if err := c.commonFlags.Parse(); err != nil {
@@ -236,17 +253,11 @@ func (c *rptCmd) getLUCIConfigs(ctx context.Context, gitilesClient gitiles.Clien
 	log.Println("Downloading LUCI configuration files...")
 	// Set non-nil values for the configs.
 	commitQueueConfig := &cvpb.Config{}
-	crBuildBucketConfig := &buildbucketpb.BuildbucketCfg{}
+	crBuildBucketConfigs := map[string]*buildbucketpb.BuildbucketCfg{}
 
-	// The Fuchsia LUCI directory has a fake-commit-queue.cfg file instead, so
-	// we make an exception and route to the Turquoise config file.
-	cqConfigPath := path.Join(c.LUCIConfigPath, "commit-queue.cfg")
-	if c.LUCIConfigPath == "infra/config/generated/fuchsia/luci/" {
-		cqConfigPath = "infra/config/generated/turquoise/luci/commit-queue.cfg"
-	}
 	commitQueueFileContents, err := gitilesClient.DownloadFile(
 		ctx,
-		cqConfigPath,
+		c.CommitQueueCfgPath,
 		"refs/heads/main",
 	)
 	if err != nil {
@@ -257,22 +268,39 @@ func (c *rptCmd) getLUCIConfigs(ctx context.Context, gitilesClient gitiles.Clien
 		return LUCIConfigurationFiles{}, err
 	}
 
-	CrBuildBucketFileContents, err := gitilesClient.DownloadFile(
-		ctx,
-		c.LUCIConfigPath+"cr-buildbucket.cfg",
-		"refs/heads/main",
-	)
-	if err != nil {
-		return LUCIConfigurationFiles{}, err
-	}
+	for _, projectPath := range c.CrBuildBucketCfgPaths {
+		projectPathSplit := strings.Split(projectPath, ",")
+		if len(projectPathSplit) != 2 {
+			return LUCIConfigurationFiles{}, errors.New(
+				fmt.Sprintf(
+					"Invalid entry to cr-buildbucket-cfg-project-path, expected 'project,path/to/cr-buildbucket.cfg' got %s",
+					projectPath,
+				),
+			)
+		}
+		project := projectPathSplit[0]
+		path := projectPathSplit[1]
 
-	if err = proto.UnmarshalText(CrBuildBucketFileContents, crBuildBucketConfig); err != nil {
-		return LUCIConfigurationFiles{}, err
+		cfg := &buildbucketpb.BuildbucketCfg{}
+		CrBuildBucketFileContents, err := gitilesClient.DownloadFile(
+			ctx,
+			path,
+			"refs/heads/main",
+		)
+		if err != nil {
+			return LUCIConfigurationFiles{}, err
+		}
+
+		if err = proto.UnmarshalText(CrBuildBucketFileContents, cfg); err != nil {
+			return LUCIConfigurationFiles{}, err
+		}
+
+		crBuildBucketConfigs[project] = cfg
 	}
 
 	return LUCIConfigurationFiles{
-		commitQueueConfig:   commitQueueConfig,
-		crBuildBucketConfig: crBuildBucketConfig,
+		commitQueueConfig:    commitQueueConfig,
+		crBuildBucketConfigs: crBuildBucketConfigs,
 	}, nil
 }
 
@@ -299,9 +327,14 @@ func (c *rptCmd) getChangeDetails(ctx context.Context, gerritClient gerrit.Clien
 // the list of builders we check to trigger.
 func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles, gerritHost string, gerritProject string) []*buildbucketpb.BuilderID {
 	// Throw buckets into a map for cross referencing.
-	flaggedBuildersByBucketMap := map[string]map[string]bool{}
-	for _, bucket := range lucicfg.crBuildBucketConfig.GetBuckets() {
-		flaggedBuildersByBucketMap[bucket.GetName()] = getBuildersFlaggedForRpt(bucket)
+	flaggedBuildersByBucketAndProjectMap := map[string]map[string]map[string]bool{}
+	for project, cfg := range lucicfg.crBuildBucketConfigs {
+		if _, ok := flaggedBuildersByBucketAndProjectMap[project]; !ok {
+			flaggedBuildersByBucketAndProjectMap[project] = map[string]map[string]bool{}
+		}
+		for _, bucket := range cfg.GetBuckets() {
+			flaggedBuildersByBucketAndProjectMap[project][bucket.GetName()] = getBuildersFlaggedForRpt(bucket)
+		}
 	}
 
 	// Find CQ for the target change.
@@ -321,12 +354,17 @@ func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles, g
 					Builder: builderSplit[2],
 				}
 
-				if c.allPresubmit || flaggedBuildersByBucketMap[builderID.Bucket][builderID.Builder] {
+				if c.allPresubmit || flaggedBuildersByBucketAndProjectMap[builderID.Project][builderID.Bucket][builderID.Builder] {
 					availablePresubmitBuilders = append(availablePresubmitBuilders, builderID)
 				}
 			}
 		}
 	}
+
+	// Sort for logging output clarity.
+	sort.SliceStable(availablePresubmitBuilders, func(i, j int) bool {
+		return availablePresubmitBuilders[i].Builder < availablePresubmitBuilders[j].Builder
+	})
 
 	return availablePresubmitBuilders
 }

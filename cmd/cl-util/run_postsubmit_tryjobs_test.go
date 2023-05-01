@@ -27,15 +27,17 @@ func TestGetAvailablePresubmitBuilders(t *testing.T) {
 			gerritProject: "project",
 			gerritHost:    "host.com",
 			lucicfg: LUCIConfigurationFiles{
-				crBuildBucketConfig: &buildbucketpb.BuildbucketCfg{
-					Buckets: []*buildbucketpb.Bucket{
-						{
-							Name: "bucket",
-							Swarming: &buildbucketpb.Swarming{
-								Builders: []*buildbucketpb.BuilderConfig{
-									{
-										Name:       "builder-a",
-										Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+				crBuildBucketConfigs: map[string]*buildbucketpb.BuildbucketCfg{
+					"project": {
+						Buckets: []*buildbucketpb.Bucket{
+							{
+								Name: "bucket",
+								Swarming: &buildbucketpb.Swarming{
+									Builders: []*buildbucketpb.BuilderConfig{
+										{
+											Name:       "builder-a",
+											Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+										},
 									},
 								},
 							},
@@ -85,19 +87,21 @@ func TestGetAvailablePresubmitBuilders(t *testing.T) {
 			gerritProject: "project",
 			gerritHost:    "host.com",
 			lucicfg: LUCIConfigurationFiles{
-				crBuildBucketConfig: &buildbucketpb.BuildbucketCfg{
-					Buckets: []*buildbucketpb.Bucket{
-						{
-							Name: "bucket",
-							Swarming: &buildbucketpb.Swarming{
-								Builders: []*buildbucketpb.BuilderConfig{
-									{
-										Name:       "builder-a",
-										Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
-									},
-									{
-										Name:       "builder-b",
-										Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+				crBuildBucketConfigs: map[string]*buildbucketpb.BuildbucketCfg{
+					"project": {
+						Buckets: []*buildbucketpb.Bucket{
+							{
+								Name: "bucket",
+								Swarming: &buildbucketpb.Swarming{
+									Builders: []*buildbucketpb.BuilderConfig{
+										{
+											Name:       "builder-a",
+											Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+										},
+										{
+											Name:       "builder-b",
+											Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+										},
 									},
 								},
 							},
@@ -165,19 +169,21 @@ func TestGetAvailablePresubmitBuilders(t *testing.T) {
 			gerritProject: "project",
 			gerritHost:    "host.com",
 			lucicfg: LUCIConfigurationFiles{
-				crBuildBucketConfig: &buildbucketpb.BuildbucketCfg{
-					Buckets: []*buildbucketpb.Bucket{
-						{
-							Name: "bucket",
-							Swarming: &buildbucketpb.Swarming{
-								Builders: []*buildbucketpb.BuilderConfig{
-									{
-										Name:       "builder-a",
-										Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
-									},
-									{
-										Name:       "builder-b",
-										Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+				crBuildBucketConfigs: map[string]*buildbucketpb.BuildbucketCfg{
+					"project": {
+						Buckets: []*buildbucketpb.Bucket{
+							{
+								Name: "bucket",
+								Swarming: &buildbucketpb.Swarming{
+									Builders: []*buildbucketpb.BuilderConfig{
+										{
+											Name:       "builder-a",
+											Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+										},
+										{
+											Name:       "builder-b",
+											Properties: "{ \"$fuchsia/builder_tags\": { \"run_postsubmit_tryjobs_include\": true }}",
+										},
 									},
 								},
 							},
