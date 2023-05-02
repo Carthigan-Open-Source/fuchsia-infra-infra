@@ -61,9 +61,10 @@ func cmdRun(authOpts auth.Options) *subcommands.Command {
 type runCmd struct {
 	commonFlags
 
-	dir            string
-	luciProject    string
-	dataWindowDays int
+	previousVersionDir string
+	outputDir          string
+	luciProject        string
+	dataWindowDays     int
 }
 
 // test is a pairing of a test and builder, along with the number of recorded
@@ -104,12 +105,16 @@ type durationFileOptions struct {
 func (c *runCmd) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
 	c.Flags.StringVar(
-		&c.dir,
-		"dir",
+		&c.previousVersionDir,
+		"previous-version-dir",
 		"",
-		"Directory in which to write duration data. May contain a previous "+
-			"version of the durations, which the the new durations will be "+
-			"overlaid on top of.")
+		"Directory containing the previous version of the durations files, which "+
+			"will be merged with the updated durations.")
+	c.Flags.StringVar(
+		&c.outputDir,
+		"output-dir",
+		"",
+		"Directory into which final duration files should be written.")
 	c.Flags.StringVar(
 		&c.luciProject,
 		"project",
@@ -142,8 +147,11 @@ func (c *runCmd) Run(a subcommands.Application, args []string, _ subcommands.Env
 // updateTestDurations fetches the latest test durations from BigQuery and
 // uploads them to CIPD.
 func (c *runCmd) main(ctx context.Context) error {
-	if c.dir == "" {
-		return errors.New("flag -dir is required")
+	if c.previousVersionDir == "" {
+		return errors.New("flag -previous-version-dir is required")
+	}
+	if c.outputDir == "" {
+		return errors.New("flag -output-dir is required")
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -165,20 +173,14 @@ func (c *runCmd) main(ctx context.Context) error {
 		return err
 	}
 
-	oldFileContents, err := previousVersionContents(c.dir)
+	oldFileContents, err := previousVersionContents(c.previousVersionDir)
 	if err != nil {
 		return err
 	}
 
 	finalContents := overlayFileContents(oldFileContents, newFileContents)
 	for name, contents := range finalContents {
-		path := filepath.Join(c.dir, name)
-		// For any files that already exist, they were likely installed using
-		// the CIPD CLI which makes them non-writable. Make each file writable
-		// before attempting to write.
-		if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+		path := filepath.Join(c.outputDir, name)
 		if err := os.WriteFile(path, contents, 0o600); err != nil {
 			return fmt.Errorf("failed to write: %w", err)
 		}
@@ -343,13 +345,10 @@ func previousVersionContents(previousDurationsDir string) (map[string][]byte, er
 	contents := make(map[string][]byte)
 	for _, file := range files {
 		name := file.Name()
-		// Delete hidden files and directories to ensure the directory only
-		// contains files that we care about keeping around in the next version,
-		// and not any special files installed by CIPD itself.
-		if strings.HasPrefix(name, ".") {
-			if err := os.RemoveAll(name); err != nil {
-				return nil, err
-			}
+		// Ignore hidden files and directories to ensure we only copy duration
+		// files into the updated package, and not any special files installed
+		// by CIPD itself.
+		if strings.HasPrefix(name, ".") || file.IsDir() {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(previousDurationsDir, name))
