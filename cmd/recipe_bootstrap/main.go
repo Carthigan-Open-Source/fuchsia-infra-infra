@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -373,6 +374,44 @@ func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *
 	return exe, build, nil
 }
 
+func installPy2(ctx context.Context, dir string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "cipd", "init", dir, "-force")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("cipd init failed: %w", err)
+	}
+
+	pkgs := []struct {
+		name    string
+		version string
+		binDir  string
+	}{
+		{
+			name:    "infra/tools/luci/vpython/${platform}",
+			version: "git_revision:3d6ee7542a04be92a48ff1c5dc28cb3c5c15dd00",
+			binDir:  "",
+		},
+		{
+			name:    "infra/3pp/tools/cpython/${platform}",
+			version: "version:2@2.7.18.chromium.44",
+			binDir:  "bin",
+		},
+	}
+
+	var binDirs []string
+	for _, pkg := range pkgs {
+		cmd := exec.CommandContext(ctx, "cipd", "install", pkg.name, pkg.version, "-root", dir)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("failed to install %s: %w", pkg.name, err)
+		}
+		binDirs = append(binDirs, filepath.Join(dir, pkg.binDir))
+	}
+	return binDirs, nil
+}
+
 func execute(ctx context.Context) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -392,6 +431,30 @@ func execute(ctx context.Context) error {
 		return err
 	}
 
+	// TODO(fxbug.dev/89307): Remove support for Python 2 once branches prior to
+	// f11 are no longer supported.
+	noPy2, err := props.GetBoolInputProperty(build, "no_python2")
+	if err != nil {
+		return err
+	}
+	env := os.Environ()
+	if noPy2 {
+		logging.Infof(ctx, "no_python2=true, not installing python 2")
+	} else {
+		logging.Infof(ctx, "no_python2=false, installing python 2")
+		py2Dir, err := os.MkdirTemp("", "py2")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(py2Dir)
+		binDirs, err := installPy2(ctx, py2Dir)
+		if err != nil {
+			return err
+		}
+		path := strings.Join(append(binDirs, os.Getenv("PATH")), string(os.PathListSeparator))
+		env = append(env, "PATH="+path)
+	}
+
 	commandLine, err := exe.LuciexeCommand()
 	if err != nil {
 		return err
@@ -402,6 +465,7 @@ func execute(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, commandLine[0], commandLine[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	cmd.Env = env
 	inputData, err := proto.Marshal(build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %w", err)
