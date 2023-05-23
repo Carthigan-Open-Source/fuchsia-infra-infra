@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-option go_package = "go.fuchsia.dev/infra/cmd/fxitest/proto";
+option go_package = "go.fuchsia.dev/infra/cmd/ftxtest/proto";
 
 message InputProperties {
         // CAS digest containing all of the inputs needed to both prepare targets
