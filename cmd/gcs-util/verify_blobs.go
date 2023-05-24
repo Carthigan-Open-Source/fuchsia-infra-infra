@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,11 +101,14 @@ type merkleRoot func(blob types.Upload, tool string) (string, error)
 // runBlobfsCompression runs the blobfs-compression tool to get the merkle root
 // of the given blob.
 func runBlobfsCompression(blob types.Upload, tool string) (string, error) {
-	stdout, err := exec.Command(tool, fmt.Sprintf("--calculate_digest=%s", blob.Source)).Output()
-	if err != nil {
-		return "", fmt.Errorf("could not compute merkle root of blob %s: %w", blob.Source, err)
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(tool, fmt.Sprintf("--calculate_digest=%s", blob.Source))
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("could not compute merkle root of blob %s: %w\n%s", blob.Source, err, stderr.String())
 	}
-	return strings.TrimSuffix(string(stdout), "\n"), nil
+	return strings.TrimSuffix(stdout.String(), "\n"), nil
 }
 
 // verifyBlobs checks that the merkle root of each blob is equal to its
