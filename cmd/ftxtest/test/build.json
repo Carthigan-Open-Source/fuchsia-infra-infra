@@ -1,0 +1,12 @@
+{
+    "input": {
+        "properties": {
+            "input_artifacts_digest": "0123456789abcdef",
+            "test_command": "some/command",
+            "target_dimensions": {
+                "d1": "v1",
+                "d2": "v2"
+            }
+        }
+    }
+}

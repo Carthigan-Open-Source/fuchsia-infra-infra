@@ -14,6 +14,11 @@ func main() {
 	var writeOutputProps func(*any.Any)
 	build.Main(input, &writeOutputProps, nil, func(ctx context.Context, extraArgs []string, state *build.State) error {
 		fmt.Printf("Build started with args: %v\n", extraArgs)
-		return nil // Mark the build as success
+		return processInput(ctx, input)
 	})
+}
+
+func processInput(ctx context.Context, input *ftxproto.InputProperties) error {
+	fmt.Printf("Build input: %+v\n", input)
+	return nil
 }
