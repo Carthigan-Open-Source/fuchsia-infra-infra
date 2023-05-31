@@ -3,6 +3,10 @@ syntax = "proto3";
 option go_package = "go.fuchsia.dev/infra/cmd/ftxtest/proto";
 
 message InputProperties {
+        // Name of the test being run.
+        string name = 6;
+        // Whether this test should run in the Google internal or external infrastructure.
+        bool external = 7;
         // CAS digest containing all of the inputs needed to both prepare targets
         // and run tests.
         string input_artifacts_digest = 1;

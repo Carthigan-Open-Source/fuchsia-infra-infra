@@ -1,11 +1,12 @@
 {
     "input": {
         "properties": {
-            "input_artifacts_digest": "0123456789abcdef",
-            "test_command": "some/command",
+            "name": "hello_swarming_test",
+            "external": false,
+            "input_artifacts_digest": "11ab3e1a0ba7bc9fbd6957c57222331f340dc981ec2bcb5edeffc05014e7a2ba/83",
+            "test_command": "turquoise/infra/foundation/go/ftxclient/examples/hello_swarming/hello_swarming.par",
             "target_dimensions": {
-                "d1": "v1",
-                "d2": "v2"
+                "pool": "fuchsia.dev.tests"
             }
         }
     }
