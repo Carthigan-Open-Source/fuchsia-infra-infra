@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -24,6 +25,7 @@ const (
 	taskPriority         = 200
 	taskExpiration       = 5 * time.Hour
 	taskExecutionTimeout = 2 * time.Hour
+	poolTaskInterval     = 10 * time.Second
 )
 
 func NewSwarming(ctx context.Context, httpClient *http.Client, instance string) (*Swarming, error) {
@@ -44,6 +46,7 @@ func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties) (*swarming.S
 	if err != nil {
 		return nil, fmt.Errorf("casInput: %v", err)
 	}
+	hostTest := buildInput.Test.GetHost()
 	return s.service.Tasks.New(&swarming.SwarmingRpcsNewTaskRequest{
 		Name:           buildInput.Name,
 		ExpirationSecs: int64(taskExpiration.Seconds()),
@@ -51,11 +54,32 @@ func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties) (*swarming.S
 		Realm:          realm(buildInput),
 		Properties: &swarming.SwarmingRpcsTaskProperties{
 			ExecutionTimeoutSecs: int64(taskExpiration.Seconds()),
-			Command:              []string{buildInput.TestCommand},
+			Command:              hostTest.Command,
 			CasInputRoot:         casInput,
-			Dimensions:           dimensions(buildInput),
+			CipdInput:            cipdInput(buildInput.CipdPackages),
+			Dimensions:           swarmmingStringPair(buildInput.TargetDimensions),
+			Env:                  swarmmingStringPair(hostTest.Env),
 		},
 	}).Do()
+}
+
+func (s *Swarming) WaitTask(taskId string) error {
+	for {
+		result, err := s.service.Task.Result(taskId).Fields("state", "failure", "internal_failure").Do()
+		if err != nil {
+			err = fmt.Errorf("swarming.Task.Result RPC failed: %v", err)
+			return err
+		}
+		if result.Failure || result.InternalFailure {
+			err = errors.New("Swarming task failed")
+			return err
+		}
+		if result.State == "PENDING" || result.State == "RUNNING" {
+			time.Sleep(poolTaskInterval)
+			continue
+		}
+		return nil
+	}
 }
 
 func (s *Swarming) casInput(buildInput *ftxproto.InputProperties) (*swarming.SwarmingRpcsCASReference, error) {
@@ -73,9 +97,23 @@ func (s *Swarming) casInput(buildInput *ftxproto.InputProperties) (*swarming.Swa
 	}, nil
 }
 
-func dimensions(buildInput *ftxproto.InputProperties) []*swarming.SwarmingRpcsStringPair {
+func cipdInput(cipdPackages []*ftxproto.CipdPackage) *swarming.SwarmingRpcsCipdInput {
+	packages := []*swarming.SwarmingRpcsCipdPackage{}
+	for _, inputPkg := range cipdPackages {
+		packages = append(packages, &swarming.SwarmingRpcsCipdPackage{
+			Path:        inputPkg.Path,
+			Version:     inputPkg.Version,
+			PackageName: inputPkg.Name,
+		})
+	}
+	return &swarming.SwarmingRpcsCipdInput{
+		Packages: packages,
+	}
+}
+
+func swarmmingStringPair(m map[string]string) []*swarming.SwarmingRpcsStringPair {
 	result := []*swarming.SwarmingRpcsStringPair{}
-	for key, value := range buildInput.TargetDimensions {
+	for key, value := range m {
 		result = append(result, &swarming.SwarmingRpcsStringPair{
 			Key:   key,
 			Value: value,

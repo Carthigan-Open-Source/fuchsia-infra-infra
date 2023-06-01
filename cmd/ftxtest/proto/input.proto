@@ -11,25 +11,32 @@ message InputProperties {
         // and run tests.
         string input_artifacts_digest = 1;
         // Any CIPD packages needed to run the test task.
-        repeated CIPDPackage cipd_packages = 2;
-        // Parameters controlling how the test target and the test environment are prepared.
-        PreparationParams prepration_params = 3;
-        // The test command to run. The test binary should be in the input artifacts.
-        string test_command = 4;
-        // Test targeting metadata used to select devices/emulators to run on.
-        // These will be discussed more comprehensively later.
+        repeated CipdPackage cipd_packages = 2;
+        // Dimensions to select which swarming bots to target.
         map<string, string> target_dimensions = 5;
+        // Test execution details.
+        GenericTest test = 8;
 }
 
-message CIPDPackage {
+message HostTest {
+        // Command.
+        repeated string command = 1;
+        // System environment variables.
+        map<string, string> env = 2;
+}
+
+message GenericTest {
+    oneof kind {
+        // Runs arbitrary binaries directly on the host environment.
+        HostTest host = 1;
+    }
+}
+
+message CipdPackage {
+        // Name of the cipd package, i.e. fuchsia/sdk/core/${platform}
+        string name = 3;
+        // Version of the cipd package to install, i.e. latest
+        string version = 2;
+        // Path to install cipd package to, i.e. sdk
         string path = 1;
-        string tag = 2;
-}
-
-message PreparationParams {
-        bool flash = 1;
-        bool pave = 2;
-        bool ramboot = 3;
-        bool run_package_server = 4;
-        bool capture_logs = 5;
 }
