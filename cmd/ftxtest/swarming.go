@@ -46,19 +46,22 @@ func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties) (*swarming.S
 		return nil, fmt.Errorf("casInput: %v", err)
 	}
 	hostTest := buildInput.Test.GetHost()
+	properties := &swarming.SwarmingRpcsTaskProperties{
+		ExecutionTimeoutSecs: int64(taskExpiration.Seconds()),
+		Command:              hostTest.Command,
+		CasInputRoot:         casInput,
+		Dimensions:           swarmmingStringPair(buildInput.TargetDimensions),
+		Env:                  swarmmingStringPair(hostTest.Env),
+	}
+	if len(buildInput.CipdPackages) > 0 {
+		properties.CipdInput = cipdInput(buildInput.CipdPackages)
+	}
 	return s.service.Tasks.New(&swarming.SwarmingRpcsNewTaskRequest{
 		Name:           buildInput.Name,
 		ExpirationSecs: int64(taskExpiration.Seconds()),
 		Priority:       taskPriority,
 		Realm:          realm(buildInput),
-		Properties: &swarming.SwarmingRpcsTaskProperties{
-			ExecutionTimeoutSecs: int64(taskExpiration.Seconds()),
-			Command:              hostTest.Command,
-			CasInputRoot:         casInput,
-			CipdInput:            cipdInput(buildInput.CipdPackages),
-			Dimensions:           swarmmingStringPair(buildInput.TargetDimensions),
-			Env:                  swarmmingStringPair(hostTest.Env),
-		},
+		Properties:     properties,
 	}).Do()
 }
 
