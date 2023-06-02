@@ -53,24 +53,25 @@ func (r *runImpl) Run(a subcommands.Application, args []string, env subcommands.
 func (r *runImpl) luciexeInit() {
 	buildInput := &ftxproto.InputProperties{}
 	var writeOutputProps func(*any.Any)
-	build.Main(buildInput, &writeOutputProps, nil, func(ctx context.Context, extraArgs []string, state *build.State) error {
-		swarming, err := r.authenticateStep(ctx, buildInput)
+	build.Main(buildInput, &writeOutputProps, nil, func(bbCtx context.Context, extraArgs []string, state *build.State) error {
+		ctx := context.Background()
+		swarming, err := r.authenticateStep(ctx, bbCtx, buildInput)
 		if err != nil {
 			return fmt.Errorf("authenticateStep: %v", err)
 		}
-		taskId, err := r.launchTaskStep(ctx, swarming, buildInput)
+		taskId, err := r.launchTaskStep(bbCtx, swarming, buildInput)
 		if err != nil {
 			return fmt.Errorf("launchTaskStep: %v", err)
 		}
-		if err := r.waitTaskStep(ctx, swarming, taskId); err != nil {
+		if err := r.waitTaskStep(bbCtx, swarming, taskId); err != nil {
 			return fmt.Errorf("waitTaskStep: %v", err)
 		}
 		return nil
 	})
 }
 
-func (r *runImpl) authenticateStep(ctx context.Context, buildInput *ftxproto.InputProperties) (*Swarming, error) {
-	step, ctx := build.StartStep(ctx, "Authenticate")
+func (r *runImpl) authenticateStep(ctx context.Context, bbCtx context.Context, buildInput *ftxproto.InputProperties) (*Swarming, error) {
+	step, bbCtx := build.StartStep(bbCtx, "Authenticate")
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, r.parsedAuthOpts)
 	httpClient, err := authenticator.Client()
 	if err != nil {
@@ -79,7 +80,7 @@ func (r *runImpl) authenticateStep(ctx context.Context, buildInput *ftxproto.Inp
 		return nil, errors.New("Not logged in.")
 	}
 	instance := instance(buildInput)
-	swarming, err := NewSwarming(ctx, httpClient, instance)
+	swarming, err := NewSwarming(httpClient, instance)
 	if err != nil {
 		step.End(err)
 		return nil, fmt.Errorf("NewSwarming: %v", err)
@@ -88,8 +89,8 @@ func (r *runImpl) authenticateStep(ctx context.Context, buildInput *ftxproto.Inp
 	return swarming, nil
 }
 
-func (r *runImpl) launchTaskStep(ctx context.Context, swarming *Swarming, buildInput *ftxproto.InputProperties) (string, error) {
-	step, ctx := build.StartStep(ctx, "Launch Swarming Task")
+func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buildInput *ftxproto.InputProperties) (string, error) {
+	step, bbCtx := build.StartStep(bbCtx, "Launch Swarming Task")
 	if len(buildInput.Name) == 0 {
 		err := errors.New("Name is required.")
 		step.End(err)
@@ -106,8 +107,8 @@ func (r *runImpl) launchTaskStep(ctx context.Context, swarming *Swarming, buildI
 	return task.TaskId, nil
 }
 
-func (r *runImpl) waitTaskStep(ctx context.Context, swarming *Swarming, taskId string) error {
-	step, ctx := build.StartStep(ctx, "Wait Task Completion")
+func (r *runImpl) waitTaskStep(bbCtx context.Context, swarming *Swarming, taskId string) error {
+	step, bbCtx := build.StartStep(bbCtx, "Wait Task Completion")
 	if err := swarming.WaitTask(taskId); err != nil {
 		step.End(err)
 		return err

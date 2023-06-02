@@ -4,7 +4,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,7 +27,7 @@ const (
 	poolTaskInterval     = 10 * time.Second
 )
 
-func NewSwarming(ctx context.Context, httpClient *http.Client, instance string) (*Swarming, error) {
+func NewSwarming(httpClient *http.Client, instance string) (*Swarming, error) {
 	swarmingService, err := swarming.New(httpClient)
 	swarmingService.BasePath = fmt.Sprintf("https://%s.appspot.com/_ah/api/swarming/v1/", instance)
 	if err != nil {

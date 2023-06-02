@@ -5,7 +5,8 @@
             "external": false,
             "input_artifacts_digest": "19a21c55f6790bc5e07f9e6c3be64dfd19fa696feaed629c6a9a8e15e5e469cb/83",
             "target_dimensions": {
-                "pool": "fuchsia.dev.tests"
+                "pool": "fuchsia.dev.tests",
+		"device_type": "Vim3"
             },
             "cipd_packages": [
                 {
