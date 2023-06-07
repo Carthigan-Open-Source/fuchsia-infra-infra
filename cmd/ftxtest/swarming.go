@@ -50,6 +50,7 @@ func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties) (*swarming.S
 		ExecutionTimeoutSecs: int64(taskExpiration.Seconds()),
 		Command:              hostTest.Command,
 		CasInputRoot:         casInput,
+		Outputs:              []string{"out"},
 		Dimensions:           swarmmingStringPair(buildInput.TargetDimensions),
 		Env:                  swarmmingStringPair(hostTest.Env),
 	}
