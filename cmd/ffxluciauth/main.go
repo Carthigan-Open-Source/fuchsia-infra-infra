@@ -18,15 +18,13 @@ func main() {
 	opts := chromeinfra.DefaultAuthOptions()
 	opts.Scopes = []string{
 		"https://www.googleapis.com/auth/cloud-platform",
-		"https://www.googleapis.com/auth/firebase",
-		"https://www.googleapis.com/auth/gerritcodereview",
+		"https://www.googleapis.com/auth/devstorage.read_write",
 		"https://www.googleapis.com/auth/userinfo.email",
-		"https://www.googleapis.com/auth/nest-account",
 	}
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, opts)
 	token, err := authenticator.GetAccessToken(4 * time.Minute)
 	if err != nil {
-		fmt.Printf("Error getting access token: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error getting access token: %v\n", err)
 		os.Exit(1)
 		return
 	}
