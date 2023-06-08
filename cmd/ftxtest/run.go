@@ -59,7 +59,7 @@ func (r *runImpl) luciexeInit() {
 		if err != nil {
 			return fmt.Errorf("authenticateStep: %v", err)
 		}
-		taskId, err := r.launchTaskStep(bbCtx, swarming, buildInput)
+		taskId, err := r.launchTaskStep(bbCtx, swarming, buildInput, state)
 		if err != nil {
 			return fmt.Errorf("launchTaskStep: %v", err)
 		}
@@ -89,14 +89,18 @@ func (r *runImpl) authenticateStep(ctx context.Context, bbCtx context.Context, b
 	return swarming, nil
 }
 
-func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buildInput *ftxproto.InputProperties) (string, error) {
+func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buildInput *ftxproto.InputProperties, state *build.State) (string, error) {
 	step, bbCtx := build.StartStep(bbCtx, "Launch Swarming Task")
 	if len(buildInput.Name) == 0 {
 		err := errors.New("Name is required.")
 		step.End(err)
 		return "", err
 	}
-	task, err := swarming.LaunchTask(buildInput)
+	parentTaskId := ""
+	if state.Build() != nil && state.Build().Infra != nil && state.Build().Infra.Swarming != nil {
+		parentTaskId = state.Build().Infra.Swarming.TaskId
+	}
+	task, err := swarming.LaunchTask(buildInput, parentTaskId)
 	if err != nil {
 		step.End(err)
 		return "", fmt.Errorf("LaunchTask: %v", err)

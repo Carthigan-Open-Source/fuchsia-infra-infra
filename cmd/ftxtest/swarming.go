@@ -40,7 +40,7 @@ func NewSwarming(httpClient *http.Client, instance string) (*Swarming, error) {
 	return swarming, nil
 }
 
-func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties) (*swarming.SwarmingRpcsTaskRequestMetadata, error) {
+func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties, parentTaskId string) (*swarming.SwarmingRpcsTaskRequestMetadata, error) {
 	casInput, err := s.casInput(buildInput)
 	if err != nil {
 		return nil, fmt.Errorf("casInput: %v", err)
@@ -59,6 +59,8 @@ func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties) (*swarming.S
 	}
 	return s.service.Tasks.New(&swarming.SwarmingRpcsNewTaskRequest{
 		Name:           buildInput.Name,
+		ParentTaskId:   parentTaskId,
+		ServiceAccount: "internal-artifact-readers@fuchsia-infra.iam.gserviceaccount.com",
 		ExpirationSecs: int64(taskExpiration.Seconds()),
 		Priority:       taskPriority,
 		Realm:          realm(buildInput),
