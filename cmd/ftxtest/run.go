@@ -54,17 +54,24 @@ func (r *runImpl) luciexeInit() {
 	buildInput := &ftxproto.InputProperties{}
 	var writeOutputProps func(*any.Any)
 	build.Main(buildInput, &writeOutputProps, nil, func(bbCtx context.Context, extraArgs []string, state *build.State) error {
+		state.SetSummaryMarkdown(buildInput.Name)
 		ctx := context.Background()
 		swarming, err := r.authenticateStep(ctx, bbCtx, buildInput)
 		if err != nil {
-			return fmt.Errorf("authenticateStep: %v", err)
+			err = fmt.Errorf("authenticateStep: %v", err)
+			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
+			return err
 		}
 		taskId, err := r.launchTaskStep(bbCtx, swarming, buildInput, state)
 		if err != nil {
-			return fmt.Errorf("launchTaskStep: %v", err)
+			err = fmt.Errorf("launchTaskStep: %v", err)
+			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
+			return err
 		}
 		if err := r.waitTaskStep(bbCtx, swarming, taskId); err != nil {
-			return fmt.Errorf("waitTaskStep: %v", err)
+			err = fmt.Errorf("waitTaskStep: %v", err)
+			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
+			return err
 		}
 		return nil
 	})
