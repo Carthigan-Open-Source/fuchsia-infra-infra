@@ -4,7 +4,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -75,13 +74,12 @@ func (s *Swarming) WaitTask(taskId string) error {
 			err = fmt.Errorf("swarming.Task.Result RPC failed: %v", err)
 			return err
 		}
-		if result.Failure || result.InternalFailure {
-			err = errors.New("Swarming task failed")
-			return err
-		}
 		if result.State == "PENDING" || result.State == "RUNNING" {
 			time.Sleep(poolTaskInterval)
 			continue
+		}
+		if result.State != "COMPLETED" || result.Failure || result.InternalFailure {
+			return fmt.Errorf("Task got %s want COMPLETED", result.State)
 		}
 		return nil
 	}
