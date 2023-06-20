@@ -73,6 +73,11 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
+		if err := r.resultStep(ctx, bbCtx, swarming, taskId); err != nil {
+			err = fmt.Errorf("resultStep: %v", err)
+			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
+			return err
+		}
 		return nil
 	})
 }
@@ -86,8 +91,11 @@ func (r *runImpl) authenticateStep(ctx context.Context, bbCtx context.Context, b
 		fmt.Fprintf(os.Stderr, "  luci-auth login -scopes %q\n", strings.Join(r.parsedAuthOpts.Scopes, " "))
 		return nil, errors.New("Not logged in.")
 	}
-	instance := instance(buildInput)
-	swarming, err := NewSwarming(httpClient, instance)
+	cas, err := NewCAS(ctx, r.parsedAuthOpts, instance(buildInput))
+	if err != nil {
+		return nil, fmt.Errorf("NewCAS: %v", err)
+	}
+	swarming, err := NewSwarming(httpClient, instance(buildInput), cas)
 	if err != nil {
 		step.End(err)
 		return nil, fmt.Errorf("NewSwarming: %v", err)
@@ -121,6 +129,16 @@ func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buil
 func (r *runImpl) waitTaskStep(bbCtx context.Context, swarming *Swarming, taskId string) error {
 	step, bbCtx := build.StartStep(bbCtx, "Wait Task Completion")
 	if err := swarming.WaitTask(taskId); err != nil {
+		step.End(err)
+		return err
+	}
+	step.End(nil)
+	return nil
+}
+
+func (r *runImpl) resultStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, taskId string) error {
+	step, bbCtx := build.StartStep(bbCtx, "Result")
+	if err := swarming.CheckTestFailure(ctx, taskId); err != nil {
 		step.End(err)
 		return err
 	}

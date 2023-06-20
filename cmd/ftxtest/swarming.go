@@ -4,8 +4,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +22,7 @@ import (
 type Swarming struct {
 	instance string
 	service  *swarming.Service
+	cas      *CAS
 }
 
 const (
@@ -26,7 +32,7 @@ const (
 	poolTaskInterval     = 10 * time.Second
 )
 
-func NewSwarming(httpClient *http.Client, instance string) (*Swarming, error) {
+func NewSwarming(httpClient *http.Client, instance string, cas *CAS) (*Swarming, error) {
 	swarmingService, err := swarming.New(httpClient)
 	swarmingService.BasePath = fmt.Sprintf("https://%s.appspot.com/_ah/api/swarming/v1/", instance)
 	if err != nil {
@@ -35,6 +41,7 @@ func NewSwarming(httpClient *http.Client, instance string) (*Swarming, error) {
 	swarming := &Swarming{
 		service:  swarmingService,
 		instance: instance,
+		cas:      cas,
 	}
 	return swarming, nil
 }
@@ -131,4 +138,45 @@ func realm(buildInput *ftxproto.InputProperties) string {
 	} else {
 		return "turquoise:global.try"
 	}
+}
+
+// testSummary determines the data for out/summary.json
+type testSummary struct {
+	Success bool `json:"success"`
+}
+
+func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string) error {
+	task, err := s.service.Task.Result(taskId).Do()
+	if err != nil {
+		return fmt.Errorf("task.request: %v", err)
+	}
+	if task.CasOutputRoot == nil || task.CasOutputRoot.Digest == nil {
+		return errors.New("Swarming task did not produce CAS output")
+	}
+	d := task.CasOutputRoot.Digest
+	dir, err := s.cas.Download(ctx, d.Hash, d.SizeBytes)
+	if err != nil {
+		return fmt.Errorf("cas.Download: %v", err)
+	}
+	summary := testSummary{}
+	err = readJSON(filepath.Join(dir, "out", "summary.json"), &summary)
+	if err != nil {
+		return fmt.Errorf("readJSON: %v", err)
+	}
+	if !summary.Success {
+		return errors.New("Test failure")
+	}
+	return nil
+}
+
+func readJSON(filename string, out any) error {
+	rawData, err := os.ReadFile(filename)
+	if err != nil {
+		return fmt.Errorf("os.ReadFile: %v", err)
+	}
+	err = json.Unmarshal(rawData, out)
+	if err != nil {
+		return fmt.Errorf("json.Unmarshal: %v", err)
+	}
+	return nil
 }

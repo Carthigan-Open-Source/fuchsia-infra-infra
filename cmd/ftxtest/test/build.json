@@ -3,7 +3,7 @@
         "properties": {
             "name": "hello_swarming_test",
             "external": false,
-            "input_artifacts_digest": "19a21c55f6790bc5e07f9e6c3be64dfd19fa696feaed629c6a9a8e15e5e469cb/83",
+            "input_artifacts_digest": "885f75a688c8cfd7fb8de820953f4949a9c6a1a5af7870fa2d059957f718c7af/83",
             "target_dimensions": {
                 "pool": "fuchsia.dev.tests",
 		"device_type": "Vim3"
