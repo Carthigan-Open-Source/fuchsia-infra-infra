@@ -12,12 +12,14 @@ import (
 func DiffBinarySizes(binarySizes, baselineBinarySizes sizes.BinarySizes) *Diff {
 	var cDiffs []*ComponentDiff
 	for component, metadata := range binarySizes {
-		// Skip any components which don't have a matching baseline component.
 		baselineMetadata, ok := baselineBinarySizes[component]
-		if !ok {
-			continue
+		if ok {
+			cDiffs = append(cDiffs, NewComponentDiff(component, baselineMetadata.Size, metadata.Size, metadata.Budget, metadata.CreepBudget))
+		} else {
+			// Any components which don't have a matching baseline component are
+			// assumed to have a baseline size of 0.
+			cDiffs = append(cDiffs, NewComponentDiff(component, 0, metadata.Size, metadata.Budget, metadata.CreepBudget))
 		}
-		cDiffs = append(cDiffs, NewComponentDiff(component, baselineMetadata.Size, metadata.Size, metadata.Budget, metadata.CreepBudget))
 	}
 
 	return NewDiff(cDiffs)
