@@ -15,8 +15,17 @@
 package config
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 )
+
+// ServiceNamePattern is the regexp pattern string that matches valid service
+// name.
+const ServiceNamePattern = `[a-z0-9\-_]+`
+
+// serviceNameRegexp matches valid service name
+var serviceNameRegexp = regexp.MustCompile(fmt.Sprintf(`^%s$`, ServiceNamePattern))
 
 // Set is a name of a configuration set: a bunch of config files versioned and
 // stored as a single unit in a same repository.
@@ -29,26 +38,69 @@ import (
 //     is the project name.
 type Set string
 
+// Domain describes the domain of the config set.
+type Domain string
+
+const (
+	// ProjectDomain is the domain of project config set(e.g. projects/chromium).
+	ProjectDomain Domain = "projects"
+	// ServiceDomain is the domain of service config set (e.g.
+	// services/luci-config).
+	ServiceDomain Domain = "services"
+)
+
 // ServiceSet returns the name of a config set for the specified service.
-func ServiceSet(service string) Set { return Set("services/" + service) }
+//
+// Returns error if the service name doesn't match `ServiceNamePattern`.
+func ServiceSet(service string) (Set, error) {
+	if !serviceNameRegexp.MatchString(service) {
+		return "", fmt.Errorf("invalid service name %q, expected to match %q", service, ServiceNamePattern)
+	}
+	return Set(fmt.Sprintf("%s/%s", ServiceDomain, service)), nil
+}
+
+// MustServiceSet is like `ServiceSet` but panic on invalid service name.
+func MustServiceSet(service string) Set {
+	cs, err := ServiceSet(service)
+	if err != nil {
+		panic(err)
+	}
+	return cs
+}
 
 // ProjectSet returns the config set for the specified project.
-func ProjectSet(project string) Set { return Set("projects/" + project) }
+//
+// Returns error if the project name is invalid. See `ValidateProjectName`.
+func ProjectSet(project string) (Set, error) {
+	if err := ValidateProjectName(project); err != nil {
+		return "", fmt.Errorf("invalid project name")
+	}
+	return Set(fmt.Sprintf("%s/%s", ProjectDomain, project)), nil
+}
+
+// MustProjectSet is like `ProjectSet` but panic on invalid project name.
+func MustProjectSet(project string) Set {
+	cs, err := ProjectSet(project)
+	if err != nil {
+		panic(err)
+	}
+	return cs
+}
 
 // Split splits a Set into its domain, target components.
-func (cs Set) Split() (domain, target string) {
+func (cs Set) Split() (domain Domain, target string) {
 	p := strings.SplitN(string(cs), "/", 2)
 	if len(p) == 1 {
-		return p[0], ""
+		return Domain(p[0]), ""
 	}
-	return p[0], p[1]
+	return Domain(p[0]), p[1]
 }
 
 // Service returns a service name for a service config set or empty string for
 // all other sets.
 func (cs Set) Service() string {
 	domain, target := cs.Split()
-	if domain == "services" {
+	if domain == ServiceDomain {
 		return target
 	}
 	return ""
@@ -58,8 +110,14 @@ func (cs Set) Service() string {
 // all other sets.
 func (cs Set) Project() string {
 	domain, target := cs.Split()
-	if domain == "projects" {
+	if domain == ProjectDomain {
 		return target
 	}
 	return ""
+}
+
+// Domain returns the domain of the config set.
+func (cs Set) Domain() Domain {
+	domain, _ := cs.Split()
+	return domain
 }

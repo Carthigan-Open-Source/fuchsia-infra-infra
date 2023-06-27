@@ -20,10 +20,14 @@ var (
 )
 
 func clean(s string) string {
-	if invalidChar.MatchString(s) {
-		sklog.Warningf("Hey, metrics string %s should not have invalid characters in it", s)
+	sanitized := strings.ToValidUTF8(s, "")
+	if sanitized != s {
+		sklog.Warningf("Metrics string %q has invalid UTF-8 characters", s)
 	}
-	return invalidChar.ReplaceAllLiteralString(s, "_")
+	if invalidChar.MatchString(sanitized) {
+		sklog.Warningf("Hey, metrics string %s should not have invalid characters in it", sanitized)
+	}
+	return invalidChar.ReplaceAllLiteralString(sanitized, "_")
 }
 
 // promInt64 implements the Int64Metric interface.
@@ -175,12 +179,13 @@ func NewPromClient() *promClient {
 // commonGet does a lot of the common work for each of the Get* funcs.
 //
 // It returns:
-//   measurement - A clean measurement name.
-//   cleanTags   - A clean set of tags.
-//   keys        - A slice of the keys of cleanTags, sorted.
-//   gaugeKey    - A name to uniquely identify the metric.
-//   gaugeVecKey - A name to uniquely identify the collection of metrics. See the Prometheus
-//                 docs about Collections.
+//
+//	measurement - A clean measurement name.
+//	cleanTags   - A clean set of tags.
+//	keys        - A slice of the keys of cleanTags, sorted.
+//	gaugeKey    - A name to uniquely identify the metric.
+//	gaugeVecKey - A name to uniquely identify the collection of metrics. See the Prometheus
+//	              docs about Collections.
 func (p *promClient) commonGet(measurement string, tags ...map[string]string) (string, map[string]string, []string, string, string) {
 	// Convert measurement to a safe name.
 	measurement = clean(measurement)
@@ -193,7 +198,7 @@ func (p *promClient) commonGet(measurement string, tags ...map[string]string) (s
 	keys := []string{}
 	for k, v := range rawTags {
 		key := clean(k)
-		cleanTags[key] = v
+		cleanTags[key] = strings.ToValidUTF8(v, "")
 		keys = append(keys, key)
 	}
 

@@ -411,14 +411,15 @@ func ChunkIter(length, chunkSize int, fn func(startIdx int, endIdx int) error) e
 // To avoid costly execution from happening after the error context is cancelled, it is recommended
 // to include a context short-circuit inside of the loop processing the subslice:
 // var xs []string
-// util.ChunkIterParallel(ctx, len(xs), 10, func(ctx context.Context, start, stop int) error {
-//   for _, tr := range xs[start:stop] {
-//     if err := ctx.Err(); err != nil {
-//       return err
-//     }
-//     // Do work here.
-//   }
-// }
+//
+//	util.ChunkIterParallel(ctx, len(xs), 10, func(ctx context.Context, start, stop int) error {
+//	  for _, tr := range xs[start:stop] {
+//	    if err := ctx.Err(); err != nil {
+//	      return err
+//	    }
+//	    // Do work here.
+//	  }
+//	}
 func ChunkIterParallel(ctx context.Context, length, chunkSize int, fn func(ctx context.Context, startIdx int, endIdx int) error) error {
 	if chunkSize < 1 {
 		return skerr.Fmt("chunk size may not be less than 1 (saw %d)", chunkSize)
@@ -604,6 +605,15 @@ func Truncate(s string, length int) string {
 		}
 		ellipses := "..."
 		return s[:length-len(ellipses)] + ellipses
+	}
+	return s
+}
+
+// TruncateNoEllipses truncates the given string to the given length, without
+// the use of ellipses.
+func TruncateNoEllipses(s string, length int) string {
+	if len(s) > length {
+		return s[:length]
 	}
 	return s
 }
@@ -874,4 +884,74 @@ func FirstNonEmpty(args ...string) string {
 // support for those may be added later.
 func SplitLines(s string) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+}
+
+var wordWrapChars = map[rune]bool{
+	' ':  true,
+	'\t': true,
+	'\r': true,
+	'\v': true,
+}
+
+const wordWrapCharsCutset = " \t\r\v"
+
+func trimWhitespaceFromEnd(s []rune) string {
+	return strings.TrimRight(string(s), wordWrapCharsCutset)
+}
+
+// WordWrap inserts newlines into the string so that no lone is longer than the
+// given lineLength. Only breaks on word boundaries. Strips whitespace from the
+// ends of lines but preserves whitespace at the beginnings of lines.
+func WordWrap(s string, lineLength int) string {
+	inpLines := strings.Split(s, "\n")
+	rvLines := make([]string, 0, len(inpLines))
+	for _, lineStr := range inpLines {
+		line := []rune(lineStr)
+		for {
+			// Are we done?
+			if len(line) <= lineLength {
+				rvLines = append(rvLines, trimWhitespaceFromEnd(line))
+				break
+			}
+
+			// Find whitespace locations where we could split the line.
+			splitPoints := []int{}
+			foundNonSpaceChar := false
+			for idx, char := range line {
+				// Have we reached a possible split point?
+				if wordWrapChars[char] {
+					if foundNonSpaceChar {
+						splitPoints = append(splitPoints, idx)
+					}
+				} else {
+					foundNonSpaceChar = true
+				}
+			}
+
+			// If we found no split points, we're done with this line.
+			if len(splitPoints) == 0 {
+				rvLines = append(rvLines, trimWhitespaceFromEnd(line))
+				break
+			}
+
+			// Break the line, continue processing the rest of the line.
+			splitPoint := -1
+			for _, sp := range splitPoints {
+				if sp <= lineLength {
+					splitPoint = sp
+				} else if splitPoint < 0 {
+					splitPoint = sp
+				} else {
+					break
+				}
+			}
+			rvLines = append(rvLines, trimWhitespaceFromEnd(line[:splitPoint]))
+			line = line[splitPoint:]
+			for wordWrapChars[line[0]] {
+				// Consume the space we broke on.
+				line = line[1:]
+			}
+		}
+	}
+	return strings.Join(rvLines, "\n")
 }

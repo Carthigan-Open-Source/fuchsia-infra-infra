@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/cenkalti/backoff"
@@ -85,22 +84,27 @@ type ClientConfig struct {
 	// Response2xxOnly, if true, transforms non-2xx HTTP responses to an error return value.
 	Response2xxOnly bool
 
+	// Response2xxAnd3xx, if true, transforms non-2xx and 3xx HTTP responses to
+	// an error return value.
+	Response2xxAnd3xx bool
+
 	// Metrics, if true, logs each request to metrics.
 	Metrics bool
 }
 
 // DefaultClientConfig returns a ClientConfig with reasonable defaults.
-//  - Timeouts are DIAL_TIMEOUT and REQUEST_TIMEOUT.
-//  - Retries are enabled with the values from DefaultBackOffConfig().
-//  - Non-2xx responses are not considered errors.
-//  - Metrics are enabled.
+//   - Timeouts are DIAL_TIMEOUT and REQUEST_TIMEOUT.
+//   - Retries are enabled with the values from DefaultBackOffConfig().
+//   - Non-2xx responses are not considered errors.
+//   - Metrics are enabled.
 func DefaultClientConfig() ClientConfig {
 	return ClientConfig{
-		DialTimeout:     DIAL_TIMEOUT,
-		RequestTimeout:  REQUEST_TIMEOUT,
-		Retries:         DefaultBackOffConfig(),
-		Response2xxOnly: false,
-		Metrics:         true,
+		DialTimeout:       DIAL_TIMEOUT,
+		RequestTimeout:    REQUEST_TIMEOUT,
+		Retries:           DefaultBackOffConfig(),
+		Response2xxOnly:   false,
+		Response2xxAnd3xx: false,
+		Metrics:           true,
 	}
 }
 
@@ -112,7 +116,20 @@ func (c ClientConfig) WithDialTimeout(dialTimeout time.Duration) ClientConfig {
 
 // With2xxOnly returns a new ClientConfig where non-2xx responses cause an error.
 func (c ClientConfig) With2xxOnly() ClientConfig {
+	if c.Response2xxAnd3xx {
+		sklog.Fatal("With2xxOnly is mutually exclusive with With2xxAnd3xx")
+	}
 	c.Response2xxOnly = true
+	return c
+}
+
+// With2xxAnd3xx returns a new ClientConfig where non-2xx and 3xx responses
+// cause an error.
+func (c ClientConfig) With2xxAnd3xx() ClientConfig {
+	if c.Response2xxOnly {
+		sklog.Fatal("With2xxAnd3xx is mutually exclusive with With2xxOnly")
+	}
+	c.Response2xxAnd3xx = true
 	return c
 }
 
@@ -147,6 +164,9 @@ func (c ClientConfig) Client() *http.Client {
 			Dial: ConfiguredDialTimeout(c.DialTimeout),
 		}
 	}
+	if c.Metrics {
+		t = NewMetricsTransport(t)
+	}
 	if c.Retries != nil {
 		if c.RequestTimeout != 0 && c.Retries.maxElapsedTime > c.RequestTimeout {
 			sklog.Warningf("Setting ClientConfig.Retries.maxElapsedTime to value of ClientConfig.RequestTimeout. Was %s, now %s.", c.Retries.maxElapsedTime, c.RequestTimeout)
@@ -163,8 +183,8 @@ func (c ClientConfig) Client() *http.Client {
 	if c.Response2xxOnly {
 		t = Response2xxOnlyTransport{t}
 	}
-	if c.Metrics {
-		t = NewMetricsTransport(t)
+	if c.Response2xxAnd3xx {
+		t = Response2xxAnd3xxTransport{t}
 	}
 	return &http.Client{
 		Transport: t,
@@ -239,6 +259,34 @@ func Response2xxOnly(client *http.Client) *http.Client {
 	return client
 }
 
+// Response2xxAnd3xxTransport is a RoundTripper that transforms non-2xx and 3xx
+// HTTP responses to an error return value. Delegates all requests to the
+// wrapped RoundTripper, which must be non-nil. Add this behavior to an existing
+// client with Response2xxAnd3xx below.
+type Response2xxAnd3xxTransport struct {
+	http.RoundTripper
+}
+
+// RoundTrip implements the RoundTripper interface.
+func (t Response2xxAnd3xxTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err == nil && resp != nil && (resp.StatusCode < 200 || resp.StatusCode > 399) {
+		return nil, fmt.Errorf("Got error response status code %d from the HTTP %s request to %s\nResponse: %s", resp.StatusCode, req.Method, req.URL, ReadAndClose(resp.Body))
+	}
+	return resp, err
+}
+
+// Response2xxAnd3xx modifies client so that non-2xx HTTP responses cause a non-
+// nil error return value.
+func Response2xxAnd3xx(client *http.Client) *http.Client {
+	wrap := client.Transport
+	if wrap == nil {
+		wrap = http.DefaultTransport
+	}
+	client.Transport = Response2xxAnd3xxTransport{wrap}
+	return client
+}
+
 type BackOffConfig struct {
 	initialInterval     time.Duration
 	maxInterval         time.Duration
@@ -277,17 +325,17 @@ type ResponsePagination struct {
 // 10 tries the sequence will be (values in seconds) and assuming we go over the
 // max_elapsed_time on the 10th try:
 //
-//  request#     retry_interval     randomized_interval
-//  1             0.5                [0.25,   0.75]
-//  2             0.75               [0.375,  1.125]
-//  3             1.125              [0.562,  1.687]
-//  4             1.687              [0.8435, 2.53]
-//  5             2.53               [1.265,  3.795]
-//  6             3.795              [1.897,  5.692]
-//  7             5.692              [2.846,  8.538]
-//  8             8.538              [4.269, 12.807]
-//  9            12.807              [6.403, 19.210]
-//  10           19.210              backoff.Stop
+//	request#     retry_interval     randomized_interval
+//	1             0.5                [0.25,   0.75]
+//	2             0.75               [0.375,  1.125]
+//	3             1.125              [0.562,  1.687]
+//	4             1.687              [0.8435, 2.53]
+//	5             2.53               [1.265,  3.795]
+//	6             3.795              [1.897,  5.692]
+//	7             5.692              [2.846,  8.538]
+//	8             8.538              [4.269, 12.807]
+//	9            12.807              [6.403, 19.210]
+//	10           19.210              backoff.Stop
 func NewConfiguredBackOffTransport(config *BackOffConfig, base http.RoundTripper) http.RoundTripper {
 	return &BackOffTransport{
 		Transport:     base,
@@ -520,29 +568,30 @@ func getPositiveInt(query url.Values, param string, defaultVal int) (int, error)
 
 // MetricsTransport is an http.RoundTripper which logs each request to metrics.
 type MetricsTransport struct {
-	counters    map[string]metrics2.Counter
-	countersMtx sync.Mutex
-	rt          http.RoundTripper
+	rt http.RoundTripper
 }
 
-// getCounter returns the cached metrics2.Counter for the given host.
-func (mt *MetricsTransport) getCounter(host string) metrics2.Counter {
-	mt.countersMtx.Lock()
-	defer mt.countersMtx.Unlock()
-	c, ok := mt.counters[host]
-	if !ok {
-		c = metrics2.GetCounter("http_request_metrics", map[string]string{
-			"host": host,
-		})
-		mt.counters[host] = c
-	}
-	return c
+// updateMetrics returns the cached metrics2.Counter for the given host.
+func (mt *MetricsTransport) updateMetrics(host string, status int, latency time.Duration) {
+	statusStr := strconv.Itoa(status)
+	metrics2.GetCounter("http_request_metrics", map[string]string{
+		"host":   host,
+		"status": statusStr,
+	}).Inc(1)
+	metrics2.GetFloat64SummaryMetric("http_request_latency_ms", map[string]string{
+		"host":   host,
+		"status": statusStr,
+	}).Observe(float64(latency.Milliseconds()))
 }
 
 // See docs for http.RoundTripper.
 func (mt *MetricsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	mt.getCounter(req.URL.Host).Inc(1)
-	return mt.rt.RoundTrip(req)
+	start := time.Now()
+	resp, err := mt.rt.RoundTrip(req)
+	if resp != nil {
+		mt.updateMetrics(req.URL.Host, resp.StatusCode, time.Now().Sub(start))
+	}
+	return resp, err
 }
 
 // NewMetricsTransport returns a MetricsTransport instance which wraps the given
@@ -559,8 +608,7 @@ func NewMetricsTransport(rt http.RoundTripper) http.RoundTripper {
 		}
 	}
 	return &MetricsTransport{
-		counters: map[string]metrics2.Counter{},
-		rt:       rt,
+		rt: rt,
 	}
 }
 
@@ -576,11 +624,11 @@ func AddMetricsToClient(c *http.Client) *http.Client {
 // h - The http.Handler to wrap.
 //
 // Example:
-//    if !*local {
-//      h := httputils.HTTPS(h)
-//    }
-//    http.Handle("/", h)
 //
+//	if !*local {
+//	  h := httputils.HTTPS(h)
+//	}
+//	http.Handle("/", h)
 func HTTPS(h http.Handler) http.Handler {
 	s := func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(SCHEME_AT_LOAD_BALANCER_HEADER) == "http" {
@@ -603,11 +651,11 @@ func HTTPS(h http.Handler) http.Handler {
 // h - The http.Handler to wrap.
 //
 // Example:
-//    if !*local {
-//      h := httputils.HealthzAndHTTPS(h)
-//    }
-//    http.Handle("/", h)
 //
+//	if !*local {
+//	  h := httputils.HealthzAndHTTPS(h)
+//	}
+//	http.Handle("/", h)
 func HealthzAndHTTPS(h http.Handler) http.Handler {
 	return Healthz(HTTPS(h))
 }
@@ -615,11 +663,11 @@ func HealthzAndHTTPS(h http.Handler) http.Handler {
 // Healthz handles healthchecks at /healthz and GFE healthchecks at /.
 //
 // Example:
-//    if !*local {
-//      h := httputils.Healthz(h)
-//    }
-//    http.Handle("/", h)
 //
+//	if !*local {
+//	  h := httputils.Healthz(h)
+//	}
+//	http.Handle("/", h)
 func Healthz(h http.Handler) http.Handler {
 	s := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" && r.Header.Get("User-Agent") == "GoogleHC/1.0" {
@@ -678,14 +726,48 @@ func PostWithContext(ctx context.Context, c *http.Client, url, contentType strin
 // to every response.
 //
 // Example:
-//    if !*local {
-//      h := httputils.CrossOriginResourcePolicy(h)
-//    }
-//    http.Handle("/", h)
 //
+//	if !*local {
+//	  h := httputils.CrossOriginResourcePolicy(h)
+//	}
+//	http.Handle("/", h)
 func CrossOriginResourcePolicy(h http.Handler) http.Handler {
 	s := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+		h.ServeHTTP(w, r)
+	}
+	return http.HandlerFunc(s)
+}
+
+// CrossOriginOpenerPolicy adds a Cross-Origin-Opener-Policy: same-origin
+// to every response.
+//
+// Example:
+//
+//	if !*local {
+//	  h := httputils.CrossOriginOpenerPolicy(h)
+//	}
+//	http.Handle("/", h)
+func CrossOriginOpenerPolicy(h http.Handler) http.Handler {
+	s := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.ServeHTTP(w, r)
+	}
+	return http.HandlerFunc(s)
+}
+
+// CrossOriginEmbedderPolicy adds a Cross-Origin-Embedder-Policy: require-corp
+// to every response.
+//
+// Example:
+//
+//	if !*local {
+//	  h := httputils.CrossOriginEmbedderPolicy(h)
+//	}
+//	http.Handle("/", h)
+func CrossOriginEmbedderPolicy(h http.Handler) http.Handler {
+	s := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
 		h.ServeHTTP(w, r)
 	}
 	return http.HandlerFunc(s)

@@ -50,7 +50,7 @@ const (
 	// LRU if a normal "ensure" scenario involves more than this number of
 	// instances, it's possible to have a situation where EVERY ensure operation
 	// causes rolling evictions through the cache. See crbug.com/1003774.
-	instanceCacheMaxSize = 500
+	instanceCacheMaxSize = 10_000
 
 	// instanceCacheMaxAge defines when to purge a cached package that is not
 	// being used.
@@ -77,7 +77,7 @@ type InstanceRequest struct {
 	Done    context.CancelFunc // called right before the result is enqueued
 	Pin     common.Pin         // identifies the instance to fetch
 	Open    bool               // true to return it as a pkg.Instance as opposed to pkg.Source
-	State   any        // passed to the InstanceResult as is
+	State   any                // passed to the InstanceResult as is
 }
 
 // InstanceResult is a result of a completed InstanceRequest.
@@ -86,7 +86,7 @@ type InstanceResult struct {
 	Err      error           // non-nil if failed to obtain the instance
 	Source   pkg.Source      // set only if Open was false, must be closed by the caller
 	Instance pkg.Instance    // set only if Open was true, must be closed by the caller
-	State    any     // copied from the InstanceRequest
+	State    any             // copied from the InstanceRequest
 }
 
 // InstanceCache is a file-system-based, thread-safe, LRU cache of instances.
@@ -262,7 +262,19 @@ func (c *InstanceCache) Close(ctx context.Context) {
 // The results can be waited upon using WaitInstance() method. Each enqueued
 // InstanceRequest will get an exactly one InstanceResponse (perhaps with an
 // error inside). The order of responses may not match the order of requests.
-func (c *InstanceCache) RequestInstances(reqs []*InstanceRequest) {
+func (c *InstanceCache) RequestInstances(ctx context.Context, reqs []*InstanceRequest) {
+	now := clock.Now(ctx)
+	c.withState(ctx, now, func(s *messages.InstanceCache) (save bool) {
+		for _, r := range reqs {
+			// Mark any existing instances as used so they
+			// won't be GCd.
+			if e, ok := s.Entries[r.Pin.InstanceID]; ok {
+				e.LastAccess = timestamppb.New(now)
+			}
+		}
+		return true
+	})
+
 	atomic.AddInt32(&c.fetchPending, int32(len(reqs)))
 	for _, r := range reqs {
 		c.fetchReq <- r
