@@ -14,11 +14,13 @@ func DiffBinarySizes(binarySizes, baselineBinarySizes sizes.BinarySizes) *Diff {
 	for component, metadata := range binarySizes {
 		baselineMetadata, ok := baselineBinarySizes[component]
 		if ok {
-			cDiffs = append(cDiffs, NewComponentDiff(component, baselineMetadata.Size, metadata.Size, metadata.Budget, metadata.CreepBudget))
+			cDiffs = append(cDiffs, NewComponentDiff(component, baselineMetadata.Size, metadata.Size, metadata.Budget, metadata.CreepBudget, true))
 		} else {
 			// Any components which don't have a matching baseline component are
-			// assumed to have a baseline size of 0.
-			cDiffs = append(cDiffs, NewComponentDiff(component, 0, metadata.Size, metadata.Budget, metadata.CreepBudget))
+			// assumed to have a baseline size of 0. Also, don't enforce creep
+			// budget here: size upon initialization is likely to exceed creep,
+			// and this scenario is not considered to be an error.
+			cDiffs = append(cDiffs, NewComponentDiff(component, 0, metadata.Size, metadata.Budget, metadata.CreepBudget, false))
 		}
 	}
 
@@ -93,7 +95,11 @@ type ComponentDiff struct {
 }
 
 // NewComponentDiff constructs a ComponentDiff.
-func NewComponentDiff(name string, baselineSize, size, budget, creepBudget int64) *ComponentDiff {
+func NewComponentDiff(name string, baselineSize, size, budget, creepBudget int64, enforceCreepBudget bool) *ComponentDiff {
+	creepBudgetExceeded := false
+	if enforceCreepBudget {
+		creepBudgetExceeded = size-baselineSize > creepBudget
+	}
 	return &ComponentDiff{
 		Name:                name,
 		BaselineSize:        baselineSize,
@@ -102,6 +108,6 @@ func NewComponentDiff(name string, baselineSize, size, budget, creepBudget int64
 		Budget:              budget,
 		CreepBudget:         creepBudget,
 		BudgetExceeded:      size > budget,
-		CreepBudgetExceeded: size-baselineSize > creepBudget,
+		CreepBudgetExceeded: creepBudgetExceeded,
 	}
 }

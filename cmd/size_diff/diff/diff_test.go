@@ -146,11 +146,11 @@ func TestDiffBinarySizes(t *testing.T) {
 						Budget:              50,
 						CreepBudget:         10,
 						BudgetExceeded:      false,
-						CreepBudgetExceeded: true,
+						CreepBudgetExceeded: false,
 					},
 				},
 				BudgetExceeded:      false,
-				CreepBudgetExceeded: true,
+				CreepBudgetExceeded: false,
 			},
 		},
 	}
@@ -248,21 +248,23 @@ func TestNewComponentDiff(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		componentName string
-		baselineSize  int64
-		size          int64
-		budget        int64
-		creepBudget   int64
-		expected      *ComponentDiff
+		name               string
+		componentName      string
+		baselineSize       int64
+		size               int64
+		budget             int64
+		creepBudget        int64
+		enforceCreepBudget bool
+		expected           *ComponentDiff
 	}{
 		{
-			name:          "under budgets",
-			componentName: "componentA",
-			baselineSize:  25,
-			size:          30,
-			budget:        50,
-			creepBudget:   10,
+			name:               "under budgets",
+			componentName:      "componentA",
+			baselineSize:       25,
+			size:               30,
+			budget:             50,
+			creepBudget:        10,
+			enforceCreepBudget: true,
 			expected: &ComponentDiff{
 				Name:                "componentA",
 				BaselineSize:        25,
@@ -275,12 +277,13 @@ func TestNewComponentDiff(t *testing.T) {
 			},
 		},
 		{
-			name:          "over absolute budget",
-			componentName: "componentA",
-			baselineSize:  25,
-			size:          35,
-			budget:        30,
-			creepBudget:   15,
+			name:               "over absolute budget",
+			componentName:      "componentA",
+			baselineSize:       25,
+			size:               35,
+			budget:             30,
+			creepBudget:        15,
+			enforceCreepBudget: true,
 			expected: &ComponentDiff{
 				Name:                "componentA",
 				BaselineSize:        25,
@@ -293,12 +296,13 @@ func TestNewComponentDiff(t *testing.T) {
 			},
 		},
 		{
-			name:          "over creep budget",
-			componentName: "componentA",
-			baselineSize:  25,
-			size:          45,
-			budget:        50,
-			creepBudget:   10,
+			name:               "over creep budget",
+			componentName:      "componentA",
+			baselineSize:       25,
+			size:               45,
+			budget:             50,
+			creepBudget:        10,
+			enforceCreepBudget: true,
 			expected: &ComponentDiff{
 				Name:                "componentA",
 				BaselineSize:        25,
@@ -311,12 +315,32 @@ func TestNewComponentDiff(t *testing.T) {
 			},
 		},
 		{
-			name:          "over absolute and creep budgets",
-			componentName: "componentA",
-			baselineSize:  25,
-			size:          45,
-			budget:        40,
-			creepBudget:   10,
+			name:               "creep budget not enforced",
+			componentName:      "componentA",
+			baselineSize:       25,
+			size:               45,
+			budget:             50,
+			creepBudget:        10,
+			enforceCreepBudget: false,
+			expected: &ComponentDiff{
+				Name:                "componentA",
+				BaselineSize:        25,
+				Size:                45,
+				SizeDiff:            20,
+				Budget:              50,
+				CreepBudget:         10,
+				BudgetExceeded:      false,
+				CreepBudgetExceeded: false,
+			},
+		},
+		{
+			name:               "over absolute and creep budgets",
+			componentName:      "componentA",
+			baselineSize:       25,
+			size:               45,
+			budget:             40,
+			creepBudget:        10,
+			enforceCreepBudget: true,
 			expected: &ComponentDiff{
 				Name:                "componentA",
 				BaselineSize:        25,
@@ -332,7 +356,7 @@ func TestNewComponentDiff(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cd := NewComponentDiff(test.componentName, test.baselineSize, test.size, test.budget, test.creepBudget)
+			cd := NewComponentDiff(test.componentName, test.baselineSize, test.size, test.budget, test.creepBudget, test.enforceCreepBudget)
 			if diff := cmp.Diff(test.expected, cd); diff != "" {
 				t.Fatalf("different (-want +got):\n%s", diff)
 			}
