@@ -6,7 +6,7 @@
             "input_artifacts_digest": "885f75a688c8cfd7fb8de820953f4949a9c6a1a5af7870fa2d059957f718c7af/83",
             "target_dimensions": {
                 "pool": "fuchsia.dev.tests",
-		"device_type": "Vim3"
+                "device_type": "Sherlock"
             },
             "cipd_packages": [
                 {

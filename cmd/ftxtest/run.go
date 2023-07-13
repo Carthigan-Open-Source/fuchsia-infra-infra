@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/golang/protobuf/ptypes/any"
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/luciexe/build"
@@ -52,7 +51,8 @@ func (r *runImpl) Run(a subcommands.Application, args []string, env subcommands.
 
 func (r *runImpl) luciexeInit() {
 	buildInput := &ftxproto.InputProperties{}
-	var writeOutputProps func(*any.Any)
+	buildOutput := &ftxproto.OutputProperties{OutputArtifactsDigest: "foo"}
+	var writeOutputProps func(*ftxproto.OutputProperties)
 	build.Main(buildInput, &writeOutputProps, nil, func(bbCtx context.Context, extraArgs []string, state *build.State) error {
 		state.SetSummaryMarkdown(buildInput.Name)
 		ctx := context.Background()
@@ -73,11 +73,12 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
-		if err := r.resultStep(ctx, bbCtx, swarming, taskId); err != nil {
+		if err := r.resultStep(ctx, bbCtx, swarming, taskId, buildOutput); err != nil {
 			err = fmt.Errorf("resultStep: %v", err)
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
+		writeOutputProps(buildOutput)
 		return nil
 	})
 }
@@ -136,9 +137,9 @@ func (r *runImpl) waitTaskStep(bbCtx context.Context, swarming *Swarming, taskId
 	return nil
 }
 
-func (r *runImpl) resultStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, taskId string) error {
+func (r *runImpl) resultStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, taskId string, buildOutput *ftxproto.OutputProperties) error {
 	step, bbCtx := build.StartStep(bbCtx, "Result")
-	if err := swarming.CheckTestFailure(ctx, taskId); err != nil {
+	if err := swarming.CheckTestFailure(ctx, taskId, buildOutput); err != nil {
 		step.End(err)
 		return err
 	}

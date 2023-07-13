@@ -145,7 +145,7 @@ type testSummary struct {
 	Success bool `json:"success"`
 }
 
-func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string) error {
+func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string, buildOutput *ftxproto.OutputProperties) error {
 	task, err := s.service.Task.Result(taskId).Do()
 	if err != nil {
 		return fmt.Errorf("task.request: %v", err)
@@ -154,6 +154,7 @@ func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string) error {
 		return errors.New("Swarming task did not produce CAS output")
 	}
 	d := task.CasOutputRoot.Digest
+	buildOutput.OutputArtifactsDigest = fmt.Sprintf("%s/%d", d.Hash, d.SizeBytes)
 	dir, err := s.cas.Download(ctx, d.Hash, d.SizeBytes)
 	if err != nil {
 		return fmt.Errorf("cas.Download: %v", err)

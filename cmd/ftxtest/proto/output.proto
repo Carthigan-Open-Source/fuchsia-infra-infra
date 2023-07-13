@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+option go_package = "go.fuchsia.dev/infra/cmd/ftxtest/proto";
+
+message OutputProperties {
+        // Name of the test being run.
+        string output_artifacts_digest = 1;
+}
