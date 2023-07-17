@@ -51,11 +51,12 @@ func (r *runImpl) Run(a subcommands.Application, args []string, env subcommands.
 
 func (r *runImpl) luciexeInit() {
 	buildInput := &ftxproto.InputProperties{}
-	buildOutput := &ftxproto.OutputProperties{OutputArtifactsDigest: "foo"}
+	buildOutput := &ftxproto.OutputProperties{}
 	var writeOutputProps func(*ftxproto.OutputProperties)
 	build.Main(buildInput, &writeOutputProps, nil, func(bbCtx context.Context, extraArgs []string, state *build.State) error {
 		state.SetSummaryMarkdown(buildInput.Name)
 		ctx := context.Background()
+		defer writeOutputProps(buildOutput)
 		swarming, err := r.authenticateStep(ctx, bbCtx, buildInput)
 		if err != nil {
 			err = fmt.Errorf("authenticateStep: %v", err)
@@ -78,7 +79,6 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
-		writeOutputProps(buildOutput)
 		return nil
 	})
 }

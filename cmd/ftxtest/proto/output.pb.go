@@ -25,7 +25,7 @@ type OutputProperties struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// Name of the test being run.
+	// CAS digest for swarming outputs.
 	OutputArtifactsDigest string `protobuf:"bytes,1,opt,name=output_artifacts_digest,json=outputArtifactsDigest,proto3" json:"output_artifacts_digest,omitempty"`
 }
 
