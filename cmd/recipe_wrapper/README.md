@@ -14,7 +14,7 @@ for more information.
 
 ### Builder properties resolution
 
-recipe_bootstrap will resolve the build's input properties by reading properties
+recipe_wrapper will resolve the build's input properties by reading properties
 from a file in integration.git, at a revision determined by the input
 build.proto.
 
@@ -29,7 +29,7 @@ can be tested in CQ, and properties don't need to be kept backwards compatible
 with old versions of code on release branches.
 
 However, some properties cannot be versioned because they're needed by
-recipe_bootstrap to resolve the integration repository and revision to checkout.
+recipe_wrapper to resolve the integration repository and revision to checkout.
 See the "Properties" section for a full listing.
 
 ### Recipe version resolution
@@ -39,7 +39,7 @@ decision tree on build.proto. See [main file](main.go).
 
 The recipe version is normally read from a file in the same integration.git
 checkout that the properties file comes from. However, if the build input
-contains a change to the recipes repository, recipe_bootstrap will check out the
+contains a change to the recipes repository, recipe_wrapper will check out the
 recipes repository at the input change, rather than at the version pinned in
 integration. That allows us to test recipe changes in presubmit using regular
 tryjobs.
@@ -52,13 +52,13 @@ test, making recipe development much easier.
 
 ### Recipe checkout & execution
 
-After recipe_bootstrap has resolved a recipe version, is checks out recipes.git
+After recipe_wrapper has resolved a recipe version, is checks out recipes.git
 at the resolved revision and execs `recipes.py luciexe` within the recipes
 checkout to take over the remainder of the build execution.
 
 ## Properties
 
-recipe_bootstrap reads several optional builder properties to determine its
+recipe_wrapper reads several optional builder properties to determine its
 behavior:
 
 ### `recipe_integration_remote`
@@ -99,7 +99,7 @@ correspond to a ref of the integration repository.
 
 Example: "refs/heads/main"
 
-This property overrides the integration.git ref that recipe_bootstrap resolves
+This property overrides the integration.git ref that recipe_wrapper resolves
 in the case where a resolved integration base revision isn't already specified
 in the build input.
 
@@ -109,17 +109,17 @@ triggering ref will correspond to a valid integration.git ref.
 
 ## Testing with led
 
-recipe_bootstrap has unit tests, and in general as much logic as possible should
+recipe_wrapper has unit tests, and in general as much logic as possible should
 be covered by unit tests. However, because it has a large interface with
 Buildbucket and depends on services like Git-on-Borg, unit tests aren't
-sufficient to guarantee correctness of recipe_bootstrap changes.
+sufficient to guarantee correctness of recipe_wrapper changes.
 
-The easiest way to integration-test recipe_bootstrap changes is with
-[`led`](http://go/luci-how-to-led). Testing recipe_bootstrap changes with `led`
+The easiest way to integration-test recipe_wrapper changes is with
+[`led`](http://go/luci-how-to-led). Testing recipe_wrapper changes with `led`
 is slightly more involved than testing recipe changes, because by default `led`
-jobs run `recipes.py` directly instead of using `recipe_bootstrap`.
+jobs run `recipes.py` directly instead of using `recipe_wrapper`.
 
-To circumvent this behavior, you need to build recipe_bootstrap locally and
+To circumvent this behavior, you need to build recipe_wrapper locally and
 upload the resulting executable to a file with the special name `luciexe` in the
 led job's isolated input. This work is handled by
 `scripts/led-edit-recipe-bootstrap.py`, which can be pipelined with other led

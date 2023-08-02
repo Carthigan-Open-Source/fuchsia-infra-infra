@@ -23,9 +23,9 @@ import (
 	apipb "go.chromium.org/luci/swarming/proto/api"
 
 	"go.fuchsia.dev/infra/checkout"
-	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
-	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/manifest"
-	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
+	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/manifest"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
 )
 
 const (

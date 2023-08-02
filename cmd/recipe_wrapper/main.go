@@ -32,9 +32,9 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.fuchsia.dev/infra/checkout"
-	rbc "go.fuchsia.dev/infra/cmd/recipe_bootstrap/checkout"
-	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/props"
-	"go.fuchsia.dev/infra/cmd/recipe_bootstrap/recipes"
+	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/recipes"
 	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
 )
@@ -364,7 +364,7 @@ func setUpRecipes(ctx context.Context, recipesDir string) (recipes.RecipesExe, *
 		return nil, nil, err
 	}
 	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log
-	// once it's possible for recipe_bootstrap to emit build.proto to the same
+	// once it's possible for recipe_wrapper to emit build.proto to the same
 	// Logdog stream as the recipe engine.
 	logging.Infof(ctx, "Resolved input properties: %s", string(b))
 	exe, err := recipes.DownloadRecipes(ctx, build, integrationDir, recipesDir)
