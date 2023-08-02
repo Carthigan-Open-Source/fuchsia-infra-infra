@@ -5,6 +5,7 @@
 package diff
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -129,20 +130,20 @@ func TestDiffBinarySizes(t *testing.T) {
 			expected: &Diff{
 				ComponentDiffs: []*ComponentDiff{
 					{
-						Name:                "componentA",
-						BaselineSize:        25,
+						Name:                "componentC",
+						BaselineSize:        0,
 						Size:                30,
-						SizeDiff:            5,
+						SizeDiff:            30,
 						Budget:              50,
 						CreepBudget:         10,
 						BudgetExceeded:      false,
 						CreepBudgetExceeded: false,
 					},
 					{
-						Name:                "componentC",
-						BaselineSize:        0,
+						Name:                "componentA",
+						BaselineSize:        25,
 						Size:                30,
-						SizeDiff:            30,
+						SizeDiff:            5,
 						Budget:              50,
 						CreepBudget:         10,
 						BudgetExceeded:      false,
@@ -158,6 +159,12 @@ func TestDiffBinarySizes(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			d := DiffBinarySizes(test.binarySizes, test.baselineBinarySizes)
+			sort.SliceStable(test.expected.ComponentDiffs, func(i, j int) bool {
+				return test.expected.ComponentDiffs[i].Name < test.expected.ComponentDiffs[j].Name
+			})
+			sort.SliceStable(d.ComponentDiffs, func(i, j int) bool {
+				return d.ComponentDiffs[i].Name < d.ComponentDiffs[j].Name
+			})
 			if diff := cmp.Diff(test.expected, d); diff != "" {
 				t.Fatalf("different (-want +got):\n%s", diff)
 			}
@@ -237,6 +244,12 @@ func TestNewDiff(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			d := NewDiff(test.componentDiffs)
+			sort.SliceStable(test.expected.ComponentDiffs, func(i, j int) bool {
+				return test.expected.ComponentDiffs[i].Name < test.expected.ComponentDiffs[j].Name
+			})
+			sort.SliceStable(d.ComponentDiffs, func(i, j int) bool {
+				return d.ComponentDiffs[i].Name < d.ComponentDiffs[j].Name
+			})
 			if diff := cmp.Diff(test.expected, d); diff != "" {
 				t.Fatalf("different (-want +got):\n%s", diff)
 			}

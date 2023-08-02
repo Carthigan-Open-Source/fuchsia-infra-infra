@@ -5,6 +5,8 @@
 package diff
 
 import (
+	"sort"
+
 	"go.fuchsia.dev/infra/cmd/size_check/sizes"
 )
 
@@ -23,7 +25,7 @@ func DiffBinarySizes(binarySizes, baselineBinarySizes sizes.BinarySizes) *Diff {
 			cDiffs = append(cDiffs, NewComponentDiff(component, 0, metadata.Size, metadata.Budget, metadata.CreepBudget, false))
 		}
 	}
-
+	sort.SliceStable(cDiffs, func(i, j int) bool { return cDiffs[i].Name < cDiffs[j].Name })
 	return NewDiff(cDiffs)
 }
 
