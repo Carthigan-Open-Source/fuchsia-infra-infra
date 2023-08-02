@@ -244,6 +244,9 @@ func (c *rptCmd) main() error {
 
 	triggeredBuilds = c.filterFailedBuilders(triggeredBuilds)
 	missingBuilders := c.getMissingBuilders(availablePresubmitBuilders, triggeredBuilds)
+	if err := c.writeJSONOutput(missingBuilders); err != nil {
+		return err
+	}
 	return c.triggerMissingBuilders(ctx, buildClient, missingBuilders)
 }
 
@@ -471,7 +474,6 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 
 	// Assemble requests into a batch.
 	var requestBatch []*buildbucketpb.BatchRequest_Request
-	var triggeredBuilders []string
 	for _, builder := range missingBuilders {
 		req := &buildbucketpb.BatchRequest_Request{
 			Request: &buildbucketpb.BatchRequest_Request_ScheduleBuild{
@@ -490,9 +492,7 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 				},
 			},
 		}
-		triggeredBuilders = append(triggeredBuilders, builder.Builder)
 		requestBatch = append(requestBatch, req)
-
 	}
 
 	if !c.dryRun {
@@ -517,41 +517,43 @@ func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbu
 		)
 	}
 
-	if c.jsonOutputFile != "" {
-		// Assemble builder data into easy to consume json output.
-		jsonOutput := &BuildersToTrigger{
-			Builders: triggeredBuilders,
-		}
+	return nil
+}
 
-		// Marshal output to json.
-		var rawJSON []byte
-		var err error
-		var f io.WriteCloser = os.Stdout
-		if c.jsonOutputFile != "-" {
-			if f, err = os.Create(c.jsonOutputFile); err != nil {
-				return err
-			}
-			defer f.Close()
-		}
-
-		if c.jsonOutputFile == "-" {
-			rawJSON, err = json.MarshalIndent(jsonOutput, "", "    ")
-			rawJSON = append(rawJSON, '\n')
-		} else {
-			rawJSON, err = json.Marshal(jsonOutput)
-			rawJSON = append(rawJSON, '\n')
-		}
-
-		if err != nil {
-			return err
-		}
-
-		if _, err := f.Write(rawJSON); err != nil {
-			return err
-		}
+func (c *rptCmd) writeJSONOutput(builders []*buildbucketpb.BuilderID) error {
+	if c.jsonOutputFile == "" {
+		return nil
+	}
+	// Assemble builder data into easy to consume json output.
+	jsonOutput := &BuildersToTrigger{Builders: []string{}}
+	for _, b := range builders {
+		jsonOutput.Builders = append(jsonOutput.Builders, b.Builder)
 	}
 
-	return nil
+	// Marshal output to json.
+	var rawJSON []byte
+	var err error
+	var f io.WriteCloser = os.Stdout
+	if c.jsonOutputFile != "-" {
+		if f, err = os.Create(c.jsonOutputFile); err != nil {
+			return err
+		}
+		defer f.Close()
+	}
+
+	if c.jsonOutputFile == "-" {
+		rawJSON, err = json.MarshalIndent(jsonOutput, "", "    ")
+		rawJSON = append(rawJSON, '\n')
+	} else {
+		rawJSON, err = json.Marshal(jsonOutput)
+		rawJSON = append(rawJSON, '\n')
+	}
+	if err != nil {
+		return err
+	}
+
+	_, err = f.Write(rawJSON)
+	return err
 }
 
 // slices.Contains doesn't really work with slices of pointers, so this helper
