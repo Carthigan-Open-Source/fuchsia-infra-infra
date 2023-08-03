@@ -95,6 +95,15 @@ is set, we use the `refs/heads/main` ref for checkout because there's no
 guarantee for non-Fuchsia-owned repositories that the triggering ref will
 correspond to a ref of the integration repository.
 
+### `recipes_integration_project_override`
+
+Example: "alternate-integration"
+
+Some builders may checkout an alternate, integration-like Git-on-Borg project
+which nevertheless contains valid recipe versioning and property files. This
+property overrides the default "integration" project with the given project for
+resolution of said files.
+
 ### `recipes_integration_ref_override`
 
 Example: "refs/heads/main"

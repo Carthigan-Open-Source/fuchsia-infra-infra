@@ -45,7 +45,7 @@ func ResolveRepo(buildInput *buildbucketpb.Build_Input, fallbackRemote string) (
 }
 
 // Resolve a build input's integration URL.
-func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input, hostOverride string) (*url.URL, error) {
+func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input, hostOverride, projectOverride string) (*url.URL, error) {
 	var host string
 	if hostOverride != "" {
 		host = hostOverride
@@ -56,10 +56,18 @@ func ResolveIntegrationURL(buildInput *buildbucketpb.Build_Input, hostOverride s
 	} else {
 		return nil, fmt.Errorf("could not resolve host")
 	}
+
+	var project string
+	if projectOverride != "" {
+		project = projectOverride
+	} else {
+		project = "integration"
+	}
+
 	return &url.URL{
 		Scheme: "https",
 		Host:   host,
-		Path:   "integration",
+		Path:   project,
 	}, nil
 }
 

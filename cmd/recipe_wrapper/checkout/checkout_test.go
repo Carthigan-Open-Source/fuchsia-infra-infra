@@ -92,12 +92,13 @@ func TestResolveIntegrationURL(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		gerritHost   string
-		gitilesHost  string
-		project      string
-		hostOverride string
-		expectedURL  string
-		expectErr    bool
+		gerritHost                 string
+		gitilesHost                string
+		project                    string
+		hostOverride               string
+		integrationProjectOverride string
+		expectedURL                string
+		expectErr                  bool
 	}{
 		{
 			gerritHost:  "fuchsia-review.googlesource.com",
@@ -121,6 +122,12 @@ func TestResolveIntegrationURL(t *testing.T) {
 			expectedURL:  "https://override.googlesource.com/integration",
 		},
 		{
+			gitilesHost:                "fuchsia.googlesource.com",
+			project:                    "fuchsia",
+			integrationProjectOverride: "override",
+			expectedURL:                "https://fuchsia.googlesource.com/override",
+		},
+		{
 			expectErr: true,
 		},
 	}
@@ -136,7 +143,7 @@ func TestResolveIntegrationURL(t *testing.T) {
 		if err != nil {
 			t.Fatalf("invalid test input URL %q", test.expectedURL)
 		}
-		integrationURL, err := ResolveIntegrationURL(&buildInput, test.hostOverride)
+		integrationURL, err := ResolveIntegrationURL(&buildInput, test.hostOverride, test.integrationProjectOverride)
 		if err == nil {
 			if test.expectErr {
 				t.Fatalf("expected error, got nil")

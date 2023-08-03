@@ -171,13 +171,20 @@ func checkoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 // If the `recipes_host_override` property is specified, then override the
 // integration host.
 //
+// If the `recipes_integration_project_override` property is specified, then
+// override the integration project.
+//
 // If the `integration_base_revision` property is set, use this revision.
 func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.URL, string, error) {
 	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
 	if err != nil {
 		return nil, "", err
 	}
-	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride)
+	recipesIntegrationProjectOverride, err := props.GetStringInputProperty(build, "recipes_integration_project_override")
+	if err != nil {
+		return nil, "", err
+	}
+	integrationURL, err := rbc.ResolveIntegrationURL(build.Input, recipesHostOverride, recipesIntegrationProjectOverride)
 	if err != nil {
 		return nil, "", err
 	}
