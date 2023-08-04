@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -75,6 +76,12 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 	return stream.WriteDatagram(outputData)
 }
 
+type cipdInstall struct{}
+
+func (*cipdInstall) Exe() string       { return "cipd" }
+func (*cipdInstall) Stdout() io.Writer { return os.Stdout }
+func (*cipdInstall) Stderr() io.Writer { return os.Stderr }
+
 func execute(ctx context.Context) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -110,7 +117,7 @@ func execute(ctx context.Context) error {
 			return err
 		}
 		defer os.RemoveAll(py2Dir)
-		binDirs, err := cipd.InstallPy2(ctx, py2Dir)
+		binDirs, err := cipd.Install(ctx, &cipdInstall{}, py2Dir, cipd.VPythonPkg, cipd.CPythonPkg)
 		if err != nil {
 			return err
 		}
