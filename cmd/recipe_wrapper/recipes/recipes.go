@@ -6,7 +6,9 @@ package recipes
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,10 +22,15 @@ import (
 	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
+	"go.chromium.org/luci/luciexe/exe"
 	apipb "go.chromium.org/luci/swarming/proto/api"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/git"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/manifest"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
 )
@@ -39,6 +46,10 @@ const (
 
 	// Recipes.git remote.
 	recipesRemote = "https://fuchsia.googlesource.com/infra/recipes"
+
+	// Name of the build input property used by the recipe engine and various
+	// other tools to determine the recipe that a build uses.
+	recipeProperty = "recipe"
 )
 
 // RecipesExe represents a directory containing recipe code capable of being run
@@ -68,9 +79,116 @@ func (r *recipeRepo) LuciexeCommand() ([]string, error) {
 	return recipesPyCommand(r.dir, "luciexe")
 }
 
-// DownloadRecipes downloads recipes from Git or CAS depending on the build
+// SetUp processes the build input to determine which version of recipes
+// to use (possibly from CAS rather than from Git if run by a led job) and
+// downloads that version of the recipes. It returns a `RecipesExe` that can be
+// used to run the recipes (whether they were downloaded from CAS or from Git)
+// as a luciexe, along with the deserialized build.proto.
+func SetUp(ctx context.Context, recipesDir string) (RecipesExe, *buildbucketpb.Build, error) {
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read build.proto from stdin: %w", err)
+	}
+	build := &buildbucketpb.Build{}
+	if err := proto.Unmarshal(data, build); err != nil {
+		return nil, nil, fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
+	}
+	if err := git.EnsureGitilesCommit(ctx, build); err != nil {
+		return nil, nil, fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
+	}
+	integrationDir, err := git.CheckoutIntegration(ctx, build)
+	defer os.RemoveAll(integrationDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := resolveBuildProperties(ctx, integrationDir, build); err != nil {
+		return nil, nil, fmt.Errorf("failed to resolve the build properties: %w", err)
+	}
+	b, err := json.MarshalIndent(build.Input.Properties, "", "  ")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal build input properties: %w", err)
+	}
+	// TODO(fxbug.dev/83858): Stop setting this env var once once we no longer
+	// need to support running recipes from release branches where python3
+	// wasn't the default.
+	if err := os.Setenv("RECIPES_USE_PY3", "true"); err != nil {
+		return nil, nil, err
+	}
+	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log
+	// once it's possible for recipe_wrapper to emit build.proto to the same
+	// Logdog stream as the recipe engine.
+	logging.Infof(ctx, "Resolved input properties: %s", string(b))
+	exe, err := downloadRecipes(ctx, build, integrationDir, recipesDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return exe, build, nil
+}
+
+// resolveBuildProperties resolves the build input properties to use by reading
+// the builder's properties from integration.git and merging them with the input
+// properties.
+func resolveBuildProperties(ctx context.Context, integrationDir string, build *buildbucketpb.Build) error {
+	versionedProperties, err := readVersionedProperties(ctx, integrationDir, build.Builder)
+	if err != nil {
+		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
+	}
+	// Make a copy of the original input properties, which we'll use to override
+	// the versioned properties.
+	originalProperties := build.Input.Properties.AsMap()
+
+	// The versioned "recipe" property should take precedence over the "recipe"
+	// property from the build input. This makes it possible to:
+	// 1) Test a configuration change that swaps a builder's recipe in presubmit.
+	// 2) Swap a builder's recipe without breaking release branches.
+	//
+	// The downside is that any out-of-band tooling that relies on this property
+	// will no longer behave correctly, but this isn't the end of the world
+	// because recipe swaps should be very rare and only affect a small number
+	// of release branch builds.
+	if versionedRecipe, ok := versionedProperties.AsMap()[recipeProperty]; ok {
+		originalProperties[recipeProperty] = versionedRecipe
+	}
+
+	// Replace the input properties with the resolved versioned properties.
+	build.Input.Properties = versionedProperties
+	// Merge the original input properties (primarily request properties) into
+	// the versioned properties, letting the original input properties take
+	// precedence.
+	return exe.WriteProperties(build.Input.Properties, originalProperties)
+}
+
+// readVersionedProperties loads the builder's properties from a JSON file in
+// the integration checkout.
+func readVersionedProperties(ctx context.Context, integrationDir string, builder *buildbucketpb.BuilderID) (*structpb.Struct, error) {
+	absPath := filepath.Join(integrationDir, propertiesFileForBuilder(builder))
+	logging.Infof(ctx, "Using versioned properties from %s", absPath)
+	contents, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to locate properties file for builder %s: %w", builder, err)
+	}
+	properties := &structpb.Struct{}
+	if err := protojson.Unmarshal(contents, properties); err != nil {
+		return nil, err
+	}
+	return properties, nil
+}
+
+func propertiesFileForBuilder(builder *buildbucketpb.BuilderID) string {
+	return filepath.Join(
+		"infra",
+		"config",
+		"generated",
+		builder.Project,
+		"properties",
+		builder.Bucket,
+		builder.Builder+".json",
+	)
+}
+
+// downloadRecipes downloads recipes from Git or CAS depending on the build
 // input.
-func DownloadRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) (RecipesExe, error) {
+func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) (RecipesExe, error) {
 	casRef := &apipb.CASReference{}
 	if err := props.GetProtoInputProperty(build, ledCASRecipeBundleProp, casRef); err != nil {
 		return nil, err
