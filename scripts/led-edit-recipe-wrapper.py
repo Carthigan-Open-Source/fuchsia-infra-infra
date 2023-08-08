@@ -3,12 +3,12 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-"""A script for testing recipe_bootstrap using led.
+"""A script for testing recipe_wrapper using led.
 
-To launch a led job using your local modifications to recipe_bootstrap, run this
+To launch a led job using your local modifications to recipe_wrapper, run this
 from the root of the infra/infra repo:
 
-    led get-build ... | ./scripts/led-edit-recipe-bootstrap.py | led launch
+    led get-build ... | ./scripts/led-edit-recipe-wrapper.py | led launch
 """
 
 import json
@@ -28,7 +28,7 @@ def main():
     exe.pop("cipd_package", None)
     exe.pop("cipd_version", None)
 
-    # Make sure we build recipe_bootstrap for the correct OS and arch used by
+    # Make sure we build recipe_wrapper for the correct OS and arch used by
     # the build. This is best-effort, as it encodes infra implementation details
     # (names and allowed values of swarming dimensions) that may change in the
     # future.
@@ -56,8 +56,8 @@ def main():
             ["go", "build", "-o", exe_path, "."],
             env={**os.environ, **go_env},
             # `go build` must be run from within the module containing
-            # recipe_bootstrap.
-            cwd=os.path.join(infra_dir, "cmd", "recipe_bootstrap"),
+            # recipe_wrapper.
+            cwd=os.path.join(infra_dir, "cmd", "recipe_wrapper"),
         )
 
         # `led edit-isolated` runs a command in a temporary directory that will

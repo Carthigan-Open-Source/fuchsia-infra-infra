@@ -1,7 +1,7 @@
-# Recipe Bootstrapping
+# Recipe Wrapping
 
-The recipe bootstrapping tool reads a build.proto from stdin, resolves the
-appropriate recipe version to use, and executes the build.
+The recipe wrapping tool reads a build.proto from stdin, resolves the
+appropriate recipe version and properties to use, and executes the build.
 
 The tool implements the
 [luciexe protocol](https://pkg.go.dev/go.chromium.org/luci/luciexe). Fuchsia
@@ -131,9 +131,9 @@ jobs run `recipes.py` directly instead of using `recipe_wrapper`.
 To circumvent this behavior, you need to build recipe_wrapper locally and
 upload the resulting executable to a file with the special name `luciexe` in the
 led job's isolated input. This work is handled by
-`scripts/led-edit-recipe-bootstrap.py`, which can be pipelined with other led
+`scripts/led-edit-recipe-wrapper.py`, which can be pipelined with other led
 commands. For example:
 
 ```sh
-led get-build 8841535313446777120 | ./scripts/led-edit-recipe-bootstrap.py | led launch
+led get-build 8841535313446777120 | ./scripts/led-edit-recipe-wrapper.py | led launch
 ```
