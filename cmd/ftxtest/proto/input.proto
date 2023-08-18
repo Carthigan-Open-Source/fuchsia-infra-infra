@@ -16,6 +16,8 @@ message InputProperties {
         map<string, string> target_dimensions = 5;
         // Test execution details.
         GenericTest test = 8;
+        // Generic metadata about the build.
+        map<string, string> metadata = 9;
 }
 
 message HostTest {

@@ -69,6 +69,11 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
+		if err := r.linksStep(bbCtx, buildInput, taskId); err != nil {
+			err = fmt.Errorf("linksStep: %v", err)
+			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
+			return err
+		}
 		if err := r.waitTaskStep(bbCtx, swarming, taskId); err != nil {
 			err = fmt.Errorf("waitTaskStep: %v", err)
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
@@ -121,10 +126,19 @@ func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buil
 		step.End(err)
 		return "", fmt.Errorf("LaunchTask: %v", err)
 	}
-	md := fmt.Sprintf("* [swarming task](https://%s.appspot.com/task?id=%s)", instance(buildInput), task.TaskId)
-	step.SetSummaryMarkdown(md)
 	step.End(nil)
 	return task.TaskId, nil
+}
+
+func (r *runImpl) linksStep(bbCtx context.Context, buildInput *ftxproto.InputProperties, taskId string) error {
+	step, bbCtx := build.StartStep(bbCtx, "Links")
+	md := fmt.Sprintf("* [swarming task](https://%s.appspot.com/task?id=%s)", instance(buildInput), taskId)
+	if spongeId, ok := buildInput.Metadata["GUITAR_SPONGE_ID"]; ok {
+		md = fmt.Sprintf("%s\n* [sponge](http://sponge/%s)", md, spongeId)
+	}
+	step.SetSummaryMarkdown(md)
+	step.End(nil)
+	return nil
 }
 
 func (r *runImpl) waitTaskStep(bbCtx context.Context, swarming *Swarming, taskId string) error {
