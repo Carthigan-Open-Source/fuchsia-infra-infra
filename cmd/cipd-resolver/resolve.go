@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
@@ -19,7 +21,6 @@ import (
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	"golang.org/x/exp/maps"
-	"golang.org/x/exp/slices"
 
 	"go.fuchsia.dev/infra/flagutil"
 )
@@ -298,8 +299,8 @@ func (cr *cipdResolver) filterCommonTags(ctx context.Context, pkgs []string, can
 	// select the newest set of instances possible. This is only a best effort
 	// because tags may be registered out of order, so there's no guarantee that
 	// the timestamp ordering corresponds to the version ordering.
-	slices.SortFunc(allTags, func(a, b cipd.TagInfo) bool {
-		return b.RegisteredTs.Before(a.RegisteredTs)
+	slices.SortFunc(allTags, func(a, b cipd.TagInfo) int {
+		return unixTimeCmp(b.RegisteredTs, a.RegisteredTs)
 	})
 
 	for _, tagInfo := range allTags {
@@ -433,12 +434,17 @@ func (ts tagSet) contains(t string) bool {
 // keys returns the names of all tags in the set, sorted by age (oldest first).
 func (ts tagSet) keys() []string {
 	tags := maps.Values(ts)
-	slices.SortFunc(tags, func(a, b cipd.TagInfo) bool {
-		return a.RegisteredTs.Before(b.RegisteredTs)
+	slices.SortFunc(tags, func(a, b cipd.TagInfo) int {
+		return unixTimeCmp(a.RegisteredTs, b.RegisteredTs)
 	})
 	var res []string
 	for _, t := range tags {
 		res = append(res, t.Tag)
 	}
 	return res
+}
+
+func unixTimeCmp(a, b cipd.UnixTime) int {
+	at, bt := time.Time(a), time.Time(b)
+	return at.Compare(bt)
 }

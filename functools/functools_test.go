@@ -6,9 +6,8 @@ package functools
 
 import (
 	"math"
+	"slices"
 	"testing"
-
-	"golang.org/x/exp/slices"
 )
 
 func TestFilter(t *testing.T) {

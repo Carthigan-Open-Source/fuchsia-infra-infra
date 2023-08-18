@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -22,8 +23,6 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	cvpb "go.chromium.org/luci/cv/api/config/v2"
-	"golang.org/x/exp/slices"
-
 	"go.fuchsia.dev/infra/buildbucket"
 	"go.fuchsia.dev/infra/flagutil"
 	"go.fuchsia.dev/infra/gerrit"
