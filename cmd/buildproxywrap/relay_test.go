@@ -7,17 +7,22 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+func noWait() error {
+	return nil
+}
 
 func TestRunInterruptOnCancel(t *testing.T) {
 	t.Run("kill cat", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(time.Millisecond*50))
 		defer cancel()
 		// 'cat' hangs indefinitely waiting for stdin.  Kill the cat.
-		err := runInterruptOnCancel(ctx, "[cat] ", "cat")
+		err := runInterruptOnCancel(ctx, "[cat] ", noWait, "cat")
 		if err != nil {
 			t.Errorf("test KillCat: expected no error.  Got %v", err)
 		}
@@ -27,7 +32,7 @@ func TestRunInterruptOnCancel(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(time.Second*5))
 		defer cancel()
 		// 'echo' will complete right away.
-		err := runInterruptOnCancel(ctx, "[echo] ", "echo", "hello")
+		err := runInterruptOnCancel(ctx, "[echo] ", noWait, "echo", "hello")
 		if err != nil {
 			t.Errorf("test NormalExit: expected no error.  Got %v", err)
 		}
@@ -37,12 +42,16 @@ func TestRunInterruptOnCancel(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(time.Second*5))
 		defer cancel()
 		// 'false' will fail right away with code 1.
-		err := runInterruptOnCancel(ctx, "[false] ", "false")
+		err := runInterruptOnCancel(ctx, "[false] ", noWait, "false")
 		if err == nil {
 			t.Errorf("test NonzeroExit: expected error.  Got nil")
 		}
 	})
 }
+
+const (
+	fakeSocat = "./socket_sink.py"
+)
 
 func TestMultiRelayWrap(t *testing.T) {
 	t.Run("wrapped command exit zero", func(t *testing.T) {
@@ -54,9 +63,14 @@ func TestMultiRelayWrap(t *testing.T) {
 		}
 
 		ctx := context.Background()
-		// Fake temp dir name does not need to exist.
+		tempDir, dirErr := os.MkdirTemp("", "test_wrap_cmd_zero")
+		if dirErr != nil {
+			t.Errorf("TestMultiRelayWrap (zero): expected mkdir success.  Got %v", dirErr)
+		}
+		defer os.RemoveAll(tempDir)
+
 		// We don't really need a real 'socat' binary to test.
-		err := multiRelayWrap(ctx, []*socketRelay{&fakeRelay}, "/tmp/foo.31415926", "echo", func(env []string) error {
+		err := multiRelayWrap(ctx, []*socketRelay{&fakeRelay}, tempDir, fakeSocat, func(env []string) error {
 			e := env[0]
 			if !strings.HasPrefix(e, "FOO_socket_path=") {
 				t.Errorf("TestMultiRelayWrap (zero): expected \"%q\" to start with \"%s\"", e, "FOO_socket_path=")
@@ -80,8 +94,14 @@ func TestMultiRelayWrap(t *testing.T) {
 		}
 
 		ctx := context.Background()
+		tempDir, dirErr := os.MkdirTemp("", "test_wrap_cmd_nonzero")
+		if dirErr != nil {
+			t.Errorf("TestMultiRelayWrap (nonzero): expected mkdir success.  Got %v", dirErr)
+		}
+		defer os.RemoveAll(tempDir)
+
 		// 'cat' will run until interrupted
-		err := multiRelayWrap(ctx, []*socketRelay{&fakeRelay}, "/tmp/foo.271828", "cat", func(env []string) error {
+		err := multiRelayWrap(ctx, []*socketRelay{&fakeRelay}, tempDir, fakeSocat, func(env []string) error {
 			e := env[0]
 			if !strings.HasPrefix(e, "BAR_socket_path=") {
 				t.Errorf("TestMultiRelayWrap (nonzero): expected \"%q\" to start with \"%s\"", e, "BAR_socket_path=")
