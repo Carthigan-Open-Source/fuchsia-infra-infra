@@ -9,15 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 )
-
-type Executer interface {
-	Exe() string
-	Stdout() io.Writer
-	Stderr() io.Writer
-}
 
 type Package struct {
 	name    string
@@ -38,19 +33,19 @@ var (
 	}
 )
 
-func Install(ctx context.Context, e Executer, dir string, packages ...Package) ([]string, error) {
-	cmd := exec.CommandContext(ctx, e.Exe(), "init", dir, "-force")
-	cmd.Stdout = e.Stdout()
-	cmd.Stderr = e.Stderr()
+func Install(ctx context.Context, dir string, packages ...Package) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "cipd", "init", dir, "-force")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("cipd init failed: %w", err)
 	}
 
 	var binDirs []string
 	for _, pkg := range packages {
-		cmd := exec.CommandContext(ctx, e.Exe(), "install", pkg.name, pkg.version, "-root", dir)
-		cmd.Stdout = e.Stdout()
-		cmd.Stderr = e.Stderr()
+		cmd := exec.CommandContext(ctx, "cipd", "install", pkg.name, pkg.version, "-root", dir)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
 			return nil, fmt.Errorf("failed to install %s: %w", pkg.name, err)
 		}
