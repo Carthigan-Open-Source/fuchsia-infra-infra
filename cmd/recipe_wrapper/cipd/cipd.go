@@ -6,6 +6,7 @@ package cipd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os/exec"
@@ -56,4 +57,27 @@ func Install(ctx context.Context, e Executer, dir string, packages ...Package) (
 		binDirs = append(binDirs, filepath.Join(dir, pkg.binDir))
 	}
 	return binDirs, nil
+}
+
+type DeferredStep struct {
+	Name        string            `json:"name"`
+	Command     []string          `json:"command"`
+	Environment map[string]string `json:"environment"`
+}
+
+type deferredSteps struct {
+	Steps []DeferredStep `json:"steps"`
+}
+
+func ParseDeferredSteps(data io.Reader) ([]DeferredStep, error) {
+	d, err := io.ReadAll(data)
+	if err != nil {
+		return nil, err
+	}
+	var steps deferredSteps
+	if err := json.Unmarshal(d, &steps); err != nil {
+		return nil, err
+	}
+
+	return steps.Steps, nil
 }
