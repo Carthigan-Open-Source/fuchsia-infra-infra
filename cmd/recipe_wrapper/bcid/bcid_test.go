@@ -13,6 +13,7 @@ package bcid
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -21,18 +22,50 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-type AttestCommander struct{}
+type testAttestCommander struct{}
 
-func (c *AttestCommander) CombinedOutput() ([]byte, error) {
+const generateOutput = `error in cmd validation: input filename is required
+
+synopsis: generate a BCID provenance attestation (output) using the provided input, kms type, and key path.
+usage: generate --input=<input_filename:required>
+	--output=<output_filename:required>
+	--key_id=<key_id:required>
+	--artifact_dir=<artifact_dir:optional>
+	--generate_core_provenance=<true|false:optional>
+	--generate_slsa_provenance=<true|false:optional>
+`
+
+func (c *testAttestCommander) CombinedOutput(ctx context.Context, args ...string) ([]byte, error) {
+	if args[0] != "generate" {
+		panic("only generate test is supported")
+	}
+
 	cs := []string{"-test.run=TestAttestOutput", "--"}
-	cs = append(cs, "help")
-	cmd := exec.CommandContext(context.Background(), os.Args[0], cs...)
-	cmd.Env = []string{"GO_WANT_HELPER_PROCESS=1"}
+	cs = append(cs, args...)
+	cmd := exec.CommandContext(ctx, os.Args[0], cs...)
+	cmd.Env = []string{"GO_WANT_HELPER_PROCESS=1", "GOCOVERDIR=" + os.Getenv("GOCOVERDIR")}
 	out, err := cmd.CombinedOutput()
 	return out, err
 }
 
-const testOutput = "Usage: attestation_tool <flags> <subcommand> <subcommand args>"
+// commander chooses a real version of `attestation_tool` if it is available and the test
+// isn't running in t.Short. Otherwise, returns a stubbed outputer.
+func commander(t *testing.T, ctx context.Context, args ...string) CombinedOutputer {
+	t.Helper()
+
+	// TODO(cflewis): Find a way to make this work on a LUCI builder.
+	// Tools on LUCI usually aren't provided inside a path but via
+	// argument/envvar.
+	_, pathErr := exec.LookPath("attestation_tool")
+	// Check that the test isn't running in a sandbox.
+	resp, _ := http.Get("https://example.com")
+
+	if !testing.Short() && pathErr == nil && resp.StatusCode == http.StatusOK {
+		return &attestCommander{}
+	}
+
+	return &testAttestCommander{}
+}
 
 func TestAttestOutput(t *testing.T) {
 	t.Helper()
@@ -40,23 +73,26 @@ func TestAttestOutput(t *testing.T) {
 		return
 	}
 
-	// If GOCOVERDIR is not set on the builder (which executes Go using -cover),
-	// it complains and stdout is polluted with the error. This then fails out the test.
-	// Coverage isn't really important here, so just set the envvar to a sink.
-	dir, err := os.MkdirTemp("", "")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(dir)
-	os.Setenv("GOCOVERDIR", dir)
+	// dir, err := os.MkdirTemp("", "")
+	// if err != nil {
+	// 	panic(err)
+	// }
+	// defer os.RemoveAll(dir)
+	// // If GOCOVERDIR is not set on the LUCI builder (which executes Go using -cover),
+	// // it complains and stdout is polluted with the error. This then fails out the test.
+	// // Coverage isn't really important here, so just set the envvar to a sink.
+	// os.Setenv("GOCOVERDIR", dir)
 	defer os.Exit(0)
-	fmt.Println(testOutput)
+	fmt.Printf("%v", generateOutput)
 }
 
 func TestAttest(t *testing.T) {
-	commander := AttestCommander{}
-	out, _ := attestWithCommander(context.Background(), &commander, strings.NewReader("foo"), "testKey")
-	if !cmp.Equal(strings.TrimSpace(string(out)), strings.TrimSpace(testOutput)) {
-		t.Errorf("want %q, got %q", testOutput, string(out))
+	ctx := context.Background()
+
+	want := strings.TrimSpace(generateOutput)
+	out, _ := attestWithCommander(ctx, commander(t, ctx), strings.NewReader("foo"), "testKey")
+	trimOut := strings.TrimSpace(string(out))
+	if !cmp.Equal(trimOut, want) {
+		t.Errorf("got %q, want %q", trimOut, want)
 	}
 }
