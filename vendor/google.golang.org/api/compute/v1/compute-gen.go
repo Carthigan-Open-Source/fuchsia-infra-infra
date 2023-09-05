@@ -1265,6 +1265,55 @@ type ZonesService struct {
 	s *Service
 }
 
+// AWSV4Signature: Contains the configurations necessary to generate a
+// signature for access to private storage buckets that support
+// Signature Version 4 for authentication. The service name for
+// generating the authentication header will always default to 's3'.
+type AWSV4Signature struct {
+	// AccessKey: The access key used for s3 bucket authentication. Required
+	// for updating or creating a backend that uses AWS v4 signature
+	// authentication, but will not be returned as part of the configuration
+	// when queried with a REST API GET request. @InputOnly
+	AccessKey string `json:"accessKey,omitempty"`
+
+	// AccessKeyId: The identifier of an access key used for s3 bucket
+	// authentication.
+	AccessKeyId string `json:"accessKeyId,omitempty"`
+
+	// AccessKeyVersion: The optional version identifier for the access key.
+	// You can use this to keep track of different iterations of your access
+	// key.
+	AccessKeyVersion string `json:"accessKeyVersion,omitempty"`
+
+	// OriginRegion: The name of the cloud region of your origin. This is a
+	// free-form field with the name of the region your cloud uses to host
+	// your origin. For example, "us-east-1" for AWS or "us-ashburn-1" for
+	// OCI.
+	OriginRegion string `json:"originRegion,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "AccessKey") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "AccessKey") to include in
+	// API requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *AWSV4Signature) MarshalJSON() ([]byte, error) {
+	type NoMethod AWSV4Signature
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 // AcceleratorConfig: A specification of the type and number of
 // accelerator cards attached to the instance.
 type AcceleratorConfig struct {
@@ -3331,8 +3380,7 @@ type AttachedDiskInitializeParams struct {
 	// ReplicaZones: Required for each regional disk associated with the
 	// instance. Specify the URLs of the zones where the disk should be
 	// replicated to. You must provide exactly two replica zones, and one
-	// zone must be the same as the instance zone. You can't use this option
-	// with boot disks.
+	// zone must be the same as the instance zone.
 	ReplicaZones []string `json:"replicaZones,omitempty"`
 
 	// ResourceManagerTags: Resource manager tags to be bound to the disk.
@@ -4922,8 +4970,8 @@ type BackendBucket struct {
 	// format.
 	CreationTimestamp string `json:"creationTimestamp,omitempty"`
 
-	// CustomResponseHeaders: Headers that the HTTP/S load balancer should
-	// add to proxied responses.
+	// CustomResponseHeaders: Headers that the Application Load Balancer
+	// should add to proxied responses.
 	CustomResponseHeaders []string `json:"customResponseHeaders,omitempty"`
 
 	// Description: An optional textual description of the resource;
@@ -5700,13 +5748,32 @@ type BackendService struct {
 	// scheme is set to INTERNAL.
 	Network string `json:"network,omitempty"`
 
-	// OutlierDetection: Settings controlling the eviction of unhealthy
-	// hosts from the load balancing pool for the backend service. If not
-	// set, this feature is considered disabled. This field is applicable to
-	// either: - A regional backend service with the service_protocol set to
-	// HTTP, HTTPS, HTTP2, or GRPC, and load_balancing_scheme set to
-	// INTERNAL_MANAGED. - A global backend service with the
-	// load_balancing_scheme set to INTERNAL_SELF_MANAGED.
+	// OutlierDetection: Settings controlling the ejection of unhealthy
+	// backend endpoints from the load balancing pool of each individual
+	// proxy instance that processes the traffic for the given backend
+	// service. If not set, this feature is considered disabled. Results of
+	// the outlier detection algorithm (ejection of endpoints from the load
+	// balancing pool and returning them back to the pool) are executed
+	// independently by each proxy instance of the load balancer. In most
+	// cases, more than one proxy instance handles the traffic received by a
+	// backend service. Thus, it is possible that an unhealthy endpoint is
+	// detected and ejected by only some of the proxies, and while this
+	// happens, other proxies may continue to send requests to the same
+	// unhealthy endpoint until they detect and eject the unhealthy
+	// endpoint. Applicable backend endpoints can be: - VM instances in an
+	// Instance Group - Endpoints in a Zonal NEG (GCE_VM_IP, GCE_VM_IP_PORT)
+	// - Endpoints in a Hybrid Connectivity NEG (NON_GCP_PRIVATE_IP_PORT) -
+	// Serverless NEGs, that resolve to Cloud Run, App Engine, or Cloud
+	// Functions Services - Private Service Connect NEGs, that resolve to
+	// Google-managed regional API endpoints or managed services published
+	// using Private Service Connect Applicable backend service types can
+	// be: - A global backend service with the loadBalancingScheme set to
+	// INTERNAL_SELF_MANAGED or EXTERNAL_MANAGED. - A regional backend
+	// service with the serviceProtocol set to HTTP, HTTPS, or HTTP2, and
+	// loadBalancingScheme set to INTERNAL_MANAGED or EXTERNAL_MANAGED. Not
+	// supported for Serverless NEGs. Not supported when the backend service
+	// is referenced by a URL map that is bound to target gRPC proxy that
+	// has validateForProxyless field set to true.
 	OutlierDetection *OutlierDetection `json:"outlierDetection,omitempty"`
 
 	// Port: Deprecated in favor of portName. The TCP port to connect on the
@@ -7562,11 +7629,15 @@ func (s *BulkInsertInstanceResource) MarshalJSON() ([]byte, error) {
 // properties to be set on individual instances. To be extended in the
 // future.
 type BulkInsertInstanceResourcePerInstanceProperties struct {
+	// Hostname: Specifies the hostname of the instance. More details in:
+	// https://cloud.google.com/compute/docs/instances/custom-hostname-vm#naming_convention
+	Hostname string `json:"hostname,omitempty"`
+
 	// Name: This field is only temporary. It will be removed. Do not use
 	// it.
 	Name string `json:"name,omitempty"`
 
-	// ForceSendFields is a list of field names (e.g. "Name") to
+	// ForceSendFields is a list of field names (e.g. "Hostname") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
 	// non-pointer, non-interface field appearing in ForceSendFields will be
@@ -7574,8 +7645,8 @@ type BulkInsertInstanceResourcePerInstanceProperties struct {
 	// This may be used to include empty fields in Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "Name") to include in API
-	// requests with the JSON null value. By default, fields with empty
+	// NullFields is a list of field names (e.g. "Hostname") to include in
+	// API requests with the JSON null value. By default, fields with empty
 	// values are omitted from API requests. However, any field with an
 	// empty value appearing in NullFields will be sent to the server as
 	// null. It is an error if a field in this list has a non-empty value.
@@ -7860,9 +7931,11 @@ type Commitment struct {
 	//
 	// Possible values:
 	//   "ACCELERATOR_OPTIMIZED"
+	//   "ACCELERATOR_OPTIMIZED_A3"
 	//   "COMPUTE_OPTIMIZED"
 	//   "COMPUTE_OPTIMIZED_C2D"
 	//   "COMPUTE_OPTIMIZED_C3"
+	//   "COMPUTE_OPTIMIZED_H3"
 	//   "GENERAL_PURPOSE"
 	//   "GENERAL_PURPOSE_E2"
 	//   "GENERAL_PURPOSE_N2"
@@ -10909,6 +10982,11 @@ type DistributionPolicy struct {
 	// the requested number of VMs within present resource constraints and
 	// to maximize utilization of unused zonal reservations. Recommended for
 	// batch workloads that do not require high availability.
+	//   "ANY_SINGLE_ZONE" - The group creates all VM instances within a
+	// single zone. The zone is selected based on the present resource
+	// constraints and to maximize utilization of unused zonal reservations.
+	// Recommended for batch workloads with heavy interprocess
+	// communication.
 	//   "BALANCED" - The group prioritizes acquisition of resources,
 	// scheduling VMs in zones where resources are available while
 	// distributing VMs as evenly as possible across selected zones to
@@ -12995,9 +13073,12 @@ type ForwardingRule struct {
 
 	// AllowGlobalAccess: This field is used along with the backend_service
 	// field for internal load balancing or with the target field for
-	// internal TargetInstance. If the field is set to TRUE, clients can
-	// access ILB from all regions. Otherwise only allows access from
-	// clients in the same region as the internal load balancer.
+	// internal TargetInstance. If set to true, clients can access the
+	// Internal TCP/UDP Load Balancer, Internal HTTP(S) and TCP Proxy Load
+	// Balancer from all regions. If false, only allows access from the
+	// local region the load balancer is located at. Note that for
+	// INTERNAL_MANAGED forwarding rules, this field cannot be changed after
+	// the forwarding rule is created.
 	AllowGlobalAccess bool `json:"allowGlobalAccess,omitempty"`
 
 	// AllowPscGlobalAccess: This is used in PSC consumer ForwardingRule to
@@ -13149,7 +13230,8 @@ type ForwardingRule struct {
 
 	// NoAutomateDnsZone: This is used in PSC consumer ForwardingRule to
 	// control whether it should try to auto-generate a DNS zone or not.
-	// Non-PSC forwarding rules do not use this field.
+	// Non-PSC forwarding rules do not use this field. Once set, this field
+	// is not mutable.
 	NoAutomateDnsZone bool `json:"noAutomateDnsZone,omitempty"`
 
 	// PortRange: This field can only be used: - If IPProtocol is one of
@@ -13260,7 +13342,8 @@ type ForwardingRule struct {
 	// vpc-sc - APIs that support VPC Service Controls. - all-apis - All
 	// supported Google APIs. - For Private Service Connect forwarding rules
 	// that forward traffic to managed services, the target must be a
-	// service attachment.
+	// service attachment. The target is not mutable once set as a service
+	// attachment.
 	Target string `json:"target,omitempty"`
 
 	// ServerResponse contains the HTTP response code and headers from the
@@ -18943,6 +19026,10 @@ type InstanceGroupManager struct {
 	// InstanceGroup: [Output Only] The URL of the Instance Group resource.
 	InstanceGroup string `json:"instanceGroup,omitempty"`
 
+	// InstanceLifecyclePolicy: The repair policy for this managed instance
+	// group.
+	InstanceLifecyclePolicy *InstanceGroupManagerInstanceLifecyclePolicy `json:"instanceLifecyclePolicy,omitempty"`
+
 	// InstanceTemplate: The URL of the instance template that is specified
 	// for this managed instance group. The group uses this template to
 	// create all new instances in the managed instance group. The templates
@@ -19378,6 +19465,43 @@ func (s *InstanceGroupManagerAutoHealingPolicy) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
+type InstanceGroupManagerInstanceLifecyclePolicy struct {
+	// ForceUpdateOnRepair: A bit indicating whether to forcefully apply the
+	// group's latest configuration when repairing a VM. Valid options are:
+	// - NO (default): If configuration updates are available, they are not
+	// forcefully applied during repair. Instead, configuration updates are
+	// applied according to the group's update policy. - YES: If
+	// configuration updates are available, they are applied during repair.
+	//
+	// Possible values:
+	//   "NO"
+	//   "YES"
+	ForceUpdateOnRepair string `json:"forceUpdateOnRepair,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "ForceUpdateOnRepair")
+	// to unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "ForceUpdateOnRepair") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *InstanceGroupManagerInstanceLifecyclePolicy) MarshalJSON() ([]byte, error) {
+	type NoMethod InstanceGroupManagerInstanceLifecyclePolicy
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 // InstanceGroupManagerList: [Output Only] A list of managed instance
 // groups.
 type InstanceGroupManagerList struct {
@@ -19802,20 +19926,16 @@ type InstanceGroupManagerUpdatePolicy struct {
 	ReplacementMethod string `json:"replacementMethod,omitempty"`
 
 	// Type: The type of update process. You can specify either PROACTIVE so
-	// that the instance group manager proactively executes actions in order
-	// to bring instances to their target versions or OPPORTUNISTIC so that
-	// no action is proactively executed but the update will be performed as
-	// part of other actions (for example, resizes or recreateInstances
-	// calls).
+	// that the MIG automatically updates VMs to the latest configurations
+	// or OPPORTUNISTIC so that you can select the VMs that you want to
+	// update.
 	//
 	// Possible values:
-	//   "OPPORTUNISTIC" - No action is being proactively performed in order
-	// to bring this IGM to its target version distribution (regardless of
-	// whether this distribution is expressed using instanceTemplate or
-	// versions field).
-	//   "PROACTIVE" - This IGM will actively converge to its target version
-	// distribution (regardless of whether this distribution is expressed
-	// using instanceTemplate or versions field).
+	//   "OPPORTUNISTIC" - MIG will apply new configurations to existing VMs
+	// only when you selectively target specific or all VMs to be updated.
+	//   "PROACTIVE" - MIG will automatically apply new configurations to
+	// all or a subset of existing VMs and also to new VMs that are added to
+	// the group.
 	Type string `json:"type,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g.
@@ -24531,9 +24651,9 @@ func (s *InterconnectCircuitInfo) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
-// InterconnectDiagnostics: Diagnostics information about interconnect,
-// contains detailed and current technical information about Google's
-// side of the connection.
+// InterconnectDiagnostics: Diagnostics information about the
+// Interconnect connection, which contains detailed and current
+// technical information about Google's side of the connection.
 type InterconnectDiagnostics struct {
 	// ArpCaches: A list of InterconnectDiagnostics.ARPEntry objects,
 	// describing individual neighbors currently seen by the Google router
@@ -28326,6 +28446,113 @@ type NamedPort struct {
 
 func (s *NamedPort) MarshalJSON() ([]byte, error) {
 	type NoMethod NamedPort
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+// NatIpInfo: Contains NAT IP information of a NAT config (i.e. usage
+// status, mode).
+type NatIpInfo struct {
+	// NatIpInfoMappings: A list of all NAT IPs assigned to this NAT config.
+	NatIpInfoMappings []*NatIpInfoNatIpInfoMapping `json:"natIpInfoMappings,omitempty"`
+
+	// NatName: Name of the NAT config which the NAT IP belongs to.
+	NatName string `json:"natName,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "NatIpInfoMappings")
+	// to unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "NatIpInfoMappings") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *NatIpInfo) MarshalJSON() ([]byte, error) {
+	type NoMethod NatIpInfo
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+// NatIpInfoNatIpInfoMapping: Contains information of a NAT IP.
+type NatIpInfoNatIpInfoMapping struct {
+	// Mode: Specifies whether NAT IP is auto or manual.
+	//
+	// Possible values:
+	//   "AUTO"
+	//   "MANUAL"
+	Mode string `json:"mode,omitempty"`
+
+	// NatIp: NAT IP address. For example: 203.0.113.11.
+	NatIp string `json:"natIp,omitempty"`
+
+	// Usage: Specifies whether NAT IP is currently serving at least one
+	// endpoint or not.
+	//
+	// Possible values:
+	//   "IN_USE"
+	//   "UNUSED"
+	Usage string `json:"usage,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "Mode") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Mode") to include in API
+	// requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *NatIpInfoNatIpInfoMapping) MarshalJSON() ([]byte, error) {
+	type NoMethod NatIpInfoNatIpInfoMapping
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type NatIpInfoResponse struct {
+	// Result: [Output Only] A list of NAT IP information.
+	Result []*NatIpInfo `json:"result,omitempty"`
+
+	// ServerResponse contains the HTTP response code and headers from the
+	// server.
+	googleapi.ServerResponse `json:"-"`
+
+	// ForceSendFields is a list of field names (e.g. "Result") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Result") to include in API
+	// requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *NatIpInfoResponse) MarshalJSON() ([]byte, error) {
+	type NoMethod NatIpInfoResponse
 	raw := NoMethod(*s)
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
@@ -34369,7 +34596,7 @@ func (s *NotificationEndpointListWarningData) MarshalJSON() ([]byte, error) {
 // regional or zonal. - For global operations, use the
 // `globalOperations` resource. - For regional operations, use the
 // `regionOperations` resource. - For zonal operations, use the
-// `zonalOperations` resource. For more information, read Global,
+// `zoneOperations` resource. For more information, read Global,
 // Regional, and Zonal Resources.
 type Operation struct {
 	// ClientOperationId: [Output Only] The value of `requestId` if you
@@ -34439,6 +34666,11 @@ type Operation struct {
 	// SelfLink: [Output Only] Server-defined URL for the resource.
 	SelfLink string `json:"selfLink,omitempty"`
 
+	// SetCommonInstanceMetadataOperationMetadata: [Output Only] If the
+	// operation is for projects.setCommonInstanceMetadata, this field will
+	// contain information on all underlying zonal actions and their state.
+	SetCommonInstanceMetadataOperationMetadata *SetCommonInstanceMetadataOperationMetadata `json:"setCommonInstanceMetadataOperationMetadata,omitempty"`
+
 	// StartTime: [Output Only] The time that this operation was started by
 	// the server. This value is in RFC3339 text format.
 	StartTime string `json:"startTime,omitempty"`
@@ -34466,7 +34698,8 @@ type Operation struct {
 	TargetLink string `json:"targetLink,omitempty"`
 
 	// User: [Output Only] User who requested the operation, for example:
-	// `user@example.com`.
+	// `user@example.com` or `alice_smith_identifier
+	// (global/workforcePools/example-com-us-employees)`.
 	User string `json:"user,omitempty"`
 
 	// Warnings: [Output Only] If warning messages are generated during
@@ -35306,80 +35539,83 @@ func (s *OperationsScopedListWarningData) MarshalJSON() ([]byte, error) {
 // OutlierDetection: Settings controlling the eviction of unhealthy
 // hosts from the load balancing pool for the backend service.
 type OutlierDetection struct {
-	// BaseEjectionTime: The base time that a host is ejected for. The real
-	// ejection time is equal to the base ejection time multiplied by the
-	// number of times the host has been ejected. Defaults to 30000ms or
-	// 30s.
+	// BaseEjectionTime: The base time that a backend endpoint is ejected
+	// for. Defaults to 30000ms or 30s. After a backend endpoint is returned
+	// back to the load balancing pool, it can be ejected again in another
+	// ejection analysis. Thus, the total ejection time is equal to the base
+	// ejection time multiplied by the number of times the backend endpoint
+	// has been ejected. Defaults to 30000ms or 30s.
 	BaseEjectionTime *Duration `json:"baseEjectionTime,omitempty"`
 
-	// ConsecutiveErrors: Number of errors before a host is ejected from the
-	// connection pool. When the backend host is accessed over HTTP, a 5xx
-	// return code qualifies as an error. Defaults to 5. Not supported when
-	// the backend service is referenced by a URL map that is bound to
-	// target gRPC proxy that has validateForProxyless field set to true.
+	// ConsecutiveErrors: Number of consecutive errors before a backend
+	// endpoint is ejected from the load balancing pool. When the backend
+	// endpoint is accessed over HTTP, a 5xx return code qualifies as an
+	// error. Defaults to 5.
 	ConsecutiveErrors int64 `json:"consecutiveErrors,omitempty"`
 
 	// ConsecutiveGatewayFailure: The number of consecutive gateway failures
 	// (502, 503, 504 status or connection errors that are mapped to one of
 	// those status codes) before a consecutive gateway failure ejection
-	// occurs. Defaults to 3. Not supported when the backend service is
-	// referenced by a URL map that is bound to target gRPC proxy that has
-	// validateForProxyless field set to true.
+	// occurs. Defaults to 3.
 	ConsecutiveGatewayFailure int64 `json:"consecutiveGatewayFailure,omitempty"`
 
-	// EnforcingConsecutiveErrors: The percentage chance that a host will be
-	// actually ejected when an outlier status is detected through
+	// EnforcingConsecutiveErrors: The percentage chance that a backend
+	// endpoint will be ejected when an outlier status is detected through
 	// consecutive 5xx. This setting can be used to disable ejection or to
-	// ramp it up slowly. Defaults to 0. Not supported when the backend
-	// service is referenced by a URL map that is bound to target gRPC proxy
-	// that has validateForProxyless field set to true.
+	// ramp it up slowly. Defaults to 0.
 	EnforcingConsecutiveErrors int64 `json:"enforcingConsecutiveErrors,omitempty"`
 
-	// EnforcingConsecutiveGatewayFailure: The percentage chance that a host
-	// will be actually ejected when an outlier status is detected through
-	// consecutive gateway failures. This setting can be used to disable
-	// ejection or to ramp it up slowly. Defaults to 100. Not supported when
-	// the backend service is referenced by a URL map that is bound to
-	// target gRPC proxy that has validateForProxyless field set to true.
+	// EnforcingConsecutiveGatewayFailure: The percentage chance that a
+	// backend endpoint will be ejected when an outlier status is detected
+	// through consecutive gateway failures. This setting can be used to
+	// disable ejection or to ramp it up slowly. Defaults to 100.
 	EnforcingConsecutiveGatewayFailure int64 `json:"enforcingConsecutiveGatewayFailure,omitempty"`
 
-	// EnforcingSuccessRate: The percentage chance that a host will be
-	// actually ejected when an outlier status is detected through success
+	// EnforcingSuccessRate: The percentage chance that a backend endpoint
+	// will be ejected when an outlier status is detected through success
 	// rate statistics. This setting can be used to disable ejection or to
-	// ramp it up slowly. Defaults to 100.
+	// ramp it up slowly. Defaults to 100. Not supported when the backend
+	// service uses Serverless NEG.
 	EnforcingSuccessRate int64 `json:"enforcingSuccessRate,omitempty"`
 
 	// Interval: Time interval between ejection analysis sweeps. This can
-	// result in both new ejections as well as hosts being returned to
-	// service. Defaults to 1 second.
+	// result in both new ejections and backend endpoints being returned to
+	// service. The interval is equal to the number of seconds as defined in
+	// outlierDetection.interval.seconds plus the number of nanoseconds as
+	// defined in outlierDetection.interval.nanos. Defaults to 1 second.
 	Interval *Duration `json:"interval,omitempty"`
 
-	// MaxEjectionPercent: Maximum percentage of hosts in the load balancing
-	// pool for the backend service that can be ejected. Defaults to 50%.
+	// MaxEjectionPercent: Maximum percentage of backend endpoints in the
+	// load balancing pool for the backend service that can be ejected if
+	// the ejection conditions are met. Defaults to 50%.
 	MaxEjectionPercent int64 `json:"maxEjectionPercent,omitempty"`
 
-	// SuccessRateMinimumHosts: The number of hosts in a cluster that must
-	// have enough request volume to detect success rate outliers. If the
-	// number of hosts is less than this setting, outlier detection via
-	// success rate statistics is not performed for any host in the cluster.
-	// Defaults to 5.
+	// SuccessRateMinimumHosts: The number of backend endpoints in the load
+	// balancing pool that must have enough request volume to detect success
+	// rate outliers. If the number of backend endpoints is fewer than this
+	// setting, outlier detection via success rate statistics is not
+	// performed for any backend endpoint in the load balancing pool.
+	// Defaults to 5. Not supported when the backend service uses Serverless
+	// NEG.
 	SuccessRateMinimumHosts int64 `json:"successRateMinimumHosts,omitempty"`
 
 	// SuccessRateRequestVolume: The minimum number of total requests that
 	// must be collected in one interval (as defined by the interval
-	// duration above) to include this host in success rate based outlier
-	// detection. If the volume is lower than this setting, outlier
-	// detection via success rate statistics is not performed for that host.
-	// Defaults to 100.
+	// duration above) to include this backend endpoint in success rate
+	// based outlier detection. If the volume is lower than this setting,
+	// outlier detection via success rate statistics is not performed for
+	// that backend endpoint. Defaults to 100. Not supported when the
+	// backend service uses Serverless NEG.
 	SuccessRateRequestVolume int64 `json:"successRateRequestVolume,omitempty"`
 
 	// SuccessRateStdevFactor: This factor is used to determine the ejection
 	// threshold for success rate outlier ejection. The ejection threshold
 	// is the difference between the mean success rate, and the product of
 	// this factor and the standard deviation of the mean success rate: mean
-	// - (stdev * success_rate_stdev_factor). This factor is divided by a
+	// - (stdev * successRateStdevFactor). This factor is divided by a
 	// thousand to get a double. That is, if the desired factor is 1.9, the
-	// runtime value should be 1900. Defaults to 1900.
+	// runtime value should be 1900. Defaults to 1900. Not supported when
+	// the backend service uses Serverless NEG.
 	SuccessRateStdevFactor int64 `json:"successRateStdevFactor,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "BaseEjectionTime") to
@@ -37439,7 +37675,7 @@ type PublicDelegatedPrefix struct {
 	// server generates this identifier.
 	Id uint64 `json:"id,omitempty,string"`
 
-	// IpCidrRange: The IPv4 address range, in CIDR format, represented by
+	// IpCidrRange: The IP address range, in CIDR format, represented by
 	// this public delegated prefix.
 	IpCidrRange string `json:"ipCidrRange,omitempty"`
 
@@ -37920,7 +38156,7 @@ type PublicDelegatedPrefixPublicDelegatedSubPrefix struct {
 	// property when you create the resource.
 	Description string `json:"description,omitempty"`
 
-	// IpCidrRange: The IPv4 address range, in CIDR format, represented by
+	// IpCidrRange: The IP address range, in CIDR format, represented by
 	// this sub public delegated prefix.
 	IpCidrRange string `json:"ipCidrRange,omitempty"`
 
@@ -38352,6 +38588,10 @@ type QuotaExceededInfo struct {
 	// Dimensions: The map holding related quota dimensions.
 	Dimensions map[string]string `json:"dimensions,omitempty"`
 
+	// FutureLimit: Future quota limit being rolled out. The limit's unit
+	// depends on the quota type or metric.
+	FutureLimit float64 `json:"futureLimit,omitempty"`
+
 	// Limit: Current effective quota limit. The limit's unit depends on the
 	// quota type or metric.
 	Limit float64 `json:"limit,omitempty"`
@@ -38361,6 +38601,15 @@ type QuotaExceededInfo struct {
 
 	// MetricName: The Compute Engine quota metric name.
 	MetricName string `json:"metricName,omitempty"`
+
+	// RolloutStatus: Rollout status of the future quota limit.
+	//
+	// Possible values:
+	//   "IN_PROGRESS" - IN_PROGRESS - A rollout is in process which will
+	// change the limit value to future limit.
+	//   "ROLLOUT_STATUS_UNSPECIFIED" - ROLLOUT_STATUS_UNSPECIFIED - Rollout
+	// status is not specified. The default value.
+	RolloutStatus string `json:"rolloutStatus,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Dimensions") to
 	// unconditionally include in API requests. By default, fields with
@@ -38388,13 +38637,15 @@ func (s *QuotaExceededInfo) MarshalJSON() ([]byte, error) {
 func (s *QuotaExceededInfo) UnmarshalJSON(data []byte) error {
 	type NoMethod QuotaExceededInfo
 	var s1 struct {
-		Limit gensupport.JSONFloat64 `json:"limit"`
+		FutureLimit gensupport.JSONFloat64 `json:"futureLimit"`
+		Limit       gensupport.JSONFloat64 `json:"limit"`
 		*NoMethod
 	}
 	s1.NoMethod = (*NoMethod)(s)
 	if err := json.Unmarshal(data, &s1); err != nil {
 		return err
 	}
+	s.FutureLimit = float64(s1.FutureLimit)
 	s.Limit = float64(s1.Limit)
 	return nil
 }
@@ -42815,6 +43066,10 @@ type Route struct {
 	// project/global/gateways/default-internet-gateway
 	NextHopGateway string `json:"nextHopGateway,omitempty"`
 
+	// NextHopHub: [Output Only] The full resource name of the Network
+	// Connectivity Center hub that will handle matching packets.
+	NextHopHub string `json:"nextHopHub,omitempty"`
+
 	// NextHopIlb: The URL to a forwarding rule of type
 	// loadBalancingScheme=INTERNAL that should handle matching packets or
 	// the IP address of the forwarding Rule. For example, the following are
@@ -44245,6 +44500,21 @@ func (s *RouterMd5AuthenticationKey) MarshalJSON() ([]byte, error) {
 // that would be used for NAT. GCP would auto-allocate ephemeral IPs if
 // no external IPs are provided.
 type RouterNat struct {
+	// AutoNetworkTier: The network tier to use when automatically reserving
+	// IP addresses. Must be one of: PREMIUM, STANDARD. If not specified,
+	// PREMIUM tier will be used.
+	//
+	// Possible values:
+	//   "FIXED_STANDARD" - Public internet quality with fixed bandwidth.
+	//   "PREMIUM" - High quality, Google-grade network tier, support for
+	// all networking products.
+	//   "STANDARD" - Public internet quality, only limited support for
+	// other networking products.
+	//   "STANDARD_OVERRIDES_FIXED_STANDARD" - (Output only) Temporary tier
+	// for FIXED_STANDARD when fixed standard tier is expired or not
+	// configured.
+	AutoNetworkTier string `json:"autoNetworkTier,omitempty"`
+
 	// DrainNatIps: A list of URLs of the IP resources to be drained. These
 	// IPs must be valid static external IPs that have been assigned to the
 	// NAT. These IPs should be used for updating/patching a NAT only.
@@ -44362,7 +44632,7 @@ type RouterNat struct {
 	// to 30s if not set.
 	UdpIdleTimeoutSec int64 `json:"udpIdleTimeoutSec,omitempty"`
 
-	// ForceSendFields is a list of field names (e.g. "DrainNatIps") to
+	// ForceSendFields is a list of field names (e.g. "AutoNetworkTier") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
 	// non-pointer, non-interface field appearing in ForceSendFields will be
@@ -44370,12 +44640,13 @@ type RouterNat struct {
 	// This may be used to include empty fields in Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "DrainNatIps") to include
-	// in API requests with the JSON null value. By default, fields with
-	// empty values are omitted from API requests. However, any field with
-	// an empty value appearing in NullFields will be sent to the server as
-	// null. It is an error if a field in this list has a non-empty value.
-	// This may be used to include null fields in Patch requests.
+	// NullFields is a list of field names (e.g. "AutoNetworkTier") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
 	NullFields []string `json:"-"`
 }
 
@@ -45409,6 +45680,12 @@ type Scheduling struct {
 	// action.
 	InstanceTerminationAction string `json:"instanceTerminationAction,omitempty"`
 
+	// LocalSsdRecoveryTimeout: Specifies the maximum amount of time a Local
+	// Ssd Vm should wait while recovery of the Local Ssd state is
+	// attempted. Its value should be in between 0 and 168 hours with hour
+	// granularity and the default value being 1 hour.
+	LocalSsdRecoveryTimeout *Duration `json:"localSsdRecoveryTimeout,omitempty"`
+
 	// LocationHint: An opaque location hint used to place the instance
 	// close to other resources. This field is for use by internal tools
 	// that use the public API.
@@ -46161,6 +46438,10 @@ type SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfig struct {
 	//   "STANDARD"
 	RuleVisibility string `json:"ruleVisibility,omitempty"`
 
+	// ThresholdConfigs: Configuration options for layer7 adaptive
+	// protection for various customizable thresholds.
+	ThresholdConfigs []*SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfigThresholdConfig `json:"thresholdConfigs,omitempty"`
+
 	// ForceSendFields is a list of field names (e.g. "Enable") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
@@ -46182,6 +46463,62 @@ func (s *SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfig) MarshalJ
 	type NoMethod SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfig
 	raw := NoMethod(*s)
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfigThresholdConfig struct {
+	AutoDeployConfidenceThreshold float64 `json:"autoDeployConfidenceThreshold,omitempty"`
+
+	AutoDeployExpirationSec int64 `json:"autoDeployExpirationSec,omitempty"`
+
+	AutoDeployImpactedBaselineThreshold float64 `json:"autoDeployImpactedBaselineThreshold,omitempty"`
+
+	AutoDeployLoadThreshold float64 `json:"autoDeployLoadThreshold,omitempty"`
+
+	// Name: The name must be 1-63 characters long, and comply with RFC1035.
+	// The name must be unique within the security policy.
+	Name string `json:"name,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g.
+	// "AutoDeployConfidenceThreshold") to unconditionally include in API
+	// requests. By default, fields with empty or default values are omitted
+	// from API requests. However, any non-pointer, non-interface field
+	// appearing in ForceSendFields will be sent to the server regardless of
+	// whether the field is empty or not. This may be used to include empty
+	// fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g.
+	// "AutoDeployConfidenceThreshold") to include in API requests with the
+	// JSON null value. By default, fields with empty values are omitted
+	// from API requests. However, any field with an empty value appearing
+	// in NullFields will be sent to the server as null. It is an error if a
+	// field in this list has a non-empty value. This may be used to include
+	// null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfigThresholdConfig) MarshalJSON() ([]byte, error) {
+	type NoMethod SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfigThresholdConfig
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+func (s *SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfigThresholdConfig) UnmarshalJSON(data []byte) error {
+	type NoMethod SecurityPolicyAdaptiveProtectionConfigLayer7DdosDefenseConfigThresholdConfig
+	var s1 struct {
+		AutoDeployConfidenceThreshold       gensupport.JSONFloat64 `json:"autoDeployConfidenceThreshold"`
+		AutoDeployImpactedBaselineThreshold gensupport.JSONFloat64 `json:"autoDeployImpactedBaselineThreshold"`
+		AutoDeployLoadThreshold             gensupport.JSONFloat64 `json:"autoDeployLoadThreshold"`
+		*NoMethod
+	}
+	s1.NoMethod = (*NoMethod)(s)
+	if err := json.Unmarshal(data, &s1); err != nil {
+		return err
+	}
+	s.AutoDeployConfidenceThreshold = float64(s1.AutoDeployConfidenceThreshold)
+	s.AutoDeployImpactedBaselineThreshold = float64(s1.AutoDeployImpactedBaselineThreshold)
+	s.AutoDeployLoadThreshold = float64(s1.AutoDeployLoadThreshold)
+	return nil
 }
 
 type SecurityPolicyAdvancedOptionsConfig struct {
@@ -47127,6 +47464,12 @@ func (s *SecurityPolicyRuleRedirectOptions) MarshalJSON() ([]byte, error) {
 // SecuritySettings: The authentication and authorization settings for a
 // BackendService.
 type SecuritySettings struct {
+	// AwsV4Authentication: The configuration needed to generate a signature
+	// for access to private storage buckets that support AWS's Signature
+	// Version 4 for authentication. Allowed only for INTERNET_IP_PORT and
+	// INTERNET_FQDN_PORT NEG backends.
+	AwsV4Authentication *AWSV4Signature `json:"awsV4Authentication,omitempty"`
+
 	// ClientTlsPolicy: Optional. A URL referring to a
 	// networksecurity.ClientTlsPolicy resource that describes how clients
 	// should authenticate with this service's backends. clientTlsPolicy
@@ -47150,15 +47493,15 @@ type SecuritySettings struct {
 	// attached clientTlsPolicy with clientCertificate (mTLS mode).
 	SubjectAltNames []string `json:"subjectAltNames,omitempty"`
 
-	// ForceSendFields is a list of field names (e.g. "ClientTlsPolicy") to
-	// unconditionally include in API requests. By default, fields with
+	// ForceSendFields is a list of field names (e.g. "AwsV4Authentication")
+	// to unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
 	// non-pointer, non-interface field appearing in ForceSendFields will be
 	// sent to the server regardless of whether the field is empty or not.
 	// This may be used to include empty fields in Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "ClientTlsPolicy") to
+	// NullFields is a list of field names (e.g. "AwsV4Authentication") to
 	// include in API requests with the JSON null value. By default, fields
 	// with empty values are omitted from API requests. However, any field
 	// with an empty value appearing in NullFields will be sent to the
@@ -47633,6 +47976,9 @@ func (s *ServiceAttachmentAggregatedListWarningData) MarshalJSON() ([]byte, erro
 // ServiceAttachmentConnectedEndpoint: [Output Only] A connection
 // connected to this service attachment.
 type ServiceAttachmentConnectedEndpoint struct {
+	// ConsumerNetwork: The url of the consumer network.
+	ConsumerNetwork string `json:"consumerNetwork,omitempty"`
+
 	// Endpoint: The url of a connected endpoint.
 	Endpoint string `json:"endpoint,omitempty"`
 
@@ -47654,7 +48000,7 @@ type ServiceAttachmentConnectedEndpoint struct {
 	//   "STATUS_UNSPECIFIED"
 	Status string `json:"status,omitempty"`
 
-	// ForceSendFields is a list of field names (e.g. "Endpoint") to
+	// ForceSendFields is a list of field names (e.g. "ConsumerNetwork") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
 	// non-pointer, non-interface field appearing in ForceSendFields will be
@@ -47662,12 +48008,13 @@ type ServiceAttachmentConnectedEndpoint struct {
 	// This may be used to include empty fields in Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "Endpoint") to include in
-	// API requests with the JSON null value. By default, fields with empty
-	// values are omitted from API requests. However, any field with an
-	// empty value appearing in NullFields will be sent to the server as
-	// null. It is an error if a field in this list has a non-empty value.
-	// This may be used to include null fields in Patch requests.
+	// NullFields is a list of field names (e.g. "ConsumerNetwork") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
 	NullFields []string `json:"-"`
 }
 
@@ -48072,6 +48419,81 @@ type ServiceAttachmentsScopedListWarningData struct {
 
 func (s *ServiceAttachmentsScopedListWarningData) MarshalJSON() ([]byte, error) {
 	type NoMethod ServiceAttachmentsScopedListWarningData
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type SetCommonInstanceMetadataOperationMetadata struct {
+	// ClientOperationId: [Output Only] The client operation id.
+	ClientOperationId string `json:"clientOperationId,omitempty"`
+
+	// PerLocationOperations: [Output Only] Status information per location
+	// (location name is key). Example key: zones/us-central1-a
+	PerLocationOperations map[string]SetCommonInstanceMetadataOperationMetadataPerLocationOperationInfo `json:"perLocationOperations,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "ClientOperationId")
+	// to unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "ClientOperationId") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *SetCommonInstanceMetadataOperationMetadata) MarshalJSON() ([]byte, error) {
+	type NoMethod SetCommonInstanceMetadataOperationMetadata
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type SetCommonInstanceMetadataOperationMetadataPerLocationOperationInfo struct {
+	// Error: [Output Only] If state is `ABANDONED` or `FAILED`, this field
+	// is populated.
+	Error *Status `json:"error,omitempty"`
+
+	// State: [Output Only] Status of the action, which can be one of the
+	// following: `PROPAGATING`, `PROPAGATED`, `ABANDONED`, `FAILED`, or
+	// `DONE`.
+	//
+	// Possible values:
+	//   "ABANDONED" - Operation not tracked in this location e.g. zone is
+	// marked as DOWN.
+	//   "DONE" - Operation has completed successfully.
+	//   "FAILED" - Operation is in an error state.
+	//   "PROPAGATED" - Operation is confirmed to be in the location.
+	//   "PROPAGATING" - Operation is not yet confirmed to have been created
+	// in the location.
+	//   "UNSPECIFIED"
+	State string `json:"state,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "Error") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Error") to include in API
+	// requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *SetCommonInstanceMetadataOperationMetadataPerLocationOperationInfo) MarshalJSON() ([]byte, error) {
+	type NoMethod SetCommonInstanceMetadataOperationMetadataPerLocationOperationInfo
 	raw := NoMethod(*s)
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
@@ -50617,6 +51039,50 @@ func (s *StatefulPolicyPreservedStateDiskDevice) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
+// Status: The `Status` type defines a logical error model that is
+// suitable for different programming environments, including REST APIs
+// and RPC APIs. It is used by gRPC (https://github.com/grpc). Each
+// `Status` message contains three pieces of data: error code, error
+// message, and error details. You can find out more about this error
+// model and how to work with it in the API Design Guide
+// (https://cloud.google.com/apis/design/errors).
+type Status struct {
+	// Code: The status code, which should be an enum value of
+	// google.rpc.Code.
+	Code int64 `json:"code,omitempty"`
+
+	// Details: A list of messages that carry the error details. There is a
+	// common set of message types for APIs to use.
+	Details []googleapi.RawMessage `json:"details,omitempty"`
+
+	// Message: A developer-facing error message, which should be in
+	// English. Any user-facing error message should be localized and sent
+	// in the google.rpc.Status.details field, or localized by the client.
+	Message string `json:"message,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "Code") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Code") to include in API
+	// requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *Status) MarshalJSON() ([]byte, error) {
+	type NoMethod Status
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 // Subnetwork: Represents a Subnetwork resource. A subnetwork (also
 // known as a subnet) is a logical partition of a Virtual Private Cloud
 // network with one primary IP range and zero or more secondary IP
@@ -52237,6 +52703,15 @@ type TargetHttpProxy struct {
 	// to retrieve the TargetHttpProxy.
 	Fingerprint string `json:"fingerprint,omitempty"`
 
+	// HttpKeepAliveTimeoutSec: Specifies how long to keep a connection
+	// open, after completing a response, while there is no matching traffic
+	// (in seconds). If an HTTP keep-alive is not specified, a default value
+	// (610 seconds) will be used. For Global external HTTP(S) load
+	// balancer, the minimum allowed value is 5 seconds and the maximum
+	// allowed value is 1200 seconds. For Global external HTTP(S) load
+	// balancer (classic), this option is not available publicly.
+	HttpKeepAliveTimeoutSec int64 `json:"httpKeepAliveTimeoutSec,omitempty"`
+
 	// Id: [Output Only] The unique identifier for the resource. This
 	// identifier is defined by the server.
 	Id uint64 `json:"id,omitempty,string"`
@@ -52866,6 +53341,15 @@ type TargetHttpsProxy struct {
 	// conditionNotMet. To see the latest fingerprint, make a get() request
 	// to retrieve the TargetHttpsProxy.
 	Fingerprint string `json:"fingerprint,omitempty"`
+
+	// HttpKeepAliveTimeoutSec: Specifies how long to keep a connection
+	// open, after completing a response, while there is no matching traffic
+	// (in seconds). If an HTTP keep-alive is not specified, a default value
+	// (610 seconds) will be used. For Global external HTTP(S) load
+	// balancer, the minimum allowed value is 5 seconds and the maximum
+	// allowed value is 1200 seconds. For Global external HTTP(S) load
+	// balancer (classic), this option is not available publicly.
+	HttpKeepAliveTimeoutSec int64 `json:"httpKeepAliveTimeoutSec,omitempty"`
 
 	// Id: [Output Only] The unique identifier for the resource. This
 	// identifier is defined by the server.
@@ -134653,7 +135137,9 @@ type ProjectsMoveInstanceCall struct {
 // method might cause unexpected behavior. For more information, see the
 // known issue
 // (/compute/docs/troubleshooting/known-issues#moving_vms_or_disks_using_
-// the_moveinstance_api_or_the_causes_unexpected_behavior).
+// the_moveinstance_api_or_the_causes_unexpected_behavior). [Deprecated]
+// This method is deprecated. See moving instance across zones
+// (/compute/docs/instances/moving-instance-across-zones) instead.
 //
 // - project: Project ID for this request.
 func (r *ProjectsService) MoveInstance(project string, instancemoverequest *InstanceMoveRequest) *ProjectsMoveInstanceCall {
@@ -134770,7 +135256,8 @@ func (c *ProjectsMoveInstanceCall) Do(opts ...googleapi.CallOption) (*Operation,
 	}
 	return ret, nil
 	// {
-	//   "description": "Moves an instance and its attached persistent disks from one zone to another. *Note*: Moving VMs or disks by using this method might cause unexpected behavior. For more information, see the [known issue](/compute/docs/troubleshooting/known-issues#moving_vms_or_disks_using_the_moveinstance_api_or_the_causes_unexpected_behavior).",
+	//   "deprecated": true,
+	//   "description": "Moves an instance and its attached persistent disks from one zone to another. *Note*: Moving VMs or disks by using this method might cause unexpected behavior. For more information, see the [known issue](/compute/docs/troubleshooting/known-issues#moving_vms_or_disks_using_the_moveinstance_api_or_the_causes_unexpected_behavior). [Deprecated] This method is deprecated. See [moving instance across zones](/compute/docs/instances/moving-instance-across-zones) instead.",
 	//   "flatPath": "projects/{project}/moveInstance",
 	//   "httpMethod": "POST",
 	//   "id": "compute.projects.moveInstance",
@@ -160024,7 +160511,7 @@ type RegionSecurityPoliciesPatchCall struct {
 }
 
 // Patch: Patches the specified policy with the data included in the
-// request. To clear fields in the rule, leave the fields empty and
+// request. To clear fields in the policy, leave the fields empty and
 // specify them in the updateMask. This cannot be used to be update the
 // rules in the policy. Please use the per rule methods like addRule,
 // patchRule, and removeRule instead.
@@ -160150,7 +160637,7 @@ func (c *RegionSecurityPoliciesPatchCall) Do(opts ...googleapi.CallOption) (*Ope
 	}
 	return ret, nil
 	// {
-	//   "description": "Patches the specified policy with the data included in the request. To clear fields in the rule, leave the fields empty and specify them in the updateMask. This cannot be used to be update the rules in the policy. Please use the per rule methods like addRule, patchRule, and removeRule instead.",
+	//   "description": "Patches the specified policy with the data included in the request. To clear fields in the policy, leave the fields empty and specify them in the updateMask. This cannot be used to be update the rules in the policy. Please use the per rule methods like addRule, patchRule, and removeRule instead.",
 	//   "flatPath": "projects/{project}/regions/{region}/securityPolicies/{securityPolicy}",
 	//   "httpMethod": "PATCH",
 	//   "id": "compute.regionSecurityPolicies.patch",
@@ -170649,6 +171136,207 @@ func (c *ResourcePoliciesListCall) Pages(ctx context.Context, f func(*ResourcePo
 	}
 }
 
+// method id "compute.resourcePolicies.patch":
+
+type ResourcePoliciesPatchCall struct {
+	s              *Service
+	project        string
+	region         string
+	resourcePolicy string
+	resourcepolicy *ResourcePolicy
+	urlParams_     gensupport.URLParams
+	ctx_           context.Context
+	header_        http.Header
+}
+
+// Patch: Modify the specified resource policy.
+//
+// - project: Project ID for this request.
+// - region: Name of the region for this request.
+// - resourcePolicy: Id of the resource policy to patch.
+func (r *ResourcePoliciesService) Patch(project string, region string, resourcePolicy string, resourcepolicy *ResourcePolicy) *ResourcePoliciesPatchCall {
+	c := &ResourcePoliciesPatchCall{s: r.s, urlParams_: make(gensupport.URLParams)}
+	c.project = project
+	c.region = region
+	c.resourcePolicy = resourcePolicy
+	c.resourcepolicy = resourcepolicy
+	return c
+}
+
+// RequestId sets the optional parameter "requestId": An optional
+// request ID to identify requests. Specify a unique request ID so that
+// if you must retry your request, the server will know to ignore the
+// request if it has already been completed. For example, consider a
+// situation where you make an initial request and the request times
+// out. If you make the request again with the same request ID, the
+// server can check if original operation with the same request ID was
+// received, and if so, will ignore the second request. This prevents
+// clients from accidentally creating duplicate commitments. The request
+// ID must be a valid UUID with the exception that zero UUID is not
+// supported ( 00000000-0000-0000-0000-000000000000).
+func (c *ResourcePoliciesPatchCall) RequestId(requestId string) *ResourcePoliciesPatchCall {
+	c.urlParams_.Set("requestId", requestId)
+	return c
+}
+
+// UpdateMask sets the optional parameter "updateMask": update_mask
+// indicates fields to be updated as part of this request.
+func (c *ResourcePoliciesPatchCall) UpdateMask(updateMask string) *ResourcePoliciesPatchCall {
+	c.urlParams_.Set("updateMask", updateMask)
+	return c
+}
+
+// Fields allows partial responses to be retrieved. See
+// https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
+// for more information.
+func (c *ResourcePoliciesPatchCall) Fields(s ...googleapi.Field) *ResourcePoliciesPatchCall {
+	c.urlParams_.Set("fields", googleapi.CombineFields(s))
+	return c
+}
+
+// Context sets the context to be used in this call's Do method. Any
+// pending HTTP request will be aborted if the provided context is
+// canceled.
+func (c *ResourcePoliciesPatchCall) Context(ctx context.Context) *ResourcePoliciesPatchCall {
+	c.ctx_ = ctx
+	return c
+}
+
+// Header returns an http.Header that can be modified by the caller to
+// add HTTP headers to the request.
+func (c *ResourcePoliciesPatchCall) Header() http.Header {
+	if c.header_ == nil {
+		c.header_ = make(http.Header)
+	}
+	return c.header_
+}
+
+func (c *ResourcePoliciesPatchCall) doRequest(alt string) (*http.Response, error) {
+	reqHeaders := make(http.Header)
+	reqHeaders.Set("x-goog-api-client", "gl-go/"+gensupport.GoVersion()+" gdcl/"+internal.Version)
+	for k, v := range c.header_ {
+		reqHeaders[k] = v
+	}
+	reqHeaders.Set("User-Agent", c.s.userAgent())
+	var body io.Reader = nil
+	body, err := googleapi.WithoutDataWrapper.JSONReader(c.resourcepolicy)
+	if err != nil {
+		return nil, err
+	}
+	reqHeaders.Set("Content-Type", "application/json")
+	c.urlParams_.Set("alt", alt)
+	c.urlParams_.Set("prettyPrint", "false")
+	urls := googleapi.ResolveRelative(c.s.BasePath, "projects/{project}/regions/{region}/resourcePolicies/{resourcePolicy}")
+	urls += "?" + c.urlParams_.Encode()
+	req, err := http.NewRequest("PATCH", urls, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = reqHeaders
+	googleapi.Expand(req.URL, map[string]string{
+		"project":        c.project,
+		"region":         c.region,
+		"resourcePolicy": c.resourcePolicy,
+	})
+	return gensupport.SendRequest(c.ctx_, c.s.client, req)
+}
+
+// Do executes the "compute.resourcePolicies.patch" call.
+// Exactly one of *Operation or error will be non-nil. Any non-2xx
+// status code is an error. Response headers are in either
+// *Operation.ServerResponse.Header or (if a response was returned at
+// all) in error.(*googleapi.Error).Header. Use googleapi.IsNotModified
+// to check whether the returned error was because
+// http.StatusNotModified was returned.
+func (c *ResourcePoliciesPatchCall) Do(opts ...googleapi.CallOption) (*Operation, error) {
+	gensupport.SetOptions(c.urlParams_, opts...)
+	res, err := c.doRequest("json")
+	if res != nil && res.StatusCode == http.StatusNotModified {
+		if res.Body != nil {
+			res.Body.Close()
+		}
+		return nil, gensupport.WrapError(&googleapi.Error{
+			Code:   res.StatusCode,
+			Header: res.Header,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer googleapi.CloseBody(res)
+	if err := googleapi.CheckResponse(res); err != nil {
+		return nil, gensupport.WrapError(err)
+	}
+	ret := &Operation{
+		ServerResponse: googleapi.ServerResponse{
+			Header:         res.Header,
+			HTTPStatusCode: res.StatusCode,
+		},
+	}
+	target := &ret
+	if err := gensupport.DecodeResponse(target, res); err != nil {
+		return nil, err
+	}
+	return ret, nil
+	// {
+	//   "description": "Modify the specified resource policy.",
+	//   "flatPath": "projects/{project}/regions/{region}/resourcePolicies/{resourcePolicy}",
+	//   "httpMethod": "PATCH",
+	//   "id": "compute.resourcePolicies.patch",
+	//   "parameterOrder": [
+	//     "project",
+	//     "region",
+	//     "resourcePolicy"
+	//   ],
+	//   "parameters": {
+	//     "project": {
+	//       "description": "Project ID for this request.",
+	//       "location": "path",
+	//       "pattern": "(?:(?:[-a-z0-9]{1,63}\\.)*(?:[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?):)?(?:[0-9]{1,19}|(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?))",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "region": {
+	//       "description": "Name of the region for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "requestId": {
+	//       "description": "An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. For example, consider a situation where you make an initial request and the request times out. If you make the request again with the same request ID, the server can check if original operation with the same request ID was received, and if so, will ignore the second request. This prevents clients from accidentally creating duplicate commitments. The request ID must be a valid UUID with the exception that zero UUID is not supported ( 00000000-0000-0000-0000-000000000000).",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "resourcePolicy": {
+	//       "description": "Id of the resource policy to patch.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?|[1-9][0-9]{0,19}",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "updateMask": {
+	//       "description": "update_mask indicates fields to be updated as part of this request.",
+	//       "format": "google-fieldmask",
+	//       "location": "query",
+	//       "type": "string"
+	//     }
+	//   },
+	//   "path": "projects/{project}/regions/{region}/resourcePolicies/{resourcePolicy}",
+	//   "request": {
+	//     "$ref": "ResourcePolicy"
+	//   },
+	//   "response": {
+	//     "$ref": "Operation"
+	//   },
+	//   "scopes": [
+	//     "https://www.googleapis.com/auth/cloud-platform",
+	//     "https://www.googleapis.com/auth/compute"
+	//   ]
+	// }
+
+}
+
 // method id "compute.resourcePolicies.setIamPolicy":
 
 type ResourcePoliciesSetIamPolicyCall struct {
@@ -171623,6 +172311,191 @@ func (c *RoutersGetCall) Do(opts ...googleapi.CallOption) (*Router, error) {
 	//   "path": "projects/{project}/regions/{region}/routers/{router}",
 	//   "response": {
 	//     "$ref": "Router"
+	//   },
+	//   "scopes": [
+	//     "https://www.googleapis.com/auth/cloud-platform",
+	//     "https://www.googleapis.com/auth/compute",
+	//     "https://www.googleapis.com/auth/compute.readonly"
+	//   ]
+	// }
+
+}
+
+// method id "compute.routers.getNatIpInfo":
+
+type RoutersGetNatIpInfoCall struct {
+	s            *Service
+	project      string
+	region       string
+	router       string
+	urlParams_   gensupport.URLParams
+	ifNoneMatch_ string
+	ctx_         context.Context
+	header_      http.Header
+}
+
+// GetNatIpInfo: Retrieves runtime NAT IP information.
+//
+//   - project: Project ID for this request.
+//   - region: Name of the region for this request.
+//   - router: Name of the Router resource to query for Nat IP
+//     information. The name should conform to RFC1035.
+func (r *RoutersService) GetNatIpInfo(project string, region string, router string) *RoutersGetNatIpInfoCall {
+	c := &RoutersGetNatIpInfoCall{s: r.s, urlParams_: make(gensupport.URLParams)}
+	c.project = project
+	c.region = region
+	c.router = router
+	return c
+}
+
+// NatName sets the optional parameter "natName": Name of the nat
+// service to filter the NAT IP information. If it is omitted, all nats
+// for this router will be returned. Name should conform to RFC1035.
+func (c *RoutersGetNatIpInfoCall) NatName(natName string) *RoutersGetNatIpInfoCall {
+	c.urlParams_.Set("natName", natName)
+	return c
+}
+
+// Fields allows partial responses to be retrieved. See
+// https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
+// for more information.
+func (c *RoutersGetNatIpInfoCall) Fields(s ...googleapi.Field) *RoutersGetNatIpInfoCall {
+	c.urlParams_.Set("fields", googleapi.CombineFields(s))
+	return c
+}
+
+// IfNoneMatch sets the optional parameter which makes the operation
+// fail if the object's ETag matches the given value. This is useful for
+// getting updates only after the object has changed since the last
+// request. Use googleapi.IsNotModified to check whether the response
+// error from Do is the result of In-None-Match.
+func (c *RoutersGetNatIpInfoCall) IfNoneMatch(entityTag string) *RoutersGetNatIpInfoCall {
+	c.ifNoneMatch_ = entityTag
+	return c
+}
+
+// Context sets the context to be used in this call's Do method. Any
+// pending HTTP request will be aborted if the provided context is
+// canceled.
+func (c *RoutersGetNatIpInfoCall) Context(ctx context.Context) *RoutersGetNatIpInfoCall {
+	c.ctx_ = ctx
+	return c
+}
+
+// Header returns an http.Header that can be modified by the caller to
+// add HTTP headers to the request.
+func (c *RoutersGetNatIpInfoCall) Header() http.Header {
+	if c.header_ == nil {
+		c.header_ = make(http.Header)
+	}
+	return c.header_
+}
+
+func (c *RoutersGetNatIpInfoCall) doRequest(alt string) (*http.Response, error) {
+	reqHeaders := make(http.Header)
+	reqHeaders.Set("x-goog-api-client", "gl-go/"+gensupport.GoVersion()+" gdcl/"+internal.Version)
+	for k, v := range c.header_ {
+		reqHeaders[k] = v
+	}
+	reqHeaders.Set("User-Agent", c.s.userAgent())
+	if c.ifNoneMatch_ != "" {
+		reqHeaders.Set("If-None-Match", c.ifNoneMatch_)
+	}
+	var body io.Reader = nil
+	c.urlParams_.Set("alt", alt)
+	c.urlParams_.Set("prettyPrint", "false")
+	urls := googleapi.ResolveRelative(c.s.BasePath, "projects/{project}/regions/{region}/routers/{router}/getNatIpInfo")
+	urls += "?" + c.urlParams_.Encode()
+	req, err := http.NewRequest("GET", urls, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = reqHeaders
+	googleapi.Expand(req.URL, map[string]string{
+		"project": c.project,
+		"region":  c.region,
+		"router":  c.router,
+	})
+	return gensupport.SendRequest(c.ctx_, c.s.client, req)
+}
+
+// Do executes the "compute.routers.getNatIpInfo" call.
+// Exactly one of *NatIpInfoResponse or error will be non-nil. Any
+// non-2xx status code is an error. Response headers are in either
+// *NatIpInfoResponse.ServerResponse.Header or (if a response was
+// returned at all) in error.(*googleapi.Error).Header. Use
+// googleapi.IsNotModified to check whether the returned error was
+// because http.StatusNotModified was returned.
+func (c *RoutersGetNatIpInfoCall) Do(opts ...googleapi.CallOption) (*NatIpInfoResponse, error) {
+	gensupport.SetOptions(c.urlParams_, opts...)
+	res, err := c.doRequest("json")
+	if res != nil && res.StatusCode == http.StatusNotModified {
+		if res.Body != nil {
+			res.Body.Close()
+		}
+		return nil, gensupport.WrapError(&googleapi.Error{
+			Code:   res.StatusCode,
+			Header: res.Header,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer googleapi.CloseBody(res)
+	if err := googleapi.CheckResponse(res); err != nil {
+		return nil, gensupport.WrapError(err)
+	}
+	ret := &NatIpInfoResponse{
+		ServerResponse: googleapi.ServerResponse{
+			Header:         res.Header,
+			HTTPStatusCode: res.StatusCode,
+		},
+	}
+	target := &ret
+	if err := gensupport.DecodeResponse(target, res); err != nil {
+		return nil, err
+	}
+	return ret, nil
+	// {
+	//   "description": "Retrieves runtime NAT IP information.",
+	//   "flatPath": "projects/{project}/regions/{region}/routers/{router}/getNatIpInfo",
+	//   "httpMethod": "GET",
+	//   "id": "compute.routers.getNatIpInfo",
+	//   "parameterOrder": [
+	//     "project",
+	//     "region",
+	//     "router"
+	//   ],
+	//   "parameters": {
+	//     "natName": {
+	//       "description": "Name of the nat service to filter the NAT IP information. If it is omitted, all nats for this router will be returned. Name should conform to RFC1035.",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "project": {
+	//       "description": "Project ID for this request.",
+	//       "location": "path",
+	//       "pattern": "(?:(?:[-a-z0-9]{1,63}\\.)*(?:[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?):)?(?:[0-9]{1,19}|(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?))",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "region": {
+	//       "description": "Name of the region for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "router": {
+	//       "description": "Name of the Router resource to query for Nat IP information. The name should conform to RFC1035.",
+	//       "location": "path",
+	//       "required": true,
+	//       "type": "string"
+	//     }
+	//   },
+	//   "path": "projects/{project}/regions/{region}/routers/{router}/getNatIpInfo",
+	//   "response": {
+	//     "$ref": "NatIpInfoResponse"
 	//   },
 	//   "scopes": [
 	//     "https://www.googleapis.com/auth/cloud-platform",
@@ -175615,7 +176488,7 @@ type SecurityPoliciesPatchCall struct {
 }
 
 // Patch: Patches the specified policy with the data included in the
-// request. To clear fields in the rule, leave the fields empty and
+// request. To clear fields in the policy, leave the fields empty and
 // specify them in the updateMask. This cannot be used to be update the
 // rules in the policy. Please use the per rule methods like addRule,
 // patchRule, and removeRule instead.
@@ -175738,7 +176611,7 @@ func (c *SecurityPoliciesPatchCall) Do(opts ...googleapi.CallOption) (*Operation
 	}
 	return ret, nil
 	// {
-	//   "description": "Patches the specified policy with the data included in the request. To clear fields in the rule, leave the fields empty and specify them in the updateMask. This cannot be used to be update the rules in the policy. Please use the per rule methods like addRule, patchRule, and removeRule instead.",
+	//   "description": "Patches the specified policy with the data included in the request. To clear fields in the policy, leave the fields empty and specify them in the updateMask. This cannot be used to be update the rules in the policy. Please use the per rule methods like addRule, patchRule, and removeRule instead.",
 	//   "flatPath": "projects/{project}/global/securityPolicies/{securityPolicy}",
 	//   "httpMethod": "PATCH",
 	//   "id": "compute.securityPolicies.patch",
@@ -175794,7 +176667,9 @@ type SecurityPoliciesPatchRuleCall struct {
 	header_            http.Header
 }
 
-// PatchRule: Patches a rule at the specified priority.
+// PatchRule: Patches a rule at the specified priority. To clear fields
+// in the rule, leave the fields empty and specify them in the
+// updateMask.
 //
 // - project: Project ID for this request.
 // - securityPolicy: Name of the security policy to update.
@@ -175912,7 +176787,7 @@ func (c *SecurityPoliciesPatchRuleCall) Do(opts ...googleapi.CallOption) (*Opera
 	}
 	return ret, nil
 	// {
-	//   "description": "Patches a rule at the specified priority.",
+	//   "description": "Patches a rule at the specified priority. To clear fields in the rule, leave the fields empty and specify them in the updateMask.",
 	//   "flatPath": "projects/{project}/global/securityPolicies/{securityPolicy}/patchRule",
 	//   "httpMethod": "POST",
 	//   "id": "compute.securityPolicies.patchRule",

@@ -56,8 +56,9 @@ type Change struct {
 	Status                 string                  `json:"status"`
 	Created                string                  `json:"created"`
 	Updated                string                  `json:"updated"`
-	Mergeable              bool                    `json:"mergeable"`
+	Mergeable              bool                    `json:"mergeable,omitempty"`
 	Messages               []ChangeMessageInfo     `json:"messages"`
+	Submittable            bool                    `json:"submittable,omitempty"`
 	Submitted              string                  `json:"submitted"`
 	SubmitType             string                  `json:"submit_type"`
 	Insertions             int                     `json:"insertions"`
@@ -70,6 +71,7 @@ type Change struct {
 	Reviewers              Reviewers               `json:"reviewers"`
 	RevertOf               int                     `json:"revert_of"`
 	CurrentRevision        string                  `json:"current_revision"`
+	WorkInProgress         bool                    `json:"work_in_progress,omitempty"`
 	CherryPickOfChange     int                     `json:"cherry_pick_of_change"`
 	CherryPickOfPatchset   int                     `json:"cherry_pick_of_patch_set"`
 	Revisions              map[string]RevisionInfo `json:"revisions"`
@@ -460,17 +462,75 @@ type CommentInput struct {
 	Unresolved bool `json:"unresolved,omitempty"`
 }
 
+// The RobotCommentInput entity contains information for creating an inline
+// robot comment.
+type RobotCommentInput struct {
+	// The name of the robot that generated this comment.
+	// Required
+	RobotID string `json:"robot_id"`
+
+	// A unique ID of the run of the robot.
+	// Required
+	RobotRunID string `json:"robot_run_id"`
+
+	// The file path for which the inline comment should be added.
+	Path string `json:"path,omitempty"`
+
+	// The side on which the comment should be added.
+	// Allowed values are REVISION and PARENT.
+	// If not set, the default is REVISION.
+	// Optional
+	Side string `json:"side,omitempty"`
+
+	// The number of the line for which the comment should be added.
+	// 0 if it is a file comment.
+	// If neither line nor range is set, a file comment is added.
+	// If range is set, this value is ignored in favor of the end_line of the range.
+	// Optional
+	Line int `json:"line,omitempty"`
+
+	// The range of the comment as a CommentRange entity.
+	// Optional
+	Range *CommentRange `json:"range,omitempty"`
+
+	// The URL encoded UUID of the comment to which this comment is a reply.
+	// Optional
+	InReplyTo string `json:"in_reply_to,omitempty"`
+
+	// The comment message.
+	// If not set and an existing draft comment is updated, the existing draft comment is deleted.
+	// Optional
+	Message string `json:"message,omitempty"`
+
+	// Suggested fixes.
+	FixSuggestions []FixSuggestion `json:"fix_suggestions,omitempty"`
+}
+
+// FixSuggestion represents a suggested fix for a robot comment.
+type FixSuggestion struct {
+	Description  string        `json:"description"`
+	Replacements []Replacement `json:"replacements"`
+}
+
+// Replacement represents a potential source replacement for applying a
+// suggested fix.
+type Replacement struct {
+	Path        string        `json:"path"`
+	Replacement string        `json:"replacement"`
+	Range       *CommentRange `json:"range,omitempty"`
+}
+
 // CommentRange is included within Comment. See Comment for more details.
 type CommentRange struct {
-	StartLine      int `json:"start_line"`
-	StartCharacter int `json:"start_character"`
-	EndLine        int `json:"end_line"`
-	EndCharacter   int `json:"end_character"`
+	StartLine      int `json:"start_line,omitempty"`
+	StartCharacter int `json:"start_character,omitempty"`
+	EndLine        int `json:"end_line,omitempty"`
+	EndCharacter   int `json:"end_character,omitempty"`
 }
 
 // Comment represents a comment on a Gerrit CL. Information about these fields
 // is in:
-// https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#list-change-comments
+// https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#comment-info
 //
 // Note that not all fields will be filled for all comments depending on the
 // way the comment was added to Gerrit, and not all fields exposed by Gerrit
@@ -479,7 +539,7 @@ type CommentRange struct {
 type Comment struct {
 	ID              string       `json:"id"`
 	Owner           AccountInfo  `json:"author"`
-	ChangeMessageId string       `json:"change_message_id"`
+	ChangeMessageID string       `json:"change_message_id"`
 	PatchSet        int          `json:"patch_set"`
 	Line            int          `json:"line"`
 	Range           CommentRange `json:"range"`
@@ -487,7 +547,22 @@ type Comment struct {
 	Message         string       `json:"message"`
 	Unresolved      bool         `json:"unresolved"`
 	InReplyTo       string       `json:"in_reply_to"`
-	CommitId        string       `json:"commit_id"`
+	CommitID        string       `json:"commit_id"`
+}
+
+// RobotComment represents a robot comment on a Gerrit CL. Information about
+// these fields is in:
+// https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#robot-comment-info
+//
+// RobotComment shares most of the same fields with Comment. Note that robot
+// comments do not have the `unresolved` field so it will always be false.
+type RobotComment struct {
+	Comment
+
+	RobotID    string      `json:"robot_id"`
+	RobotRunID string      `json:"robot_run_id"`
+	URL        string      `json:"url"`
+	Properties map[any]any `json:"properties"`
 }
 
 // ListChangeComments gets all comments on a single change.
@@ -501,9 +576,39 @@ type Comment struct {
 //   - etc. See the link below.
 //
 // https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#change-id
-func (c *Client) ListChangeComments(ctx context.Context, changeID string) (map[string][]Comment, error) {
+func (c *Client) ListChangeComments(ctx context.Context, changeID string, revisionID string) (map[string][]Comment, error) {
 	var resp map[string][]Comment
-	path := fmt.Sprintf("a/changes/%s/comments", url.PathEscape(changeID))
+	var path string
+	if revisionID != "" {
+		path = fmt.Sprintf("a/changes/%s/revisions/%s/comments", url.PathEscape(changeID), url.PathEscape(revisionID))
+	} else {
+		path = fmt.Sprintf("a/changes/%s/comments", url.PathEscape(changeID))
+	}
+	if _, err := c.get(ctx, path, url.Values{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ListRobotComments gets all robot comments on a single change.
+//
+// This method returns a list of robot comments for each file path (including
+// pseudo-files like '/PATCHSET_LEVEL' and '/COMMIT_MSG') and an error.
+//
+// The changeID parameter may be in any of the forms supported by Gerrit:
+//   - "4247"
+//   - "I8473b95934b5732ac55d26311a706c9c2bde9940"
+//   - etc. See the link below.
+//
+// https://gerrit-review.googlesource.com/Documentation/rest-api-changes.html#change-id
+func (c *Client) ListRobotComments(ctx context.Context, changeID string, revisionID string) (map[string][]RobotComment, error) {
+	var resp map[string][]RobotComment
+	var path string
+	if revisionID != "" {
+		path = fmt.Sprintf("a/changes/%s/revisions/%s/robotcomments", url.PathEscape(changeID), url.PathEscape(revisionID))
+	} else {
+		path = fmt.Sprintf("a/changes/%s/robotcomments", url.PathEscape(changeID))
+	}
 	if _, err := c.get(ctx, path, url.Values{}, &resp); err != nil {
 		return nil, err
 	}
@@ -697,11 +802,13 @@ type ReviewerInput struct {
 
 // ReviewInput contains information for adding a review to a revision.
 //
-// TODO(mknyszek): Add support for robot_comments, drafts, notify, and
-// omit_duplicate_comments.
+// TODO(mknyszek): Add support for drafts, notify, and omit_duplicate_comments.
 type ReviewInput struct {
 	// Inline comments to be added to the revision.
 	Comments map[string][]CommentInput `json:"comments,omitempty"`
+
+	// Robot comments to be added to the revision.
+	RobotComments map[string][]RobotCommentInput `json:"robot_comments,omitempty"`
 
 	// Message is the message to be added as a review comment.
 	Message string `json:"message,omitempty"`
@@ -1073,7 +1180,11 @@ func (c *Client) post(ctx context.Context, path string, data any, result any) (i
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		err = errors.Reason("failed to post to %q with %v, status code %d", u.String(), data, r.StatusCode).Err()
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			return 0, transient.Tag.Apply(err)
+		}
+		err = errors.Reason("failed to post to %q, status code %d: %s", u.String(), r.StatusCode, strings.TrimSpace(string(b))).Err()
 		if r.StatusCode >= 500 {
 			err = transient.Tag.Apply(err)
 		}

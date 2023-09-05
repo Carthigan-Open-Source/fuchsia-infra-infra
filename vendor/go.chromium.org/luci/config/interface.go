@@ -74,6 +74,7 @@ type Project struct {
 	ID string
 
 	// Name is a short friendly display name of the project.
+	// In remote_v2 implementation, Name and ID are always the same.
 	Name string
 
 	// RepoType specifies in what kind of storage projects configs are stored.
@@ -108,4 +109,9 @@ type Interface interface {
 
 	// ListFiles returns the list of files for a config set.
 	ListFiles(ctx context.Context, configSet Set) ([]string, error)
+
+	// Close closes resources the config.Interface uses.
+	// The caller is expected to call Close() after the config.Interface is no
+	// longer used.
+	Close() error
 }

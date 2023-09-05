@@ -119,18 +119,23 @@ func CacheDir(b *pb.Build) string {
 // MergeSummary combines the contents of all summary fields.
 func MergeSummary(b *pb.Build) string {
 	summaries := []string{
-		b.SummaryMarkdown,
-		b.Output.GetSummaryHtml(),
+		b.Output.GetSummaryMarkdown(),
 		b.Infra.GetBackend().GetTask().GetSummaryHtml(),
 		b.CancellationMarkdown,
 	}
 
 	var contents []string
+	if strings.TrimSpace(b.SummaryMarkdown) != "" {
+		contents = append(contents, b.SummaryMarkdown)
+	}
+
 	for _, s := range summaries {
-		if strings.TrimSpace(s) != "" {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" && !strings.Contains(b.SummaryMarkdown, trimmed) {
 			contents = append(contents, s)
 		}
 	}
+
 	newSummary := strings.Join(contents, "\n")
 	if len(newSummary) > SummaryMarkdownMaxLength {
 		return newSummary[:SummaryMarkdownMaxLength-3] + "..."
