@@ -13,12 +13,14 @@ import (
 
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
+	"go.chromium.org/luci/common/logging"
 )
 
 type commonFlags struct {
 	subcommands.CommandRunBase
 	gerritHost    string
 	gerritProject string
+	logLevel      logging.Level
 	authFlags     authcli.Flags
 
 	parsedAuthOpts auth.Options
@@ -29,6 +31,7 @@ func (c *commonFlags) Init(authOpts auth.Options) {
 	c.authFlags.Register(&c.Flags, authOpts)
 	c.Flags.StringVar(&c.gerritHost, "gerrit-host", "", "Gerrit host to use.")
 	c.Flags.StringVar(&c.gerritProject, "gerrit-project", "", "Gerrit project to use.")
+	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
 }
 
 func (c *commonFlags) Parse() error {

@@ -12,6 +12,8 @@ import (
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/logging/gologger"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
 
@@ -59,6 +61,8 @@ func (c *triggerCQRun) Parse(a subcommands.Application, args []string) error {
 
 func (c *triggerCQRun) main(a subcommands.Application) error {
 	ctx := context.Background()
+	ctx = logging.SetLevel(ctx, c.logLevel)
+	ctx = gologger.StdConfig.Use(ctx)
 	authClient, err := newAuthClient(ctx, c.parsedAuthOpts)
 	if err != nil {
 		return err

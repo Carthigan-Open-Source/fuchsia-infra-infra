@@ -14,6 +14,8 @@ import (
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/logging/gologger"
 
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.fuchsia.dev/infra/gerrit"
@@ -114,6 +116,8 @@ func (f fileEdits) Get() any {
 
 func (c *createCLRun) main(a subcommands.Application) error {
 	ctx := context.Background()
+	ctx = logging.SetLevel(ctx, c.logLevel)
+	ctx = gologger.StdConfig.Use(ctx)
 	authClient, err := newAuthClient(ctx, c.parsedAuthOpts)
 	if err != nil {
 		return err

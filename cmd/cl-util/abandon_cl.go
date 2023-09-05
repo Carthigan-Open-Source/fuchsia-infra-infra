@@ -11,6 +11,8 @@ import (
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/common/logging"
+	"go.chromium.org/luci/common/logging/gologger"
 
 	"go.fuchsia.dev/infra/gerrit"
 )
@@ -50,6 +52,8 @@ func (c *abandonCLRun) Parse(a subcommands.Application, args []string) error {
 
 func (c *abandonCLRun) main(a subcommands.Application) error {
 	ctx := context.Background()
+	ctx = logging.SetLevel(ctx, c.logLevel)
+	ctx = gologger.StdConfig.Use(ctx)
 	authClient, err := newAuthClient(ctx, c.parsedAuthOpts)
 	if err != nil {
 		return err
