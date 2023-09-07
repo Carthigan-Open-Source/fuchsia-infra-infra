@@ -12,8 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-
-	"go.chromium.org/luci/cipd/client/cipd/reader"
 )
 
 type Package struct {
@@ -77,15 +75,4 @@ func ParseDeferredSteps(data io.Reader) ([]DeferredStep, error) {
 	}
 
 	return steps.Steps, nil
-}
-
-// NameFromPkg takes a CIPD package and retrieves its name.
-// Requires unzipping the package, can be expensive for larger
-// packages.
-func NameFromPkg(ctx context.Context, path string) (string, error) {
-	pkg, err := reader.OpenInstanceFile(ctx, path, reader.OpenInstanceOpts{VerificationMode: reader.SkipHashVerification})
-	if err != nil {
-		return "", fmt.Errorf("couldn't open package: %w", err)
-	}
-	return pkg.Pin().PackageName, nil
 }
