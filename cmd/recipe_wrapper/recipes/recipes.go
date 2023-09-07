@@ -28,7 +28,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"go.fuchsia.dev/infra/checkout"
+	infracheckout "go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/git"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/manifest"
@@ -76,7 +76,7 @@ type recipeRepo struct {
 }
 
 func (r *recipeRepo) LuciexeCommand() ([]string, error) {
-	return recipesPyCommand(r.dir, "luciexe")
+	return pyCommand(r.dir, "luciexe")
 }
 
 // SetUp processes the build input to determine which version of recipes
@@ -129,7 +129,7 @@ func SetUp(ctx context.Context, recipesDir string) (RecipesExe, *buildbucketpb.B
 // the builder's properties from integration.git and merging them with the input
 // properties.
 func resolveBuildProperties(ctx context.Context, integrationDir string, build *buildbucketpb.Build) error {
-	versionedProperties, err := readVersionedProperties(ctx, integrationDir, build.Builder)
+	versionedProperties, err := versionedProperties(ctx, integrationDir, build.Builder)
 	if err != nil {
 		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
 	}
@@ -158,9 +158,9 @@ func resolveBuildProperties(ctx context.Context, integrationDir string, build *b
 	return exe.WriteProperties(build.Input.Properties, originalProperties)
 }
 
-// readVersionedProperties loads the builder's properties from a JSON file in
+// versionedProperties loads the builder's properties from a JSON file in
 // the integration checkout.
-func readVersionedProperties(ctx context.Context, integrationDir string, builder *buildbucketpb.BuilderID) (*structpb.Struct, error) {
+func versionedProperties(ctx context.Context, integrationDir string, builder *buildbucketpb.BuilderID) (*structpb.Struct, error) {
 	absPath := filepath.Join(integrationDir, propertiesFileForBuilder(builder))
 	logging.Infof(ctx, "Using versioned properties from %s", absPath)
 	contents, err := os.ReadFile(absPath)
@@ -199,29 +199,29 @@ func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integratio
 		// bundle from CAS and execute that, rather than checking out recipes
 		// from Git.
 		logging.Infof(ctx, "Downloading recipe bundle from CAS: %+v", casRef)
-		if err := downloadRecipeBundle(ctx, casRef, recipesDir); err != nil {
+		if err := downloadBundle(ctx, casRef, recipesDir); err != nil {
 			return nil, err
 		}
 		return &recipeBundle{dir: recipesDir}, nil
 	}
 
-	if err := checkoutRecipes(ctx, build, integrationDir, recipesDir); err != nil {
+	if err := checkout(ctx, build, integrationDir, recipesDir); err != nil {
 		return nil, err
 	}
-	if err := fetchRecipeDeps(ctx, recipesDir); err != nil {
+	if err := fetchDeps(ctx, recipesDir); err != nil {
 		return nil, err
 	}
 	return &recipeRepo{dir: recipesDir}, nil
 }
 
-// checkoutRecipes resolves the recipe version to check out, then checks out the
+// checkout resolves the recipe version to check out, then checks out the
 // recipes repo at the specified recipesDir.
 //
 // If the build input has a recipe change, then checkout directly using the
 // build input.
 //
 // Otherwise, checkout at the revision specified by Build.Input.Properties.
-func checkoutRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) error {
+func checkout(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) error {
 	recipesURL, err := url.Parse(recipesRemote)
 	if err != nil {
 		return fmt.Errorf("could not parse URL %s", recipesRemote)
@@ -254,20 +254,20 @@ func checkoutRecipes(ctx context.Context, build *buildbucketpb.Build, integratio
 	}
 	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
 	defer cancel()
-	if err := checkout.Checkout(tctx, input, *recipesURL, "", recipesDir); err != nil {
+	if err := infracheckout.Checkout(tctx, input, *recipesURL, "", recipesDir); err != nil {
 		return fmt.Errorf("failed to checkout recipes repo: %w", err)
 	}
 	return nil
 }
 
-// fetchRecipeDeps runs `recipes.py fetch`, which checks out all recipe git
+// fetchDeps runs `recipes.py fetch`, which checks out all recipe git
 // repos that the current recipes repo repends on. `recipes.py luciexe` would
 // handle fetching deps even if we didn't run `recipes.py fetch` separately
 // beforehand, but running `recipes.py fetch` separately makes it easier to
 // distinguish between fetch errors (which are generally caused by transient Git
 // server issues) and true build errors within the executed recipe.
-func fetchRecipeDeps(ctx context.Context, recipesDir string) error {
-	args, err := recipesPyCommand(recipesDir, "fetch")
+func fetchDeps(ctx context.Context, recipesDir string) error {
+	args, err := pyCommand(recipesDir, "fetch")
 	if err != nil {
 		return err
 	}
@@ -282,9 +282,9 @@ func fetchRecipeDeps(ctx context.Context, recipesDir string) error {
 	return nil
 }
 
-// recipesPyCommand constructs inputs to an exec.Cmd for running the `recipes.py`
+// pyCommand constructs inputs to an exec.Cmd for running the `recipes.py`
 // script found in `recipesDir` with the specified arguments.
-func recipesPyCommand(recipesDir string, recipesPyArgs ...string) ([]string, error) {
+func pyCommand(recipesDir string, recipesPyArgs ...string) ([]string, error) {
 	var cmd []string
 	if runtime.GOOS == "windows" {
 		// Windows doesn't support shebangs, so we can't run recipes.py
@@ -307,9 +307,9 @@ func recipesPyCommand(recipesDir string, recipesPyArgs ...string) ([]string, err
 	return cmd, nil
 }
 
-// downloadRecipeBundle downloads the CAS archive identified by casRef to
+// downloadBundle downloads the CAS archive identified by casRef to
 // recipesDir.
-func downloadRecipeBundle(ctx context.Context, casRef *apipb.CASReference, recipesDir string) error {
+func downloadBundle(ctx context.Context, casRef *apipb.CASReference, recipesDir string) error {
 	client, err := casclient.NewLegacy(ctx, casclient.AddrProd, casRef.CasInstance, chromeinfra.DefaultAuthOptions(), true)
 	if err != nil {
 		return err

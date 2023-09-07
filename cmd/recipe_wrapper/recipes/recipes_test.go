@@ -144,7 +144,7 @@ func TestReadVersionedProperties(t *testing.T) {
 		filepath.Join(integrationDir, propertiesFileForBuilder(builder)),
 		mustMarshalJSON(t, props))
 
-	got, err := readVersionedProperties(context.Background(), integrationDir, builder)
+	got, err := versionedProperties(context.Background(), integrationDir, builder)
 	if err != nil {
 		t.Fatal(err)
 	}
