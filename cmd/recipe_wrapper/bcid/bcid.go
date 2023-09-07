@@ -5,7 +5,6 @@
 package bcid
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -51,11 +50,10 @@ func attestWithCommander(ctx context.Context, cmd CombinedOutputer, data io.Read
 	}
 	tempFiles["input"].Write(all)
 
-	out, err := cmd.CombinedOutput(ctx, "generate",
+	out, err := cmd.CombinedOutput(ctx, "sign_intoto_statement",
 		"--input", tempFiles["input"].Name(),
 		"--key_id", keyID,
-		"--output", tempFiles["output"].Name(),
-		"--generate_slsa_provenance")
+		"--output", tempFiles["output"].Name())
 	if err != nil {
 		return nil, fmt.Errorf("exit status %v, got out %q", err, out)
 	}
@@ -63,43 +61,27 @@ func attestWithCommander(ctx context.Context, cmd CombinedOutputer, data io.Read
 	return io.ReadAll(tempFiles["output"])
 }
 
-type JWT struct {
-	Token string `json:"jwt"`
-}
-
 type Signature struct {
 	KeyID string `json:"keyid"`
 	Sig   string `json:"sig"`
 }
 
-type SLSA struct {
+type InToto struct {
 	ContentType string      `json:"payloadType"`
 	Payload     string      `json:"payload"`
 	Signatures  []Signature `json:"signatures"`
 }
 
-type AuthSLSA struct {
-	JWT  *JWT
-	SLSA *SLSA
-}
-
-func ReadSLSA(data io.Reader) (*AuthSLSA, error) {
+func ReadInToto(data io.Reader) (*InToto, error) {
 	all, err := io.ReadAll(data)
 	if err != nil {
 		return nil, fmt.Errorf("can't read input data: %v", err)
 	}
 
-	lines := bytes.Split(all, []byte("\n"))
-
-	var jwt JWT
-	if err := json.Unmarshal(lines[0], &jwt); err != nil {
-		return nil, fmt.Errorf("unable to parse JWT: %v", err)
+	var itt InToto
+	if err := json.Unmarshal(all, &itt); err != nil {
+		return nil, fmt.Errorf("unable to pass in-toto payload: %v", err)
 	}
 
-	var slsa SLSA
-	if err := json.Unmarshal(lines[1], &slsa); err != nil {
-		return nil, fmt.Errorf("unable to pass SLSA payload: %v", err)
-	}
-
-	return &AuthSLSA{JWT: &jwt, SLSA: &slsa}, nil
+	return &itt, nil
 }
