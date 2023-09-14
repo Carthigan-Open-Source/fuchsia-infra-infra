@@ -6,6 +6,7 @@ package bcid
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,9 +15,14 @@ import (
 	spb "github.com/in-toto/attestation/go/v1"
 	"go.chromium.org/luci/common/logging"
 	"google.golang.org/protobuf/encoding/protojson"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 )
 
-const ProdKeyID = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKeys/attestation_signer"
+const (
+	ProdKeyID     = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKeys/attestation_signer"
+	StmtType      = "https://in-toto.io/Statement/v1"
+	PredicateType = "https://slsa.dev/provenance/v1"
+)
 
 type attestCommander struct{}
 
@@ -69,7 +75,7 @@ type InTotoBundle struct {
 	Signatures  []Signature `json:"signatures"`
 }
 
-func ReadInToto(data io.Reader) (*InTotoBundle, error) {
+func UnmarshalBundle(data io.Reader) (*InTotoBundle, error) {
 	all, err := io.ReadAll(data)
 	if err != nil {
 		return nil, fmt.Errorf("can't read input data: %v", err)
@@ -81,4 +87,56 @@ func ReadInToto(data io.Reader) (*InTotoBundle, error) {
 	}
 
 	return &itt, nil
+}
+
+type subject struct {
+	name string
+	data io.Reader
+}
+
+func NewStmt(subject *subject) (*spb.Statement, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, subject.data); err != nil {
+		return nil, err
+	}
+
+	// The statement proto uses this struct proto which is dynamically typed.
+	// It then uses reflection to try and figure out what it all is.
+	// The only real way to work through this is by using raw types, not
+	// real Go structs.
+	// It's possible to just dump raw JSON here, but that feels even less
+	// idomatic than this does.
+	pred, err := structpb.NewStruct(map[string]any{
+		// TODO(cflewis): This definition will probably require more fields.
+		// Obvious candidates: `resolvedDependencies`, `internalParameters`.
+		"buildDefinition": map[string]any{
+			"externalParameters": map[string]any{
+				"buildConfigSource": map[string]any{
+					"repository": "git+https://fuchsia.googlesource.com/infra/recipes",
+					"path":       "recipes.py",
+				},
+			},
+		},
+		"runDetails": map[string]any{
+			"builder": map[string]any{
+				"id": "//bcid.corp.google.com/builders/luci/fuchsia/l1",
+				// TODO(cflewis): Add the version here.
+			},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &spb.Statement{
+		Type: StmtType,
+		Subject: []*spb.ResourceDescriptor{
+			{
+				Name:   subject.name,
+				Digest: map[string]string{"sha256": fmt.Sprintf("%x", h.Sum(nil))},
+			},
+		},
+		PredicateType: PredicateType,
+		Predicate:     pred,
+	}, nil
 }
