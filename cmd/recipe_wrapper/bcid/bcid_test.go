@@ -4,12 +4,6 @@
 
 package bcid
 
-// These tests use the GO_WANT_HELPER_PROCESS pattern that was used by os.exec until
-// it was refactored to something more complex.
-// Multiple tutorials about how it works are online,
-// e.g. https://pliutau.com/how_to_mock_exec_command/ and
-// https://npf.io/2015/06/testing-exec-command/
-
 import (
 	"bytes"
 	"context"
@@ -20,7 +14,9 @@ import (
 	"os/exec"
 	"testing"
 
+	spb "github.com/in-toto/attestation/go/v1"
 	"go.chromium.org/luci/common/logging/gologger"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 const testKeyID = "projects/fuchsia-bcid-dev/locations/global/keyRings/tests/cryptoKeys/recipe_wrapper_attestation_signer/cryptoKeyVersions/1"
@@ -82,8 +78,12 @@ func commander(t *testing.T, ctx context.Context, args ...string) CombinedOutput
 
 func TestAttest(t *testing.T) {
 	ctx := ctx()
+	var stmt spb.Statement
+	if err := protojson.Unmarshal(fakeInTotoInput, &stmt); err != nil {
+		t.Fatalf("can't read test input JSON into structure")
+	}
 
-	out, err := attestWithCommander(ctx, commander(t, ctx), bytes.NewReader(fakeInTotoInput), testKeyID)
+	out, err := attestWithCommander(ctx, commander(t, ctx), &stmt, testKeyID)
 	if err != nil {
 		t.Fatalf("attestWithCommander() error %v, want nil error", err)
 	}

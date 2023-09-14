@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 
+	spb "github.com/in-toto/attestation/go/v1"
 	"go.chromium.org/luci/common/logging"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 const ProdKeyID = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKeys/attestation_signer"
@@ -26,15 +28,16 @@ func (a *attestCommander) CombinedOutput(ctx context.Context, args ...string) ([
 	return cmd.CombinedOutput()
 }
 
-func Attest(ctx context.Context, data io.Reader, keyID string) ([]byte, error) {
-	return attestWithCommander(ctx, &attestCommander{}, data, keyID)
+func Attest(ctx context.Context, stmt *spb.Statement, keyID string) ([]byte, error) {
+	return attestWithCommander(ctx, &attestCommander{}, stmt, keyID)
 }
 
 type CombinedOutputer interface {
 	CombinedOutput(context.Context, ...string) ([]byte, error)
 }
 
-func attestWithCommander(ctx context.Context, cmd CombinedOutputer, data io.Reader, keyID string) ([]byte, error) {
+func attestWithCommander(ctx context.Context, cmd CombinedOutputer, stmt *spb.Statement, keyID string) ([]byte, error) {
+	// TODO(cflewis): The attestation tool support stdin using - and stdout using -. Do that instead of writing files.
 	tempFiles := make(map[string]*os.File)
 	for _, name := range []string{"input", "output"} {
 		f, err := os.CreateTemp("", "bcid")
@@ -44,11 +47,11 @@ func attestWithCommander(ctx context.Context, cmd CombinedOutputer, data io.Read
 		tempFiles[name] = f
 		defer os.Remove(f.Name())
 	}
-	all, err := io.ReadAll(data)
+	stmtJSON, err := protojson.Marshal(stmt)
 	if err != nil {
 		return nil, err
 	}
-	tempFiles["input"].Write(all)
+	tempFiles["input"].Write(stmtJSON)
 
 	out, err := cmd.CombinedOutput(ctx, "sign_intoto_statement",
 		"--input", tempFiles["input"].Name(),
@@ -66,19 +69,21 @@ type Signature struct {
 	Sig   string `json:"sig"`
 }
 
-type InToto struct {
+// InToToBundle represents the attestation bundle.
+// TODO(https://github.com/in-toto/attestation/issues/280): This struct should ideally be provided upstream.
+type InTotoBundle struct {
 	ContentType string      `json:"payloadType"`
 	Payload     string      `json:"payload"`
 	Signatures  []Signature `json:"signatures"`
 }
 
-func ReadInToto(data io.Reader) (*InToto, error) {
+func ReadInToto(data io.Reader) (*InTotoBundle, error) {
 	all, err := io.ReadAll(data)
 	if err != nil {
 		return nil, fmt.Errorf("can't read input data: %v", err)
 	}
 
-	var itt InToto
+	var itt InTotoBundle
 	if err := json.Unmarshal(all, &itt); err != nil {
 		return nil, fmt.Errorf("unable to pass in-toto payload: %v", err)
 	}
