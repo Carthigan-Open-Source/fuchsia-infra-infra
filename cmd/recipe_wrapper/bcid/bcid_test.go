@@ -38,23 +38,11 @@ func ctx() context.Context {
 
 type testAttestCommander struct{}
 
-func (c *testAttestCommander) CombinedOutput(ctx context.Context, args ...string) ([]byte, error) {
+func (c *testAttestCommander) CombinedOutput(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
 	if args[0] != "sign_intoto_statement" {
 		panic("only sign_intoto_statement is supported")
 	}
-
-	var filename string
-	for i, arg := range args {
-		if arg == "--output" {
-			filename = args[i+1]
-			break
-		}
-	}
-	if err := os.WriteFile(filename, []byte(fakeInTotoOutput), 0); err != nil {
-		panic(fmt.Sprintf("can't write to %v: %v", filename, err))
-	}
-
-	return nil, nil
+	return fakeInTotoOutput, nil
 }
 
 // commander chooses a real version of `attestation_tool` if it is available and the test

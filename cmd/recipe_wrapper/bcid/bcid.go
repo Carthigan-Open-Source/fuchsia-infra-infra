@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 
 	spb "github.com/in-toto/attestation/go/v1"
@@ -21,8 +20,17 @@ const ProdKeyID = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKe
 
 type attestCommander struct{}
 
-func (a *attestCommander) CombinedOutput(ctx context.Context, args ...string) ([]byte, error) {
+func (a *attestCommander) CombinedOutput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "attestation_tool", args...)
+	if stdin != nil {
+		pipe, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, fmt.Errorf("unable to pipe to stdin: %v", err)
+		}
+		pipe.Write(stdin)
+		// This close must occur before CombinedOutput() is called otherwise the command will wait forever.
+		pipe.Close()
+	}
 
 	logging.Infof(ctx, "Executing %+v\n", cmd)
 	return cmd.CombinedOutput()
@@ -33,35 +41,19 @@ func Attest(ctx context.Context, stmt *spb.Statement, keyID string) ([]byte, err
 }
 
 type CombinedOutputer interface {
-	CombinedOutput(context.Context, ...string) ([]byte, error)
+	CombinedOutput(context.Context, []byte, ...string) ([]byte, error)
 }
 
 func attestWithCommander(ctx context.Context, cmd CombinedOutputer, stmt *spb.Statement, keyID string) ([]byte, error) {
-	// TODO(cflewis): The attestation tool support stdin using - and stdout using -. Do that instead of writing files.
-	tempFiles := make(map[string]*os.File)
-	for _, name := range []string{"input", "output"} {
-		f, err := os.CreateTemp("", "bcid")
-		if err != nil {
-			return nil, err
-		}
-		tempFiles[name] = f
-		defer os.Remove(f.Name())
-	}
 	stmtJSON, err := protojson.Marshal(stmt)
 	if err != nil {
 		return nil, err
 	}
-	tempFiles["input"].Write(stmtJSON)
 
-	out, err := cmd.CombinedOutput(ctx, "sign_intoto_statement",
-		"--input", tempFiles["input"].Name(),
+	return cmd.CombinedOutput(ctx, stmtJSON, "sign_intoto_statement",
+		"--input", "-",
 		"--key_id", keyID,
-		"--output", tempFiles["output"].Name())
-	if err != nil {
-		return nil, fmt.Errorf("exit status %v, got out %q", err, out)
-	}
-
-	return io.ReadAll(tempFiles["output"])
+		"--output", "-")
 }
 
 type Signature struct {
