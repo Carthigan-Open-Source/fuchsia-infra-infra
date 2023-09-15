@@ -5,6 +5,8 @@
 package cipd
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -92,6 +94,68 @@ func TestDeferredSteps(t *testing.T) {
 			}
 			if !cmp.Equal(steps, test.want) && !test.wantMismatch {
 				t.Errorf("got %+v, want %+v", steps, test.want)
+			}
+		})
+	}
+}
+
+func TestRegisteredPkgs(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("can't get working directory: %v", err)
+	}
+	tests := []struct {
+		name  string
+		steps []*DeferredStep
+		want  []string
+	}{
+		{
+			name: "Multiple registers should return multiple paths",
+			steps: []*DeferredStep{
+				{
+					Command: []string{"cipd", "--help"},
+				},
+				{
+					Command: []string{"cipd", "pkg-register", "foo"},
+				},
+				{
+					Command: []string{"cipd", "pkg-deploy", "foo"},
+				},
+				{
+					Command: []string{"cipd", "pkg-register", "./pkg/bar.pkg"},
+				},
+				// ~ does not work here. Go does not expand it, rather the shell does.
+				// See https://stackoverflow.com/q/17609732
+				{
+					Command: []string{"cipd", "pkg-register", "/home/cflewis/.local/bin/baz"},
+				},
+			},
+			want: []string{
+				filepath.Join(wd, "foo"),
+				filepath.Join(wd, "pkg/bar.pkg"),
+				"/home/cflewis/.local/bin/baz",
+			},
+		},
+		{
+			name: "No register should return an empty slice",
+			steps: []*DeferredStep{
+				{
+					Command: []string{"cipd", "--help"},
+				},
+				{
+					Command: []string{"cipd", "pkg-deploy", "foo"},
+				},
+			},
+		},
+		{
+			name: "No steps should return an empty slice",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if diff := cmp.Diff(RegisteredPkgs(test.steps), test.want); diff != "" {
+				t.Errorf("got diff: %v", diff)
 			}
 		})
 	}

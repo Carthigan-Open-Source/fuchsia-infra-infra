@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"golang.org/x/exp/slices"
 )
 
 type Package struct {
@@ -75,4 +77,20 @@ func ParseDeferredSteps(data io.Reader) ([]DeferredStep, error) {
 	}
 
 	return steps.Steps, nil
+}
+
+// RegisteredPkgs returns the filepaths to CIPD packages that were
+// registered during the deferred steps.
+// Assumes the package filepath is immediately after the `pkg-deploy` command.
+// Names are not returned.
+func RegisteredPkgs(steps []*DeferredStep) []string {
+	var paths []string
+	for _, s := range steps {
+		if i := slices.Index(s.Command, "pkg-register"); i >= 0 {
+			// Ignore the error. Garbage in, garbage out is sufficient here.
+			fp, _ := filepath.Abs(s.Command[i+1])
+			paths = append(paths, fp)
+		}
+	}
+	return paths
 }
