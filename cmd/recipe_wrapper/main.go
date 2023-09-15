@@ -75,50 +75,69 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 	return stream.WriteDatagram(outputData)
 }
 
-func execute(ctx context.Context) error {
+type buildEnv struct {
+	environ    []string
+	recipesExe recipes.RecipesExe
+	build      *buildbucketpb.Build
+}
+
+// initEnvironment sets up the environment with recipes, Python 2 etc.
+// Returns particulars about the environment created as well as a cleanup function
+// that the caller should run when the environment is no longer needed.
+func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	recipesDir, err := os.MkdirTemp(cwd, "recipes")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer os.RemoveAll(recipesDir)
 
 	exe, build, err := recipes.SetUp(ctx, recipesDir)
 	if err != nil {
 		if outputErr := outputBuildSummary(ctx, err); outputErr != nil {
 			logging.Errorf(ctx, "Failed to output build summary after recipe setup failed: %s", outputErr)
 		}
-		return err
+		return nil, nil, err
 	}
 
 	// TODO(fxbug.dev/89307): Remove support for Python 2 once branches prior to
 	// f11 are no longer supported.
+	// Ideally this input property would be read in main() only (same as flags),
+	// but at this point it's simpler not to worry about it and just wait to
+	// delete this whole block.
 	noPy2, err := props.GetBoolInputProperty(build, "no_python2")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	env := os.Environ()
+	environ := os.Environ()
+	var py2Dir string
 	if noPy2 {
 		logging.Infof(ctx, "no_python2=true, not installing python 2")
 	} else {
 		logging.Infof(ctx, "no_python2=false, installing python 2")
-		py2Dir, err := os.MkdirTemp("", "py2")
+		py2Dir, err = os.MkdirTemp("", "py2")
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		defer os.RemoveAll(py2Dir)
 		binDirs, err := cipd.Install(ctx, py2Dir, cipd.VPythonPkg, cipd.CPythonPkg)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		path := strings.Join(append(binDirs, os.Getenv("PATH")), string(os.PathListSeparator))
-		env = append(env, "PATH="+path)
+		environ = append(environ, "PATH="+path)
 	}
 
-	commandLine, err := exe.LuciexeCommand()
+	return &buildEnv{environ: environ, recipesExe: exe, build: build}, func() {
+		// No need to check errors here, trashing temp files is best effort.
+		os.RemoveAll(recipesDir)
+		os.RemoveAll(py2Dir)
+	}, err
+}
+
+func runRecipe(ctx context.Context, env *buildEnv) error {
+	commandLine, err := env.recipesExe.LuciexeCommand()
 	if err != nil {
 		return err
 	}
@@ -128,8 +147,8 @@ func execute(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, commandLine[0], commandLine[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = env
-	inputData, err := proto.Marshal(build)
+	cmd.Env = env.environ
+	inputData, err := proto.Marshal(env.build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %w", err)
 	}
@@ -141,11 +160,35 @@ func execute(ctx context.Context) error {
 	return nil
 }
 
+func attest(ctx context.Context, env *buildEnv) error {
+	// An empty string and nil error is returned if this isn't set.
+	// This acts as an implicit feature flag.
+	_, err := props.GetStringInputProperty(env.build, "deferred_steps_filename")
+	if err != nil {
+		return nil
+	}
+
+	// TODO(b/297416582): Fill this out.
+
+	return nil
+}
 func main() {
 	ctx := context.Background()
 	ctx = gologger.StdConfig.Use(ctx)
-	if err := execute(ctx); err != nil {
-		logging.Errorf(ctx, err.Error())
+	env, cleanup, err := initEnvironment(ctx)
+	if err != nil {
+		logging.Errorf(ctx, fmt.Errorf("environment initialization failed: %v", err).Error())
+		os.Exit(1)
+	}
+	defer cleanup()
+
+	if err := runRecipe(ctx, env); err != nil {
+		logging.Errorf(ctx, fmt.Errorf("build failed: %v", err).Error())
+		os.Exit(1)
+	}
+
+	if err := attest(ctx, env); err != nil {
+		logging.Errorf(ctx, fmt.Errorf("build was successful, but couldn't attest: %v", err).Error())
 		os.Exit(1)
 	}
 }
