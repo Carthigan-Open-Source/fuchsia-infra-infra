@@ -23,8 +23,6 @@ import (
 	"go.chromium.org/luci/common/logging/gologger"
 )
 
-const testKeyID = "projects/fuchsia-bcid-dev/locations/global/keyRings/tests/cryptoKeys/recipe_wrapper_attestation_signer/cryptoKeyVersions/1"
-
 // This is read from a test data file because the line length is enormous.
 var fakeInTotoOutput []byte
 
@@ -67,28 +65,24 @@ func commander(t *testing.T, ctx context.Context, args ...string) CombinedOutput
 
 func TestAttest(t *testing.T) {
 	ctx := ctx()
-	stmt, err := NewStmt(&subject{name: "fuchsia/sdk/core/linux-amd64", data: strings.NewReader("")})
+	stmt, err := NewStmt(&Subject{Name: "fuchsia/sdk/core/linux-amd64", Data: strings.NewReader("")})
 	if err != nil {
 		t.Fatalf("can't initialize statement")
 	}
 
-	out, err := attestWithCommander(ctx, commander(t, ctx), stmt, testKeyID)
+	bundle, err := attestWithCommander(ctx, commander(t, ctx), stmt, TestKeyID)
 	if err != nil {
 		t.Fatalf("attestWithCommander() error %v, want nil error", err)
-	}
-	itt, err := UnmarshalBundle(bytes.NewReader(out))
-	if err != nil {
-		t.Fatalf("ReadIntoto() error %v, want nil error", err)
 	}
 
 	// A real invocation of the attestation_tool is non-deterministic because it appears
 	// to rely on the clock time as an input.
 	// Instead of relying on the data itself, just check that the data was formatted as
 	// expected. This validates that attestation_tool did work.
-	if itt.ContentType != "application/vnd.in-toto+json" ||
-		itt.Signatures[0].KeyID != "gcpkms://"+testKeyID || itt.Signatures[0].Sig == "" {
+	if bundle.ContentType != "application/vnd.in-toto+json" ||
+		bundle.Signatures[0].KeyID != "gcpkms://"+TestKeyID || bundle.Signatures[0].Sig == "" {
 		t.Errorf("InToto struct did not follow expected format\nContentType = %q\nKey ID = %q\nSig = %q",
-			itt.ContentType, itt.Signatures[0].KeyID, itt.Signatures[0].Sig)
+			bundle.ContentType, bundle.Signatures[0].KeyID, bundle.Signatures[0].Sig)
 	}
 }
 
@@ -115,9 +109,9 @@ func TestNewStmtWithZip(t *testing.T) {
 	}
 
 	const name = "alice/bob.pkg"
-	stmt, err := NewStmt(&subject{
-		name: name,
-		data: buf,
+	stmt, err := NewStmt(&Subject{
+		Name: name,
+		Data: buf,
 	})
 	if err != nil {
 		t.Errorf("got %q, want nil err", err)

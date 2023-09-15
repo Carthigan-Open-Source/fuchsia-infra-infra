@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 	"golang.org/x/exp/slices"
 )
 
@@ -87,10 +88,45 @@ func RegisteredPkgs(steps []*DeferredStep) []string {
 	var paths []string
 	for _, s := range steps {
 		if i := slices.Index(s.Command, "pkg-register"); i >= 0 {
-			// Ignore the error. Garbage in, garbage out is sufficient here.
-			fp, _ := filepath.Abs(s.Command[i+1])
+			fp, err := filepath.Abs(s.Command[i+1])
+			// Don't attempt to handle the error. Garbage in, garbage out is sufficient here.
+			if err != nil {
+				continue
+			}
 			paths = append(paths, fp)
 		}
 	}
 	return paths
+}
+
+// AttestPkgs searches for packages that were registered to CIPD and
+// generates attestations for them.
+func AttestPkgs(steps []*DeferredStep, keyID string) ([]*bcid.InTotoBundle, []error) {
+	var bundles []*bcid.InTotoBundle
+	var errs []error
+	for _, pkg := range RegisteredPkgs(steps) {
+		f, err := os.Open(pkg)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("can't open package file %q: %v", pkg, err))
+			continue
+		}
+		defer f.Close()
+
+		stmt, err := bcid.NewStmt(&bcid.Subject{
+			Name: pkg,
+			Data: f,
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("can't create statement for package %q: %v", pkg, err))
+			continue
+		}
+		b, err := bcid.Attest(context.TODO(), stmt, keyID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("can't attest package %q: %v", pkg, err))
+			continue
+		}
+		bundles = append(bundles, b)
+	}
+
+	return bundles, errs
 }

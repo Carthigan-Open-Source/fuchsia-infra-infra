@@ -6,11 +6,13 @@ package cipd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 )
 
 func TestDeferredSteps(t *testing.T) {
@@ -158,5 +160,37 @@ func TestRegisteredPkgs(t *testing.T) {
 				t.Errorf("got diff: %v", diff)
 			}
 		})
+	}
+}
+
+func TestAttestPkgs(t *testing.T) {
+	_, pathErr := exec.LookPath("attestation_tool")
+	if testing.Short() || pathErr != nil {
+		t.Skip("no attestation_tool or test ran with -short, skipping")
+	}
+	tmpfile, err := os.CreateTemp("", "cipd_test")
+	if err != nil {
+		t.Fatalf("can't create tempfile: %v", err)
+	}
+
+	bundles, errs := AttestPkgs([]*DeferredStep{
+		{
+			Command: []string{"cipd", "pkg-register", tmpfile.Name()},
+		},
+	}, bcid.TestKeyID)
+	if errs != nil {
+		t.Errorf("got errors: %+v, want nil error", errs)
+	}
+
+	for _, b := range bundles {
+		// A real invocation of the attestation_tool is non-deterministic because it appears
+		// to rely on the clock time as an input.
+		// Instead of relying on the data itself, just check that the data was formatted as
+		// expected. This validates that attestation_tool did work.
+		if b.ContentType != "application/vnd.in-toto+json" ||
+			b.Signatures[0].KeyID != "gcpkms://"+bcid.TestKeyID || b.Signatures[0].Sig == "" {
+			t.Errorf("InToto struct did not follow expected format\nContentType = %q\nKey ID = %q\nSig = %q",
+				b.ContentType, b.Signatures[0].KeyID, b.Signatures[0].Sig)
+		}
 	}
 }

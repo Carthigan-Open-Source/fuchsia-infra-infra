@@ -5,6 +5,7 @@
 package bcid
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 const (
 	ProdKeyID     = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKeys/attestation_signer"
+	TestKeyID     = "projects/fuchsia-bcid-dev/locations/global/keyRings/tests/cryptoKeys/recipe_wrapper_attestation_signer/cryptoKeyVersions/1"
 	StmtType      = "https://in-toto.io/Statement/v1"
 	PredicateType = "https://slsa.dev/provenance/v1"
 )
@@ -42,7 +44,7 @@ func (a *attestCommander) CombinedOutput(ctx context.Context, stdin []byte, args
 	return cmd.CombinedOutput()
 }
 
-func Attest(ctx context.Context, stmt *spb.Statement, keyID string) ([]byte, error) {
+func Attest(ctx context.Context, stmt *spb.Statement, keyID string) (*InTotoBundle, error) {
 	return attestWithCommander(ctx, &attestCommander{}, stmt, keyID)
 }
 
@@ -50,16 +52,20 @@ type CombinedOutputer interface {
 	CombinedOutput(context.Context, []byte, ...string) ([]byte, error)
 }
 
-func attestWithCommander(ctx context.Context, cmd CombinedOutputer, stmt *spb.Statement, keyID string) ([]byte, error) {
+func attestWithCommander(ctx context.Context, cmd CombinedOutputer, stmt *spb.Statement, keyID string) (*InTotoBundle, error) {
 	stmtJSON, err := protojson.Marshal(stmt)
 	if err != nil {
 		return nil, err
 	}
 
-	return cmd.CombinedOutput(ctx, stmtJSON, "sign_intoto_statement",
+	out, err := cmd.CombinedOutput(ctx, stmtJSON, "sign_intoto_statement",
 		"--input", "-",
 		"--key_id", keyID,
 		"--output", "-")
+	if err != nil {
+		return nil, fmt.Errorf("attestation_tool failed: %v / %q", err, out)
+	}
+	return UnmarshalBundle(bytes.NewReader(out))
 }
 
 type Signature struct {
@@ -89,14 +95,14 @@ func UnmarshalBundle(data io.Reader) (*InTotoBundle, error) {
 	return &itt, nil
 }
 
-type subject struct {
-	name string
-	data io.Reader
+type Subject struct {
+	Name string
+	Data io.Reader
 }
 
-func NewStmt(subject *subject) (*spb.Statement, error) {
+func NewStmt(subject *Subject) (*spb.Statement, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, subject.data); err != nil {
+	if _, err := io.Copy(h, subject.Data); err != nil {
 		return nil, err
 	}
 
@@ -132,7 +138,7 @@ func NewStmt(subject *subject) (*spb.Statement, error) {
 		Type: StmtType,
 		Subject: []*spb.ResourceDescriptor{
 			{
-				Name:   subject.name,
+				Name:   subject.Name,
 				Digest: map[string]string{"sha256": fmt.Sprintf("%x", h.Sum(nil))},
 			},
 		},
