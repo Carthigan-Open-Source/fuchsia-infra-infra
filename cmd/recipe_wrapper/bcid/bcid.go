@@ -9,8 +9,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os/exec"
 	"time"
 
@@ -106,6 +108,9 @@ type Subject struct {
 }
 
 func NewStmt(subject *Subject) (*spb.Statement, error) {
+	if subject == nil {
+		return nil, errors.New("subject cannot be nil")
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, subject.Data); err != nil {
 		return nil, err
@@ -154,6 +159,87 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 
 type tokener interface {
 	GetAccessToken(time.Duration) (*oauth2.Token, error)
+}
+
+type sciloContext struct {
+	VerificationPurpose  string `json:"verificationPurpose"`
+	EnforcementPointName string `json:"enforcementPointName"`
+	OccurrenceStage      string `json:"occurrenceStage"`
+}
+
+type sciloReq struct {
+	Context          *sciloContext           `json:"context"`
+	ResourceToVerify string                  `json:"resourceToVerify"`
+	ArtifactInfo     *spb.ResourceDescriptor `json:"artifactInfo"`
+	Attestations     []*InTotoBundle         `json:"attestations"`
+}
+
+type SCILoResp struct {
+	Allowed             bool   `json:"allowed"`
+	RejectionMessage    string `json:"rejectionMessage"`
+	VerificationSummary string `json:"verificationSummary"`
+}
+
+func UploadBundleToEndpoint(ctx context.Context,
+	endpoint string, oAuthToken string, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
+	if subjs := len(stmt.GetSubject()); subjs != 1 {
+		return nil, fmt.Errorf("expected 1 subject in statement, got %v", subjs)
+	}
+	subj := stmt.GetSubject()[0]
+
+	sReq := &sciloReq{
+		// These values are documented at go/scilo-server#artifact-occurrence-stage
+		Context: &sciloContext{
+			// TODO(b/295932544): Update this to VERIFY_FOR_ENFORCEMENT when ready.
+			// VERIFY_FOR_LOGGING is test purposes only while we are still ensuring this code
+			// attests correctly.
+			VerificationPurpose: "VERIFY_FOR_LOGGING",
+			// This is an arbitrary name to identify what is attesting.
+			EnforcementPointName: "fuchsia-recipe-wrapper",
+			// This means that the attestation has been made after the build has completed
+			// and will no longer be modified.
+			OccurrenceStage: "AS_VERIFIED",
+		},
+		ResourceToVerify: "cipd_package://" + subj.GetName(),
+		ArtifactInfo:     subj,
+		Attestations:     []*InTotoBundle{bundle},
+	}
+	jsonReq, err := json.Marshal(sReq)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't marshal SCILo Request to JSON: %v", err)
+	}
+	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(jsonReq))
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %v", oAuthToken))
+
+	// TODO(cflewis): This might need to be retried if the BCID server is observed to flake out.
+	resp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("unable to contact BCID endpoint: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't read HTTP body: %v", err)
+	}
+	// Check if the request was blocked by lack of a good token.
+	// If so, give a more informative error.
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("GFE blocked access attempt, probably due to bad token. Output:\n%s", body)
+	}
+	// If there was no good status there really isn't anything meaningful to be done at
+	// this point. There's no recovery that can be taken.
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("bad HTTP status code %v: body:\n%s", resp.StatusCode, body)
+	}
+
+	var sResp SCILoResp
+	err = json.Unmarshal(body, &sResp)
+	if err != nil {
+		return nil, fmt.Errorf("unable to marshal HTTP body to SCILoResp: %v", err)
+	}
+	return &sResp, nil
 }
 
 func LUCIToken(ctx context.Context) (string, error) {

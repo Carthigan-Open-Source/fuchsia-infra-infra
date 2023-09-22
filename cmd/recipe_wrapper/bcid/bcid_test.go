@@ -9,9 +9,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -34,8 +36,9 @@ func ctx() context.Context {
 	return ctx
 }
 
-// This is read from a test data file because the line length is enormous.
+// These are read from a test data file because the line lengths are enormous.
 var fakeInTotoOutput []byte
+var fakeVerificationResponse []byte
 
 type testAttestCommander struct{}
 
@@ -47,7 +50,7 @@ func (c *testAttestCommander) CombinedOutput(ctx context.Context, _ []byte, args
 }
 
 // commander chooses a real version of a tool if it is available and the test
-// isn't running in t.Short. Otherwise, returns a stubbed outputer.
+// isn't running in t.Short. Otherwise, returns a stubbed outputter.
 func commander(t *testing.T, ctx context.Context, tool string, args ...string) CombinedOutputer {
 	t.Helper()
 
@@ -197,6 +200,75 @@ func TestLUCIToken(t *testing.T) {
 	}
 }
 
+func TestUploadBundle(t *testing.T) {
+	// It's simply too difficult to test hitting the BCID API
+	// given the allowlists, and OAuth token exchanges (with private scopes) required.
+	// Bring up a test server and just check that the requests are reasonably
+	// formatted.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("can't read body: %v", err), http.StatusBadRequest)
+		}
+		defer r.Body.Close()
+
+		var req sciloReq
+		if err := json.Unmarshal(body, &req); err != nil {
+			http.Error(w, fmt.Sprintf("can't unmarshal request to valid SCILo request: %v\nBody: %s", err, body), http.StatusBadRequest)
+		}
+
+		fmt.Fprintln(w, string(fakeVerificationResponse))
+	}))
+	defer ts.Close()
+
+	fakeBundle, err := UnmarshalBundle(bytes.NewReader(fakeInTotoOutput))
+	if err != nil {
+		t.Fatalf("couldn't marshal fake bundle: %v", err)
+	}
+
+	tests := []struct {
+		name         string
+		subject      *Subject
+		bundle       *InTotoBundle
+		wantAccepted bool
+	}{
+		{
+			name: "A good statement and bundle should produce a good response",
+			subject: &Subject{
+				Name: "foopkg",
+				Data: strings.NewReader("bardata"),
+			},
+			bundle:       fakeBundle,
+			wantAccepted: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stmt, err := NewStmt(test.subject)
+			if err != nil {
+				t.Fatalf("couldn't create statement from subject: %v", err)
+			}
+			resp, err := UploadBundleToEndpoint(
+				context.Background(),
+				ts.URL,
+				fakeLUCIToken,
+				stmt,
+				test.bundle,
+			)
+			if err != nil {
+				t.Errorf("got error %v, want nil error", err)
+			}
+			if resp == nil {
+				t.Error("got nil response, want valid response")
+			}
+			if test.wantAccepted && !(resp.Allowed && resp.RejectionMessage == "") {
+				t.Errorf("wanted accepted response with no rejection message, got %+v", resp)
+			}
+		})
+	}
+}
+
 func mustRead(filename string) []byte {
 	f, err := os.Open(filename)
 	if err != nil {
@@ -213,6 +285,7 @@ func mustRead(filename string) []byte {
 
 func TestMain(m *testing.M) {
 	fakeInTotoOutput = mustRead("testdata/in-toto-output.json")
+	fakeVerificationResponse = mustRead("testdata/verification-response.json")
 
 	os.Exit(m.Run())
 }
