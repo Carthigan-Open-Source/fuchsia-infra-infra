@@ -16,15 +16,14 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	spb "github.com/in-toto/attestation/go/v1"
 	"go.chromium.org/luci/common/logging/gologger"
+	"golang.org/x/oauth2"
 )
-
-// This is read from a test data file because the line length is enormous.
-var fakeInTotoOutput []byte
 
 func ctx() context.Context {
 	ctx := context.Background()
@@ -35,6 +34,9 @@ func ctx() context.Context {
 	return ctx
 }
 
+// This is read from a test data file because the line length is enormous.
+var fakeInTotoOutput []byte
+
 type testAttestCommander struct{}
 
 func (c *testAttestCommander) CombinedOutput(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
@@ -44,23 +46,33 @@ func (c *testAttestCommander) CombinedOutput(ctx context.Context, _ []byte, args
 	return fakeInTotoOutput, nil
 }
 
-// commander chooses a real version of `attestation_tool` if it is available and the test
+// commander chooses a real version of a tool if it is available and the test
 // isn't running in t.Short. Otherwise, returns a stubbed outputer.
-func commander(t *testing.T, ctx context.Context, args ...string) CombinedOutputer {
+func commander(t *testing.T, ctx context.Context, tool string, args ...string) CombinedOutputer {
 	t.Helper()
 
 	// TODO(cflewis): Find a way to make this work on a LUCI builder.
 	// Tools on LUCI usually aren't provided inside a path but via
 	// argument/envvar.
-	_, pathErr := exec.LookPath("attestation_tool")
+	_, pathErr := exec.LookPath(tool)
 	// Check that the test isn't running in a sandbox.
 	resp, _ := http.Get("https://example.com")
 
-	if !testing.Short() && pathErr == nil && resp.StatusCode == http.StatusOK {
-		return &attestCommander{}
+	var real, stub CombinedOutputer
+
+	switch tool {
+	case "attestation_tool":
+		real = &attestCommander{}
+		stub = &testAttestCommander{}
+	default:
+		t.Fatalf("no definition for real/stub commander for %v", tool)
 	}
 
-	return &testAttestCommander{}
+	if !testing.Short() && pathErr == nil && resp.StatusCode == http.StatusOK {
+		return real
+	}
+
+	return stub
 }
 
 func TestAttest(t *testing.T) {
@@ -70,7 +82,7 @@ func TestAttest(t *testing.T) {
 		t.Fatalf("can't initialize statement")
 	}
 
-	bundle, err := attestWithCommander(ctx, commander(t, ctx), stmt, TestKeyID)
+	bundle, err := attestWithCommander(ctx, commander(t, ctx, "attestation_tool"), stmt, TestKeyID)
 	if err != nil {
 		t.Fatalf("attestWithCommander() error %v, want nil error", err)
 	}
@@ -137,6 +149,51 @@ func TestNewStmtWithZip(t *testing.T) {
 		cmpopts.IgnoreUnexported(spb.Statement{}),
 		cmpopts.IgnoreUnexported(spb.ResourceDescriptor{})); diff != "" || stmt.Predicate == nil {
 		t.Errorf("got diff, want no diff: Diff:\n%v", diff)
+	}
+}
+
+const fakeLUCIToken = "ya29.a0AfB_byAdIhZ9KWIh6vYkODl3VDfOHi1fNNmblLb9yp_W2CH7T23C0RTmpspLZ-EMgKO-UWGIMkm8ivmqF6j8iFPsEkW8Xywld4yI3AnFhCM6G7k433FRoUVfQkNUCOC03j_P1Q8gqK37VKPnuGmjQl_1RcPBzlv5XJpdaCgYKASISAQ8SFQGOcNnCKCsyK-Oe4wRl_HNBMAk2Rg0171"
+
+type testTokener struct {
+	token *oauth2.Token
+}
+
+func (tt *testTokener) GetAccessToken(_ time.Duration) (*oauth2.Token, error) {
+	return tt.token, nil
+}
+
+func TestLUCIToken(t *testing.T) {
+	ctx := context.Background()
+	var token string
+
+	// Attempt to get a real token if possible.
+	if !testing.Short() {
+		var err error
+		token, err = LUCIToken(ctx)
+		if err != nil {
+			t.Logf("LUCI unable to get a real token, only possible when run locally: %v", err.Error())
+		}
+	}
+
+	// No token was found, which is unsurprising in most environments.
+	// Fallback to a stub token. This doesn't prove much except that the function isn't
+	// completely broken.
+	if token == "" {
+		stub := &oauth2.Token{
+			AccessToken: fakeLUCIToken,
+		}
+
+		var err error
+		token, err = luciTokenWithAuthenticator(ctx, &testTokener{token: stub})
+		if err != nil {
+			t.Fatalf("LUCI did not return any token: %v", err)
+		}
+	}
+
+	// All Google access tokens seem to start with ya29.
+	wantPrefix := "ya29"
+	if !strings.HasPrefix(token, wantPrefix) {
+		t.Errorf("got %v, want start of ya29 %v", token, wantPrefix)
 	}
 }
 

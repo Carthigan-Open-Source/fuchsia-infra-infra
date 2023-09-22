@@ -12,9 +12,12 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"time"
 
 	spb "github.com/in-toto/attestation/go/v1"
+	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/common/logging"
+	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/encoding/protojson"
 	structpb "google.golang.org/protobuf/types/known/structpb"
 )
@@ -24,11 +27,13 @@ const (
 	TestKeyID     = "projects/fuchsia-bcid-dev/locations/global/keyRings/tests/cryptoKeys/recipe_wrapper_attestation_signer/cryptoKeyVersions/1"
 	StmtType      = "https://in-toto.io/Statement/v1"
 	PredicateType = "https://slsa.dev/provenance/v1"
+	// TODO(b/299941280): Upload to prod when confident attestations are being generated correctly.
+	sciloEndpoint = "https://staging-bcidsoftwareverifier-pa.sandbox.googleapis.com/v1/software-artifact-verification-requests"
 )
 
 type attestCommander struct{}
 
-func (a *attestCommander) CombinedOutput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+func (*attestCommander) CombinedOutput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "attestation_tool", args...)
 	if stdin != nil {
 		pipe, err := cmd.StdinPipe()
@@ -145,4 +150,31 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 		PredicateType: PredicateType,
 		Predicate:     pred,
 	}, nil
+}
+
+type tokener interface {
+	GetAccessToken(time.Duration) (*oauth2.Token, error)
+}
+
+func LUCIToken(ctx context.Context) (string, error) {
+	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
+		Scopes: []string{"https://www.googleapis.com/auth/bcid_verify"},
+	})
+	return luciTokenWithAuthenticator(ctx, authenticator)
+}
+
+func luciTokenWithAuthenticator(ctx context.Context, t tokener) (string, error) {
+	// The maximum time allowed is 30 minutes.
+	token, err := t.GetAccessToken(30 * time.Minute)
+	if err != nil {
+		if err == auth.ErrLoginRequired {
+			return "", fmt.Errorf("login is required, but not possible headless: %q", err)
+		}
+		return "", fmt.Errorf("no valid token returned: %v", err)
+	}
+	if token.AccessToken == "" {
+		return "", fmt.Errorf("no valid token returned: %v", err)
+	}
+
+	return token.AccessToken, nil
 }
