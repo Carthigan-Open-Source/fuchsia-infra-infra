@@ -21,6 +21,7 @@ import (
 	"go.chromium.org/luci/luciexe"
 	"google.golang.org/protobuf/proto"
 
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/cipd"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/recipes"
@@ -160,15 +161,41 @@ func runRecipe(ctx context.Context, env *buildEnv) error {
 	return nil
 }
 
+func joinErrs(errs []error) string {
+	var errStrs []string
+	for _, err := range errs {
+		errStrs = append(errStrs, err.Error())
+	}
+	return strings.Join(errStrs, ",")
+}
+
 func attest(ctx context.Context, env *buildEnv) error {
 	// An empty string and nil error is returned if this isn't set.
 	// This acts as an implicit feature flag.
-	_, err := props.GetStringInputProperty(env.build, "deferred_steps_filename")
+	filename, err := props.GetStringInputProperty(env.build, "deferred_steps_filename")
 	if err != nil {
-		return nil
+		return err
 	}
 
-	// TODO(b/297416582): Fill this out.
+	stepsData, err := os.Open(filename)
+	if err != nil {
+		return err
+	}
+	steps, err := cipd.ParseDeferredSteps(stepsData)
+	if err != nil {
+		return err
+	}
+	stmtBundles, errs := cipd.AttestPkgs(steps, bcid.TestKeyID)
+	if len(errs) != 0 {
+		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
+	}
+	for _, sb := range stmtBundles {
+		logging.Infof(ctx, "Attestation for %q:\n%+v", sb.Statement.GetSubject()[0].GetName(), sb.Bundle)
+		_, err := bcid.UploadBundle(ctx, sb.Statement, sb.Bundle)
+		if err != nil {
+			return err
+		}
+	}
 
 	return nil
 }

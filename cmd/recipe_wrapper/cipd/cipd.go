@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	v1 "github.com/in-toto/attestation/go/v1"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 	"golang.org/x/exp/slices"
 )
@@ -64,10 +65,10 @@ type DeferredStep struct {
 }
 
 type deferredSteps struct {
-	Steps []DeferredStep `json:"steps"`
+	Steps []*DeferredStep `json:"steps"`
 }
 
-func ParseDeferredSteps(data io.Reader) ([]DeferredStep, error) {
+func ParseDeferredSteps(data io.Reader) ([]*DeferredStep, error) {
 	d, err := io.ReadAll(data)
 	if err != nil {
 		return nil, err
@@ -99,10 +100,15 @@ func RegisteredPkgs(steps []*DeferredStep) []string {
 	return paths
 }
 
+type StmtBundle struct {
+	Statement *v1.Statement
+	Bundle    *bcid.InTotoBundle
+}
+
 // AttestPkgs searches for packages that were registered to CIPD and
 // generates attestations for them.
-func AttestPkgs(steps []*DeferredStep, keyID string) ([]*bcid.InTotoBundle, []error) {
-	var bundles []*bcid.InTotoBundle
+func AttestPkgs(steps []*DeferredStep, keyID string) ([]*StmtBundle, []error) {
+	var stmtBundles []*StmtBundle
 	var errs []error
 	for _, pkg := range RegisteredPkgs(steps) {
 		f, err := os.Open(pkg)
@@ -125,8 +131,11 @@ func AttestPkgs(steps []*DeferredStep, keyID string) ([]*bcid.InTotoBundle, []er
 			errs = append(errs, fmt.Errorf("can't attest package %q: %v", pkg, err))
 			continue
 		}
-		bundles = append(bundles, b)
+		stmtBundles = append(stmtBundles, &StmtBundle{
+			Statement: stmt,
+			Bundle:    b,
+		})
 	}
 
-	return bundles, errs
+	return stmtBundles, errs
 }

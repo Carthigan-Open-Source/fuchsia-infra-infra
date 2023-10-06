@@ -5,6 +5,7 @@
 package cipd
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,7 @@ func TestDeferredSteps(t *testing.T) {
 	tests := []struct {
 		name         string
 		input        string
-		want         []DeferredStep
+		want         []*DeferredStep
 		wantMismatch bool
 	}{
 		{
@@ -44,7 +45,7 @@ func TestDeferredSteps(t *testing.T) {
 	]
 }
 `,
-			want: []DeferredStep{
+			want: []*DeferredStep{
 				{
 					Name:        "My First Step",
 					Command:     []string{"curl", "-v", "google.com"},
@@ -73,7 +74,7 @@ func TestDeferredSteps(t *testing.T) {
 	]
 }
 `,
-			want: []DeferredStep{
+			want: []*DeferredStep{
 				{
 					Name:        "My Wrong Step",
 					Command:     []string{"curl", "-v", "google.com"},
@@ -95,7 +96,12 @@ func TestDeferredSteps(t *testing.T) {
 				t.Errorf("got %+v, want mismatch with %+v", steps, test.want)
 			}
 			if !cmp.Equal(steps, test.want) && !test.wantMismatch {
-				t.Errorf("got %+v, want %+v", steps, test.want)
+				var stepStrs []string
+				for _, step := range steps {
+					stepStrs = append(stepStrs, fmt.Sprintf("%+v", step))
+				}
+
+				t.Errorf("got %+v, want %+v", strings.Join(stepStrs, ","), test.want)
 			}
 		})
 	}
@@ -173,7 +179,7 @@ func TestAttestPkgs(t *testing.T) {
 		t.Fatalf("can't create tempfile: %v", err)
 	}
 
-	bundles, errs := AttestPkgs([]*DeferredStep{
+	stmtBundles, errs := AttestPkgs([]*DeferredStep{
 		{
 			Command: []string{"cipd", "pkg-register", tmpfile.Name()},
 		},
@@ -182,15 +188,16 @@ func TestAttestPkgs(t *testing.T) {
 		t.Errorf("got errors: %+v, want nil error", errs)
 	}
 
-	for _, b := range bundles {
+	for _, sb := range stmtBundles {
 		// A real invocation of the attestation_tool is non-deterministic because it appears
 		// to rely on the clock time as an input.
 		// Instead of relying on the data itself, just check that the data was formatted as
 		// expected. This validates that attestation_tool did work.
-		if b.ContentType != "application/vnd.in-toto+json" ||
-			b.Signatures[0].KeyID != "gcpkms://"+bcid.TestKeyID || b.Signatures[0].Sig == "" {
+		if sb.Statement.GetSubject()[0].GetName() != tmpfile.Name() ||
+			sb.Bundle.ContentType != "application/vnd.in-toto+json" ||
+			sb.Bundle.Signatures[0].KeyID != "gcpkms://"+bcid.TestKeyID || sb.Bundle.Signatures[0].Sig == "" {
 			t.Errorf("InToto struct did not follow expected format\nContentType = %q\nKey ID = %q\nSig = %q",
-				b.ContentType, b.Signatures[0].KeyID, b.Signatures[0].Sig)
+				sb.Bundle.ContentType, sb.Bundle.Signatures[0].KeyID, sb.Bundle.Signatures[0].Sig)
 		}
 	}
 }
