@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -25,20 +27,6 @@ import (
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/cipd"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/recipes"
-)
-
-const (
-	// Fallback ref to fetch, when build has no input, e.g. when the build is manually
-	// triggered with LUCI scheduler, or when the recipes_host_override property is set.
-	fallbackRef = "refs/heads/main"
-
-	// Name of the build input property used by the recipe engine and various
-	// other tools to determine the recipe that a build uses.
-	recipeProperty = "recipe"
-
-	// Default integration.git remote, for when build has no input, e.g. when
-	// the build is manually triggered with LUCI scheduler.
-	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
 )
 
 // outputBuildSummary outputs error details to the current build's
@@ -77,9 +65,11 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 }
 
 type buildEnv struct {
-	environ    []string
-	recipesExe recipes.RecipesExe
-	build      *buildbucketpb.Build
+	environ                 []string
+	recipesExe              recipes.RecipesExe
+	build                   *buildbucketpb.Build
+	deferredStepsDir        string
+	attestationShouldUpload bool
 }
 
 // initEnvironment sets up the environment with recipes, Python 2 etc.
@@ -112,6 +102,7 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+
 	environ := os.Environ()
 	var py2Dir string
 	if noPy2 {
@@ -130,10 +121,19 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		environ = append(environ, "PATH="+path)
 	}
 
-	return &buildEnv{environ: environ, recipesExe: exe, build: build}, func() {
+	deferredStepsDir, err := os.MkdirTemp("", "bcid")
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't create a deferred steps temp dir: %v", err)
+	}
+	if err := props.SetInputProperty(build, "deferred_steps_dir", deferredStepsDir); err != nil {
+		return nil, nil, fmt.Errorf("couldn't set `deferred_steps_dir` property: %v", err)
+	}
+
+	return &buildEnv{environ: environ, recipesExe: exe, build: build, attestationShouldUpload: false}, func() {
 		// No need to check errors here, trashing temp files is best effort.
 		os.RemoveAll(recipesDir)
 		os.RemoveAll(py2Dir)
+		os.RemoveAll(deferredStepsDir)
 	}, err
 }
 
@@ -169,39 +169,56 @@ func joinErrs(errs []error) string {
 	return strings.Join(errStrs, ",")
 }
 
+func stepsInDir(dir string) ([]*cipd.DeferredStep, error) {
+	var stepsData []io.Reader
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		// Annoyingly f is not an *os.File but an *fs.DirEntry,
+		// and *fs.DirEntries do not contain the filepath.
+		// It has to be joined to the directory it was read from.
+		data, err := os.Open(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return nil, err
+		}
+		defer data.Close()
+		stepsData = append(stepsData, data)
+	}
+
+	return cipd.ParseDeferredSteps(stepsData...)
+}
+
 func attest(ctx context.Context, env *buildEnv) error {
-	// An empty string and nil error is returned if this isn't set.
-	// This acts as an implicit feature flag.
-	filename, err := props.GetStringInputProperty(env.build, "deferred_steps_filename")
+	steps, err := stepsInDir(env.deferredStepsDir)
 	if err != nil {
 		return err
 	}
 
-	stepsData, err := os.Open(filename)
-	if err != nil {
-		return err
-	}
-	steps, err := cipd.ParseDeferredSteps(stepsData)
-	if err != nil {
-		return err
-	}
+	logging.Infof(ctx, "Attesting packages [%v]", cipd.RegisteredPkgs(steps))
 	stmtBundles, errs := cipd.AttestPkgs(steps, bcid.TestKeyID)
 	if len(errs) != 0 {
 		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
 	}
 	for _, sb := range stmtBundles {
 		logging.Infof(ctx, "Attestation for %q:\n%+v", sb.Statement.GetSubject()[0].GetName(), sb.Bundle)
-		_, err := bcid.UploadBundle(ctx, sb.Statement, sb.Bundle)
-		if err != nil {
-			return err
+		if env.attestationShouldUpload {
+			_, err := bcid.UploadBundle(ctx, sb.Statement, sb.Bundle)
+			if err != nil {
+				return err
+			}
 		}
 	}
 
 	return nil
 }
+
 func main() {
 	ctx := context.Background()
 	ctx = gologger.StdConfig.Use(ctx)
+
+	logging.Infof(ctx, "Initializing build environment step")
 	env, cleanup, err := initEnvironment(ctx)
 	if err != nil {
 		logging.Errorf(ctx, fmt.Errorf("environment initialization failed: %v", err).Error())
@@ -209,11 +226,13 @@ func main() {
 	}
 	defer cleanup()
 
+	logging.Infof(ctx, "Running recipe step")
 	if err := runRecipe(ctx, env); err != nil {
 		logging.Errorf(ctx, fmt.Errorf("build failed: %v", err).Error())
 		os.Exit(1)
 	}
 
+	logging.Infof(ctx, "Running attestation step")
 	if err := attest(ctx, env); err != nil {
 		logging.Errorf(ctx, fmt.Errorf("build was successful, but couldn't attest: %v", err).Error())
 		os.Exit(1)

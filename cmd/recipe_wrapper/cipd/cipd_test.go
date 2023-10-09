@@ -24,7 +24,29 @@ func TestDeferredSteps(t *testing.T) {
 		wantMismatch bool
 	}{
 		{
-			name: "Multiple steps should parse",
+			name: "One step should parse",
+			input: `
+		{
+			"_timestamp": "1234",
+			"name": "My First Step",
+			"command": ["curl", "-v", "google.com"],
+			"environment": {
+				"USER": "cflewis",
+				"CURL_SSL_BACKEND": "OpenSSL"
+			}
+		}
+`,
+			want: []*DeferredStep{
+				{
+					Name:        "My First Step",
+					Command:     []string{"curl", "-v", "google.com"},
+					Environment: map[string]string{"USER": "cflewis", "CURL_SSL_BACKEND": "OpenSSL"},
+				},
+			},
+		},
+		{
+			// Only one step in a file is valid.
+			name: "Multiple steps shouldn't parse",
 			input: `
 {
 	"steps": [
@@ -45,17 +67,7 @@ func TestDeferredSteps(t *testing.T) {
 	]
 }
 `,
-			want: []*DeferredStep{
-				{
-					Name:        "My First Step",
-					Command:     []string{"curl", "-v", "google.com"},
-					Environment: map[string]string{"USER": "cflewis", "CURL_SSL_BACKEND": "OpenSSL"},
-				},
-				{
-					Name:    "My Second Step",
-					Command: []string{"curl", "example.com"},
-				},
-			},
+			wantMismatch: true,
 		},
 		{
 			name: "Mismatched JSON should return an error",

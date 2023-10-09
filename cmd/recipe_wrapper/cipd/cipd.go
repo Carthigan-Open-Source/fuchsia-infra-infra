@@ -64,21 +64,25 @@ type DeferredStep struct {
 	Environment map[string]string `json:"environment"`
 }
 
-type deferredSteps struct {
-	Steps []*DeferredStep `json:"steps"`
-}
+// ParseDeferredSteps reads srcs for deferred step definitions within.
+// Each source is expected to only have _one_ step.
+// Multiple steps are not supported.
+func ParseDeferredSteps(srcs ...io.Reader) ([]*DeferredStep, error) {
+	var mergedSteps []*DeferredStep
 
-func ParseDeferredSteps(data io.Reader) ([]*DeferredStep, error) {
-	d, err := io.ReadAll(data)
-	if err != nil {
-		return nil, err
-	}
-	var steps deferredSteps
-	if err := json.Unmarshal(d, &steps); err != nil {
-		return nil, err
+	for _, data := range srcs {
+		d, err := io.ReadAll(data)
+		if err != nil {
+			return nil, err
+		}
+		var step DeferredStep
+		if err := json.Unmarshal(d, &step); err != nil {
+			return nil, err
+		}
+		mergedSteps = append(mergedSteps, &step)
 	}
 
-	return steps.Steps, nil
+	return mergedSteps, nil
 }
 
 // RegisteredPkgs returns the filepaths to CIPD packages that were
