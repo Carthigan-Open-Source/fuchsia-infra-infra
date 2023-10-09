@@ -33,9 +33,9 @@ const (
 	sciloEndpoint = "https://staging-bcidsoftwareverifier-pa.sandbox.googleapis.com/v1/software-artifact-verification-requests"
 )
 
-type attestCommander struct{}
+type attestOutputter struct{}
 
-func (*attestCommander) CombinedOutput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+func (*attestOutputter) CombinedOutput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "attestation_tool", args...)
 	if stdin != nil {
 		pipe, err := cmd.StdinPipe()
@@ -52,14 +52,14 @@ func (*attestCommander) CombinedOutput(ctx context.Context, stdin []byte, args .
 }
 
 func Attest(ctx context.Context, stmt *spb.Statement, keyID string) (*InTotoBundle, error) {
-	return attestWithCommander(ctx, &attestCommander{}, stmt, keyID)
+	return attestWithOutputter(ctx, &attestOutputter{}, stmt, keyID)
 }
 
 type CombinedOutputer interface {
 	CombinedOutput(context.Context, []byte, ...string) ([]byte, error)
 }
 
-func attestWithCommander(ctx context.Context, cmd CombinedOutputer, stmt *spb.Statement, keyID string) (*InTotoBundle, error) {
+func attestWithOutputter(ctx context.Context, cmd CombinedOutputer, stmt *spb.Statement, keyID string) (*InTotoBundle, error) {
 	stmtJSON, err := protojson.Marshal(stmt)
 	if err != nil {
 		return nil, err

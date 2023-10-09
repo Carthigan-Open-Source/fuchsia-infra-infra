@@ -14,8 +14,15 @@ import (
 	"path/filepath"
 
 	v1 "github.com/in-toto/attestation/go/v1"
+	"go.chromium.org/luci/cipd/client/cipd"
+	"go.chromium.org/luci/cipd/common"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 	"golang.org/x/exp/slices"
+)
+
+const (
+	SERVICE_URL     = "https://chrome-infra-packages.appspot.com"
+	SERVICE_DEV_URL = "https://chrome-infra-packages-dev.appspot.com"
 )
 
 type Package struct {
@@ -142,4 +149,36 @@ func AttestPkgs(steps []*DeferredStep, keyID string) ([]*StmtBundle, []error) {
 	}
 
 	return stmtBundles, errs
+}
+
+type CombinedOutputer interface {
+	CombinedOutput(context.Context, ...string) ([]byte, error)
+}
+
+type cipdOutputter struct{}
+
+func (*cipdOutputter) CombinedOutput(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "cipd", args...).CombinedOutput()
+}
+
+// AddMetadata wraps `cipd set-metadata`.
+// The value is assumed to be a text/plain content type.
+// It's named `Add` and not `Set` because using the same key multiple times
+// will result in the key appearing multiple times, not once with the last updated
+// value.
+// Package and version name examples can be found at
+// https://chromium.googlesource.com/infra/luci/luci-go/+/HEAD/cipd/README.md
+func AddMetadata(ctx context.Context, pkg *common.Pin, md []cipd.Metadata) error {
+	return addMetadataWithOutputter(ctx, &cipdOutputter{}, SERVICE_URL, pkg, md)
+}
+
+func addMetadataWithOutputter(ctx context.Context, cmd CombinedOutputer, serviceURL string, pkg *common.Pin, md []cipd.Metadata) error {
+	// TODO(cflewis): This code would be faster if the client was kept around rather than remade each time.
+	c, err := cipd.NewClientFromEnv(ctx, cipd.ClientOptions{ServiceURL: serviceURL})
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+
+	return c.AttachMetadataWhenReady(ctx, *pkg, md)
 }

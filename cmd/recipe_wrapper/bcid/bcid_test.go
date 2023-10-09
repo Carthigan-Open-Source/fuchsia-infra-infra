@@ -40,18 +40,18 @@ func ctx() context.Context {
 var fakeInTotoOutput []byte
 var fakeVerificationResponse []byte
 
-type testAttestCommander struct{}
+type testAttestOutputter struct{}
 
-func (c *testAttestCommander) CombinedOutput(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
+func (tao *testAttestOutputter) CombinedOutput(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
 	if args[0] != "sign_intoto_statement" {
 		panic("only sign_intoto_statement is supported")
 	}
 	return fakeInTotoOutput, nil
 }
 
-// commander chooses a real version of a tool if it is available and the test
+// outputter chooses a real version of a tool if it is available and the test
 // isn't running in t.Short. Otherwise, returns a stubbed outputter.
-func commander(t *testing.T, ctx context.Context, tool string, args ...string) CombinedOutputer {
+func outputter(t *testing.T, ctx context.Context, tool string, args ...string) CombinedOutputer {
 	t.Helper()
 
 	// TODO(cflewis): Find a way to make this work on a LUCI builder.
@@ -65,8 +65,8 @@ func commander(t *testing.T, ctx context.Context, tool string, args ...string) C
 
 	switch tool {
 	case "attestation_tool":
-		real = &attestCommander{}
-		stub = &testAttestCommander{}
+		real = &attestOutputter{}
+		stub = &testAttestOutputter{}
 	default:
 		t.Fatalf("no definition for real/stub commander for %v", tool)
 	}
@@ -85,7 +85,7 @@ func TestAttest(t *testing.T) {
 		t.Fatalf("can't initialize statement")
 	}
 
-	bundle, err := attestWithCommander(ctx, commander(t, ctx, "attestation_tool"), stmt, TestKeyID)
+	bundle, err := attestWithOutputter(ctx, outputter(t, ctx, "attestation_tool"), stmt, TestKeyID)
 	if err != nil {
 		t.Fatalf("attestWithCommander() error %v, want nil error", err)
 	}

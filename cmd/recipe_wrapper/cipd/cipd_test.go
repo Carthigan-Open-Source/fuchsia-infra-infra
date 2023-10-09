@@ -5,6 +5,8 @@
 package cipd
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +15,12 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.chromium.org/luci/auth"
+	api "go.chromium.org/luci/cipd/api/cipd/v1"
+	"go.chromium.org/luci/cipd/client/cipd"
+	"go.chromium.org/luci/cipd/common"
+	"go.chromium.org/luci/grpc/prpc"
+	"go.chromium.org/luci/hardcoded/chromeinfra"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 )
 
@@ -212,4 +220,145 @@ func TestAttestPkgs(t *testing.T) {
 				sb.Bundle.ContentType, sb.Bundle.Signatures[0].KeyID, sb.Bundle.Signatures[0].Sig)
 		}
 	}
+}
+
+type testCIPDOutputter struct{}
+
+func (*testCIPDOutputter) CombinedOutput(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "cipd", args...)
+	cmd.Env = append(cmd.Environ(), "CIPD_SERVICE_URL="+SERVICE_DEV_URL)
+	return cmd.CombinedOutput()
+}
+
+const pkgName = "experimental/fuchsia/recipe_wrapper/cipd_test"
+
+type CIPDResult struct {
+	Package    string `json:"package"`
+	InstanceID string `json:"instance_id"`
+}
+type CIPDResults struct {
+	Result *CIPDResult `json:"result"`
+}
+
+func containsMetadata(s []*api.InstanceMetadata, md cipd.Metadata) bool {
+	for _, im := range s {
+		if im.GetKey() == md.Key && string(im.GetValue()) == string(md.Value) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func newRepoClient(ctx context.Context, t *testing.T) api.RepositoryClient {
+	c, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, chromeinfra.DefaultAuthOptions()).Client()
+	if err != nil {
+		t.Fatalf("couldn't initialize authenticator: %v", err)
+	}
+	prpcC := &prpc.Client{
+		C:    c,
+		Host: "chrome-infra-packages-dev.appspot.com",
+	}
+
+	return api.NewRepositoryClient(prpcC)
+}
+
+func TestAddMetadata(t *testing.T) {
+	_, err := exec.LookPath("cipd")
+	if testing.Short() || err != nil {
+		// Testing without cipd is so trivial there's no point in doing anything.
+		// Even if the code is only using the client library, it does assume that
+		// the required auth flow for cipd has already been completed (e.g. `cipd auth-login`).
+		// If `cipd` isn't here, then the auth flow can't have happened.
+		t.Skip("`cipd` not on path")
+	}
+	ctx := context.Background()
+
+	// An executed command is used instead of using the luci-go cipd client
+	// because the package creation code included in the `cipd` executable
+	// is non-trivial. It's more reliable to reuse the executable than attempt
+	// to recreate the logic here.
+	tmpdir, err := os.MkdirTemp("", "cipd_test")
+	if err != nil {
+		t.Fatalf("unable to create tempdir: %v", err)
+	}
+	f, err := os.CreateTemp(tmpdir, "")
+	if err != nil {
+		t.Fatalf("unable to create temp file: %v", err)
+	}
+	f.WriteString("Hello, cipd_test!")
+	f.Close()
+	defer os.RemoveAll(tmpdir)
+
+	// Make a temporary file to output results to.
+	// This is necessary so the created version can be inspected.
+	// The version ID is a requirement for adding metadata.
+	outF, err := os.CreateTemp("", "cipd_test_output")
+	if err != nil {
+		t.Fatalf("unable to create JSON output file: %v", err)
+	}
+	defer os.Remove(outF.Name())
+
+	cmd := exec.Command(
+		"cipd",
+		"create",
+		"-in", tmpdir,
+		"-name", pkgName,
+		"-json-output", outF.Name(),
+	)
+	cmd.Env = append(cmd.Environ(), "CIPD_SERVICE_URL="+SERVICE_DEV_URL)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("unable to create test package: %s/%v", out, err)
+	}
+	outF.Close()
+
+	// Retrieve the instance ID to add metadata to.
+	resultData, err := os.ReadFile(outF.Name())
+	if err != nil {
+		t.Fatalf("couldn't read CIPD create JSON results file: %v", err)
+	}
+	var results CIPDResults
+	err = json.Unmarshal(resultData, &results)
+	if err != nil {
+		t.Fatalf("couldn't get JSON results out of CIPD create results file: %v", err)
+	}
+
+	want := []cipd.Metadata{
+		{
+			Key:         "foo",
+			Value:       []byte("bar"),
+			ContentType: "text/plain",
+		},
+		{
+			Key:         "alice",
+			Value:       []byte("bob"),
+			ContentType: "text/plain",
+		},
+	}
+
+	err = addMetadataWithOutputter(
+		ctx, &testCIPDOutputter{}, SERVICE_DEV_URL, &common.Pin{PackageName: pkgName, InstanceID: results.Result.InstanceID}, want)
+	if err != nil {
+		t.Fatalf("couldn't add metadata: %v", err)
+	}
+
+	repoC := newRepoClient(ctx, t)
+	resp, err := repoC.ListMetadata(ctx, &api.ListMetadataRequest{
+		Package:  pkgName,
+		Instance: common.InstanceIDToObjectRef(results.Result.InstanceID),
+	})
+	if err != nil {
+		t.Fatalf("couldn't get metadata back: %v", err)
+	}
+
+	for _, md := range want {
+		if !containsMetadata(resp.GetMetadata(), md) {
+			t.Errorf("returned metadata does not contain %v", md)
+		}
+	}
+
+	// The package can't be deleted here for cleanup as that requires admin privileges
+	// on the package registry. It's OK for the test package to just pile up multiple
+	// versions.
 }

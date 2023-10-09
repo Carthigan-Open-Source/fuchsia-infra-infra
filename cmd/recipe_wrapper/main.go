@@ -129,12 +129,18 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		return nil, nil, fmt.Errorf("couldn't set `deferred_steps_dir` property: %v", err)
 	}
 
-	return &buildEnv{environ: environ, recipesExe: exe, build: build, attestationShouldUpload: false}, func() {
-		// No need to check errors here, trashing temp files is best effort.
-		os.RemoveAll(recipesDir)
-		os.RemoveAll(py2Dir)
-		os.RemoveAll(deferredStepsDir)
-	}, err
+	return &buildEnv{
+			environ:                 environ,
+			recipesExe:              exe,
+			build:                   build,
+			deferredStepsDir:        deferredStepsDir,
+			attestationShouldUpload: false,
+		}, func() {
+			// No need to check errors here, trashing temp files is best effort.
+			os.RemoveAll(recipesDir)
+			os.RemoveAll(py2Dir)
+			os.RemoveAll(deferredStepsDir)
+		}, err
 }
 
 func runRecipe(ctx context.Context, env *buildEnv) error {
