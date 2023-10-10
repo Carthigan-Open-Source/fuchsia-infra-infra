@@ -21,6 +21,19 @@ import tempfile
 def main():
     job = json.load(sys.stdin)
 
+    # led populates the buildbucket.name field with a string corresponding to
+    # the led command that produced the job definition, generally of the form
+    # "led: get-build <bid>" or "led: get-builder <builder>".
+    if not job["buildbucket"]["name"].startswith("led: get-build "):
+        # TODO(olivernewman): Figure out why
+        # `led get-builder <builder> | led edit-isolated` causes jobs to fail to
+        # find the luciexe executable.
+        print(
+            "led-edit-recipe-wrapper.py: input must come from `led get-build <bid>`",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     # Clear the CIPD package info out of the `exe` field to force the build to
     # use the `luciexe` executable included in the CAS input instead.
     build = job["buildbucket"]["bbagent_args"]["build"]
@@ -53,7 +66,7 @@ def main():
             exe_name += ".exe"
         exe_path = os.path.join(build_dir, exe_name)
         subprocess.check_call(
-            ["go", "build", "-o", exe_path, "."],
+            ["go", "build", "-mod=vendor", "-o", exe_path, "."],
             env={**os.environ, **go_env},
             # `go build` must be run from within the module containing
             # recipe_wrapper.
