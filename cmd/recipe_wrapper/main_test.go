@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"testing"
@@ -19,31 +20,31 @@ func TestOpenFilesInDir(t *testing.T) {
 		name string
 		// One step to one file.
 		// This makes the test simpler to reason about.
-		steps []*cipd.DeferredStep
+		files []*cipd.PkgFile
 	}{
 		{
 			name: "Steps should be read back",
-			steps: []*cipd.DeferredStep{
+			files: []*cipd.PkgFile{
 				{
-					Name:        "foo/bar/pkg",
-					Command:     []string{"cipd", "help"},
-					Environment: map[string]string{"CURL_SSL": "baz"},
+					PackageName: "foo/bar",
+					InstanceID:  "baz",
+					Path:        "/tmp/foo/bar.pkg",
 				},
 				{
-					Name:        "alice/bob/charlie/pkg",
-					Command:     []string{"cipd", "help", "-advanced"},
-					Environment: map[string]string{"CFLEWIS_IS_COOL": "true"},
+					PackageName: "alice/bob/charlie",
+					InstanceID:  "dave",
+					Path:        "/alice/bob/charlie.pkg",
 				},
 			},
 		},
 		{
 			name: "Empty files should be acceptable",
-			steps: []*cipd.DeferredStep{
+			files: []*cipd.PkgFile{
 				{},
 				{
-					Name:        "foo/bar/pkg",
-					Command:     []string{"cipd", "help"},
-					Environment: map[string]string{"CURL_SSL": "baz"},
+					PackageName: "foo/bar",
+					InstanceID:  "baz",
+					Path:        "/tmp/foo/bar.pkg",
 				},
 				{},
 			},
@@ -57,16 +58,16 @@ func TestOpenFilesInDir(t *testing.T) {
 				t.Fatalf("couldn't make tempfile: %v", err)
 			}
 
-			for _, step := range test.steps {
+			for _, pkgFile := range test.files {
 				f, err := os.CreateTemp(tmpdir, "")
 				if err != nil {
 					t.Fatalf("couldn't create tempfile: %v", err)
 				}
-				stepsJSON, err := json.Marshal(step)
+				pkgJSON, err := json.Marshal(pkgFile)
 				if err != nil {
 					t.Fatalf("couldn't marshal to JSON: %v", err)
 				}
-				_, err = f.WriteString(string(stepsJSON))
+				_, err = f.WriteString(string(pkgJSON))
 				if err != nil {
 					t.Fatalf("couldn't write JSON: %v", err)
 				}
@@ -74,12 +75,12 @@ func TestOpenFilesInDir(t *testing.T) {
 				f.Close()
 			}
 
-			got, err := stepsInDir(tmpdir)
+			got, err := pkgsInDir(context.Background(), tmpdir)
 			if err != nil {
 				t.Errorf("got error %q, want nil", err)
 			}
-			if diff := cmp.Diff(got, test.steps, cmpopts.SortSlices(func(x, y *cipd.DeferredStep) bool {
-				return x.Name > y.Name
+			if diff := cmp.Diff(got, test.files, cmpopts.SortSlices(func(x, y *cipd.PkgFile) bool {
+				return x.PackageName > y.PackageName
 			})); diff != "" {
 				t.Errorf("got diff: %v", diff)
 			}

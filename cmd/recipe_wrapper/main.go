@@ -7,9 +7,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,34 +103,37 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		return nil, nil, err
 	}
 
-	environ := os.Environ()
-	var py2Dir string
+	pkgsToInstall := []cipd.Package{cipd.AttestToolPkg}
+	rootBinDir, err := os.MkdirTemp("", "recipe_wrapper")
+	if err != nil {
+		return nil, nil, err
+	}
 	if noPy2 {
 		logging.Infof(ctx, "no_python2=true, not installing python 2")
 	} else {
 		logging.Infof(ctx, "no_python2=false, installing python 2")
-		py2Dir, err = os.MkdirTemp("", "py2")
-		if err != nil {
-			return nil, nil, err
-		}
-		binDirs, err := cipd.Install(ctx, py2Dir, cipd.VPythonPkg, cipd.CPythonPkg)
-		if err != nil {
-			return nil, nil, err
-		}
-		path := strings.Join(append(binDirs, os.Getenv("PATH")), string(os.PathListSeparator))
-		environ = append(environ, "PATH="+path)
+		pkgsToInstall = append(pkgsToInstall, cipd.VPythonPkg, cipd.CPythonPkg)
 	}
+	binDirs, err := cipd.Install(ctx, rootBinDir, pkgsToInstall...)
+	if err != nil {
+		return nil, nil, err
+	}
+	path := strings.Join(append(binDirs, os.Getenv("PATH")), string(os.PathListSeparator))
+	os.Setenv("PATH", path)
 
 	deferredStepsDir, err := os.MkdirTemp("", "bcid")
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't create a deferred steps temp dir: %v", err)
 	}
-	if err := props.SetInputProperty(build, "deferred_steps_dir", deferredStepsDir); err != nil {
+	if err := props.SetInputProperty(build, "$fuchsia/recipe_wrapper",
+		map[string]any{"deferred_steps_dir": deferredStepsDir}); err != nil {
 		return nil, nil, fmt.Errorf("couldn't set `deferred_steps_dir` property: %v", err)
 	}
 
+	logging.Infof(ctx, "Initialized execution environment to:\n%+v", os.Environ())
+
 	return &buildEnv{
-			environ:                 environ,
+			environ:                 os.Environ(),
 			recipesExe:              exe,
 			build:                   build,
 			deferredStepsDir:        deferredStepsDir,
@@ -138,7 +141,7 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		}, func() {
 			// No need to check errors here, trashing temp files is best effort.
 			os.RemoveAll(recipesDir)
-			os.RemoveAll(py2Dir)
+			os.RemoveAll(rootBinDir)
 			os.RemoveAll(deferredStepsDir)
 		}, err
 }
@@ -175,35 +178,44 @@ func joinErrs(errs []error) string {
 	return strings.Join(errStrs, ",")
 }
 
-func stepsInDir(dir string) ([]*cipd.DeferredStep, error) {
-	var stepsData []io.Reader
+func pkgsInDir(ctx context.Context, dir string) ([]*cipd.PkgFile, error) {
+	pkgs := []*cipd.PkgFile{}
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
+
+	logging.Infof(ctx, "Found %v deferred step files in %v", len(files), dir)
 	for _, f := range files {
 		// Annoyingly f is not an *os.File but an *fs.DirEntry,
 		// and *fs.DirEntries do not contain the filepath.
 		// It has to be joined to the directory it was read from.
-		data, err := os.Open(filepath.Join(dir, f.Name()))
+		path := filepath.Join(dir, f.Name())
+		data, err := os.ReadFile(path)
 		if err != nil {
+			return nil, fmt.Errorf("couldn't open %q: %v", path, err)
+		}
+		logging.Infof(ctx, "Read %v: %s", path, data)
+
+		pkgFile := &cipd.PkgFile{}
+		if err := json.Unmarshal(data, pkgFile); err != nil {
 			return nil, err
 		}
-		defer data.Close()
-		stepsData = append(stepsData, data)
+		logging.Infof(ctx, "Unmarshaled to %+v", pkgFile)
+		pkgs = append(pkgs, pkgFile)
 	}
 
-	return cipd.ParseDeferredSteps(stepsData...)
+	return pkgs, nil
 }
 
 func attest(ctx context.Context, env *buildEnv) error {
-	steps, err := stepsInDir(env.deferredStepsDir)
+	pkgs, err := pkgsInDir(ctx, env.deferredStepsDir)
 	if err != nil {
 		return err
 	}
 
-	logging.Infof(ctx, "Attesting packages [%v]", cipd.RegisteredPkgs(steps))
-	stmtBundles, errs := cipd.AttestPkgs(steps, bcid.TestKeyID)
+	logging.Infof(ctx, "Attesting %v packages", len(pkgs))
+	stmtBundles, errs := cipd.AttestPkgs(pkgs, bcid.TestKeyID)
 	if len(errs) != 0 {
 		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
 	}

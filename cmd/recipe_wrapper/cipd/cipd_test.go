@@ -7,11 +7,8 @@ package cipd
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -24,171 +21,6 @@ import (
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 )
 
-func TestDeferredSteps(t *testing.T) {
-	tests := []struct {
-		name         string
-		input        string
-		want         []*DeferredStep
-		wantMismatch bool
-	}{
-		{
-			name: "One step should parse",
-			input: `
-		{
-			"_timestamp": "1234",
-			"name": "My First Step",
-			"command": ["curl", "-v", "google.com"],
-			"environment": {
-				"USER": "cflewis",
-				"CURL_SSL_BACKEND": "OpenSSL"
-			}
-		}
-`,
-			want: []*DeferredStep{
-				{
-					Name:        "My First Step",
-					Command:     []string{"curl", "-v", "google.com"},
-					Environment: map[string]string{"USER": "cflewis", "CURL_SSL_BACKEND": "OpenSSL"},
-				},
-			},
-		},
-		{
-			// Only one step in a file is valid.
-			name: "Multiple steps shouldn't parse",
-			input: `
-{
-	"steps": [
-		{
-			"_timestamp": "1234",
-			"name": "My First Step",
-			"command": ["curl", "-v", "google.com"],
-			"environment": {
-				"USER": "cflewis",
-				"CURL_SSL_BACKEND": "OpenSSL"
-			}
-		},
-		{
-			"_timestamp": "5678",
-			"name": "My Second Step",
-			"command": ["curl", "example.com"]
-		}
-	]
-}
-`,
-			wantMismatch: true,
-		},
-		{
-			name: "Mismatched JSON should return an error",
-			input: `
-{
-	"steps": [
-		{
-			"_timestamp": "1234",
-			"name": "My First Step",
-			"command": ["curl", "-v", "google.com"],
-			"environment": {
-				"USER": "cflewis",
-				"CURL_SSL_BACKEND": "OpenSSL"
-			}
-		}
-	]
-}
-`,
-			want: []*DeferredStep{
-				{
-					Name:        "My Wrong Step",
-					Command:     []string{"curl", "-v", "google.com"},
-					Environment: map[string]string{"USER": "cflewis", "CURL_SSL_BACKEND": "OpenSSL"},
-				},
-			},
-			wantMismatch: true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			steps, err := ParseDeferredSteps(strings.NewReader(test.input))
-			if err != nil {
-				t.Fatalf("got %v, want nil error", err)
-			}
-
-			if cmp.Equal(steps, test.want) && test.wantMismatch {
-				t.Errorf("got %+v, want mismatch with %+v", steps, test.want)
-			}
-			if !cmp.Equal(steps, test.want) && !test.wantMismatch {
-				var stepStrs []string
-				for _, step := range steps {
-					stepStrs = append(stepStrs, fmt.Sprintf("%+v", step))
-				}
-
-				t.Errorf("got %+v, want %+v", strings.Join(stepStrs, ","), test.want)
-			}
-		})
-	}
-}
-
-func TestRegisteredPkgs(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("can't get working directory: %v", err)
-	}
-	tests := []struct {
-		name  string
-		steps []*DeferredStep
-		want  []string
-	}{
-		{
-			name: "Multiple registers should return multiple paths",
-			steps: []*DeferredStep{
-				{
-					Command: []string{"cipd", "--help"},
-				},
-				{
-					Command: []string{"cipd", "pkg-register", "foo"},
-				},
-				{
-					Command: []string{"cipd", "pkg-deploy", "foo"},
-				},
-				{
-					Command: []string{"cipd", "pkg-register", "./pkg/bar.pkg"},
-				},
-				// ~ does not work here. Go does not expand it, rather the shell does.
-				// See https://stackoverflow.com/q/17609732
-				{
-					Command: []string{"cipd", "pkg-register", "/home/cflewis/.local/bin/baz"},
-				},
-			},
-			want: []string{
-				filepath.Join(wd, "foo"),
-				filepath.Join(wd, "pkg/bar.pkg"),
-				"/home/cflewis/.local/bin/baz",
-			},
-		},
-		{
-			name: "No register should return an empty slice",
-			steps: []*DeferredStep{
-				{
-					Command: []string{"cipd", "--help"},
-				},
-				{
-					Command: []string{"cipd", "pkg-deploy", "foo"},
-				},
-			},
-		},
-		{
-			name: "No steps should return an empty slice",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if diff := cmp.Diff(RegisteredPkgs(test.steps), test.want); diff != "" {
-				t.Errorf("got diff: %v", diff)
-			}
-		})
-	}
-}
-
 func TestAttestPkgs(t *testing.T) {
 	_, pathErr := exec.LookPath("attestation_tool")
 	if testing.Short() || pathErr != nil {
@@ -198,10 +30,13 @@ func TestAttestPkgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("can't create tempfile: %v", err)
 	}
+	pkgName := "foo"
 
-	stmtBundles, errs := AttestPkgs([]*DeferredStep{
+	stmtBundles, errs := AttestPkgs([]*PkgFile{
 		{
-			Command: []string{"cipd", "pkg-register", tmpfile.Name()},
+			PackageName: pkgName,
+			InstanceID:  "bar",
+			Path:        tmpfile.Name(),
 		},
 	}, bcid.TestKeyID)
 	if errs != nil {
@@ -213,11 +48,11 @@ func TestAttestPkgs(t *testing.T) {
 		// to rely on the clock time as an input.
 		// Instead of relying on the data itself, just check that the data was formatted as
 		// expected. This validates that attestation_tool did work.
-		if sb.Statement.GetSubject()[0].GetName() != tmpfile.Name() ||
+		if sb.Statement.GetSubject()[0].GetName() != pkgName ||
 			sb.Bundle.ContentType != "application/vnd.in-toto+json" ||
 			sb.Bundle.Signatures[0].KeyID != "gcpkms://"+bcid.TestKeyID || sb.Bundle.Signatures[0].Sig == "" {
-			t.Errorf("InToto struct did not follow expected format\nContentType = %q\nKey ID = %q\nSig = %q",
-				sb.Bundle.ContentType, sb.Bundle.Signatures[0].KeyID, sb.Bundle.Signatures[0].Sig)
+			t.Errorf("InToto struct did not follow expected format\nName = %q\nContentType = %q\nKey ID = %q\nSig = %q",
+				sb.Statement.GetSubject()[0].GetName(), sb.Bundle.ContentType, sb.Bundle.Signatures[0].KeyID, sb.Bundle.Signatures[0].Sig)
 		}
 	}
 }
@@ -361,4 +196,21 @@ func TestAddMetadata(t *testing.T) {
 	// The package can't be deleted here for cleanup as that requires admin privileges
 	// on the package registry. It's OK for the test package to just pile up multiple
 	// versions.
+}
+
+// Regression test.
+func TestPackageFileMarshal(t *testing.T) {
+	data := `{"cipd_instance_id": "xUAOSrGYJ3OcV88evjHVfFOPo_Yxd4aoQOfUP8BpnMAC", "cipd_package": "fuchsia_internal/assembly/inputs/hsp.x64", "path": "/b/s/w/ir/x/w/recipe_cleanup/cipd-util-build99nbs7su/inputs.pkg"}`
+
+	pkgFile := &PkgFile{}
+	if err := json.Unmarshal([]byte(data), pkgFile); err != nil {
+		t.Fatalf("unable to unmarshal package JSON: %v", err)
+	}
+	if diff := cmp.Diff(pkgFile, &PkgFile{
+		PackageName: "fuchsia_internal/assembly/inputs/hsp.x64",
+		InstanceID:  "xUAOSrGYJ3OcV88evjHVfFOPo_Yxd4aoQOfUP8BpnMAC",
+		Path:        "/b/s/w/ir/x/w/recipe_cleanup/cipd-util-build99nbs7su/inputs.pkg",
+	}); diff != "" {
+		t.Errorf("got diff: %v", diff)
+	}
 }
