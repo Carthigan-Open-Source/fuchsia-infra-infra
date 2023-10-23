@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -209,6 +210,10 @@ func pkgsInDir(ctx context.Context, dir string) ([]*cipd.PkgFile, error) {
 }
 
 func attest(ctx context.Context, env *buildEnv) error {
+	if !bcid.CanAttestPlatform() {
+		logging.Infof(ctx, "Unsupported attestation platform: %v/%v", runtime.GOOS, runtime.GOARCH)
+		return nil
+	}
 	pkgs, err := pkgsInDir(ctx, env.deferredStepsDir)
 	if err != nil {
 		return err

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"runtime"
 	"time"
 
 	spb "github.com/in-toto/attestation/go/v1"
@@ -51,7 +52,14 @@ func (*attestOutputter) CombinedOutput(ctx context.Context, stdin []byte, args .
 	return cmd.CombinedOutput()
 }
 
+func CanAttestPlatform() bool {
+	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
+}
+
 func Attest(ctx context.Context, stmt *spb.Statement, keyID string) (*InTotoBundle, error) {
+	if !CanAttestPlatform() {
+		return nil, fmt.Errorf("platform %v/%v is unsupported for attestation", runtime.GOOS, runtime.GOARCH)
+	}
 	return attestWithOutputter(ctx, &attestOutputter{}, stmt, keyID)
 }
 
