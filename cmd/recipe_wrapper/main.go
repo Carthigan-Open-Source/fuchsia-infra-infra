@@ -104,10 +104,13 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		return nil, nil, err
 	}
 
-	pkgsToInstall := []cipd.Package{cipd.AttestToolPkg}
+	pkgsToInstall := []cipd.Package{}
 	rootBinDir, err := os.MkdirTemp("", "recipe_wrapper")
 	if err != nil {
 		return nil, nil, err
+	}
+	if bcid.CanAttestPlatform() {
+		pkgsToInstall = append(pkgsToInstall, cipd.AttestToolPkg)
 	}
 	if noPy2 {
 		logging.Infof(ctx, "no_python2=true, not installing python 2")
