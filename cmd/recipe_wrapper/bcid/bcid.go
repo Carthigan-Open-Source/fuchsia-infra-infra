@@ -13,12 +13,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httputil"
 	"os/exec"
 	"runtime"
-	"time"
 
 	spb "github.com/in-toto/attestation/go/v1"
 	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/logging"
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -111,7 +112,7 @@ func UnmarshalBundle(data io.Reader) (*InTotoBundle, error) {
 }
 
 type Subject struct {
-	Name string
+	Pkg  *common.Pin
 	Data io.Reader
 }
 
@@ -156,17 +157,15 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 		Type: StmtType,
 		Subject: []*spb.ResourceDescriptor{
 			{
-				Name:   subject.Name,
-				Digest: map[string]string{"sha256": fmt.Sprintf("%x", h.Sum(nil))},
+				Name: subject.Pkg.PackageName,
+				// cipd_instance_id is required by SCILo to understand what is being uploaded.
+				// This key isn't arbitrary chosen and _mustn't be changed_.
+				Digest: map[string]string{"cipd_instance_id": subject.Pkg.InstanceID},
 			},
 		},
 		PredicateType: PredicateType,
 		Predicate:     pred,
 	}, nil
-}
-
-type tokener interface {
-	GetAccessToken(time.Duration) (*oauth2.Token, error)
 }
 
 type sciloContext struct {
@@ -175,11 +174,17 @@ type sciloContext struct {
 	OccurrenceStage      string `json:"occurrenceStage"`
 }
 
+type sciloArtifactInfo struct {
+	Digests map[string]string `json:"digests"`
+	// Attestations are _strings_ of InTotoBundles.
+	// Passing bundles as JSON is not accepted by the endpoint.
+	Attestations []string `json:"attestations"`
+}
+
 type sciloReq struct {
-	Context          *sciloContext           `json:"context"`
-	ResourceToVerify string                  `json:"resourceToVerify"`
-	ArtifactInfo     *spb.ResourceDescriptor `json:"artifactInfo"`
-	Attestations     []*InTotoBundle         `json:"attestations"`
+	Context          *sciloContext      `json:"context"`
+	ResourceToVerify string             `json:"resourceToVerify"`
+	ArtifactInfo     *sciloArtifactInfo `json:"artifactInfo"`
 }
 
 type SCILoResp struct {
@@ -190,20 +195,28 @@ type SCILoResp struct {
 
 // UploadBundle uploads the bundle to BCID using default values.
 func UploadBundle(ctx context.Context, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
-	token, err := LUCIToken(ctx)
+	ts, err := LUCITokenSource(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return UploadBundleToEndpoint(ctx, sciloEndpoint, token, stmt, bundle)
+	return UploadBundleToEndpoint(ctx, sciloEndpoint, ts, stmt, bundle)
 }
 
 func UploadBundleToEndpoint(ctx context.Context,
-	endpoint string, oAuthToken string, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
+	endpoint string, tokenSource oauth2.TokenSource, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
+	token, err := tokenSource.Token()
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get auth token: %v", err)
+	}
 	if subjs := len(stmt.GetSubject()); subjs != 1 {
 		return nil, fmt.Errorf("expected 1 subject in statement, got %v", subjs)
 	}
 	subj := stmt.GetSubject()[0]
 
+	jsonBundle, err := json.Marshal(bundle)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't marshal bundle to JSON: %v", err)
+	}
 	sReq := &sciloReq{
 		// These values are documented at go/scilo-server#artifact-occurrence-stage
 		Context: &sciloContext{
@@ -218,8 +231,10 @@ func UploadBundleToEndpoint(ctx context.Context,
 			OccurrenceStage: "AS_VERIFIED",
 		},
 		ResourceToVerify: "cipd_package://" + subj.GetName(),
-		ArtifactInfo:     subj,
-		Attestations:     []*InTotoBundle{bundle},
+		ArtifactInfo: &sciloArtifactInfo{
+			Digests:      subj.GetDigest(),
+			Attestations: []string{string(jsonBundle)},
+		},
 	}
 	jsonReq, err := json.Marshal(sReq)
 	if err != nil {
@@ -228,7 +243,15 @@ func UploadBundleToEndpoint(ctx context.Context,
 	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(jsonReq))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %v", oAuthToken))
+	httpReq.Header.Set("Authorization", fmt.Sprintf("Bearer %v", token.AccessToken))
+	// The dump needs to happen _before_ the httpclient.Do() call.
+	// Do() probably consumes the request and then dump is empty.
+	// DumpRequestOut() will copy back the data it consumes so the
+	// Do() call works correctly.
+	dump, err := httputil.DumpRequestOut(httpReq, true)
+	if err != nil {
+		return nil, fmt.Errorf("unable to dump http request: %v", err)
+	}
 
 	// TODO(cflewis): This might need to be retried if the BCID server is observed to flake out.
 	resp, err := http.DefaultClient.Do(httpReq)
@@ -243,12 +266,12 @@ func UploadBundleToEndpoint(ctx context.Context,
 	// Check if the request was blocked by lack of a good token.
 	// If so, give a more informative error.
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("GFE blocked access attempt, probably due to bad token. Output:\n%s", body)
+		return nil, fmt.Errorf("GFE blocked access attempt, probably due to bad auth token. Output:\n%s", body)
 	}
 	// If there was no good status there really isn't anything meaningful to be done at
 	// this point. There's no recovery that can be taken.
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("bad HTTP status code %v: body:\n%s", resp.StatusCode, body)
+		return nil, fmt.Errorf("bad HTTP status code %v: body:\n%s\noriginal request:\n%s", resp.StatusCode, body, dump)
 	}
 
 	var sResp SCILoResp
@@ -259,25 +282,9 @@ func UploadBundleToEndpoint(ctx context.Context,
 	return &sResp, nil
 }
 
-func LUCIToken(ctx context.Context) (string, error) {
+func LUCITokenSource(ctx context.Context) (oauth2.TokenSource, error) {
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{
 		Scopes: []string{"https://www.googleapis.com/auth/bcid_verify"},
 	})
-	return luciTokenWithAuthenticator(ctx, authenticator)
-}
-
-func luciTokenWithAuthenticator(ctx context.Context, t tokener) (string, error) {
-	// The maximum time allowed is 30 minutes.
-	token, err := t.GetAccessToken(30 * time.Minute)
-	if err != nil {
-		if err == auth.ErrLoginRequired {
-			return "", fmt.Errorf("login is required, but not possible headless: %q", err)
-		}
-		return "", fmt.Errorf("no valid token returned: %v", err)
-	}
-	if token.AccessToken == "" {
-		return "", fmt.Errorf("no valid token returned: %v", err)
-	}
-
-	return token.AccessToken, nil
+	return authenticator.TokenSource()
 }

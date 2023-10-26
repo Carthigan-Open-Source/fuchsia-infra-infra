@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	cipdclient "go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
@@ -133,6 +134,11 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		map[string]any{"deferred_steps_dir": deferredStepsDir}); err != nil {
 		return nil, nil, fmt.Errorf("couldn't set `deferred_steps_dir` property: %v", err)
 	}
+	shouldUpload, err := props.GetBoolInputProperty(build, "upload_bcid_attestation")
+	if err != nil {
+		logging.Infof(ctx, "couldn't find upload_bcid_attestation property, assuming false")
+		shouldUpload = false
+	}
 
 	logging.Infof(ctx, "Initialized execution environment to:\n%+v", os.Environ())
 
@@ -141,7 +147,7 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 			recipesExe:              exe,
 			build:                   build,
 			deferredStepsDir:        deferredStepsDir,
-			attestationShouldUpload: false,
+			attestationShouldUpload: shouldUpload,
 		}, func() {
 			// No need to check errors here, trashing temp files is best effort.
 			os.RemoveAll(recipesDir)
@@ -212,6 +218,46 @@ func pkgsInDir(ctx context.Context, dir string) ([]*cipd.PkgFile, error) {
 	return pkgs, nil
 }
 
+func uploadAttestations(ctx context.Context, env *buildEnv, stmtBundles []*cipd.StmtBundle) error {
+	if !env.attestationShouldUpload {
+		return nil
+	}
+
+	for _, sb := range stmtBundles {
+		logging.Infof(ctx, "Uploading attestation for %v | %v:\n%+v",
+			sb.Package.PackageName, sb.Package.InstanceID, sb.Bundle)
+
+		if env.attestationShouldUpload {
+			_, err := bcid.UploadBundle(ctx, sb.Statement, sb.Bundle)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func attachAttestations(ctx context.Context, env *buildEnv, bundles []*cipd.StmtBundle) error {
+	for _, sb := range bundles {
+		logging.Infof(ctx, "Attaching attestation for %v | %v:\n%+v",
+			sb.Package.PackageName, sb.Package.InstanceID, sb.Bundle)
+		jsb, err := json.Marshal(sb.Bundle)
+		if err != nil {
+			return fmt.Errorf("unable to marshal %+v: %v", sb.Bundle, err)
+		}
+		cipd.AddMetadata(ctx, sb.Package.AsPin(), []cipdclient.Metadata{
+			{
+				Key:         "provenance",
+				Value:       jsb,
+				ContentType: "text/plain",
+			},
+		})
+	}
+
+	return nil
+}
+
 func attest(ctx context.Context, env *buildEnv) error {
 	if !bcid.CanAttestPlatform() {
 		logging.Infof(ctx, "Unsupported attestation platform: %v/%v", runtime.GOOS, runtime.GOARCH)
@@ -227,14 +273,11 @@ func attest(ctx context.Context, env *buildEnv) error {
 	if len(errs) != 0 {
 		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
 	}
-	for _, sb := range stmtBundles {
-		logging.Infof(ctx, "Attestation for %q:\n%+v", sb.Statement.GetSubject()[0].GetName(), sb.Bundle)
-		if env.attestationShouldUpload {
-			_, err := bcid.UploadBundle(ctx, sb.Statement, sb.Bundle)
-			if err != nil {
-				return err
-			}
-		}
+	if err := attachAttestations(ctx, env, stmtBundles); err != nil {
+		return fmt.Errorf("unable to attach attestations: %v", err)
+	}
+	if err := uploadAttestations(ctx, env, stmtBundles); err != nil {
+		return fmt.Errorf("unable to upload attestations: %v", err)
 	}
 
 	return nil

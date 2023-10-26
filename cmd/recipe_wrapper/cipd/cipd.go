@@ -29,6 +29,13 @@ type Package struct {
 	binDir  string
 }
 
+func (p *Package) AsPin() *common.Pin {
+	return &common.Pin{
+		PackageName: p.name,
+		InstanceID:  p.version,
+	}
+}
+
 var (
 	VPythonPkg = Package{
 		name:    "infra/tools/luci/vpython/${platform}",
@@ -75,7 +82,15 @@ type PkgFile struct {
 	Path        string `json:"path"`
 }
 
+func (pf *PkgFile) AsPin() *common.Pin {
+	return &common.Pin{
+		PackageName: pf.PackageName,
+		InstanceID:  pf.InstanceID,
+	}
+}
+
 type StmtBundle struct {
+	Package   *PkgFile
 	Statement *v1.Statement
 	Bundle    *bcid.InTotoBundle
 }
@@ -94,7 +109,7 @@ func AttestPkgs(pkgs []*PkgFile, keyID string) ([]*StmtBundle, []error) {
 		defer data.Close()
 
 		stmt, err := bcid.NewStmt(&bcid.Subject{
-			Name: pkg.PackageName,
+			Pkg:  pkg.AsPin(),
 			Data: data,
 		})
 		if err != nil {
@@ -107,6 +122,7 @@ func AttestPkgs(pkgs []*PkgFile, keyID string) ([]*StmtBundle, []error) {
 			continue
 		}
 		stmtBundles = append(stmtBundles, &StmtBundle{
+			Package:   pkg,
 			Statement: stmt,
 			Bundle:    b,
 		})

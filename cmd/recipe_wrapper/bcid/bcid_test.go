@@ -18,11 +18,11 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	spb "github.com/in-toto/attestation/go/v1"
+	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/logging/gologger"
 	"golang.org/x/oauth2"
 )
@@ -80,7 +80,10 @@ func outputter(t *testing.T, ctx context.Context, tool string, args ...string) C
 
 func TestAttest(t *testing.T) {
 	ctx := ctx()
-	stmt, err := NewStmt(&Subject{Name: "fuchsia/sdk/core/linux-amd64", Data: strings.NewReader("")})
+	stmt, err := NewStmt(&Subject{Pkg: &common.Pin{
+		PackageName: "fuchsia/sdk/core/linux-amd64",
+		InstanceID:  "NubrCS3MOEEOGG1aPZJnyK3AjZnPMTVC6Of5leb7vHkC"},
+		Data: strings.NewReader("")})
 	if err != nil {
 		t.Fatalf("can't initialize statement")
 	}
@@ -124,8 +127,12 @@ func TestNewStmtWithZip(t *testing.T) {
 	}
 
 	const name = "alice/bob.pkg"
+	const instanceID = "instance_id"
 	stmt, err := NewStmt(&Subject{
-		Name: name,
+		Pkg: &common.Pin{
+			PackageName: name,
+			InstanceID:  "instance_id",
+		},
 		Data: buf,
 	})
 	if err != nil {
@@ -139,7 +146,7 @@ func TestNewStmtWithZip(t *testing.T) {
 			{
 				Name: name,
 				Digest: map[string]string{
-					"sha256": "69bedde1f9c6fdc55debf4528e2204b63d68951d384f49b4b8c2c906da8e5dc0",
+					"cipd_instance_id": instanceID,
 				},
 			},
 		},
@@ -157,45 +164,36 @@ func TestNewStmtWithZip(t *testing.T) {
 
 const fakeLUCIToken = "ya29.a0AfB_byAdIhZ9KWIh6vYkODl3VDfOHi1fNNmblLb9yp_W2CH7T23C0RTmpspLZ-EMgKO-UWGIMkm8ivmqF6j8iFPsEkW8Xywld4yI3AnFhCM6G7k433FRoUVfQkNUCOC03j_P1Q8gqK37VKPnuGmjQl_1RcPBzlv5XJpdaCgYKASISAQ8SFQGOcNnCKCsyK-Oe4wRl_HNBMAk2Rg0171"
 
-type testTokener struct {
-	token *oauth2.Token
+type testTokenSource struct {
 }
 
-func (tt *testTokener) GetAccessToken(_ time.Duration) (*oauth2.Token, error) {
-	return tt.token, nil
+func (tts *testTokenSource) Token() (*oauth2.Token, error) {
+	return &oauth2.Token{AccessToken: fakeLUCIToken}, nil
 }
 
 func TestLUCIToken(t *testing.T) {
 	ctx := context.Background()
-	var token string
+	var tokenSource oauth2.TokenSource
 
 	// Attempt to get a real token if possible.
 	if !testing.Short() {
 		var err error
-		token, err = LUCIToken(ctx)
-		if err != nil {
-			t.Logf("LUCI unable to get a real token, only possible when run locally: %v", err.Error())
-		}
-	}
-
-	// No token was found, which is unsurprising in most environments.
-	// Fallback to a stub token. This doesn't prove much except that the function isn't
-	// completely broken.
-	if token == "" {
-		stub := &oauth2.Token{
-			AccessToken: fakeLUCIToken,
-		}
-
-		var err error
-		token, err = luciTokenWithAuthenticator(ctx, &testTokener{token: stub})
-		if err != nil {
-			t.Fatalf("LUCI did not return any token: %v", err)
+		tokenSource, err = LUCITokenSource(ctx)
+		if err != nil || tokenSource == nil {
+			t.Logf("LUCI unable to get a real token source, this is expected when run non-locally and can be ignored: %v",
+				err.Error())
+			// There's no real token source, so use the test one instead.
+			tokenSource = &testTokenSource{}
 		}
 	}
 
 	// All Google access tokens seem to start with ya29.
+	token, err := tokenSource.Token()
+	if err != nil {
+		t.Fatalf("unable to get token from source")
+	}
 	wantPrefix := "ya29"
-	if !strings.HasPrefix(token, wantPrefix) {
+	if !strings.HasPrefix(token.AccessToken, wantPrefix) {
 		t.Errorf("got %v, want start of ya29 %v", token, wantPrefix)
 	}
 }
@@ -235,8 +233,11 @@ func TestUploadBundle(t *testing.T) {
 		{
 			name: "A good statement and bundle should produce a good response",
 			subject: &Subject{
-				Name: "foopkg",
-				Data: strings.NewReader("bardata"),
+				Pkg: &common.Pin{
+					PackageName: "foopkg",
+					InstanceID:  "bar_instance",
+				},
+				Data: strings.NewReader("bazdata"),
 			},
 			bundle:       fakeBundle,
 			wantAccepted: true,
@@ -252,7 +253,7 @@ func TestUploadBundle(t *testing.T) {
 			resp, err := UploadBundleToEndpoint(
 				context.Background(),
 				ts.URL,
-				fakeLUCIToken,
+				&testTokenSource{},
 				stmt,
 				test.bundle,
 			)
