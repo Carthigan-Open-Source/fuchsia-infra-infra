@@ -27,12 +27,11 @@ import (
 )
 
 const (
-	ProdKeyID     = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKeys/attestation_signer"
+	ProdKeyID     = "projects/fuchsia-bcid/locations/global/keyRings/bcid/cryptoKeys/attestation_signer/cryptoKeyVersions/1"
 	TestKeyID     = "projects/fuchsia-bcid-dev/locations/global/keyRings/tests/cryptoKeys/recipe_wrapper_attestation_signer/cryptoKeyVersions/1"
 	StmtType      = "https://in-toto.io/Statement/v1"
 	PredicateType = "https://slsa.dev/provenance/v1"
-	// TODO(b/299941280): Upload to prod when confident attestations are being generated correctly.
-	sciloEndpoint = "https://staging-bcidsoftwareverifier-pa.sandbox.googleapis.com/v1/software-artifact-verification-requests"
+	sciloEndpoint = "https://bcidsoftwareverifier-pa.googleapis.com/v1/software-artifact-verification-requests"
 )
 
 type attestOutputter struct{}
@@ -131,10 +130,14 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 	// real Go structs.
 	// It's possible to just dump raw JSON here, but that feels even less
 	// idomatic than this does.
+	// Unless tagged as required, fields are optional.
 	pred, err := structpb.NewStruct(map[string]any{
-		// TODO(cflewis): This definition will probably require more fields.
-		// Obvious candidates: `resolvedDependencies`, `internalParameters`.
+		// Required.
 		"buildDefinition": map[string]any{
+			// Required.
+			"buildType": "https://fuchsia.googlesource.com/infra/infra/slsa/buildConfig/v1",
+			// Required, but fields within may be best-effort.
+			// The spec is unclear whether this field can be included empty.
 			"externalParameters": map[string]any{
 				"buildConfigSource": map[string]any{
 					"repository": "git+https://fuchsia.googlesource.com/infra/recipes",
@@ -142,8 +145,11 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 				},
 			},
 		},
+		// Required.
 		"runDetails": map[string]any{
+			// Required.
 			"builder": map[string]any{
+				// Required.
 				"id": "//bcid.corp.google.com/builders/luci/fuchsia/l1",
 				// TODO(cflewis): Add the version here.
 			},
@@ -217,13 +223,11 @@ func UploadBundleToEndpoint(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("couldn't marshal bundle to JSON: %v", err)
 	}
+
 	sReq := &sciloReq{
 		// These values are documented at go/scilo-server#artifact-occurrence-stage
 		Context: &sciloContext{
-			// TODO(b/295932544): Update this to VERIFY_FOR_ENFORCEMENT when ready.
-			// VERIFY_FOR_LOGGING is test purposes only while we are still ensuring this code
-			// attests correctly.
-			VerificationPurpose: "VERIFY_FOR_LOGGING",
+			VerificationPurpose: "VERIFY_FOR_ENFORCEMENT",
 			// This is an arbitrary name to identify what is attesting.
 			EnforcementPointName: "fuchsia-recipe-wrapper",
 			// This means that the attestation has been made after the build has completed
@@ -240,6 +244,8 @@ func UploadBundleToEndpoint(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("couldn't marshal SCILo Request to JSON: %v", err)
 	}
+	logging.Infof(ctx, "Uploading attestations to SCILo:\n%s", jsonBundle)
+
 	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(jsonReq))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")

@@ -269,7 +269,7 @@ func attest(ctx context.Context, env *buildEnv) error {
 	}
 
 	logging.Infof(ctx, "Attesting %v packages", len(pkgs))
-	stmtBundles, errs := cipd.AttestPkgs(pkgs, bcid.TestKeyID)
+	stmtBundles, errs := cipd.AttestPkgs(pkgs, bcid.ProdKeyID)
 	if len(errs) != 0 {
 		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
 	}
