@@ -131,6 +131,10 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 	// It's possible to just dump raw JSON here, but that feels even less
 	// idomatic than this does.
 	// Unless tagged as required, fields are optional.
+	// Any changes to this specification should be reflected in the external
+	// documentation at //slsa/buildConfig/v1
+	// Do not remove fields once populated unless BCID For Software team is
+	// consulted.
 	pred, err := structpb.NewStruct(map[string]any{
 		// Required.
 		"buildDefinition": map[string]any{
