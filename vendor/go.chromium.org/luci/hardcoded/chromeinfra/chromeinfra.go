@@ -43,7 +43,7 @@ const (
 	CIPDServiceURL = "https://chrome-infra-packages.appspot.com"
 
 	// ConfigServiceHost is the default host of LUCI config service.
-	ConfigServiceHost = "luci-config.appspot.com"
+	ConfigServiceHost = "config.luci.app"
 
 	// LogDogHost is the default host of the production LogDog service in Chrome
 	// Operations.
@@ -91,6 +91,9 @@ const (
 
 	// LoginSessionsHost is the host to use for CLI login UI by default.
 	LoginSessionsHost = "ci.chromium.org"
+
+	// RPCExplorerClientID is the default client ID used by RPC Explorer.
+	RPCExplorerClientID = "446450136466-e77v49thuh5dculh78gumq3oncqe28m3.apps.googleusercontent.com"
 )
 
 // DefaultAuthOptions returns auth.Options struct prefilled with chrome-infra

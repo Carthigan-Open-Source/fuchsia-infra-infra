@@ -192,20 +192,3 @@ func (s *DecoratedBuilds) StartBuild(ctx context.Context, req *StartBuildRequest
 	}
 	return
 }
-
-func (s *DecoratedBuilds) RegisterBuildTask(ctx context.Context, req *RegisterBuildTaskRequest) (rsp *RegisterBuildTaskResponse, err error) {
-	if s.Prelude != nil {
-		var newCtx context.Context
-		newCtx, err = s.Prelude(ctx, "RegisterBuildTask", req)
-		if err == nil {
-			ctx = newCtx
-		}
-	}
-	if err == nil {
-		rsp, err = s.Service.RegisterBuildTask(ctx, req)
-	}
-	if s.Postlude != nil {
-		err = s.Postlude(ctx, "RegisterBuildTask", rsp, err)
-	}
-	return
-}

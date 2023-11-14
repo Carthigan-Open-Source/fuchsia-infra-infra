@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	cpb "github.com/bazelbuild/remote-apis-sdks/go/api/command"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/command"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/filemetadata"
@@ -41,7 +42,7 @@ type fileSysNode struct {
 	file                 *fileNode
 	emptyDirectoryMarker bool
 	symlink              *symlinkNode
-	nodeProperties       *repb.NodeProperties
+	nodeProperties       *cpb.NodeProperties
 }
 
 // TreeStats contains various stats/metadata of the constructed Merkle tree.
@@ -108,6 +109,16 @@ func shouldIgnore(inp string, t command.InputType, excl []*command.InputExclusio
 	return false
 }
 
+// shouldIgnoreErr returns whether a given error should be ignored.
+func shouldIgnoreErr(err error) bool {
+	// We should skip files without read permissions. If the user doesn't have read permissions,
+	// the file is unlikely to be used in the build in the first place.
+	if e, ok := err.(*filemetadata.FileError); ok {
+		return os.IsPermission(e.Err)
+	}
+	return false
+}
+
 func getRelPath(base, path string) (string, error) {
 	rel, err := filepath.Rel(base, path)
 	if err != nil {
@@ -119,22 +130,23 @@ func getRelPath(base, path string) (string, error) {
 	return rel, nil
 }
 
-// getTargetRelPath returns both the target's path relative to exec root
-// and relative to the symlink's dir, iff the target is under execRoot.
-// Otherwise it returns an error.
-func getTargetRelPath(execRoot, path string, symMeta *filemetadata.SymlinkMetadata) (relExecRoot string, relSymlinkDir string, err error) {
-	symlinkAbsDir := filepath.Join(execRoot, filepath.Dir(path))
-	target := symMeta.Target
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(symlinkAbsDir, target)
+// getTargetRelPath returns two versions of targetPath, the first is relative to execRoot
+// and the second is relative to the directory of symlinkRelPath.
+// symlinkRelPath must be relative to execRoot.
+// targetPath must either be absolute or relative to the directory of symlinkRelPath.
+// If targetPath is not a descendant of execRoot, an error is returned.
+func getTargetRelPath(execRoot, symlinkRelPath string, targetPath string) (relExecRoot string, relSymlinkDir string, err error) {
+	symlinkAbsDir := filepath.Join(execRoot, filepath.Dir(symlinkRelPath))
+	if !filepath.IsAbs(targetPath) {
+		targetPath = filepath.Join(symlinkAbsDir, targetPath)
 	}
 
-	relExecRoot, err = getRelPath(execRoot, target)
+	relExecRoot, err = getRelPath(execRoot, targetPath)
 	if err != nil {
 		return "", "", err
 	}
 
-	relSymlinkDir, err = filepath.Rel(symlinkAbsDir, target)
+	relSymlinkDir, err = filepath.Rel(symlinkAbsDir, targetPath)
 	return relExecRoot, relSymlinkDir, err
 }
 
@@ -150,7 +162,10 @@ func getRemotePath(path, workingDir, remoteWorkingDir string) (string, error) {
 }
 
 // getExecRootRelPaths returns local and remote exec-root-relative paths for a given local absolute path
-func getExecRootRelPaths(absPath, execRoot, workingDir, remoteWorkingDir string) (relPath string, remoteRelPath string, err error) {
+// path may be relative or absolute. In both cases it's joined to and relativised to the execRoot.
+// This has unintuitive implications. For example, execRoot=/root and path=/foo, returns relPath=foo.
+func getExecRootRelPaths(path, execRoot, workingDir, remoteWorkingDir string) (relPath string, remoteRelPath string, err error) {
+	absPath := filepath.Join(execRoot, path)
 	if relPath, err = getRelPath(execRoot, absPath); err != nil {
 		return "", "", err
 	}
@@ -160,26 +175,134 @@ func getExecRootRelPaths(absPath, execRoot, workingDir, remoteWorkingDir string)
 	if remoteRelPath, err = getRemotePath(relPath, workingDir, remoteWorkingDir); err != nil {
 		return relPath, "", err
 	}
-	log.V(3).Infof("getExecRootRelPaths(%q, %q, %q, %q)=(%q, %q)", absPath, execRoot, workingDir, remoteWorkingDir, relPath, remoteRelPath)
+	log.V(3).Infof("getExecRootRelPaths(%q, %q, %q, %q)=(%q, %q)", path, execRoot, workingDir, remoteWorkingDir, relPath, remoteRelPath)
 	return relPath, remoteRelPath, nil
+}
+
+// evalParentSymlinks replaces each parent element in relPath with its target if it's a symlink.
+//
+// Returns the evaluated path with a list of parent symlinks if any. All are relative to execRoot, but not necessarily descendents of it.
+// Returned paths may not be filepath.Clean.
+// The basename of relPath is not resolved. It remains a symlink if it is one.
+// Any errors would be from accessing files.
+// Example: execRoot=/a relPath=b/c/d/e.go, b->bb, evaledPath=/a/bb/c/d/e.go, symlinks=[a/b]
+func evalParentSymlinks(execRoot, relPath string, materializeOutsideExecRoot bool, fmdCache filemetadata.Cache) (string, []string, error) {
+	var symlinks []string
+	evaledPathBuilder := strings.Builder{}
+	// targetPathBuilder captures the absolute path to the evaluated target so far.
+	// It is effectively what relative symlinks are relative to. If materialization
+	// is enabled, the materialized path may represent a different tree which makes it
+	// unusable with relative symlinks.
+	targetPathBuilder := strings.Builder{}
+	targetPathBuilder.WriteString(execRoot)
+	targetPathBuilder.WriteRune(filepath.Separator)
+
+	ps := strings.Split(relPath, string(filepath.Separator))
+	lastIndex := len(ps) - 1
+	for i, p := range ps {
+		if i != 0 {
+			evaledPathBuilder.WriteRune(filepath.Separator)
+			targetPathBuilder.WriteRune(filepath.Separator)
+		}
+		if i == lastIndex {
+			// Do not resolve basename.
+			evaledPathBuilder.WriteString(p)
+			break
+		}
+
+		relP := evaledPathBuilder.String() + p
+		absP := filepath.Join(execRoot, relP)
+		fmd := fmdCache.Get(absP)
+		if fmd.Symlink == nil {
+			// Not a symlink.
+			evaledPathBuilder.WriteString(p)
+			targetPathBuilder.WriteString(p)
+			continue
+		}
+
+		if filepath.IsAbs(fmd.Symlink.Target) {
+			targetPathBuilder.Reset()
+		}
+		targetPathBuilder.WriteString(fmd.Symlink.Target)
+		// log.V(5).Infof("eval: relPath=%s, relP=%s, absP=%s, targetPath=%s", relPath, relP, absP, targetPathBuilder.String())
+
+		_, targetRelSymlinkDir, err := getTargetRelPath(execRoot, relP, targetPathBuilder.String())
+		if err != nil {
+			if materializeOutsideExecRoot {
+				evaledPathBuilder.WriteString(p)
+				continue
+			}
+			return "", nil, err
+		}
+		evaledPathBuilder.WriteString(targetRelSymlinkDir)
+		symlinks = append(symlinks, relP)
+	}
+	return evaledPathBuilder.String(), symlinks, nil
+}
+
+// loadIntermediateSymlinks inserts symlink nodes into fs.
+// If the symlink source path already exists in fs (e.g. a for a-->../a_file), it is not
+// overwritten, which means the first entry wins.
+// This helps avoid redundant allocations from shared ancestors.
+// For example, if fs["a/b/c"] is already associated with a symlink node with target ../c_target, and symlinks has
+// "a/b/c"-->../cc_target, the result will not change and fs["a/b/c"] will still point to ../c_target.
+// However, the case should always be that the target is identical.
+func loadIntermediateSymlinks(symlinks []string, execRoot, workingDir, remoteWorkingDir string, cache filemetadata.Cache, fs map[string]*fileSysNode) error {
+	for _, relPath := range symlinks {
+		relPath, remoteRelPath, err := getExecRootRelPaths(relPath, execRoot, workingDir, remoteWorkingDir)
+		if err != nil {
+			return err
+		}
+		// Only skip if the path is already associated with a symlink node.
+		// This also means that an existing non-symlink node will get overwritten.
+		if n := fs[remoteRelPath]; n != nil && n.symlink != nil {
+			log.V(3).Infof("loadIntermediateSymlinks.Skipped: symlink=%s", relPath)
+			continue
+		}
+		absPath := filepath.Join(execRoot, relPath)
+		meta := cache.Get(absPath)
+		if meta.Symlink == nil {
+			return fmt.Errorf("%q is not a symlink", absPath)
+		}
+		_, targetSymDir, err := getTargetRelPath(execRoot, relPath, meta.Symlink.Target)
+		if err != nil {
+			return err
+		}
+		fs[remoteRelPath] = &fileSysNode{
+			symlink: &symlinkNode{target: targetSymDir},
+		}
+		log.V(3).Infof("loadIntermediateSymlinks: symlink=%s", relPath)
+	}
+	return nil
 }
 
 // loadFiles reads all files specified by the given InputSpec (descending into subdirectories
 // recursively), and loads their contents into the provided map.
-func loadFiles(execRoot, localWorkingDir, remoteWorkingDir string, excl []*command.InputExclusion, filesToProcess []string, fs map[string]*fileSysNode, cache filemetadata.Cache, opts *TreeSymlinkOpts, nodeProperties map[string]*repb.NodeProperties) error {
+func loadFiles(execRoot, localWorkingDir, remoteWorkingDir string, excl []*command.InputExclusion, filesToProcess []string, fs map[string]*fileSysNode, cache filemetadata.Cache, opts *TreeSymlinkOpts, nodeProperties map[string]*cpb.NodeProperties) error {
 	if opts == nil {
 		opts = DefaultTreeSymlinkOpts()
 	}
 
 	for len(filesToProcess) != 0 {
-		path := filesToProcess[0]
+		relPath := filesToProcess[0]
 		filesToProcess = filesToProcess[1:]
 
-		if path == "" {
+		if relPath == "" {
 			return errors.New("empty Input, use \".\" for entire exec root")
 		}
-		absPath := filepath.Join(execRoot, path)
-		normPath, remoteNormPath, err := getExecRootRelPaths(absPath, execRoot, localWorkingDir, remoteWorkingDir)
+		if opts.Preserved {
+			evaledPath, parentSymlinks, err := evalParentSymlinks(execRoot, relPath, opts.MaterializeOutsideExecRoot, cache)
+			log.V(3).Infof("loadFiles: path=%s, evaled=%s, parentSymlinks=%v, err=%v", relPath, evaledPath, parentSymlinks, err)
+			if err != nil {
+				return err
+			}
+			relPath = evaledPath
+			if err := loadIntermediateSymlinks(parentSymlinks, execRoot, localWorkingDir, remoteWorkingDir, cache, fs); err != nil {
+				return err
+			}
+		}
+		absPath := filepath.Join(execRoot, relPath)
+		normPath, remoteNormPath, err := getExecRootRelPaths(relPath, execRoot, localWorkingDir, remoteWorkingDir)
 		if err != nil {
 			return err
 		}
@@ -197,7 +320,7 @@ func loadFiles(execRoot, localWorkingDir, remoteWorkingDir string, excl []*comma
 			if shouldIgnore(absPath, command.SymlinkInputType, excl) {
 				continue
 			}
-			targetExecRoot, targetSymDir, err := getTargetRelPath(execRoot, normPath, meta.Symlink)
+			targetExecRoot, targetSymDir, err := getTargetRelPath(execRoot, normPath, meta.Symlink.Target)
 			if err != nil {
 				// The symlink points to a file outside the exec root. This is an
 				// error unless materialization of symlinks pointing outside the
@@ -232,10 +355,14 @@ func loadFiles(execRoot, localWorkingDir, remoteWorkingDir string, excl []*comma
 		}
 
 	processNonSymlink:
+		log.V(3).Infof("loadFiles.non-sl: path=%s", relPath)
 		if meta.IsDirectory {
 			if shouldIgnore(absPath, command.DirectoryInputType, excl) {
 				continue
 			} else if meta.Err != nil {
+				if shouldIgnoreErr(meta.Err) {
+					continue
+				}
 				return meta.Err
 			}
 
@@ -263,6 +390,9 @@ func loadFiles(execRoot, localWorkingDir, remoteWorkingDir string, excl []*comma
 			if shouldIgnore(absPath, command.FileInputType, excl) {
 				continue
 			} else if meta.Err != nil {
+				if shouldIgnoreErr(meta.Err) {
+					continue
+				}
 				return meta.Err
 			}
 
@@ -282,12 +412,24 @@ func loadFiles(execRoot, localWorkingDir, remoteWorkingDir string, excl []*comma
 func (c *Client) ComputeMerkleTree(ctx context.Context, execRoot, workingDir, remoteWorkingDir string, is *command.InputSpec, cache filemetadata.Cache) (root digest.Digest, inputs []*uploadinfo.Entry, stats *TreeStats, err error) {
 	stats = &TreeStats{}
 	fs := make(map[string]*fileSysNode)
+	slOpts := treeSymlinkOpts(c.TreeSymlinkOpts, is.SymlinkBehavior)
 	for _, i := range is.VirtualInputs {
 		if i.Path == "" {
 			return digest.Empty, nil, nil, errors.New("empty Path in VirtualInputs")
 		}
-		absPath := filepath.Join(execRoot, i.Path)
-		normPath, remoteNormPath, err := getExecRootRelPaths(absPath, execRoot, workingDir, remoteWorkingDir)
+		path := i.Path
+		if slOpts.Preserved {
+			evaledPath, parentSymlinks, err := evalParentSymlinks(execRoot, path, slOpts.MaterializeOutsideExecRoot, cache)
+			log.V(3).Infof("ComputeMerkleTree.VirtualInput: path=%s, evaled=%s, parentSymlinks=%v, err=%v", path, evaledPath, parentSymlinks, err)
+			if err != nil {
+				return digest.Empty, nil, nil, err
+			}
+			path = evaledPath
+			if err := loadIntermediateSymlinks(parentSymlinks, execRoot, workingDir, remoteWorkingDir, cache, fs); err != nil {
+				return digest.Empty, nil, nil, err
+			}
+		}
+		normPath, remoteNormPath, err := getExecRootRelPaths(path, execRoot, workingDir, remoteWorkingDir)
 		if err != nil {
 			return digest.Empty, nil, nil, err
 		}
@@ -306,7 +448,7 @@ func (c *Client) ComputeMerkleTree(ctx context.Context, execRoot, workingDir, re
 			nodeProperties: np,
 		}
 	}
-	if err := loadFiles(execRoot, workingDir, remoteWorkingDir, is.InputExclusions, is.Inputs, fs, cache, treeSymlinkOpts(c.TreeSymlinkOpts, is.SymlinkBehavior), is.InputNodeProperties); err != nil {
+	if err := loadFiles(execRoot, workingDir, remoteWorkingDir, is.InputExclusions, is.Inputs, fs, cache, slOpts, is.InputNodeProperties); err != nil {
 		return digest.Empty, nil, nil, err
 	}
 	ft, err := buildTree(fs)
@@ -411,7 +553,7 @@ func packageTree(t *treeNode, stats *TreeStats, prefix string, tree map[string]d
 		// A node can have exactly one of file/symlink/emptyDirectoryMarker.
 		if n.file != nil {
 			dg := n.file.ue.Digest
-			dir.Files = append(dir.Files, &repb.FileNode{Name: name, Digest: dg.ToProto(), IsExecutable: n.file.isExecutable, NodeProperties: n.nodeProperties})
+			dir.Files = append(dir.Files, &repb.FileNode{Name: name, Digest: dg.ToProto(), IsExecutable: n.file.isExecutable, NodeProperties: command.NodePropertiesToAPI(n.nodeProperties)})
 			blobs[dg] = n.file.ue
 			stats.InputFiles++
 			stats.TotalInputBytes += dg.Size
@@ -421,7 +563,7 @@ func packageTree(t *treeNode, stats *TreeStats, prefix string, tree map[string]d
 			continue
 		}
 		if n.symlink != nil {
-			dir.Symlinks = append(dir.Symlinks, &repb.SymlinkNode{Name: name, Target: n.symlink.target, NodeProperties: n.nodeProperties})
+			dir.Symlinks = append(dir.Symlinks, &repb.SymlinkNode{Name: name, Target: n.symlink.target, NodeProperties: command.NodePropertiesToAPI(n.nodeProperties)})
 			stats.InputSymlinks++
 		}
 	}
@@ -570,12 +712,12 @@ func packageDirectories(t *treeNode) (root *repb.Directory, files map[digest.Dig
 		// A node can have exactly one of file/symlink/emptyDirectoryMarker.
 		if n.file != nil {
 			dg := n.file.ue.Digest
-			root.Files = append(root.Files, &repb.FileNode{Name: name, Digest: dg.ToProto(), IsExecutable: n.file.isExecutable, NodeProperties: n.nodeProperties})
+			root.Files = append(root.Files, &repb.FileNode{Name: name, Digest: dg.ToProto(), IsExecutable: n.file.isExecutable, NodeProperties: command.NodePropertiesToAPI(n.nodeProperties)})
 			files[dg] = n.file.ue
 			continue
 		}
 		if n.symlink != nil {
-			root.Symlinks = append(root.Symlinks, &repb.SymlinkNode{Name: name, Target: n.symlink.target, NodeProperties: n.nodeProperties})
+			root.Symlinks = append(root.Symlinks, &repb.SymlinkNode{Name: name, Target: n.symlink.target, NodeProperties: command.NodePropertiesToAPI(n.nodeProperties)})
 		}
 	}
 	sort.Slice(root.Files, func(i, j int) bool { return root.Files[i].Name < root.Files[j].Name })
@@ -587,7 +729,7 @@ func packageDirectories(t *treeNode) (root *repb.Directory, files map[digest.Dig
 // ComputeOutputsToUpload transforms the provided local output paths into uploadable Chunkers.
 // The paths have to be relative to execRoot.
 // It also populates the remote ActionResult, packaging output directories as trees where required.
-func (c *Client) ComputeOutputsToUpload(execRoot, workingDir string, paths []string, cache filemetadata.Cache, sb command.SymlinkBehaviorType, nodeProperties map[string]*repb.NodeProperties) (map[digest.Digest]*uploadinfo.Entry, *repb.ActionResult, error) {
+func (c *Client) ComputeOutputsToUpload(execRoot, workingDir string, paths []string, cache filemetadata.Cache, sb command.SymlinkBehaviorType, nodeProperties map[string]*cpb.NodeProperties) (map[digest.Digest]*uploadinfo.Entry, *repb.ActionResult, error) {
 	outs := make(map[digest.Digest]*uploadinfo.Entry)
 	resPb := &repb.ActionResult{}
 	for _, path := range paths {
@@ -600,6 +742,9 @@ func (c *Client) ComputeOutputsToUpload(execRoot, workingDir string, paths []str
 			if e, ok := meta.Err.(*filemetadata.FileError); ok && e.IsNotFound {
 				continue // Ignore missing outputs.
 			}
+			if shouldIgnoreErr(meta.Err) {
+				continue
+			}
 			return nil, nil, meta.Err
 		}
 		normPath, err := filepath.Rel(filepath.Join(execRoot, workingDir), absPath)
@@ -610,7 +755,7 @@ func (c *Client) ComputeOutputsToUpload(execRoot, workingDir string, paths []str
 			// A regular file.
 			ue := uploadinfo.EntryFromFile(meta.Digest, absPath)
 			outs[meta.Digest] = ue
-			resPb.OutputFiles = append(resPb.OutputFiles, &repb.OutputFile{Path: normPath, Digest: meta.Digest.ToProto(), IsExecutable: meta.IsExecutable, NodeProperties: nodeProperties[normPath]})
+			resPb.OutputFiles = append(resPb.OutputFiles, &repb.OutputFile{Path: normPath, Digest: meta.Digest.ToProto(), IsExecutable: meta.IsExecutable, NodeProperties: command.NodePropertiesToAPI(nodeProperties[normPath])})
 			continue
 		}
 		// A directory.

@@ -128,7 +128,8 @@ var _ Loggable = (*State)(nil)
 func (s *State) End(err error) {
 	var message string
 	s.mutate(func() bool {
-		s.buildPb.Status, message = computePanicStatus(err)
+		s.buildPb.Output.Status, message = computePanicStatus(err)
+		s.buildPb.Status = s.buildPb.Output.Status
 		s.buildPb.EndTime = timestamppb.New(clock.Now(s.ctx))
 
 		for logName, closer := range s.logClosers {
@@ -147,11 +148,11 @@ func (s *State) End(err error) {
 		s.sendCh.CloseAndDrain(s.ctx)
 	}
 
-	if s.logsink == nil || s.buildPb.Status != bbpb.Status_SUCCESS {
+	if s.logsink == nil || s.buildPb.Output.Status != bbpb.Status_SUCCESS {
 		// If we're panicking, we need to log. In a situation where we have a log
 		// sink (i.e. a real build), all other information is already reflected via
 		// the Build message itself.
-		logStatus(s.ctx, s.buildPb.Status, message, s.buildPb.SummaryMarkdown)
+		logStatus(s.ctx, s.buildPb.Output.Status, message, s.buildPb.SummaryMarkdown)
 	}
 
 	s.ctxCloser()
@@ -165,30 +166,33 @@ func (s *State) End(err error) {
 //   - `dedupedName` - the deduplicated version of `name`
 //   - `relLdName` - The logdog stream name, relative to this process'
 //     LOGDOG_NAMESPACE, suitable for use with s.state.logsink.
-func (s *State) addLog(name string, openStream func(dedupedName string, relLdName ldTypes.StreamName) io.Closer) {
-	relLdName := ""
+func (s *State) addLog(name string, openStream func(dedupedName string, relLdName ldTypes.StreamName) io.Closer) *bbpb.Log {
+	var logRef *bbpb.Log
 	s.mutate(func() bool {
 		name = s.logNames.resolveName(name)
-		relLdName = fmt.Sprintf("log/%d", len(s.buildPb.Output.Logs))
-		s.buildPb.Output.Logs = append(s.buildPb.Output.Logs, &bbpb.Log{
+		relLdName := fmt.Sprintf("log/%d", len(s.buildPb.Output.Logs))
+		logRef = &bbpb.Log{
 			Name: name,
 			Url:  relLdName,
-		})
+		}
+		s.buildPb.Output.Logs = append(s.buildPb.Output.Logs, logRef)
 		if closer := openStream(name, ldTypes.StreamName(relLdName)); closer != nil {
 			s.logClosers[relLdName] = closer.Close
 		}
 		return true
 	})
+	return logRef
 }
 
-// Log creates a new build-level line-oriented text log stream with the given name.
+// Log creates a new step-level line-oriented text log stream with the given name.
+// Returns a Log value which can be written to directly, but also provides additional
+// information about the log itself.
 //
 // The stream will close when the state is End'd.
-func (s *State) Log(name string, opts ...streamclient.Option) io.Writer {
-	var ret io.WriteCloser
-
+func (s *State) Log(name string, opts ...streamclient.Option) *Log {
 	if ls := s.logsink; ls != nil {
-		s.addLog(name, func(name string, relLdName ldTypes.StreamName) io.Closer {
+		var ret io.WriteCloser
+		logRef := s.addLog(name, func(name string, relLdName ldTypes.StreamName) io.Closer {
 			var err error
 			ret, err = ls.NewStream(s.ctx, relLdName, opts...)
 			if err != nil {
@@ -196,9 +200,18 @@ func (s *State) Log(name string, opts ...streamclient.Option) io.Writer {
 			}
 			return ret
 		})
+		var infra *bbpb.BuildInfra_LogDog
+		if b := s.Build(); b != nil {
+			infra = b.GetInfra().GetLogdog()
+		}
+		return &Log{
+			Writer:    ret,
+			ref:       logRef,
+			namespace: s.logsink.GetNamespace().AsNamespace(),
+			infra:     infra,
+		}
 	}
-
-	return ret
+	return nil
 }
 
 // LogDatagram creates a new build-level datagram log stream with the given name.
@@ -286,7 +299,7 @@ func (s *State) excludeCopy(cb func() bool) {
 		s.buildPbMu.RLock()
 		defer s.buildPbMu.RUnlock()
 
-		if protoutil.IsEnded(s.buildPb.Status) {
+		if protoutil.IsEnded(s.buildPb.Output.Status) {
 			panic(errors.New("cannot mutate ended build"))
 		}
 	}
@@ -304,7 +317,7 @@ func (s *State) mutate(cb func() bool) {
 		s.buildPbMu.Lock()
 		defer s.buildPbMu.Unlock()
 
-		if protoutil.IsEnded(s.buildPb.Status) {
+		if protoutil.IsEnded(s.buildPb.Output.Status) {
 			panic(errors.New("cannot mutate ended build"))
 		}
 	}
@@ -314,7 +327,7 @@ func (s *State) mutate(cb func() bool) {
 	}
 }
 
-func (s *State) registerStep(step *bbpb.Step) (passthrough *bbpb.Step, relLogPrefix, logPrefix string) {
+func (s *State) registerStep(step *bbpb.Step) (passthrough *bbpb.Step, logNamespace, logSuffix string) {
 	passthrough = step
 	if s == nil {
 		return
@@ -323,15 +336,11 @@ func (s *State) registerStep(step *bbpb.Step) (passthrough *bbpb.Step, relLogPre
 	s.mutate(func() bool {
 		step.Name = s.stepNames.resolveName(step.Name)
 		s.buildPb.Steps = append(s.buildPb.Steps, step)
-		relLogPrefix = fmt.Sprintf("step/%d", len(s.buildPb.Steps)-1)
+		logSuffix = fmt.Sprintf("step/%d", len(s.buildPb.Steps)-1)
 
 		return true
 	})
-
-	logPrefix = relLogPrefix
-	if ns := string(s.logsink.GetNamespace()); ns != "" {
-		logPrefix = fmt.Sprintf("%s/%s", ns, relLogPrefix)
-	}
+	logNamespace = string(s.logsink.GetNamespace())
 
 	return
 }

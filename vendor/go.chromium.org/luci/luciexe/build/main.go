@@ -181,7 +181,7 @@ func main(ctx context.Context, args []string, stdin io.Reader, inputMsg proto.Me
 	}
 
 	runUserCb(ictx, userArgs, state, cb)
-	if state.buildPb.Status != bbpb.Status_SUCCESS {
+	if state.buildPb.Output.Status != bbpb.Status_SUCCESS {
 		return errNonSuccess
 	}
 	return nil

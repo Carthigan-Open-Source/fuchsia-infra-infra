@@ -173,7 +173,8 @@ type Client struct {
 	// UnifiedDownloadTickDuration specifies how often the unified download daemon flushes the pending requests.
 	UnifiedDownloadTickDuration UnifiedDownloadTickDuration
 	// TreeSymlinkOpts controls how symlinks are handled when constructing a tree.
-	TreeSymlinkOpts     *TreeSymlinkOpts
+	TreeSymlinkOpts *TreeSymlinkOpts
+
 	serverCaps          *repb.ServerCapabilities
 	useBatchOps         UseBatchOps
 	casConcurrency      int64
@@ -186,7 +187,7 @@ type Client struct {
 	creds               credentials.PerRPCCredentials
 	uploadOnce          sync.Once
 	downloadOnce        sync.Once
-	batchCompression    bool
+	useBatchCompression UseBatchCompression
 }
 
 const (
@@ -389,6 +390,15 @@ func (u UseBatchOps) Apply(c *Client) {
 	c.useBatchOps = u
 }
 
+// UseBatchCompression is currently set to true when the server has
+// SupportedBatchUpdateCompressors capability and supports ZSTD compression.
+type UseBatchCompression bool
+
+// Apply sets the batchCompression flag on a client.
+func (u UseBatchCompression) Apply(c *Client) {
+	c.useBatchCompression = u
+}
+
 // CASConcurrency is the number of simultaneous requests that will be issued for CAS upload and
 // download operations.
 type CASConcurrency int
@@ -440,8 +450,10 @@ func (p *PerRPCCreds) Apply(c *Client) {
 	c.creds = p.Creds
 }
 
+// UseCASNG is a feature flag for the casng package.
 type UseCASNG bool
 
+// Apply sets the feature flag value in the Client.
 func (o UseCASNG) Apply(c *Client) {
 	c.useCasNg = bool(o)
 }
@@ -698,7 +710,7 @@ func NewClient(ctx context.Context, instanceName string, params DialParams, opts
 	conn, authUsed, err := Dial(ctx, params.Service, params)
 	casConn := conn
 	if params.CASService != "" && params.CASService != params.Service {
-		log.Infof("Connecting to CAS service %s", params.Service)
+		log.Infof("Connecting to CAS service %s", params.CASService)
 		casConn, authUsed, err = Dial(ctx, params.CASService, params)
 	}
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -370,6 +369,9 @@ MainLoop:
 // RepeatCtx calls the provided function 'fn' immediately and then in intervals
 // defined by 'interval'. If the given context is canceled, the iteration stops.
 func RepeatCtx(ctx context.Context, interval time.Duration, fn func(ctx context.Context)) {
+	if interval <= 0 {
+		return
+	}
 	ticker := time.NewTicker(interval)
 	done := ctx.Done()
 	defer ticker.Stop()
@@ -631,7 +633,7 @@ func WithWriteFile(file string, writeFn func(io.Writer) error) error {
 	}
 
 	tempBase := filepath.Base(file)
-	f, err := ioutil.TempFile(dir, tempBase)
+	f, err := os.CreateTemp(dir, tempBase)
 	if err != nil {
 		return skerr.Wrapf(err, "creating temporary file %q in WithWriteFile for %q", tempBase, file)
 	}
