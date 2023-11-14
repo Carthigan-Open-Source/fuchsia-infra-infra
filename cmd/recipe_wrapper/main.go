@@ -218,28 +218,41 @@ func pkgsInDir(ctx context.Context, dir string) ([]*cipd.PkgFile, error) {
 	return pkgs, nil
 }
 
+// uploadAttestations will upload attestations to SCILo, then attach them as metadata to the CIPD packages.
 func uploadAttestations(ctx context.Context, env *buildEnv, stmtBundles []*cipd.StmtBundle) error {
 	if !env.attestationShouldUpload {
+		logging.Infof(ctx, "Attestation skipped, builder does not have `upload_bcid_attestation` set")
 		return nil
 	}
 
+	if err := uploadToSCILo(ctx, stmtBundles); err != nil {
+		return fmt.Errorf("unable to upload attestations to SCILo: %v", err)
+	}
+	// Attestations aren't valid if they didn't go in to SCILo, so only attach them as metadata _after_
+	// SCILo has accepted them.
+	if err := attachAttestations(ctx, stmtBundles); err != nil {
+		return fmt.Errorf("unable to attach attestations: %v", err)
+	}
+
+	return nil
+}
+
+func uploadToSCILo(ctx context.Context, stmtBundles []*cipd.StmtBundle) error {
 	for _, sb := range stmtBundles {
 		logging.Infof(ctx, "Uploading attestation for %v | %v:\n%+v",
 			sb.Package.PackageName, sb.Package.InstanceID, sb.Bundle)
 
-		if env.attestationShouldUpload {
-			_, err := bcid.UploadBundle(ctx, sb.Statement, sb.Bundle)
-			if err != nil {
-				return err
-			}
+		_, err := bcid.UploadToSCILo(ctx, sb.Statement, sb.Bundle)
+		if err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-func attachAttestations(ctx context.Context, env *buildEnv, bundles []*cipd.StmtBundle) error {
-	for _, sb := range bundles {
+func attachAttestations(ctx context.Context, stmtBundles []*cipd.StmtBundle) error {
+	for _, sb := range stmtBundles {
 		logging.Infof(ctx, "Attaching attestation for %v | %v:\n%+v",
 			sb.Package.PackageName, sb.Package.InstanceID, sb.Bundle)
 		jsb, err := json.Marshal(sb.Bundle)
@@ -268,13 +281,10 @@ func attest(ctx context.Context, env *buildEnv) error {
 		return err
 	}
 
-	logging.Infof(ctx, "Attesting %v packages", len(pkgs))
+	logging.Infof(ctx, "Inspecting %v packages for attestation...", len(pkgs))
 	stmtBundles, errs := cipd.AttestPkgs(pkgs, bcid.ProdKeyID)
 	if len(errs) != 0 {
 		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
-	}
-	if err := attachAttestations(ctx, env, stmtBundles); err != nil {
-		return fmt.Errorf("unable to attach attestations: %v", err)
 	}
 	if err := uploadAttestations(ctx, env, stmtBundles); err != nil {
 		return fmt.Errorf("unable to upload attestations: %v", err)

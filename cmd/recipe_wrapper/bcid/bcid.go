@@ -203,16 +203,16 @@ type SCILoResp struct {
 	VerificationSummary string `json:"verificationSummary"`
 }
 
-// UploadBundle uploads the bundle to BCID using default values.
-func UploadBundle(ctx context.Context, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
+// UploadToSCILo uploads the bundle to SCILo using default values.
+func UploadToSCILo(ctx context.Context, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
 	ts, err := LUCITokenSource(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return UploadBundleToEndpoint(ctx, sciloEndpoint, ts, stmt, bundle)
+	return UploadToSCILoEndpoint(ctx, sciloEndpoint, ts, stmt, bundle)
 }
 
-func UploadBundleToEndpoint(ctx context.Context,
+func UploadToSCILoEndpoint(ctx context.Context,
 	endpoint string, tokenSource oauth2.TokenSource, stmt *spb.Statement, bundle *InTotoBundle) (*SCILoResp, error) {
 	token, err := tokenSource.Token()
 	if err != nil {

@@ -250,7 +250,7 @@ func TestUploadBundle(t *testing.T) {
 			if err != nil {
 				t.Fatalf("couldn't create statement from subject: %v", err)
 			}
-			resp, err := UploadBundleToEndpoint(
+			resp, err := UploadToSCILoEndpoint(
 				context.Background(),
 				ts.URL,
 				&testTokenSource{},
