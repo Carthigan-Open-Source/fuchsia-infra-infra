@@ -16,6 +16,7 @@ import (
 	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/logging"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/env"
 )
 
 const (
@@ -97,7 +98,7 @@ type StmtBundle struct {
 
 // AttestPkgs searches for packages that were registered to CIPD and
 // generates attestations for them.
-func AttestPkgs(pkgs []*PkgFile, keyID string) ([]*StmtBundle, []error) {
+func AttestPkgs(pkgs []*PkgFile, keyID string, buildEnv *env.Build) ([]*StmtBundle, []error) {
 	var stmtBundles []*StmtBundle
 	var errs []error
 	for _, pkg := range pkgs {
@@ -111,7 +112,7 @@ func AttestPkgs(pkgs []*PkgFile, keyID string) ([]*StmtBundle, []error) {
 		stmt, err := bcid.NewStmt(&bcid.Subject{
 			Pkg:  pkg.AsPin(),
 			Data: data,
-		})
+		}, buildEnv)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("can't create statement for package %q: %v", pkg, err))
 			continue

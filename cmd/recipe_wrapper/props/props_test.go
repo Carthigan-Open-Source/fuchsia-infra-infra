@@ -47,7 +47,7 @@ func TestGetStringInputProperty(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			build := buildWithProperties(t, test.props)
-			value, err := GetStringInputProperty(build, "string")
+			value, err := String(build, "string")
 			if err == nil {
 				if test.expectErr {
 					t.Fatalf("expected error, got nil")
@@ -95,7 +95,7 @@ func TestGetBoolInputProperty(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			build := buildWithProperties(t, test.props)
-			value, err := GetBoolInputProperty(build, "bool")
+			value, err := Bool(build, "bool")
 			if err == nil {
 				if test.expectErr {
 					t.Fatalf("expected error, got nil")
@@ -141,7 +141,7 @@ func TestSetInputProperty(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			build := buildWithProperties(t, test.props)
-			err := SetInputProperty(build, test.key, test.value)
+			err := SetBuildInputProperty(build, test.key, test.value)
 			if err == nil {
 				if test.expectErr {
 					t.Fatalf("expected error, got nil")
@@ -149,7 +149,7 @@ func TestSetInputProperty(t *testing.T) {
 			} else if !test.expectErr {
 				t.Fatalf("got unexpected error: %s", err)
 			}
-			gotValue, err := GetStringInputProperty(build, test.key)
+			gotValue, err := String(build, test.key)
 			if err == nil {
 				if test.expectErr {
 					t.Fatalf("expected error, got nil")
@@ -212,7 +212,7 @@ func TestGetProtoInputProperty(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			build := buildWithProperties(t, test.props)
 			casRef := &apipb.CASReference{}
-			if err := GetProtoInputProperty(build, test.key, casRef); err != nil {
+			if err := Proto(build, test.key, casRef); err != nil {
 				t.Fatal(err)
 			}
 			if diff := cmp.Diff(test.expected, casRef, protocmp.Transform()); diff != "" {

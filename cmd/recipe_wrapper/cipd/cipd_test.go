@@ -19,7 +19,11 @@ import (
 	"go.chromium.org/luci/grpc/prpc"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/env"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/recipes"
 )
+
+var buildEnv = &env.Build{RecipesExe: &recipes.Repo{}}
 
 func TestAttestPkgs(t *testing.T) {
 	_, pathErr := exec.LookPath("attestation_tool")
@@ -38,7 +42,7 @@ func TestAttestPkgs(t *testing.T) {
 			InstanceID:  "bar",
 			Path:        tmpfile.Name(),
 		},
-	}, bcid.TestKeyID)
+	}, bcid.TestKeyID, buildEnv)
 	if errs != nil {
 		t.Errorf("got errors: %+v, want nil error", errs)
 	}

@@ -21,6 +21,7 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/logging"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/env"
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/encoding/protojson"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -115,7 +116,7 @@ type Subject struct {
 	Data io.Reader
 }
 
-func NewStmt(subject *Subject) (*spb.Statement, error) {
+func NewStmt(subject *Subject, buildEnv *env.Build) (*spb.Statement, error) {
 	if subject == nil {
 		return nil, errors.New("subject cannot be nil")
 	}
@@ -144,7 +145,7 @@ func NewStmt(subject *Subject) (*spb.Statement, error) {
 			// The spec is unclear whether this field can be included empty.
 			"externalParameters": map[string]any{
 				"buildConfigSource": map[string]any{
-					"repository": "git+https://fuchsia.googlesource.com/infra/recipes",
+					"repository": fmt.Sprintf("git+%s@%s", buildEnv.RecipesExe.Repo(), buildEnv.RecipesExe.SHA1()),
 					"path":       "recipes.py",
 				},
 			},

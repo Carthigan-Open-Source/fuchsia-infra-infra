@@ -27,6 +27,7 @@ import (
 
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/cipd"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/env"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/recipes"
 )
@@ -66,18 +67,10 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 	return stream.WriteDatagram(outputData)
 }
 
-type buildEnv struct {
-	environ                 []string
-	recipesExe              recipes.RecipesExe
-	build                   *buildbucketpb.Build
-	deferredStepsDir        string
-	attestationShouldUpload bool
-}
-
 // initEnvironment sets up the environment with recipes, Python 2 etc.
 // Returns particulars about the environment created as well as a cleanup function
 // that the caller should run when the environment is no longer needed.
-func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
+func initEnvironment(ctx context.Context) (*env.Build, func(), error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, nil, err
@@ -100,7 +93,7 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 	// Ideally this input property would be read in main() only (same as flags),
 	// but at this point it's simpler not to worry about it and just wait to
 	// delete this whole block.
-	noPy2, err := props.GetBoolInputProperty(build, "no_python2")
+	noPy2, err := props.Bool(build, "no_python2")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -130,11 +123,11 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't create a deferred steps temp dir: %v", err)
 	}
-	if err := props.SetInputProperty(build, "$fuchsia/recipe_wrapper",
+	if err := props.SetBuildInputProperty(build, "$fuchsia/recipe_wrapper",
 		map[string]any{"deferred_steps_dir": deferredStepsDir}); err != nil {
 		return nil, nil, fmt.Errorf("couldn't set `deferred_steps_dir` property: %v", err)
 	}
-	shouldUpload, err := props.GetBoolInputProperty(build, "upload_bcid_attestation")
+	shouldUpload, err := props.Bool(build, "upload_bcid_attestation")
 	if err != nil {
 		logging.Infof(ctx, "couldn't find upload_bcid_attestation property, assuming false")
 		shouldUpload = false
@@ -142,12 +135,12 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 
 	logging.Infof(ctx, "Initialized execution environment to:\n%+v", os.Environ())
 
-	return &buildEnv{
-			environ:                 os.Environ(),
-			recipesExe:              exe,
-			build:                   build,
-			deferredStepsDir:        deferredStepsDir,
-			attestationShouldUpload: shouldUpload,
+	return &env.Build{
+			Environ:                 os.Environ(),
+			RecipesExe:              exe,
+			Build:                   build,
+			DeferredStepsDir:        deferredStepsDir,
+			AttestationShouldUpload: shouldUpload,
 		}, func() {
 			// No need to check errors here, trashing temp files is best effort.
 			os.RemoveAll(recipesDir)
@@ -156,8 +149,8 @@ func initEnvironment(ctx context.Context) (*buildEnv, func(), error) {
 		}, err
 }
 
-func runRecipe(ctx context.Context, env *buildEnv) error {
-	commandLine, err := env.recipesExe.LuciexeCommand()
+func runRecipe(ctx context.Context, buildEnv *env.Build) error {
+	commandLine, err := buildEnv.RecipesExe.LuciexeCommand()
 	if err != nil {
 		return err
 	}
@@ -167,8 +160,8 @@ func runRecipe(ctx context.Context, env *buildEnv) error {
 	cmd := exec.CommandContext(ctx, commandLine[0], commandLine[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = env.environ
-	inputData, err := proto.Marshal(env.build)
+	cmd.Env = buildEnv.Environ
+	inputData, err := proto.Marshal(buildEnv.Build)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %w", err)
 	}
@@ -219,8 +212,8 @@ func pkgsInDir(ctx context.Context, dir string) ([]*cipd.PkgFile, error) {
 }
 
 // uploadAttestations will upload attestations to SCILo, then attach them as metadata to the CIPD packages.
-func uploadAttestations(ctx context.Context, env *buildEnv, stmtBundles []*cipd.StmtBundle) error {
-	if !env.attestationShouldUpload {
+func uploadAttestations(ctx context.Context, buildEnv *env.Build, stmtBundles []*cipd.StmtBundle) error {
+	if !buildEnv.AttestationShouldUpload {
 		logging.Infof(ctx, "Attestation skipped, builder does not have `upload_bcid_attestation` set")
 		return nil
 	}
@@ -271,22 +264,22 @@ func attachAttestations(ctx context.Context, stmtBundles []*cipd.StmtBundle) err
 	return nil
 }
 
-func attest(ctx context.Context, env *buildEnv) error {
+func attest(ctx context.Context, buildEnv *env.Build) error {
 	if !bcid.CanAttestPlatform() {
 		logging.Infof(ctx, "Unsupported attestation platform: %v/%v", runtime.GOOS, runtime.GOARCH)
 		return nil
 	}
-	pkgs, err := pkgsInDir(ctx, env.deferredStepsDir)
+	pkgs, err := pkgsInDir(ctx, buildEnv.DeferredStepsDir)
 	if err != nil {
 		return err
 	}
 
 	logging.Infof(ctx, "Inspecting %v packages for attestation...", len(pkgs))
-	stmtBundles, errs := cipd.AttestPkgs(pkgs, bcid.ProdKeyID)
+	stmtBundles, errs := cipd.AttestPkgs(pkgs, bcid.ProdKeyID, buildEnv)
 	if len(errs) != 0 {
 		return fmt.Errorf("AttestPkgs returned errors: %v", joinErrs(errs))
 	}
-	if err := uploadAttestations(ctx, env, stmtBundles); err != nil {
+	if err := uploadAttestations(ctx, buildEnv, stmtBundles); err != nil {
 		return fmt.Errorf("unable to upload attestations: %v", err)
 	}
 

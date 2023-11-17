@@ -24,6 +24,8 @@ import (
 	spb "github.com/in-toto/attestation/go/v1"
 	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/logging/gologger"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/env"
+	"go.fuchsia.dev/infra/cmd/recipe_wrapper/recipes"
 	"golang.org/x/oauth2"
 )
 
@@ -39,6 +41,8 @@ func ctx() context.Context {
 // These are read from a test data file because the line lengths are enormous.
 var fakeInTotoOutput []byte
 var fakeVerificationResponse []byte
+
+var buildEnv = &env.Build{RecipesExe: &recipes.Repo{}}
 
 type testAttestOutputter struct{}
 
@@ -83,7 +87,7 @@ func TestAttest(t *testing.T) {
 	stmt, err := NewStmt(&Subject{Pkg: &common.Pin{
 		PackageName: "fuchsia/sdk/core/linux-amd64",
 		InstanceID:  "NubrCS3MOEEOGG1aPZJnyK3AjZnPMTVC6Of5leb7vHkC"},
-		Data: strings.NewReader("")})
+		Data: strings.NewReader("")}, buildEnv)
 	if err != nil {
 		t.Fatalf("can't initialize statement")
 	}
@@ -134,7 +138,7 @@ func TestNewStmtWithZip(t *testing.T) {
 			InstanceID:  "instance_id",
 		},
 		Data: buf,
-	})
+	}, buildEnv)
 	if err != nil {
 		t.Errorf("got %q, want nil err", err)
 	}
@@ -159,6 +163,36 @@ func TestNewStmtWithZip(t *testing.T) {
 		cmpopts.IgnoreUnexported(spb.Statement{}),
 		cmpopts.IgnoreUnexported(spb.ResourceDescriptor{})); diff != "" || stmt.Predicate == nil {
 		t.Errorf("got diff, want no diff: Diff:\n%v", diff)
+	}
+}
+
+type repo struct {
+	repo, sha string
+}
+
+func (r *repo) LuciexeCommand() ([]string, error) {
+	return nil, nil
+}
+func (r *repo) Repo() string { return r.repo }
+func (r *repo) SHA1() string { return r.sha }
+
+func TestNewStmtConfigSource(t *testing.T) {
+	got, err := NewStmt(&Subject{
+		Pkg:  &common.Pin{PackageName: "Foo", InstanceID: "Bar"},
+		Data: strings.NewReader("foo"),
+	}, &env.Build{RecipesExe: &repo{repo: "foo", sha: "123456"}})
+	if err != nil {
+		t.Fatalf("unable to construct new statement: %v", err)
+	}
+
+	want := "git+foo@123456"
+	// No, there is no better way to navigate through this structure.
+	// Yes, it sucks.
+	if got.Predicate.GetFields()["buildDefinition"].
+		GetStructValue().GetFields()["externalParameters"].
+		GetStructValue().GetFields()["buildConfigSource"].
+		GetStructValue().GetFields()["repository"].GetStringValue() != want {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
@@ -246,7 +280,7 @@ func TestUploadBundle(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			stmt, err := NewStmt(test.subject)
+			stmt, err := NewStmt(test.subject, buildEnv)
 			if err != nil {
 				t.Fatalf("couldn't create statement from subject: %v", err)
 			}

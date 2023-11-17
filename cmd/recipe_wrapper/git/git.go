@@ -88,7 +88,7 @@ func EnsureGitilesCommit(ctx context.Context, build *buildbucketpb.Build) error 
 	if build.Input.GitilesCommit != nil {
 		return nil
 	}
-	fallbackRemote, err := props.GetStringInputProperty(build, "recipe_integration_remote")
+	fallbackRemote, err := props.String(build, "recipe_integration_remote")
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func CheckoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 	if err != nil {
 		return integrationDir, err
 	}
-	if err := props.SetInputProperty(build, "integration_base_revision", integrationBaseRevision); err != nil {
+	if err := props.SetBuildInputProperty(build, "integration_base_revision", integrationBaseRevision); err != nil {
 		return integrationDir, err
 	}
 	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
@@ -154,11 +154,11 @@ func CheckoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 //
 // If the `integration_base_revision` property is set, use this revision.
 func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.URL, string, error) {
-	recipesHostOverride, err := props.GetStringInputProperty(build, "recipes_host_override")
+	recipesHostOverride, err := props.String(build, "recipes_host_override")
 	if err != nil {
 		return nil, "", err
 	}
-	recipesIntegrationProjectOverride, err := props.GetStringInputProperty(build, "recipes_integration_project_override")
+	recipesIntegrationProjectOverride, err := props.String(build, "recipes_integration_project_override")
 	if err != nil {
 		return nil, "", err
 	}
@@ -167,7 +167,7 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 		return nil, "", err
 	}
 
-	baseRevisionProperty, err := props.GetStringInputProperty(build, "integration_base_revision")
+	baseRevisionProperty, err := props.String(build, "integration_base_revision")
 	if err != nil {
 		return nil, "", err
 	}
@@ -192,7 +192,7 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	// need to choose the correct integration ref to resolve and then resolve
 	// that ref to a revision.
 
-	overrideRef, err := props.GetStringInputProperty(build, "recipes_integration_ref_override")
+	overrideRef, err := props.String(build, "recipes_integration_ref_override")
 	if err != nil {
 		return nil, "", err
 	}

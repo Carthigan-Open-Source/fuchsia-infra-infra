@@ -14,7 +14,7 @@ import (
 )
 
 // Set input property on Build.Input.Properties.
-func SetInputProperty(build *buildbucketpb.Build, key string, value any) error {
+func SetBuildInputProperty(build *buildbucketpb.Build, key string, value any) error {
 	return exe.WriteProperties(build.Input.Properties, map[string]any{
 		key: value,
 	})
@@ -22,7 +22,7 @@ func SetInputProperty(build *buildbucketpb.Build, key string, value any) error {
 
 // Gets string input property from Build.Input.Properties.
 // If property was not set, returns empty string and a nil error.
-func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, error) {
+func String(build *buildbucketpb.Build, key string) (string, error) {
 	var val string
 	if err := exe.ParseProperties(build.Input.Properties, map[string]any{
 		key: &val,
@@ -32,10 +32,10 @@ func GetStringInputProperty(build *buildbucketpb.Build, key string) (string, err
 	return val, nil
 }
 
-// GetBoolInputProperty reads a boolean input property from
+// Bool reads a boolean input property from
 // Build.Input.Properties. If the property is not set, returns false and a nil
 // error.
-func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) {
+func Bool(build *buildbucketpb.Build, key string) (bool, error) {
 	var val bool
 	if err := exe.ParseProperties(build.Input.Properties, map[string]any{
 		key: &val,
@@ -45,10 +45,10 @@ func GetBoolInputProperty(build *buildbucketpb.Build, key string) (bool, error) 
 	return val, nil
 }
 
-// GetProtoInputProperty parses an input property whose value is encoded as
+// Proto parses an input property whose value is encoded as
 // jsonpb. If the property is not set, it will return a nil error and leave the
 // proto message as-is.
-func GetProtoInputProperty(build *buildbucketpb.Build, key string, m proto.Message) error {
+func Proto(build *buildbucketpb.Build, key string, m proto.Message) error {
 	// We can't use `exe.ParseProperties` because it doesn't support parsing a
 	// nested property into a protobuf, so we have to instead retrieve the raw
 	// value ourselves and deserialize it to a proto object.
