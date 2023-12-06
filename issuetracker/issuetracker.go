@@ -52,7 +52,8 @@ type AccessLimit struct {
 }
 
 type IssueComment struct {
-	Comment string `json:"comment"`
+	Comment        string `json:"comment"`
+	FormattingMode string `json:"formattingMode,omitempty"`
 }
 
 // NewIssueTracker creates and returns an IssueTracker instance.

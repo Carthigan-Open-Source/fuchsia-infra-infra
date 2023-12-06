@@ -58,7 +58,8 @@ func createNewIssue(summary, description string, componentID int64) error {
 			},
 		},
 		IssueComment: issuetracker.IssueComment{
-			Comment: description,
+			Comment:        description,
+			FormattingMode: "MARKDOWN",
 		},
 	}
 
