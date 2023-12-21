@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
 
+	"github.com/gorhill/cronexpr"
 	"github.com/maruel/subcommands"
 	"go.fuchsia.dev/infra/cmd/roller-configurator/proto"
 )
@@ -78,6 +82,48 @@ func validate(ctx context.Context, repoRoot string, config *proto.Config) error 
 		if err := toValidate.Validate(ctx, repoRoot); err != nil {
 			return err
 		}
+
+		if schedule := roller.GetSchedule(); schedule != "" {
+			if err := validateSchedule(schedule); err != nil {
+				return err
+			}
+		}
+
+		for _, email := range roller.GetNotifyEmails() {
+			if err := validateEmail(email); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var withIntervalScheduleRE = regexp.MustCompile(`with (\d+\w+) interval`)
+
+func validateSchedule(schedule string) error {
+	if strings.HasPrefix(schedule, "with ") {
+		sm := withIntervalScheduleRE.FindStringSubmatch(schedule)
+		if sm == nil {
+			return fmt.Errorf("invalid schedule %q", schedule)
+		}
+		_, err := time.ParseDuration(sm[1])
+		if err != nil {
+			return fmt.Errorf("invalid duration in schedule %q", schedule)
+		}
+	} else {
+		_, err := cronexpr.Parse(schedule)
+		if err != nil {
+			return fmt.Errorf("invalid cron schedule %q", schedule)
+		}
+	}
+	return nil
+}
+
+func validateEmail(email string) error {
+	// Do a super-basic validity check to make sure it roughly looks like an
+	// email.
+	if strings.Count(email, "@") != 1 {
+		return fmt.Errorf("invalid email %q", email)
 	}
 	return nil
 }

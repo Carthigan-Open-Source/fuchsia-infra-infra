@@ -86,7 +86,8 @@ type Roller struct {
 	//	*Roller_JiriProject
 	//	*Roller_JiriPackages
 	ToRoll isRoller_ToRoll `protobuf_oneof:"to_roll"`
-	// Cron schedule or time interval at which to trigger the roller.
+	// Cron schedule or time interval at which to trigger the roller. All times
+	// are UTC.
 	//
 	// If left unset, the roller will only be triggerable manually.
 	//

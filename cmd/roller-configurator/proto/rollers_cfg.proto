@@ -21,7 +21,8 @@ message Roller {
     JiriPackages jiri_packages = 4;
   }
 
-  // Cron schedule or time interval at which to trigger the roller.
+  // Cron schedule or time interval at which to trigger the roller. All times
+  // are UTC.
   //
   // If left unset, the roller will only be triggerable manually.
   //
@@ -32,7 +33,7 @@ message Roller {
   // Emails to alert when the roller fails.
   repeated string notify_emails = 6;
 
-  // TODO(olivernewman): owner, justification issue URL
+  // TODO(olivernewman): owner, justification issue URL, pause status
 }
 
 // A Git submodule to roll.

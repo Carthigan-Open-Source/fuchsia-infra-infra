@@ -14,6 +14,13 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+var filesWithGitmodules = map[string]string{
+	".gitmodules": `
+		[submodule "path/to/submodule"]
+		url = "https://example.com/asubmodule"
+	`,
+}
+
 func TestValidate_valid(t *testing.T) {
 	t.Parallel()
 
@@ -27,25 +34,21 @@ func TestValidate_valid(t *testing.T) {
 			config: &proto.Config{},
 		},
 		{
-			name: "submodule",
+			name: "submodule with interval schedule",
 			config: &proto.Config{
 				Rollers: []*proto.Roller{
 					{
 						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
 							Path: "path/to/submodule",
 						}},
+						Schedule: "with 24h interval",
 					},
 				},
 			},
-			files: map[string]string{
-				".gitmodules": `
-					[submodule "path/to/submodule"]
-					url = "https://example.com/asubmodule"
-				`,
-			},
+			files: filesWithGitmodules,
 		},
 		{
-			name: "cipd ensure file",
+			name: "cipd ensure file with cron schedule",
 			config: &proto.Config{
 				Rollers: []*proto.Roller{
 					{
@@ -53,6 +56,7 @@ func TestValidate_valid(t *testing.T) {
 							Path: "path/to/cipd.ensure",
 							Ref:  "foo",
 						}},
+						Schedule: "0/20 * * * *",
 					},
 				},
 			},
@@ -61,7 +65,7 @@ func TestValidate_valid(t *testing.T) {
 			},
 		},
 		{
-			name: "jiri project",
+			name: "jiri project with notify emails",
 			config: &proto.Config{
 				Rollers: []*proto.Roller{
 					{
@@ -69,6 +73,10 @@ func TestValidate_valid(t *testing.T) {
 							Manifest: "path/to/manifest",
 							Project:  "project-name",
 						}},
+						NotifyEmails: []string{
+							"foo@example.com",
+							"bar@example.com",
+						},
 					},
 				},
 			},
@@ -133,6 +141,69 @@ func TestValidate_invalid(t *testing.T) {
 				},
 			},
 			err: "entry 0 is missing an entity to roll",
+		},
+		{
+			name: "invalid interval schedule",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
+							Path: "path/to/submodule",
+						}},
+						Schedule: "with blah",
+					},
+				},
+			},
+			files: filesWithGitmodules,
+			err:   `invalid schedule "with blah"`,
+		},
+		{
+			name: "invalid interval schedule duration",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
+							Path: "path/to/submodule",
+						}},
+						Schedule: "with 6f interval",
+					},
+				},
+			},
+			files: filesWithGitmodules,
+			err:   `invalid duration in schedule "with 6f interval"`,
+		},
+		{
+			name: "invalid cron schedule",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
+							Path: "path/to/submodule",
+						}},
+						Schedule: "foo * * * *",
+					},
+				},
+			},
+			files: filesWithGitmodules,
+			err:   `invalid cron schedule "foo * * * *"`,
+		},
+		{
+			name: "invalid notify email",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
+							Path: "path/to/submodule",
+						}},
+						NotifyEmails: []string{
+							"valid@example.com",
+							"not-an-email",
+						},
+					},
+				},
+			},
+			files: filesWithGitmodules,
+			err:   `invalid email "not-an-email"`,
 		},
 		{
 			name: "submodule with no .gitmodules file",
