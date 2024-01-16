@@ -8,11 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/maruel/subcommands"
 	"log"
 	"strings"
 	"time"
 
+	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -98,7 +98,8 @@ func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient
 
 // waitForBuildCompletion waits for the given build to complete, as CI could be
 // on the cusp of completion.
-func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildId int64, buildLink string, fieldMaskPaths []string) (*buildbucketpb.Build, error) {
+func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildID int64, bbHost string, fieldMaskPaths []string) (*buildbucketpb.Build, error) {
+	buildLink := fmt.Sprintf("https://%s/build/%d", bbHost, buildID)
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
@@ -112,13 +113,13 @@ func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.Buil
 	if err := retry.Retry(ctx, retryPolicy, func() error {
 		var err error
 		build, err = buildsClient.GetBuild(ctx, &buildbucketpb.GetBuildRequest{
-			Id:     buildId,
+			Id:     buildID,
 			Fields: &field_mask.FieldMask{Paths: fieldMaskPaths},
 		})
 		if err != nil {
-			return fmt.Errorf("failed to get build %d: %w", buildId, err)
+			return fmt.Errorf("failed to get build %d: %w", buildID, err)
 		}
-		if build.Status == buildbucketpb.Status_STARTED {
+		if !hasEnded(build) {
 			err := buildNotSuccessfulError{
 				msg:    fmt.Sprintf("a finished build is needed to attempt the size diff but got status %s, see %s", build.Status, buildLink),
 				status: build.Status,
@@ -131,6 +132,12 @@ func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.Buil
 		return nil, err
 	}
 	return build, nil
+}
+
+// hasEnded returns whether a build has completed.
+func hasEnded(build *buildbucketpb.Build) bool {
+	bitmasked := build.Status & buildbucketpb.Status_ENDED_MASK
+	return bitmasked > 0
 }
 
 func getBuild(ctx context.Context, c commonFlags, fieldMaskPaths1 []string, fieldMaskPaths2 []string) (*buildbucketpb.Build, error) {
@@ -153,13 +160,5 @@ func getBuild(ctx context.Context, c commonFlags, fieldMaskPaths1 []string, fiel
 		return nil, err
 	}
 
-	buildLink := fmt.Sprintf("https://%s/build/%d", c.bbHost, build.Id)
-	if build.Status == buildbucketpb.Status_STARTED {
-		build, err = waitForBuildCompletion(ctx, buildsClient, build.Id, buildLink, fieldMaskPaths2)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return build, nil
+	return waitForBuildCompletion(ctx, buildsClient, build.Id, c.bbHost, fieldMaskPaths2)
 }
