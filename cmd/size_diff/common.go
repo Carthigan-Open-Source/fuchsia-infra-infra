@@ -16,12 +16,25 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	"go.chromium.org/luci/common/proto/structmask"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
 	"go.chromium.org/luci/grpc/prpc"
 	"go.fuchsia.dev/infra/buildbucket"
-	"google.golang.org/genproto/protobuf/field_mask"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
+
+// buildFieldMask identifies required fields and output properties that should
+// be requested from the Buildbucket API.
+func buildFieldMask(outputProps []string) *buildbucketpb.BuildMask {
+	return &buildbucketpb.BuildMask{
+		Fields: &fieldmaskpb.FieldMask{Paths: []string{
+			"id",
+			"status",
+		}},
+		OutputProperties: []*structmask.StructMask{{Path: outputProps}},
+	}
+}
 
 type commonFlags struct {
 	subcommands.CommandRunBase
@@ -69,7 +82,8 @@ func (c *commonFlags) Parse() error {
 
 // searchForBuild gets the CI build with gitiles commit matching the base
 // commit.
-func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient, builder *buildbucketpb.BuilderID, gitilesRemote, baseCommit string, fieldMaskPaths []string) (*buildbucketpb.Build, error) {
+func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient, builder *buildbucketpb.BuilderID, gitilesRemote, baseCommit string, outputProps []string) (*buildbucketpb.Build, error) {
+	fullBuilderName := fmt.Sprintf("%s/%s/%s", builder.Project, builder.Bucket, builder.Builder)
 	resp, err := buildsClient.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
 		Predicate: &buildbucketpb.BuildPredicate{
 			Builder: builder,
@@ -80,15 +94,15 @@ func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient
 				},
 			},
 		},
-		Fields:   &field_mask.FieldMask{Paths: fieldMaskPaths},
+		Mask:     buildFieldMask(outputProps),
 		PageSize: int32(1),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to query builds for %s: %w", builder.String(), err)
+		return nil, fmt.Errorf("failed to query builds for %s: %w", fullBuilderName, err)
 	}
 	builds := resp.Builds
 	if len(builds) == 0 {
-		return nil, fmt.Errorf("no builds found for %s", builder.String())
+		return nil, fmt.Errorf("no builds found for %s", fullBuilderName)
 	}
 	if len(builds) != 1 {
 		return nil, fmt.Errorf("expected exactly one build, got %d", len(builds))
@@ -98,7 +112,7 @@ func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient
 
 // waitForBuildCompletion waits for the given build to complete, as CI could be
 // on the cusp of completion.
-func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildID int64, bbHost string, fieldMaskPaths []string) (*buildbucketpb.Build, error) {
+func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildID int64, bbHost string, outputProps []string) (*buildbucketpb.Build, error) {
 	buildLink := fmt.Sprintf("https://%s/build/%d", bbHost, buildID)
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
@@ -113,8 +127,8 @@ func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.Buil
 	if err := retry.Retry(ctx, retryPolicy, func() error {
 		var err error
 		build, err = buildsClient.GetBuild(ctx, &buildbucketpb.GetBuildRequest{
-			Id:     buildID,
-			Fields: &field_mask.FieldMask{Paths: fieldMaskPaths},
+			Id:   buildID,
+			Mask: buildFieldMask(outputProps),
 		})
 		if err != nil {
 			return fmt.Errorf("failed to get build %d: %w", buildID, err)
@@ -140,7 +154,7 @@ func hasEnded(build *buildbucketpb.Build) bool {
 	return bitmasked > 0
 }
 
-func getBuild(ctx context.Context, c commonFlags, fieldMaskPaths1 []string, fieldMaskPaths2 []string) (*buildbucketpb.Build, error) {
+func getBuild(ctx context.Context, c commonFlags, outputProps []string) (*buildbucketpb.Build, error) {
 	authClient, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, c.parsedAuthOpts).Client()
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize auth client: %w", err)
@@ -155,10 +169,15 @@ func getBuild(ctx context.Context, c commonFlags, fieldMaskPaths1 []string, fiel
 		return nil, errors.New("builder input is not of the form project/bucket/builder")
 	}
 
-	build, err := searchForBuild(ctx, buildsClient, builder, c.gitilesRemote, c.baseCommit, fieldMaskPaths1)
+	build, err := searchForBuild(ctx, buildsClient, builder, c.gitilesRemote, c.baseCommit, outputProps)
 	if err != nil {
 		return nil, err
 	}
 
-	return waitForBuildCompletion(ctx, buildsClient, build.Id, c.bbHost, fieldMaskPaths2)
+	if hasEnded(build) {
+		// The build has already finished, exit early to avoid an extra RPC
+		// request.
+		return build, err
+	}
+	return waitForBuildCompletion(ctx, buildsClient, build.Id, c.bbHost, outputProps)
 }

@@ -25,6 +25,9 @@ import (
 // returned upon hitting a panic.
 const buildNotSuccessfulExitCode = 20
 
+// The output property containing binary size JSON data.
+const binarySizesOutputProp = "binary_sizes"
+
 type buildNotSuccessfulError struct {
 	msg    string
 	status buildbucketpb.Status
@@ -67,17 +70,7 @@ func (c *ciRun) Parse() error {
 
 func (c *ciRun) main() error {
 	ctx := context.Background()
-	fieldMaskPaths1 := []string{
-		"builds.*.id",
-		"builds.*.status",
-		"builds.*.output.properties.fields.binary_sizes",
-	}
-	fieldMaskPaths2 := []string{
-		"id",
-		"status",
-		"output.properties.fields.binary_sizes",
-	}
-	build, err := getBuild(ctx, c.commonFlags, fieldMaskPaths1, fieldMaskPaths2)
+	build, err := getBuild(ctx, c.commonFlags, []string{binarySizesOutputProp})
 	if err != nil {
 		return err
 	}
@@ -91,10 +84,10 @@ func (c *ciRun) main() error {
 
 	var rawCIBinarySizes map[string]any
 	exe.ParseProperties(build.Output.Properties, map[string]any{
-		"binary_sizes": &rawCIBinarySizes,
+		binarySizesOutputProp: &rawCIBinarySizes,
 	})
 	if len(rawCIBinarySizes) == 0 {
-		return fmt.Errorf("binary_sizes output property is not set, see %s", buildLink)
+		return fmt.Errorf("%q output property is not set, see %s", binarySizesOutputProp, buildLink)
 	}
 	ciBinarySizes, err := sizes.Parse(rawCIBinarySizes)
 	if err != nil {

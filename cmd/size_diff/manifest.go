@@ -17,6 +17,8 @@ import (
 	"go.chromium.org/luci/luciexe/exe"
 )
 
+const assemblyManifestURLOutputProp = "assembly_manifest_url"
+
 func cmdManifest(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "manifest -gitiles-remote <gitiles-remote> -base-commit <sha1> -builder <project/bucket/builder>  -json-output <json-output>",
@@ -47,18 +49,7 @@ func (c *manifestRun) Parse() error {
 
 func (c *manifestRun) main() error {
 	ctx := context.Background()
-
-	fieldMaskPaths1 := []string{
-		"builds.*.id",
-		"builds.*.status",
-		"builds.*.output.properties.fields.assembly_manifest_url",
-	}
-	fieldMaskPaths2 := []string{
-		"id",
-		"status",
-		"output.properties.fields.assembly_manifest_url",
-	}
-	build, err := getBuild(ctx, c.commonFlags, fieldMaskPaths1, fieldMaskPaths2)
+	build, err := getBuild(ctx, c.commonFlags, []string{assemblyManifestURLOutputProp})
 	if err != nil {
 		return err
 	}
@@ -70,9 +61,9 @@ func (c *manifestRun) main() error {
 		}
 	}
 
-	var assembly_manifest_url string
+	var assemblyManifestURL string
 	exe.ParseProperties(build.Output.Properties, map[string]any{
-		"assembly_manifest_url": &assembly_manifest_url,
+		assemblyManifestURLOutputProp: &assemblyManifestURL,
 	})
 
 	out := os.Stdout
@@ -83,7 +74,7 @@ func (c *manifestRun) main() error {
 		}
 		defer out.Close()
 	}
-	data, err := json.MarshalIndent(assembly_manifest_url, "", "  ")
+	data, err := json.MarshalIndent(assemblyManifestURL, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal JSON: %w", err)
 	}
