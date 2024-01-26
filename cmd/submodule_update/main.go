@@ -23,7 +23,6 @@ func main() {
 	subcommands.Register(subcommands.HelpCommand(), "")
 	subcommands.Register(subcommands.FlagsCommand(), "")
 	subcommands.Register(&integrationUpdateCmd{}, "")
-	subcommands.Register(&submoduleUpdateCmd{}, "")
 
 	flag.Parse()
 	os.Exit(int(subcommands.Execute(context.Background())))
