@@ -14,11 +14,6 @@ import (
 	"github.com/google/subcommands"
 )
 
-var (
-	superprojectRoot *string
-	resultPath       *string
-)
-
 func main() {
 	if err := flag.Set("alsologtostderr", "true"); err != nil {
 		log.Fatal(err)

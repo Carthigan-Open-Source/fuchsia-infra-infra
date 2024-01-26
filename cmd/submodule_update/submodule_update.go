@@ -46,7 +46,7 @@ func (p *submoduleUpdateCmd) Validate() error {
 
 func (p *submoduleUpdateCmd) Execute(_ context.Context, _ *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	if err := p.Validate(); err != nil {
-		fmt.Printf("error: %v", err)
+		fmt.Printf("error: %s\n", err)
 		return subcommands.ExitFailure
 	}
 	fmt.Printf("%s %s to revision %s\n", p.operation, p.submodulePath, p.revision)

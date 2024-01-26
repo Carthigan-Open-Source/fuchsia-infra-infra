@@ -111,11 +111,11 @@ func (p *integrationUpdateCmd) ParseJSON() error {
 
 func (p *integrationUpdateCmd) Execute(_ context.Context, _ *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	if err := p.Validate(); err != nil {
-		fmt.Printf("error: %v", err)
+		fmt.Printf("error: %s\n", err)
 		return subcommands.ExitFailure
 	}
 	if err := p.ParseJSON(); err != nil {
-		fmt.Printf("error: %v", err)
+		fmt.Printf("error: %s\n", err)
 		return subcommands.ExitFailure
 	}
 	fmt.Printf("Updating superproject %s to integration.git revision %s on branch %s\n", p.updateConfig.SuperprojectRoot, p.updateConfig.CurrentRevision, p.updateConfig.Branch)
