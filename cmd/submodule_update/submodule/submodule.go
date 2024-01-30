@@ -7,6 +7,7 @@ package submodule
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path"
 	"regexp"
@@ -380,29 +381,29 @@ func UpdateSuperproject(g *gitutil.Git, message string, jiriProjectsPath string,
 
 	gitSubmodules, err := gitSubmodules(g, true)
 	if err != nil {
-		fmt.Errorf("Error getting git submodules %s", err)
+		log.Printf("Error getting git submodules %s", err)
 		return subcommands.ExitFailure
 	}
 
 	jiriSubmodules, err := jiriProjectsToSubmodule(jiriProjectsPath)
 	if err != nil {
-		fmt.Errorf("Error parsing jiri projects %s", err)
+		log.Printf("Error parsing jiri projects %s", err)
 		return subcommands.ExitFailure
 	}
 
 	if err := updateSubmodulesName(g, gitSubmodules, jiriSubmodules); err != nil {
-		fmt.Errorf("Error adding project name to submodule config %s", err)
+		log.Printf("Error adding project name to submodule config %s", err)
 		return subcommands.ExitFailure
 	}
 
 	if err := updateSubmodulesIgnore(g, gitSubmodules, jiriSubmodules); err != nil {
-		fmt.Errorf("Error adding ignore=diry to submodule config %s", err)
+		log.Printf("Error adding ignore=diry to submodule config %s", err)
 		return subcommands.ExitFailure
 	}
 
 	submoduleDiff, err := getDiff(gitSubmodules, jiriSubmodules)
 	if err != nil {
-		fmt.Errorf("Error diffing submodules: %s", err)
+		log.Printf("Error diffing submodules: %s", err)
 		return subcommands.ExitFailure
 	}
 
@@ -410,17 +411,17 @@ func UpdateSuperproject(g *gitutil.Git, message string, jiriProjectsPath string,
 	// Export submodule diff json to output json
 	submoduleDiffJSON, err := json.MarshalIndent(submoduleDiff, "", "  ")
 	if err != nil {
-		fmt.Errorf("failed to marshal submodule diff to JSON: %s", err)
+		log.Printf("failed to marshal submodule diff to JSON: %s", err)
 		return subcommands.ExitFailure
 	}
 
 	if err := os.WriteFile(outputJSONPath, submoduleDiffJSON, 0644); err != nil {
-		fmt.Errorf("Error writing submoduleDiffJSON to jsonoutput: %s", err)
+		log.Printf("Error writing submoduleDiffJSON to jsonoutput: %s", err)
 		return subcommands.ExitFailure
 	}
 
 	if err := updateSuperprojectSubmodules(g, submoduleDiff, superprojectRoot); err != nil {
-		fmt.Errorf("Error updating superproject: %s", err)
+		log.Printf("Error updating superproject: %s", err)
 		return subcommands.ExitFailure
 	}
 
@@ -428,7 +429,7 @@ func UpdateSuperproject(g *gitutil.Git, message string, jiriProjectsPath string,
 	// auto_roller api expects unstaged changes.
 	if !noCommit {
 		if err := g.AddAllFiles(); err != nil {
-			fmt.Errorf("Error adding files to commit %s", err)
+			log.Printf("Error adding files to commit %s", err)
 			return subcommands.ExitFailure
 		}
 
@@ -436,13 +437,13 @@ func UpdateSuperproject(g *gitutil.Git, message string, jiriProjectsPath string,
 		// This prevents empty commits when, for example, only fuchsia.git is updated.
 		files, err := g.FilesWithUncommittedChanges()
 		if err != nil {
-			fmt.Errorf("Error checking for uncommitted files %s", err)
+			log.Printf("Error checking for uncommitted files %s", err)
 			return subcommands.ExitFailure
 		}
 
 		if len(files) != 0 {
 			if err := g.CommitWithMessage(updateCommitMessage(message)); err != nil {
-				fmt.Errorf("Error committing to superproject %s", err)
+				log.Printf("Error committing to superproject %s", err)
 				return subcommands.ExitFailure
 			}
 
