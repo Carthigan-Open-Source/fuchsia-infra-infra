@@ -5,7 +5,8 @@
         "relativePath": "sub1",
         "remote": "sub1_remote",
         "revision": "4c473777b21946176bc7d157d195a29c108da6c6",
-        "manifest": "/usr/local/google/home/iankaz/fuchsia/.jiri_root/update_history/latest"
+        "manifest": "/usr/local/google/home/me/fuchsia/.jiri_root/update_history/latest",
+        "gitsubmoduleof": "fuchsia"
     },
     {
         "name": "sub2",
@@ -13,25 +14,26 @@
         "relativePath": "sub2",
         "remote": "sub2_remote",
         "revision": "cfb431368e1510b1a3f7cfdd70f8ce14aeb3d6e3",
-        "manifest": "/usr/local/google/home/iankaz/fuchsia/.jiri_root/update_history/latest"
+        "manifest": "/usr/local/google/home/me/fuchsia/.jiri_root/update_history/latest",
+        "gitsubmoduleof": "fuchsia"
     },
     {
         "name": "fuchsia",
-        "path": "/usr/local/google/home/iankaz/fuchsia",
+        "path": "/usr/local/google/home/me/fuchsia",
         "relativePath": ".",
         "remote": "https://fuchsia.googlesource.com/fuchsia",
         "revision": "052baf0f73298e11a37a1fb54bcdc4b170f65103",
-        "manifest": "/usr/local/google/home/iankaz/fuchsia/.jiri_root/update_history/latest"
+        "manifest": "/usr/local/google/home/me/fuchsia/.jiri_root/update_history/latest"
     },
     {
         "name": "integration",
-        "path": "/usr/local/google/home/iankaz/fuchsia/integration",
+        "path": "/usr/local/google/home/me/fuchsia/integration",
         "relativePath": "integration",
         "remote": "https://fuchsia.googlesource.com/integration",
         "revision": "cc90a7a07c55f303536759074c71d32ca66c43e0",
         "branches": [
             "main"
         ],
-        "manifest": "/usr/local/google/home/iankaz/fuchsia/.jiri_root/update_history/latest"
+        "manifest": "/usr/local/google/home/me/fuchsia/.jiri_root/update_history/latest"
     }
 ]

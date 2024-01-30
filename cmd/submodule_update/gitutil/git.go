@@ -1,6 +1,7 @@
 // Copyright 2023 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
+
 // Package gitutil is a wrapper layer for handing calls to the git tool.
 package gitutil
 
@@ -38,16 +39,15 @@ func gitError(output, errorOutput string, err error, root string, args ...string
 
 // Error outputs GitError struct as a string.
 func (ge GitError) Error() string {
-	result := fmt.Sprintf("(%s)", ge.Root)
-	result += "'git "
-	result += strings.Join(ge.Args, " ")
-	result += "' failed:\n"
-	result += "stdout:\n"
-	result += ge.Output + "\n"
-	result += "stderr:\n"
-	result += ge.ErrorOutput
-	result += "\ncommand fail error: " + ge.err.Error()
-	return result
+	lines := []string{
+		fmt.Sprintf("(%s) 'git %s' failed:", ge.Root, strings.Join(ge.Args, " ")),
+		"stdout:",
+		ge.Output,
+		"stderr:",
+		ge.ErrorOutput,
+		"command fail error: " + ge.err.Error(),
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Git structure for environmental options passed to git tool.
@@ -207,9 +207,7 @@ func (g *Git) CheckoutBranch(branch string, gitSubmodules bool, opts ...Checkout
 // SubmoduleAdd adds submodule to current branch.
 func (g *Git) SubmoduleAdd(remote string, path string) error {
 	// Use -f to add submodules even if in .gitignore.
-	args := []string{"submodule", "add", "-f"}
-	args = append(args, remote, path)
-	return g.run(args...)
+	return g.run("submodule", "add", "-f", remote, path)
 }
 
 // SubmoduleStatus returns current current status of submodules in a superproject.
@@ -243,6 +241,54 @@ func (g *Git) SubmoduleUpdate(paths []string, opts ...SubmoduleUpdateOpt) error 
 	}
 	args = append(args, "--jobs=50")
 	args = append(args, paths...)
+	return g.run(args...)
+
+}
+
+// Clone clones the given repository to the given local path.  If reference is
+// not empty it uses the given path as a reference/shared repo.
+func (g *Git) Clone(repo, path string, opts ...CloneOpt) error {
+	args := []string{"clone"}
+	for _, opt := range opts {
+		switch typedOpt := opt.(type) {
+		case BareOpt:
+			if typedOpt {
+				args = append(args, "--bare")
+			}
+		case ReferenceOpt:
+			reference := string(typedOpt)
+			if reference != "" {
+				args = append(args, []string{"--reference-if-able", reference}...)
+			}
+		case SharedOpt:
+			if typedOpt {
+				args = append(args, []string{"--shared", "--local"}...)
+			}
+		case NoCheckoutOpt:
+			if typedOpt {
+				args = append(args, "--no-checkout")
+			}
+		case DepthOpt:
+			if typedOpt > 0 {
+				args = append(args, []string{"--depth", strconv.Itoa(int(typedOpt))}...)
+			}
+		case OmitBlobsOpt:
+			if typedOpt {
+				args = append(args, "--filter=blob:none")
+			}
+		case OffloadPackfilesOpt:
+			if typedOpt {
+				args = append([]string{"-c", "fetch.uriprotocols=https"}, args...)
+			}
+		case RecurseSubmodulesOpt:
+			// TODO(iankaz): Add setting submodule.fetchJobs in git config to jiri init
+			if typedOpt {
+				args = append(args, []string{"--recurse-submodules", "--jobs=16"}...)
+			}
+		}
+	}
+	args = append(args, repo)
+	args = append(args, path)
 	return g.run(args...)
 }
 
