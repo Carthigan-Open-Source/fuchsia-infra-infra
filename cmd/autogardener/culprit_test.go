@@ -12,6 +12,7 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func TestClusterFailureModes(t *testing.T) {
@@ -67,5 +68,47 @@ func failedTest(testID, failureReason string) *resultpb.TestResult {
 		FailureReason: &resultpb.FailureReason{
 			PrimaryErrorMessage: failureReason,
 		},
+	}
+}
+
+func TestIntegrationProjectName(t *testing.T) {
+	props, err := structpb.NewStruct(map[string]any{
+		"checkout_info": map[string]any{
+			"manifest_project": "foo",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &buildbucketpb.Build{
+		Output: &buildbucketpb.Build_Output{Properties: props},
+	}
+	want := "foo"
+	got, err := integrationProjectName(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want != got {
+		t.Errorf("Wanted integration project name %q, got %q", want, got)
+	}
+}
+
+func TestIntegrationProjectName_Error(t *testing.T) {
+	props, err := structpb.NewStruct(map[string]any{
+		"checkout_info": map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &buildbucketpb.Build{
+		Output: &buildbucketpb.Build_Output{Properties: props},
+	}
+	got, err := integrationProjectName(b)
+	if err == nil {
+		t.Fatalf("Expected an error, got %q", got)
+	}
+	want := "build 0 has no `checkout_info.manifest_project` property"
+	if err.Error() != want {
+		t.Errorf("Wanted error %q, got %q", want, err.Error())
 	}
 }

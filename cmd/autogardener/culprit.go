@@ -27,11 +27,13 @@ import (
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
 	"go.chromium.org/luci/grpc/prpc"
+	"go.chromium.org/luci/luciexe/exe"
 	resultpb "go.chromium.org/luci/resultdb/proto/v1"
 	"golang.org/x/exp/maps"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.fuchsia.dev/infra/functools"
 	"go.fuchsia.dev/infra/gerrit"
@@ -43,6 +45,9 @@ import (
 // similar underlying causes so it's not useful to analyze each one
 // individually, which would take a really long time.
 const maxClusterCount = 10
+
+// Only builds that used a manifest project with this name will be considered.
+const expectedCheckoutProject = "integration"
 
 func cmdCulprit(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
@@ -343,6 +348,20 @@ func (c *culpritCmd) fetchBuildResults(ctx context.Context) ([]buildResult, erro
 			return false
 		})
 
+		proj, err := integrationProjectName(build)
+		if err != nil {
+			return nil, err
+		}
+		// Skip builds that ran against unknown repos - see
+		// https://fxbug.dev/323227115 for context.
+		if proj != expectedCheckoutProject {
+			logging.Warningf(
+				ctx,
+				"skipping build %d because its checkout manifest project was %q, not %q",
+				build.Id, proj, expectedCheckoutProject)
+			continue
+		}
+
 		res = append(res, buildResult{
 			Build:       build,
 			FailedTests: failedTests,
@@ -538,6 +557,28 @@ func clusterFailureModes(buildResults []buildResult) map[failureSignature][]buil
 	}
 
 	return clusters
+}
+
+// integrationProjectName returns the name of the integration project that was
+// used for the build's checkout, e.g. "integration".
+func integrationProjectName(b *buildbucketpb.Build) (string, error) {
+	var checkoutInfo *structpb.Struct
+	if err := exe.ParseProperties(b.Output.Properties, map[string]any{
+		"checkout_info": &checkoutInfo,
+	}); err != nil {
+		return "", err
+	} else if checkoutInfo == nil {
+		return "", fmt.Errorf("build %d has no `checkout_info` property", b.Id)
+	}
+	var projectName string
+	if err := exe.ParseProperties(checkoutInfo, map[string]any{
+		"manifest_project": &projectName,
+	}); err != nil {
+		return "", err
+	} else if projectName == "" {
+		return "", fmt.Errorf("build %d has no `checkout_info.manifest_project` property", b.Id)
+	}
+	return projectName, nil
 }
 
 func gerritChangesEqual(c1, c2 *buildbucketpb.GerritChange) bool {
