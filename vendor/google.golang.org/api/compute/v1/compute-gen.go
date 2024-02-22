@@ -1,4 +1,4 @@
-// Copyright 2023 Google LLC.
+// Copyright 2024 Google LLC.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -95,7 +95,9 @@ const apiId = "compute:v1"
 const apiName = "compute"
 const apiVersion = "v1"
 const basePath = "https://compute.googleapis.com/compute/v1/"
+const basePathTemplate = "https://compute.UNIVERSE_DOMAIN/compute/v1/"
 const mtlsBasePath = "https://compute.mtls.googleapis.com/compute/v1/"
+const defaultUniverseDomain = "googleapis.com"
 
 // OAuth2 scopes used by this API.
 const (
@@ -134,7 +136,9 @@ func NewService(ctx context.Context, opts ...option.ClientOption) (*Service, err
 	// NOTE: prepend, so we don't override user-specified scopes.
 	opts = append([]option.ClientOption{scopesOption}, opts...)
 	opts = append(opts, internaloption.WithDefaultEndpoint(basePath))
+	opts = append(opts, internaloption.WithDefaultEndpointTemplate(basePathTemplate))
 	opts = append(opts, internaloption.WithDefaultMTLSEndpoint(mtlsBasePath))
+	opts = append(opts, internaloption.WithDefaultUniverseDomain(defaultUniverseDomain))
 	client, endpoint, err := htransport.NewClient(ctx, opts...)
 	if err != nil {
 		return nil, err
@@ -227,6 +231,7 @@ func New(client *http.Client) (*Service, error) {
 	s.RegionTargetHttpsProxies = NewRegionTargetHttpsProxiesService(s)
 	s.RegionTargetTcpProxies = NewRegionTargetTcpProxiesService(s)
 	s.RegionUrlMaps = NewRegionUrlMapsService(s)
+	s.RegionZones = NewRegionZonesService(s)
 	s.Regions = NewRegionsService(s)
 	s.Reservations = NewReservationsService(s)
 	s.ResourcePolicies = NewResourcePoliciesService(s)
@@ -395,6 +400,8 @@ type Service struct {
 	RegionTargetTcpProxies *RegionTargetTcpProxiesService
 
 	RegionUrlMaps *RegionUrlMapsService
+
+	RegionZones *RegionZonesService
 
 	Regions *RegionsService
 
@@ -1063,6 +1070,15 @@ func NewRegionUrlMapsService(s *Service) *RegionUrlMapsService {
 }
 
 type RegionUrlMapsService struct {
+	s *Service
+}
+
+func NewRegionZonesService(s *Service) *RegionZonesService {
+	rs := &RegionZonesService{s: s}
+	return rs
+}
+
+type RegionZonesService struct {
 	s *Service
 }
 
@@ -2968,6 +2984,121 @@ func (s *AliasIpRange) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
+// AllocationAggregateReservation: This reservation type is specified by
+// total resource amounts (e.g. total count of CPUs) and can account for
+// multiple instance SKUs. In other words, one can create instances of
+// varying shapes against this reservation.
+type AllocationAggregateReservation struct {
+	// InUseResources: [Output only] List of resources currently in use.
+	InUseResources []*AllocationAggregateReservationReservedResourceInfo `json:"inUseResources,omitempty"`
+
+	// ReservedResources: List of reserved resources (CPUs, memory,
+	// accelerators).
+	ReservedResources []*AllocationAggregateReservationReservedResourceInfo `json:"reservedResources,omitempty"`
+
+	// VmFamily: The VM family that all instances scheduled against this
+	// reservation must belong to.
+	//
+	// Possible values:
+	//   "VM_FAMILY_CLOUD_TPU_LITE_DEVICE_CT5L"
+	//   "VM_FAMILY_CLOUD_TPU_LITE_POD_SLICE_CT5LP"
+	//   "VM_FAMILY_CLOUD_TPU_POD_SLICE_CT4P"
+	VmFamily string `json:"vmFamily,omitempty"`
+
+	// WorkloadType: The workload type of the instances that will target
+	// this reservation.
+	//
+	// Possible values:
+	//   "BATCH" - Reserved resources will be optimized for BATCH workloads,
+	// such as ML training.
+	//   "SERVING" - Reserved resources will be optimized for SERVING
+	// workloads, such as ML inference.
+	//   "UNSPECIFIED"
+	WorkloadType string `json:"workloadType,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "InUseResources") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "InUseResources") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *AllocationAggregateReservation) MarshalJSON() ([]byte, error) {
+	type NoMethod AllocationAggregateReservation
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type AllocationAggregateReservationReservedResourceInfo struct {
+	// Accelerator: Properties of accelerator resources in this reservation.
+	Accelerator *AllocationAggregateReservationReservedResourceInfoAccelerator `json:"accelerator,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "Accelerator") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Accelerator") to include
+	// in API requests with the JSON null value. By default, fields with
+	// empty values are omitted from API requests. However, any field with
+	// an empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *AllocationAggregateReservationReservedResourceInfo) MarshalJSON() ([]byte, error) {
+	type NoMethod AllocationAggregateReservationReservedResourceInfo
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type AllocationAggregateReservationReservedResourceInfoAccelerator struct {
+	// AcceleratorCount: Number of accelerators of specified type.
+	AcceleratorCount int64 `json:"acceleratorCount,omitempty"`
+
+	// AcceleratorType: Full or partial URL to accelerator type. e.g.
+	// "projects/{PROJECT}/zones/{ZONE}/acceleratorTypes/ct4l"
+	AcceleratorType string `json:"acceleratorType,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "AcceleratorCount") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "AcceleratorCount") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *AllocationAggregateReservationReservedResourceInfoAccelerator) MarshalJSON() ([]byte, error) {
+	type NoMethod AllocationAggregateReservationReservedResourceInfoAccelerator
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 // AllocationResourceStatus: [Output Only] Contains output only fields.
 type AllocationResourceStatus struct {
 	// SpecificSkuAllocation: Allocation Properties of this reservation.
@@ -3374,6 +3505,10 @@ type AttachedDiskInitializeParams struct {
 	// configuration, specify the type of the disk, not the URL. For
 	// example: pd-standard.
 	DiskType string `json:"diskType,omitempty"`
+
+	// EnableConfidentialCompute: Whether this disk is using confidential
+	// compute mode.
+	EnableConfidentialCompute bool `json:"enableConfidentialCompute,omitempty"`
 
 	// Labels: Labels to apply to this disk. These can be later modified by
 	// the disks.setLabels method. This field is only applicable for
@@ -5537,13 +5672,13 @@ func (s *BackendBucketListWarningData) MarshalJSON() ([]byte, error) {
 // For more information, see Backend Services.
 type BackendService struct {
 	// AffinityCookieTtlSec: Lifetime of cookies in seconds. This setting is
-	// applicable to external and internal HTTP(S) load balancers and
-	// Traffic Director and requires GENERATED_COOKIE or HTTP_COOKIE session
-	// affinity. If set to 0, the cookie is non-persistent and lasts only
-	// until the end of the browser session (or equivalent). The maximum
-	// allowed value is two weeks (1,209,600). Not supported when the
-	// backend service is referenced by a URL map that is bound to target
-	// gRPC proxy that has validateForProxyless field set to true.
+	// applicable to Application Load Balancers and Traffic Director and
+	// requires GENERATED_COOKIE or HTTP_COOKIE session affinity. If set to
+	// 0, the cookie is non-persistent and lasts only until the end of the
+	// browser session (or equivalent). The maximum allowed value is two
+	// weeks (1,209,600). Not supported when the backend service is
+	// referenced by a URL map that is bound to target gRPC proxy that has
+	// validateForProxyless field set to true.
 	AffinityCookieTtlSec int64 `json:"affinityCookieTtlSec,omitempty"`
 
 	// Backends: The list of backends that serve this BackendService.
@@ -5569,8 +5704,8 @@ type BackendService struct {
 
 	// ConnectionTrackingPolicy: Connection Tracking configuration for this
 	// BackendService. Connection tracking policy settings are only
-	// available for Network Load Balancing and Internal TCP/UDP Load
-	// Balancing.
+	// available for external passthrough Network Load Balancers and
+	// internal passthrough Network Load Balancers.
 	ConnectionTrackingPolicy *BackendServiceConnectionTrackingPolicy `json:"connectionTrackingPolicy,omitempty"`
 
 	// ConsistentHash: Consistent Hash-based load balancing can be used to
@@ -5609,15 +5744,15 @@ type BackendService struct {
 	// security policy associated with this backend service.
 	EdgeSecurityPolicy string `json:"edgeSecurityPolicy,omitempty"`
 
-	// EnableCDN: If true, enables Cloud CDN for the backend service of an
-	// external HTTP(S) load balancer.
+	// EnableCDN: If true, enables Cloud CDN for the backend service of a
+	// global external Application Load Balancer.
 	EnableCDN bool `json:"enableCDN,omitempty"`
 
 	// FailoverPolicy: Requires at least one backend instance group to be
 	// defined as a backup (failover) backend. For load balancers that have
-	// configurable failover: Internal TCP/UDP Load Balancing
+	// configurable failover: Internal passthrough Network Load Balancers
 	// (https://cloud.google.com/load-balancing/docs/internal/failover-overview)
-	// and external TCP/UDP Load Balancing
+	// and external passthrough Network Load Balancers
 	// (https://cloud.google.com/load-balancing/docs/network/networklb-failover-overview).
 	FailoverPolicy *BackendServiceFailoverPolicy `json:"failoverPolicy,omitempty"`
 
@@ -5641,8 +5776,8 @@ type BackendService struct {
 	HealthChecks []string `json:"healthChecks,omitempty"`
 
 	// Iap: The configurations for Identity-Aware Proxy on this resource.
-	// Not available for Internal TCP/UDP Load Balancing and Network Load
-	// Balancing.
+	// Not available for internal passthrough Network Load Balancers and
+	// external passthrough Network Load Balancers.
 	Iap *BackendServiceIAP `json:"iap,omitempty"`
 
 	// Id: [Output Only] The unique identifier for the resource. This
@@ -5658,14 +5793,16 @@ type BackendService struct {
 	// another. For more information, refer to Choosing a load balancer.
 	//
 	// Possible values:
-	//   "EXTERNAL" - Signifies that this will be used for external HTTP(S),
-	// SSL Proxy, TCP Proxy, or Network Load Balancing
-	//   "EXTERNAL_MANAGED" - Signifies that this will be used for External
-	// Managed HTTP(S) Load Balancing.
-	//   "INTERNAL" - Signifies that this will be used for Internal TCP/UDP
-	// Load Balancing.
-	//   "INTERNAL_MANAGED" - Signifies that this will be used for Internal
-	// HTTP(S) Load Balancing.
+	//   "EXTERNAL" - Signifies that this will be used for classic
+	// Application Load Balancers, global external proxy Network Load
+	// Balancers, or external passthrough Network Load Balancers.
+	//   "EXTERNAL_MANAGED" - Signifies that this will be used for global
+	// external Application Load Balancers, regional external Application
+	// Load Balancers, or regional external proxy Network Load Balancers.
+	//   "INTERNAL" - Signifies that this will be used for internal
+	// passthrough Network Load Balancers.
+	//   "INTERNAL_MANAGED" - Signifies that this will be used for internal
+	// Application Load Balancers.
 	//   "INTERNAL_SELF_MANAGED" - Signifies that this will be used by
 	// Traffic Director.
 	//   "INVALID_LOAD_BALANCING_SCHEME"
@@ -5807,16 +5944,18 @@ type BackendService struct {
 	OutlierDetection *OutlierDetection `json:"outlierDetection,omitempty"`
 
 	// Port: Deprecated in favor of portName. The TCP port to connect on the
-	// backend. The default value is 80. For Internal TCP/UDP Load Balancing
-	// and Network Load Balancing, omit port.
+	// backend. The default value is 80. For internal passthrough Network
+	// Load Balancers and external passthrough Network Load Balancers, omit
+	// port.
 	Port int64 `json:"port,omitempty"`
 
 	// PortName: A named port on a backend instance group representing the
 	// port for communication to the backend VMs in that group. The named
 	// port must be defined on each backend instance group
 	// (https://cloud.google.com/load-balancing/docs/backend-service#named_ports).
-	// This parameter has no meaning if the backends are NEGs. For Internal
-	// TCP/UDP Load Balancing and Network Load Balancing, omit port_name.
+	// This parameter has no meaning if the backends are NEGs. For internal
+	// passthrough Network Load Balancers and external passthrough Network
+	// Load Balancers, omit port_name.
 	PortName string `json:"portName,omitempty"`
 
 	// Protocol: The protocol this BackendService uses to communicate with
@@ -6400,18 +6539,19 @@ type BackendServiceConnectionTrackingPolicy struct {
 	//   "NEVER_PERSIST"
 	ConnectionPersistenceOnUnhealthyBackends string `json:"connectionPersistenceOnUnhealthyBackends,omitempty"`
 
-	// EnableStrongAffinity: Enable Strong Session Affinity for Network Load
-	// Balancing. This option is not available publicly.
+	// EnableStrongAffinity: Enable Strong Session Affinity for external
+	// passthrough Network Load Balancers. This option is not available
+	// publicly.
 	EnableStrongAffinity bool `json:"enableStrongAffinity,omitempty"`
 
 	// IdleTimeoutSec: Specifies how long to keep a Connection Tracking
-	// entry while there is no matching traffic (in seconds). For Internal
-	// TCP/UDP Load Balancing: - The minimum (default) is 10 minutes and the
-	// maximum is 16 hours. - It can be set only if Connection Tracking is
-	// less than 5-tuple (i.e. Session Affinity is CLIENT_IP_NO_DESTINATION,
-	// CLIENT_IP or CLIENT_IP_PROTO, and Tracking Mode is PER_SESSION). For
-	// Network Load Balancer the default is 60 seconds. This option is not
-	// available publicly.
+	// entry while there is no matching traffic (in seconds). For internal
+	// passthrough Network Load Balancers: - The minimum (default) is 10
+	// minutes and the maximum is 16 hours. - It can be set only if
+	// Connection Tracking is less than 5-tuple (i.e. Session Affinity is
+	// CLIENT_IP_NO_DESTINATION, CLIENT_IP or CLIENT_IP_PROTO, and Tracking
+	// Mode is PER_SESSION). For external passthrough Network Load Balancers
+	// the default is 60 seconds. This option is not available publicly.
 	IdleTimeoutSec int64 `json:"idleTimeoutSec,omitempty"`
 
 	// TrackingMode: Specifies the key used for connection tracking. There
@@ -6457,9 +6597,9 @@ func (s *BackendServiceConnectionTrackingPolicy) MarshalJSON() ([]byte, error) {
 }
 
 // BackendServiceFailoverPolicy: For load balancers that have
-// configurable failover: Internal TCP/UDP Load Balancing
+// configurable failover: Internal passthrough Network Load Balancers
 // (https://cloud.google.com/load-balancing/docs/internal/failover-overview)
-// and external TCP/UDP Load Balancing
+// and external passthrough Network Load Balancers
 // (https://cloud.google.com/load-balancing/docs/network/networklb-failover-overview).
 // On failover or failback, this field indicates whether connection
 // draining will be honored. Google Cloud has a fixed connection
@@ -6478,9 +6618,9 @@ type BackendServiceFailoverPolicy struct {
 	// unhealthy.If set to false, connections are distributed among all
 	// primary VMs when all primary and all backup backend VMs are
 	// unhealthy. For load balancers that have configurable failover:
-	// Internal TCP/UDP Load Balancing
+	// Internal passthrough Network Load Balancers
 	// (https://cloud.google.com/load-balancing/docs/internal/failover-overview)
-	// and external TCP/UDP Load Balancing
+	// and external passthrough Network Load Balancers
 	// (https://cloud.google.com/load-balancing/docs/network/networklb-failover-overview).
 	// The default is false.
 	DropTrafficIfUnhealthy bool `json:"dropTrafficIfUnhealthy,omitempty"`
@@ -7717,11 +7857,34 @@ type Binding struct {
 	// For example, `admins@example.com`. * `domain:{domain}`: The G Suite
 	// domain (primary) that represents all the users of that domain. For
 	// example, `google.com` or `example.com`. *
-	// `deleted:user:{emailid}?uid={uniqueid}`: An email address (plus
-	// unique identifier) representing a user that has been recently
-	// deleted. For example, `alice@example.com?uid=123456789012345678901`.
-	// If the user is recovered, this value reverts to `user:{emailid}` and
-	// the recovered user retains the role in the binding. *
+	// `principal://iam.googleapis.com/locations/global/workforcePools/{pool_
+	// id}/subject/{subject_attribute_value}`: A single identity in a
+	// workforce identity pool. *
+	// `principalSet://iam.googleapis.com/locations/global/workforcePools/{po
+	// ol_id}/group/{group_id}`: All workforce identities in a group. *
+	// `principalSet://iam.googleapis.com/locations/global/workforcePools/{po
+	// ol_id}/attribute.{attribute_name}/{attribute_value}`: All workforce
+	// identities with a specific attribute value. *
+	// `principalSet://iam.googleapis.com/locations/global/workforcePools/{po
+	// ol_id}/*`: All identities in a workforce identity pool. *
+	// `principal://iam.googleapis.com/projects/{project_number}/locations/gl
+	// obal/workloadIdentityPools/{pool_id}/subject/{subject_attribute_value}
+	// `: A single identity in a workload identity pool. *
+	// `principalSet://iam.googleapis.com/projects/{project_number}/locations
+	// /global/workloadIdentityPools/{pool_id}/group/{group_id}`: A workload
+	// identity pool group. *
+	// `principalSet://iam.googleapis.com/projects/{project_number}/locations
+	// /global/workloadIdentityPools/{pool_id}/attribute.{attribute_name}/{at
+	// tribute_value}`: All identities in a workload identity pool with a
+	// certain attribute. *
+	// `principalSet://iam.googleapis.com/projects/{project_number}/locations
+	// /global/workloadIdentityPools/{pool_id}/*`: All identities in a
+	// workload identity pool. * `deleted:user:{emailid}?uid={uniqueid}`: An
+	// email address (plus unique identifier) representing a user that has
+	// been recently deleted. For example,
+	// `alice@example.com?uid=123456789012345678901`. If the user is
+	// recovered, this value reverts to `user:{emailid}` and the recovered
+	// user retains the role in the binding. *
 	// `deleted:serviceAccount:{emailid}?uid={uniqueid}`: An email address
 	// (plus unique identifier) representing a service account that has been
 	// recently deleted. For example,
@@ -7733,11 +7896,20 @@ type Binding struct {
 	// that has been recently deleted. For example,
 	// `admins@example.com?uid=123456789012345678901`. If the group is
 	// recovered, this value reverts to `group:{emailid}` and the recovered
-	// group retains the role in the binding.
+	// group retains the role in the binding. *
+	// `deleted:principal://iam.googleapis.com/locations/global/workforcePool
+	// s/{pool_id}/subject/{subject_attribute_value}`: Deleted single
+	// identity in a workforce identity pool. For example,
+	// `deleted:principal://iam.googleapis.com/locations/global/workforcePool
+	// s/my-pool-id/subject/my-subject-attribute-value`.
 	Members []string `json:"members,omitempty"`
 
 	// Role: Role that is assigned to the list of `members`, or principals.
-	// For example, `roles/viewer`, `roles/editor`, or `roles/owner`.
+	// For example, `roles/viewer`, `roles/editor`, or `roles/owner`. For an
+	// overview of the IAM roles and permissions, see the IAM documentation
+	// (https://cloud.google.com/iam/docs/roles-overview). For a list of the
+	// available pre-defined roles, see here
+	// (https://cloud.google.com/iam/docs/understanding-roles).
 	Role string `json:"role,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "BindingId") to
@@ -8152,6 +8324,15 @@ type Commitment struct {
 	// format.
 	EndTimestamp string `json:"endTimestamp,omitempty"`
 
+	// ExistingReservations: Specifies the already existing reservations to
+	// attach to the Commitment. This field is optional, and it can be a
+	// full or partial URL. For example, the following are valid URLs to an
+	// reservation: -
+	// https://www.googleapis.com/compute/v1/projects/project/zones/zone
+	// /reservations/reservation -
+	// projects/project/zones/zone/reservations/reservation
+	ExistingReservations []string `json:"existingReservations,omitempty"`
+
 	// Id: [Output Only] The unique identifier for the resource. This
 	// identifier is defined by the server.
 	Id uint64 `json:"id,omitempty,string"`
@@ -8191,7 +8372,7 @@ type Commitment struct {
 	// used.
 	Region string `json:"region,omitempty"`
 
-	// Reservations: List of create-on-create reseravtions for this
+	// Reservations: List of create-on-create reservations for this
 	// commitment.
 	Reservations []*Reservation `json:"reservations,omitempty"`
 
@@ -8249,6 +8430,7 @@ type Commitment struct {
 	//   "GRAPHICS_OPTIMIZED"
 	//   "MEMORY_OPTIMIZED"
 	//   "MEMORY_OPTIMIZED_M3"
+	//   "STORAGE_OPTIMIZED_Z3"
 	//   "TYPE_UNSPECIFIED"
 	Type string `json:"type,omitempty"`
 
@@ -9340,6 +9522,10 @@ type Disk struct {
 	// provide a key to use the disk later.
 	DiskEncryptionKey *CustomerEncryptionKey `json:"diskEncryptionKey,omitempty"`
 
+	// EnableConfidentialCompute: Whether this disk is using confidential
+	// compute mode.
+	EnableConfidentialCompute bool `json:"enableConfidentialCompute,omitempty"`
+
 	// GuestOsFeatures: A list of features to enable on the guest operating
 	// system. Applicable only for bootable images. Read Enabling guest
 	// operating system features to see a list of available options.
@@ -9439,6 +9625,9 @@ type Disk struct {
 	// ResourceStatus: [Output Only] Status information for the disk
 	// resource.
 	ResourceStatus *DiskResourceStatus `json:"resourceStatus,omitempty"`
+
+	// SatisfiesPzi: Output only. Reserved for future use.
+	SatisfiesPzi bool `json:"satisfiesPzi,omitempty"`
 
 	// SatisfiesPzs: [Output Only] Reserved for future use.
 	SatisfiesPzs bool `json:"satisfiesPzs,omitempty"`
@@ -13062,6 +13251,13 @@ type FirewallPolicyRule struct {
 	// single firewall policy rule.
 	RuleTupleCount int64 `json:"ruleTupleCount,omitempty"`
 
+	// SecurityProfileGroup: A fully-qualified URL of a SecurityProfile
+	// resource instance. Example:
+	// https://networksecurity.googleapis.com/v1/projects/{project}/locations/{location}/securityProfileGroups/my-security-profile-group
+	// Must be specified if action = 'apply_security_profile_group' and
+	// cannot be specified for other actions.
+	SecurityProfileGroup string `json:"securityProfileGroup,omitempty"`
+
 	// TargetResources: A list of network resource URLs to which this rule
 	// applies. This field allows you to control which network's VMs get
 	// this rule. If this field is left blank, all VMs within the
@@ -13083,6 +13279,11 @@ type FirewallPolicyRule struct {
 	// TargetServiceAccounts: A list of service accounts indicating the sets
 	// of instances that are applied with this rule.
 	TargetServiceAccounts []string `json:"targetServiceAccounts,omitempty"`
+
+	// TlsInspect: Boolean flag indicating if the traffic should be TLS
+	// decrypted. Can be set only if action = 'apply_security_profile_group'
+	// and cannot be set for other actions.
+	TlsInspect bool `json:"tlsInspect,omitempty"`
 
 	// ServerResponse contains the HTTP response code and headers from the
 	// server.
@@ -13317,10 +13518,10 @@ func (s *FixedOrPercent) MarshalJSON() ([]byte, error) {
 // * Regional
 // (https://cloud.google.com/compute/docs/reference/rest/v1/forwardingRules)
 // A forwarding rule and its corresponding IP address represent the
-// frontend configuration of a Google Cloud Platform load balancer.
-// Forwarding rules can also reference target instances and Cloud VPN
-// Classic gateways (targetVpnGateway). For more information, read
-// Forwarding rule concepts and Using protocol forwarding.
+// frontend configuration of a Google Cloud load balancer. Forwarding
+// rules can also reference target instances and Cloud VPN Classic
+// gateways (targetVpnGateway). For more information, read Forwarding
+// rule concepts and Using protocol forwarding.
 type ForwardingRule struct {
 	// IPAddress: IP address for which this forwarding rule accepts traffic.
 	// When a client sends traffic to this IP address, the forwarding rule
@@ -13366,24 +13567,28 @@ type ForwardingRule struct {
 	//   "UDP"
 	IPProtocol string `json:"IPProtocol,omitempty"`
 
-	// AllPorts: This field can only be used: - If IPProtocol is one of TCP,
-	// UDP, or SCTP. - By internal TCP/UDP load balancers, backend
-	// service-based network load balancers, and internal and external
-	// protocol forwarding. Set this field to true to allow packets
+	// AllPorts: The ports, portRange, and allPorts fields are mutually
+	// exclusive. Only packets addressed to ports in the specified range
+	// will be forwarded to the backends configured with this forwarding
+	// rule. The allPorts field has the following limitations: - It requires
+	// that the forwarding rule IPProtocol be TCP, UDP, SCTP, or L3_DEFAULT.
+	// - It's applicable only to the following products: internal
+	// passthrough Network Load Balancers, backend service-based external
+	// passthrough Network Load Balancers, and internal and external
+	// protocol forwarding. - Set this field to true to allow packets
 	// addressed to any port or packets lacking destination port information
 	// (for example, UDP fragments after the first fragment) to be forwarded
-	// to the backends configured with this forwarding rule. The ports,
-	// port_range, and allPorts fields are mutually exclusive.
+	// to the backends configured with this forwarding rule. The L3_DEFAULT
+	// protocol requires allPorts be set to true.
 	AllPorts bool `json:"allPorts,omitempty"`
 
-	// AllowGlobalAccess: This field is used along with the backend_service
-	// field for internal load balancing or with the target field for
-	// internal TargetInstance. If set to true, clients can access the
-	// Internal TCP/UDP Load Balancer, Internal HTTP(S) and TCP Proxy Load
-	// Balancer from all regions. If false, only allows access from the
-	// local region the load balancer is located at. Note that for
-	// INTERNAL_MANAGED forwarding rules, this field cannot be changed after
-	// the forwarding rule is created.
+	// AllowGlobalAccess: If set to true, clients can access the internal
+	// passthrough Network Load Balancers, the regional internal Application
+	// Load Balancer, and the regional internal proxy Network Load Balancer
+	// from all regions. If false, only allows access from the local region
+	// the load balancer is located at. Note that for INTERNAL_MANAGED
+	// forwarding rules, this field cannot be changed after the forwarding
+	// rule is created.
 	AllowGlobalAccess bool `json:"allowGlobalAccess,omitempty"`
 
 	// AllowPscGlobalAccess: This is used in PSC consumer ForwardingRule to
@@ -13391,16 +13596,16 @@ type ForwardingRule struct {
 	AllowPscGlobalAccess bool `json:"allowPscGlobalAccess,omitempty"`
 
 	// BackendService: Identifies the backend service to which the
-	// forwarding rule sends traffic. Required for Internal TCP/UDP Load
-	// Balancing and Network Load Balancing; must be omitted for all other
+	// forwarding rule sends traffic. Required for internal and external
+	// passthrough Network Load Balancers; must be omitted for all other
 	// load balancer types.
 	BackendService string `json:"backendService,omitempty"`
 
 	// BaseForwardingRule: [Output Only] The URL for the corresponding base
-	// Forwarding Rule. By base Forwarding Rule, we mean the Forwarding Rule
+	// forwarding rule. By base forwarding rule, we mean the forwarding rule
 	// that has the same IP address, protocol, and port settings with the
-	// current Forwarding Rule, but without sourceIPRanges specified. Always
-	// empty if the current Forwarding Rule does not have sourceIPRanges
+	// current forwarding rule, but without sourceIPRanges specified. Always
+	// empty if the current forwarding rule does not have sourceIPRanges
 	// specified.
 	BaseForwardingRule string `json:"baseForwardingRule,omitempty"`
 
@@ -13443,7 +13648,7 @@ type ForwardingRule struct {
 	IsMirroringCollector bool `json:"isMirroringCollector,omitempty"`
 
 	// Kind: [Output Only] Type of the resource. Always
-	// compute#forwardingRule for Forwarding Rule resources.
+	// compute#forwardingRule for forwarding rule resources.
 	Kind string `json:"kind,omitempty"`
 
 	// LabelFingerprint: A fingerprint for the labels being applied to this
@@ -13506,10 +13711,10 @@ type ForwardingRule struct {
 	Name string `json:"name,omitempty"`
 
 	// Network: This field is not used for global external load balancing.
-	// For Internal TCP/UDP Load Balancing, this field identifies the
-	// network that the load balanced IP should belong to for this
-	// Forwarding Rule. If the subnetwork is specified, the network of the
-	// subnetwork will be used. If neither subnetwork nor this field is
+	// For internal passthrough Network Load Balancers, this field
+	// identifies the network that the load balanced IP should belong to for
+	// this forwarding rule. If the subnetwork is specified, the network of
+	// the subnetwork will be used. If neither subnetwork nor this field is
 	// specified, the default network will be used. For Private Service
 	// Connect forwarding rules that forward traffic to Google APIs, a
 	// network must be provided.
@@ -13540,41 +13745,43 @@ type ForwardingRule struct {
 	// is not mutable.
 	NoAutomateDnsZone bool `json:"noAutomateDnsZone,omitempty"`
 
-	// PortRange: This field can only be used: - If IPProtocol is one of
-	// TCP, UDP, or SCTP. - By backend service-based network load balancers,
-	// target pool-based network load balancers, internal proxy load
-	// balancers, external proxy load balancers, Traffic Director, external
-	// protocol forwarding, and Classic VPN. Some products have restrictions
-	// on what ports can be used. See port specifications for details. Only
-	// packets addressed to ports in the specified range will be forwarded
-	// to the backends configured with this forwarding rule. The ports,
-	// port_range, and allPorts fields are mutually exclusive. For external
-	// forwarding rules, two or more forwarding rules cannot use the same
-	// [IPAddress, IPProtocol] pair, and cannot have overlapping portRanges.
-	// For internal forwarding rules within the same VPC network, two or
+	// PortRange: The ports, portRange, and allPorts fields are mutually
+	// exclusive. Only packets addressed to ports in the specified range
+	// will be forwarded to the backends configured with this forwarding
+	// rule. The portRange field has the following limitations: - It
+	// requires that the forwarding rule IPProtocol be TCP, UDP, or SCTP,
+	// and - It's applicable only to the following products: external
+	// passthrough Network Load Balancers, internal and external proxy
+	// Network Load Balancers, internal and external Application Load
+	// Balancers, external protocol forwarding, and Classic VPN. - Some
+	// products have restrictions on what ports can be used. See port
+	// specifications for details. For external forwarding rules, two or
 	// more forwarding rules cannot use the same [IPAddress, IPProtocol]
-	// pair, and cannot have overlapping portRanges. @pattern:
-	// \\d+(?:-\\d+)?
+	// pair, and cannot have overlapping portRanges. For internal forwarding
+	// rules within the same VPC network, two or more forwarding rules
+	// cannot use the same [IPAddress, IPProtocol] pair, and cannot have
+	// overlapping portRanges. @pattern: \\d+(?:-\\d+)?
 	PortRange string `json:"portRange,omitempty"`
 
-	// Ports: This field can only be used: - If IPProtocol is one of TCP,
-	// UDP, or SCTP. - By internal TCP/UDP load balancers, backend
-	// service-based network load balancers, and internal protocol
-	// forwarding. You can specify a list of up to five ports by number,
-	// separated by commas. The ports can be contiguous or discontiguous.
-	// Only packets addressed to these ports will be forwarded to the
-	// backends configured with this forwarding rule. For external
-	// forwarding rules, two or more forwarding rules cannot use the same
-	// [IPAddress, IPProtocol] pair, and cannot share any values defined in
-	// ports. For internal forwarding rules within the same VPC network, two
-	// or more forwarding rules cannot use the same [IPAddress, IPProtocol]
-	// pair, and cannot share any values defined in ports. The ports,
-	// port_range, and allPorts fields are mutually exclusive. @pattern:
-	// \\d+(?:-\\d+)?
+	// Ports: The ports, portRange, and allPorts fields are mutually
+	// exclusive. Only packets addressed to ports in the specified range
+	// will be forwarded to the backends configured with this forwarding
+	// rule. The ports field has the following limitations: - It requires
+	// that the forwarding rule IPProtocol be TCP, UDP, or SCTP, and - It's
+	// applicable only to the following products: internal passthrough
+	// Network Load Balancers, backend service-based external passthrough
+	// Network Load Balancers, and internal protocol forwarding. - You can
+	// specify a list of up to five ports by number, separated by commas.
+	// The ports can be contiguous or discontiguous. For external forwarding
+	// rules, two or more forwarding rules cannot use the same [IPAddress,
+	// IPProtocol] pair if they share at least one port number. For internal
+	// forwarding rules within the same VPC network, two or more forwarding
+	// rules cannot use the same [IPAddress, IPProtocol] pair if they share
+	// at least one port number. @pattern: \\d+(?:-\\d+)?
 	Ports []string `json:"ports,omitempty"`
 
 	// PscConnectionId: [Output Only] The PSC connection id of the PSC
-	// Forwarding Rule.
+	// forwarding rule.
 	PscConnectionId uint64 `json:"pscConnectionId,omitempty,string"`
 
 	// Possible values:
@@ -13604,7 +13811,7 @@ type ForwardingRule struct {
 	ServiceDirectoryRegistrations []*ForwardingRuleServiceDirectoryRegistration `json:"serviceDirectoryRegistrations,omitempty"`
 
 	// ServiceLabel: An optional prefix to the service name for this
-	// Forwarding Rule. If specified, the prefix is the first label of the
+	// forwarding rule. If specified, the prefix is the first label of the
 	// fully qualified service name. The label must be 1-63 characters long,
 	// and comply with RFC1035. Specifically, the label must be 1-63
 	// characters long and match the regular expression
@@ -13615,25 +13822,26 @@ type ForwardingRule struct {
 	ServiceLabel string `json:"serviceLabel,omitempty"`
 
 	// ServiceName: [Output Only] The internal fully qualified service name
-	// for this Forwarding Rule. This field is only used for internal load
+	// for this forwarding rule. This field is only used for internal load
 	// balancing.
 	ServiceName string `json:"serviceName,omitempty"`
 
-	// SourceIpRanges: If not empty, this Forwarding Rule will only forward
+	// SourceIpRanges: If not empty, this forwarding rule will only forward
 	// the traffic when the source IP address matches one of the IP
-	// addresses or CIDR ranges set here. Note that a Forwarding Rule can
+	// addresses or CIDR ranges set here. Note that a forwarding rule can
 	// only have up to 64 source IP ranges, and this field can only be used
-	// with a regional Forwarding Rule whose scheme is EXTERNAL. Each
+	// with a regional forwarding rule whose scheme is EXTERNAL. Each
 	// source_ip_range entry should be either an IP address (for example,
 	// 1.2.3.4) or a CIDR range (for example, 1.2.3.0/24).
 	SourceIpRanges []string `json:"sourceIpRanges,omitempty"`
 
 	// Subnetwork: This field identifies the subnetwork that the load
-	// balanced IP should belong to for this Forwarding Rule, used in
-	// internal load balancing and network load balancing with IPv6. If the
-	// network specified is in auto subnet mode, this field is optional.
-	// However, a subnetwork must be specified if the network is in custom
-	// subnet mode or when creating external forwarding rule with IPv6.
+	// balanced IP should belong to for this forwarding rule, used with
+	// internal load balancers and external passthrough Network Load
+	// Balancers with IPv6. If the network specified is in auto subnet mode,
+	// this field is optional. However, a subnetwork must be specified if
+	// the network is in custom subnet mode or when creating external
+	// forwarding rule with IPv6.
 	Subnetwork string `json:"subnetwork,omitempty"`
 
 	// Target: The URL of the target resource to receive the matched
@@ -14094,9 +14302,9 @@ func (s *ForwardingRuleReference) MarshalJSON() ([]byte, error) {
 }
 
 // ForwardingRuleServiceDirectoryRegistration: Describes the
-// auto-registration of the Forwarding Rule to Service Directory. The
+// auto-registration of the forwarding rule to Service Directory. The
 // region and project of the Service Directory resource generated from
-// this registration will be the same as this Forwarding Rule.
+// this registration will be the same as this forwarding rule.
 type ForwardingRuleServiceDirectoryRegistration struct {
 	// Namespace: Service Directory namespace to register the forwarding
 	// rule under.
@@ -14108,8 +14316,8 @@ type ForwardingRuleServiceDirectoryRegistration struct {
 
 	// ServiceDirectoryRegion: [Optional] Service Directory region to
 	// register this global forwarding rule under. Default to "us-central1".
-	// Only used for PSC for Google APIs. All PSC for Google APIs Forwarding
-	// Rules on the same network should use the same Service Directory
+	// Only used for PSC for Google APIs. All PSC for Google APIs forwarding
+	// rules on the same network should use the same Service Directory
 	// region.
 	ServiceDirectoryRegion string `json:"serviceDirectoryRegion,omitempty"`
 
@@ -14326,7 +14534,7 @@ type GRPCHealthCheck struct {
 	// PortSpecification: Specifies how a port is selected for health
 	// checking. Can be one of the following values: USE_FIXED_PORT:
 	// Specifies a port number explicitly using the port field in the health
-	// check. Supported by backend services for pass-through load balancers
+	// check. Supported by backend services for passthrough load balancers
 	// and backend services for proxy load balancers. Not supported by
 	// target pools. The health check supports all backends supported by the
 	// backend service provided the backend can be health checked. For
@@ -14336,7 +14544,7 @@ type GRPCHealthCheck struct {
 	// specifying the health check port by referring to the backend service.
 	// Only supported by backend services for proxy load balancers. Not
 	// supported by target pools. Not supported by backend services for
-	// pass-through load balancers. Supports all backends that can be health
+	// passthrough load balancers. Supports all backends that can be health
 	// checked; for example, GCE_VM_IP_PORT network endpoint groups and
 	// instance group backends. For GCE_VM_IP_PORT network endpoint group
 	// backends, the health check uses the port number specified for each
@@ -14707,12 +14915,13 @@ type GuestOsFeature struct {
 	// commas to separate values. Set to one or more of the following
 	// values: - VIRTIO_SCSI_MULTIQUEUE - WINDOWS - MULTI_IP_SUBNET -
 	// UEFI_COMPATIBLE - GVNIC - SEV_CAPABLE - SUSPEND_RESUME_COMPATIBLE -
-	// SEV_LIVE_MIGRATABLE - SEV_SNP_CAPABLE For more information, see
-	// Enabling guest operating system features.
+	// SEV_LIVE_MIGRATABLE - SEV_SNP_CAPABLE - TDX_CAPABLE - IDPF For more
+	// information, see Enabling guest operating system features.
 	//
 	// Possible values:
 	//   "FEATURE_TYPE_UNSPECIFIED"
 	//   "GVNIC"
+	//   "IDPF"
 	//   "MULTI_IP_SUBNET"
 	//   "SECURE_BOOT"
 	//   "SEV_CAPABLE"
@@ -14766,7 +14975,7 @@ type HTTP2HealthCheck struct {
 	// PortSpecification: Specifies how a port is selected for health
 	// checking. Can be one of the following values: USE_FIXED_PORT:
 	// Specifies a port number explicitly using the port field in the health
-	// check. Supported by backend services for pass-through load balancers
+	// check. Supported by backend services for passthrough load balancers
 	// and backend services for proxy load balancers. Not supported by
 	// target pools. The health check supports all backends supported by the
 	// backend service provided the backend can be health checked. For
@@ -14776,7 +14985,7 @@ type HTTP2HealthCheck struct {
 	// specifying the health check port by referring to the backend service.
 	// Only supported by backend services for proxy load balancers. Not
 	// supported by target pools. Not supported by backend services for
-	// pass-through load balancers. Supports all backends that can be health
+	// passthrough load balancers. Supports all backends that can be health
 	// checked; for example, GCE_VM_IP_PORT network endpoint groups and
 	// instance group backends. For GCE_VM_IP_PORT network endpoint group
 	// backends, the health check uses the port number specified for each
@@ -14860,7 +15069,7 @@ type HTTPHealthCheck struct {
 	// PortSpecification: Specifies how a port is selected for health
 	// checking. Can be one of the following values: USE_FIXED_PORT:
 	// Specifies a port number explicitly using the port field in the health
-	// check. Supported by backend services for pass-through load balancers
+	// check. Supported by backend services for passthrough load balancers
 	// and backend services for proxy load balancers. Also supported in
 	// legacy HTTP health checks for target pools. The health check supports
 	// all backends supported by the backend service provided the backend
@@ -14954,7 +15163,7 @@ type HTTPSHealthCheck struct {
 	// PortSpecification: Specifies how a port is selected for health
 	// checking. Can be one of the following values: USE_FIXED_PORT:
 	// Specifies a port number explicitly using the port field in the health
-	// check. Supported by backend services for pass-through load balancers
+	// check. Supported by backend services for passthrough load balancers
 	// and backend services for proxy load balancers. Not supported by
 	// target pools. The health check supports all backends supported by the
 	// backend service provided the backend can be health checked. For
@@ -14964,7 +15173,7 @@ type HTTPSHealthCheck struct {
 	// specifying the health check port by referring to the backend service.
 	// Only supported by backend services for proxy load balancers. Not
 	// supported by target pools. Not supported by backend services for
-	// pass-through load balancers. Supports all backends that can be health
+	// passthrough load balancers. Supports all backends that can be health
 	// checked; for example, GCE_VM_IP_PORT network endpoint groups and
 	// instance group backends. For GCE_VM_IP_PORT network endpoint group
 	// backends, the health check uses the port number specified for each
@@ -15034,20 +15243,14 @@ func (s *HTTPSHealthCheck) MarshalJSON() ([]byte, error) {
 // (/compute/docs/reference/rest/v1/regionHealthChecks) * Global
 // (/compute/docs/reference/rest/v1/healthChecks) These health check
 // resources can be used for load balancing and for autohealing VMs in a
-// managed instance group (MIG). **Load balancing** The following load
-// balancer can use either regional or global health check: * Internal
-// TCP/UDP load balancer The following load balancers require regional
-// health check: * Internal HTTP(S) load balancer * Backend
-// service-based network load balancer Traffic Director and the
-// following load balancers require global health check: * External
-// HTTP(S) load balancer * TCP proxy load balancer * SSL proxy load
-// balancer The following load balancer require legacy HTTP health
-// checks (/compute/docs/reference/rest/v1/httpHealthChecks): * Target
-// pool-based network load balancer **Autohealing in MIGs** The health
-// checks that you use for autohealing VMs in a MIG can be either
-// regional or global. For more information, see Set up an application
-// health check and autohealing. For more information, see Health checks
-// overview.
+// managed instance group (MIG). **Load balancing** Health check
+// requirements vary depending on the type of load balancer. For details
+// about the type of health check supported for each load balancer and
+// corresponding backend type, see Health checks overview: Load balancer
+// guide. **Autohealing in MIGs** The health checks that you use for
+// autohealing VMs in a MIG can be either regional or global. For more
+// information, see Set up an application health check and autohealing.
+// For more information, see Health checks overview.
 type HealthCheck struct {
 	// CheckIntervalSec: How often (in seconds) to send a health check. The
 	// default value is 5 seconds.
@@ -17746,6 +17949,11 @@ type Image struct {
 	// (in GB).
 	DiskSizeGb int64 `json:"diskSizeGb,omitempty,string"`
 
+	// EnableConfidentialCompute: Whether this image is created from a
+	// confidential compute mode disk. [Output Only]: This field is not set
+	// by user, but from source disk.
+	EnableConfidentialCompute bool `json:"enableConfidentialCompute,omitempty"`
+
 	// Family: The name of the image family to which this image belongs. The
 	// image family name can be from a publicly managed image family
 	// provided by Compute Engine, or from a custom image family you create.
@@ -17811,6 +18019,9 @@ type Image struct {
 
 	// RawDisk: The parameters of the raw disk image.
 	RawDisk *ImageRawDisk `json:"rawDisk,omitempty"`
+
+	// SatisfiesPzi: Output only. Reserved for future use.
+	SatisfiesPzi bool `json:"satisfiesPzi,omitempty"`
 
 	// SatisfiesPzs: [Output Only] Reserved for future use.
 	SatisfiesPzs bool `json:"satisfiesPzs,omitempty"`
@@ -18429,6 +18640,9 @@ type Instance struct {
 	// attributes as compared to the values requested by user in the
 	// corresponding input only field.
 	ResourceStatus *ResourceStatus `json:"resourceStatus,omitempty"`
+
+	// SatisfiesPzi: [Output Only] Reserved for future use.
+	SatisfiesPzi bool `json:"satisfiesPzi,omitempty"`
 
 	// SatisfiesPzs: [Output Only] Reserved for future use.
 	SatisfiesPzs bool `json:"satisfiesPzs,omitempty"`
@@ -19293,6 +19507,10 @@ func (s *InstanceGroupListWarningData) MarshalJSON() ([]byte, error) {
 // For regional Managed Instance Group, use the
 // regionInstanceGroupManagers resource.
 type InstanceGroupManager struct {
+	// AllInstancesConfig: Specifies configuration that overrides the
+	// instance template configuration for the group.
+	AllInstancesConfig *InstanceGroupManagerAllInstancesConfig `json:"allInstancesConfig,omitempty"`
+
 	// AutoHealingPolicies: The autohealing policy for this managed instance
 	// group. You can specify only one value.
 	AutoHealingPolicies []*InstanceGroupManagerAutoHealingPolicy `json:"autoHealingPolicies,omitempty"`
@@ -19418,7 +19636,7 @@ type InstanceGroupManager struct {
 	// server.
 	googleapi.ServerResponse `json:"-"`
 
-	// ForceSendFields is a list of field names (e.g. "AutoHealingPolicies")
+	// ForceSendFields is a list of field names (e.g. "AllInstancesConfig")
 	// to unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
 	// non-pointer, non-interface field appearing in ForceSendFields will be
@@ -19426,7 +19644,7 @@ type InstanceGroupManager struct {
 	// This may be used to include empty fields in Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "AutoHealingPolicies") to
+	// NullFields is a list of field names (e.g. "AllInstancesConfig") to
 	// include in API requests with the JSON null value. By default, fields
 	// with empty values are omitted from API requests. However, any field
 	// with an empty value appearing in NullFields will be sent to the
@@ -19736,6 +19954,39 @@ func (s *InstanceGroupManagerAggregatedListWarningData) MarshalJSON() ([]byte, e
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
+type InstanceGroupManagerAllInstancesConfig struct {
+	// Properties: Properties to set on all instances in the group. You can
+	// add or modify properties using the instanceGroupManagers.patch or
+	// regionInstanceGroupManagers.patch. After setting allInstancesConfig
+	// on the group, you must update the group's instances to apply the
+	// configuration. To apply the configuration, set the group's
+	// updatePolicy.type field to use proactive updates or use the
+	// applyUpdatesToInstances method.
+	Properties *InstancePropertiesPatch `json:"properties,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "Properties") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Properties") to include in
+	// API requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *InstanceGroupManagerAllInstancesConfig) MarshalJSON() ([]byte, error) {
+	type NoMethod InstanceGroupManagerAllInstancesConfig
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 type InstanceGroupManagerAutoHealingPolicy struct {
 	// HealthCheck: The URL for the health check that signals autohealing.
 	HealthCheck string `json:"healthCheck,omitempty"`
@@ -20006,6 +20257,10 @@ func (s *InstanceGroupManagerListWarningData) MarshalJSON() ([]byte, error) {
 }
 
 type InstanceGroupManagerStatus struct {
+	// AllInstancesConfig: [Output only] Status of all-instances
+	// configuration on the group.
+	AllInstancesConfig *InstanceGroupManagerStatusAllInstancesConfig `json:"allInstancesConfig,omitempty"`
+
 	// Autoscaler: [Output Only] The URL of the Autoscaler that targets this
 	// instance group manager.
 	Autoscaler string `json:"autoscaler,omitempty"`
@@ -20027,7 +20282,40 @@ type InstanceGroupManagerStatus struct {
 	// Instance Group Manager.
 	VersionTarget *InstanceGroupManagerStatusVersionTarget `json:"versionTarget,omitempty"`
 
-	// ForceSendFields is a list of field names (e.g. "Autoscaler") to
+	// ForceSendFields is a list of field names (e.g. "AllInstancesConfig")
+	// to unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "AllInstancesConfig") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *InstanceGroupManagerStatus) MarshalJSON() ([]byte, error) {
+	type NoMethod InstanceGroupManagerStatus
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type InstanceGroupManagerStatusAllInstancesConfig struct {
+	// CurrentRevision: [Output Only] Current all-instances configuration
+	// revision. This value is in RFC3339 text format.
+	CurrentRevision string `json:"currentRevision,omitempty"`
+
+	// Effective: [Output Only] A bit indicating whether this configuration
+	// has been applied to all managed instances in the group.
+	Effective bool `json:"effective,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "CurrentRevision") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
 	// non-pointer, non-interface field appearing in ForceSendFields will be
@@ -20035,17 +20323,18 @@ type InstanceGroupManagerStatus struct {
 	// This may be used to include empty fields in Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "Autoscaler") to include in
-	// API requests with the JSON null value. By default, fields with empty
-	// values are omitted from API requests. However, any field with an
-	// empty value appearing in NullFields will be sent to the server as
-	// null. It is an error if a field in this list has a non-empty value.
-	// This may be used to include null fields in Patch requests.
+	// NullFields is a list of field names (e.g. "CurrentRevision") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
 	NullFields []string `json:"-"`
 }
 
-func (s *InstanceGroupManagerStatus) MarshalJSON() ([]byte, error) {
-	type NoMethod InstanceGroupManagerStatus
+func (s *InstanceGroupManagerStatusAllInstancesConfig) MarshalJSON() ([]byte, error) {
+	type NoMethod InstanceGroupManagerStatusAllInstancesConfig
 	raw := NoMethod(*s)
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
@@ -22358,6 +22647,41 @@ type InstanceProperties struct {
 
 func (s *InstanceProperties) MarshalJSON() ([]byte, error) {
 	type NoMethod InstanceProperties
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+// InstancePropertiesPatch: Represents the change that you want to make
+// to the instance properties.
+type InstancePropertiesPatch struct {
+	// Labels: The label key-value pairs that you want to patch onto the
+	// instance.
+	Labels map[string]string `json:"labels,omitempty"`
+
+	// Metadata: The metadata key-value pairs that you want to patch onto
+	// the instance. For more information, see Project and instance
+	// metadata.
+	Metadata map[string]string `json:"metadata,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "Labels") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "Labels") to include in API
+	// requests with the JSON null value. By default, fields with empty
+	// values are omitted from API requests. However, any field with an
+	// empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *InstancePropertiesPatch) MarshalJSON() ([]byte, error) {
+	type NoMethod InstancePropertiesPatch
 	raw := NoMethod(*s)
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
@@ -27580,6 +27904,9 @@ type MachineImage struct {
 	// last character, which cannot be a dash.
 	Name string `json:"name,omitempty"`
 
+	// SatisfiesPzi: Output only. Reserved for future use.
+	SatisfiesPzi bool `json:"satisfiesPzi,omitempty"`
+
 	// SatisfiesPzs: [Output Only] Reserved for future use.
 	SatisfiesPzs bool `json:"satisfiesPzs,omitempty"`
 
@@ -30541,22 +30868,32 @@ type NetworkEndpoint struct {
 	// is NON_GCP_FQDN_PORT.
 	Fqdn string `json:"fqdn,omitempty"`
 
-	// Instance: The name for a specific VM instance that the IP address
-	// belongs to. This is required for network endpoints of type
+	// Instance: The name or a URL of VM instance of this network endpoint.
+	// This field is required for network endpoints of type GCE_VM_IP and
 	// GCE_VM_IP_PORT. The instance must be in the same zone of network
-	// endpoint group. The name must be 1-63 characters long, and comply
-	// with RFC1035.
+	// endpoint group (for zonal NEGs) or in the zone within the region of
+	// the NEG (for regional NEGs). If the ipAddress is specified, it must
+	// belongs to the VM instance. The name must be 1-63 characters long,
+	// and comply with RFC1035 or be a valid URL pointing to an existing
+	// instance.
 	Instance string `json:"instance,omitempty"`
 
 	// IpAddress: Optional IPv4 address of network endpoint. The IP address
 	// must belong to a VM in Compute Engine (either the primary IP or as
 	// part of an aliased IP range). If the IP address is not specified,
 	// then the primary IP address for the VM instance in the network that
-	// the network endpoint group belongs to will be used.
+	// the network endpoint group belongs to will be used. This field is
+	// redundant and need not be set for network endpoints of type
+	// GCE_VM_IP. If set, it must be set to the primary internal IP address
+	// of the attached VM instance that matches the subnetwork of the NEG.
+	// The primary internal IP address from any NIC of a multi-NIC VM
+	// instance can be added to a NEG as long as it matches the NEG
+	// subnetwork.
 	IpAddress string `json:"ipAddress,omitempty"`
 
 	// Port: Optional port number of network endpoint. If not specified, the
-	// defaultPort for the network endpoint group will be used.
+	// defaultPort for the network endpoint group will be used. This field
+	// can not be set for network endpoints of type GCE_VM_IP.
 	Port int64 `json:"port,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Annotations") to
@@ -30592,16 +30929,16 @@ type NetworkEndpointGroup struct {
 	// group.
 	Annotations map[string]string `json:"annotations,omitempty"`
 
-	// AppEngine: Only valid when networkEndpointType is "SERVERLESS". Only
+	// AppEngine: Only valid when networkEndpointType is SERVERLESS. Only
 	// one of cloudRun, appEngine or cloudFunction may be set.
 	AppEngine *NetworkEndpointGroupAppEngine `json:"appEngine,omitempty"`
 
-	// CloudFunction: Only valid when networkEndpointType is "SERVERLESS".
+	// CloudFunction: Only valid when networkEndpointType is SERVERLESS.
 	// Only one of cloudRun, appEngine or cloudFunction may be set.
 	CloudFunction *NetworkEndpointGroupCloudFunction `json:"cloudFunction,omitempty"`
 
-	// CloudRun: Only valid when networkEndpointType is "SERVERLESS". Only
-	// one of cloudRun, appEngine or cloudFunction may be set.
+	// CloudRun: Only valid when networkEndpointType is SERVERLESS. Only one
+	// of cloudRun, appEngine or cloudFunction may be set.
 	CloudRun *NetworkEndpointGroupCloudRun `json:"cloudRun,omitempty"`
 
 	// CreationTimestamp: [Output Only] Creation timestamp in RFC3339 text
@@ -30609,7 +30946,9 @@ type NetworkEndpointGroup struct {
 	CreationTimestamp string `json:"creationTimestamp,omitempty"`
 
 	// DefaultPort: The default port used if the port number is not
-	// specified in the network endpoint.
+	// specified in the network endpoint. If the network endpoint type is
+	// either GCE_VM_IP, SERVERLESS or PRIVATE_SERVICE_CONNECT, this field
+	// must not be specified.
 	DefaultPort int64 `json:"defaultPort,omitempty"`
 
 	// Description: An optional description of this resource. Provide this
@@ -30634,7 +30973,7 @@ type NetworkEndpointGroup struct {
 	Name string `json:"name,omitempty"`
 
 	// Network: The URL of the network to which all network endpoints in the
-	// NEG belong. Uses "default" project network if unspecified.
+	// NEG belong. Uses default project network if unspecified.
 	Network string `json:"network,omitempty"`
 
 	// NetworkEndpointType: Type of network endpoints in this network
@@ -30665,7 +31004,7 @@ type NetworkEndpointGroup struct {
 	// PscTargetService: The target service url used to set up private
 	// service connection to a Google API or a PSC Producer Service
 	// Attachment. An example value is:
-	// "asia-northeast3-cloudkms.googleapis.com"
+	// asia-northeast3-cloudkms.googleapis.com
 	PscTargetService string `json:"pscTargetService,omitempty"`
 
 	// Region: [Output Only] The URL of the region where the network
@@ -30918,24 +31257,23 @@ func (s *NetworkEndpointGroupAggregatedListWarningData) MarshalJSON() ([]byte, e
 // located in the same region as the Serverless NEG.
 type NetworkEndpointGroupAppEngine struct {
 	// Service: Optional serving service. The service name is case-sensitive
-	// and must be 1-63 characters long. Example value: "default",
-	// "my-service".
+	// and must be 1-63 characters long. Example value: default, my-service.
 	Service string `json:"service,omitempty"`
 
-	// UrlMask: A template to parse service and version fields from a
+	// UrlMask: An URL mask is one of the main components of the Cloud
+	// Function. A template to parse service and version fields from a
 	// request URL. URL mask allows for routing to multiple App Engine
 	// services without having to create multiple Network Endpoint Groups
 	// and backend services. For example, the request URLs
-	// "foo1-dot-appname.appspot.com/v1" and
-	// "foo1-dot-appname.appspot.com/v2" can be backed by the same
-	// Serverless NEG with URL mask
-	// "<service>-dot-appname.appspot.com/<version>". The URL mask will
-	// parse them to { service = "foo1", version = "v1" } and { service =
-	// "foo1", version = "v2" } respectively.
+	// foo1-dot-appname.appspot.com/v1 and foo1-dot-appname.appspot.com/v2
+	// can be backed by the same Serverless NEG with URL mask
+	// <service>-dot-appname.appspot.com/<version>. The URL mask will parse
+	// them to { service = "foo1", version = "v1" } and { service = "foo1",
+	// version = "v2" } respectively.
 	UrlMask string `json:"urlMask,omitempty"`
 
 	// Version: Optional serving version. The version name is case-sensitive
-	// and must be 1-100 characters long. Example value: "v1", "v2".
+	// and must be 1-100 characters long. Example value: v1, v2.
 	Version string `json:"version,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Service") to
@@ -30968,16 +31306,17 @@ func (s *NetworkEndpointGroupAppEngine) MarshalJSON() ([]byte, error) {
 type NetworkEndpointGroupCloudFunction struct {
 	// Function: A user-defined name of the Cloud Function. The function
 	// name is case-sensitive and must be 1-63 characters long. Example
-	// value: "func1".
+	// value: func1.
 	Function string `json:"function,omitempty"`
 
-	// UrlMask: A template to parse function field from a request URL. URL
+	// UrlMask: An URL mask is one of the main components of the Cloud
+	// Function. A template to parse function field from a request URL. URL
 	// mask allows for routing to multiple Cloud Functions without having to
 	// create multiple Network Endpoint Groups and backend services. For
-	// example, request URLs " mydomain.com/function1" and
-	// "mydomain.com/function2" can be backed by the same Serverless NEG
-	// with URL mask "/<function>". The URL mask will parse them to {
-	// function = "function1" } and { function = "function2" } respectively.
+	// example, request URLs mydomain.com/function1 and
+	// mydomain.com/function2 can be backed by the same Serverless NEG with
+	// URL mask /<function>. The URL mask will parse them to { function =
+	// "function1" } and { function = "function2" } respectively.
 	UrlMask string `json:"urlMask,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "Function") to
@@ -31020,12 +31359,13 @@ type NetworkEndpointGroupCloudRun struct {
 	// "revision-0010".
 	Tag string `json:"tag,omitempty"`
 
-	// UrlMask: A template to parse <service> and <tag> fields from a
+	// UrlMask: An URL mask is one of the main components of the Cloud
+	// Function. A template to parse <service> and <tag> fields from a
 	// request URL. URL mask allows for routing to multiple Run services
 	// without having to create multiple network endpoint groups and backend
-	// services. For example, request URLs "foo1.domain.com/bar1" and
-	// "foo1.domain.com/bar2" can be backed by the same Serverless Network
-	// Endpoint Group (NEG) with URL mask "<tag>.domain.com/<service>". The
+	// services. For example, request URLs foo1.domain.com/bar1 and
+	// foo1.domain.com/bar2 can be backed by the same Serverless Network
+	// Endpoint Group (NEG) with URL mask <tag>.domain.com/<service>. The
 	// URL mask will parse them to { service="bar1", tag="foo1" } and {
 	// service="bar2", tag="foo2" } respectively.
 	UrlMask string `json:"urlMask,omitempty"`
@@ -35273,7 +35613,8 @@ func (s *NotificationEndpointListWarningData) MarshalJSON() ([]byte, error) {
 // `globalOperations` resource. - For regional operations, use the
 // `regionOperations` resource. - For zonal operations, use the
 // `zoneOperations` resource. For more information, read Global,
-// Regional, and Zonal Resources.
+// Regional, and Zonal Resources. Note that completed Operation
+// resources have a limited retention period.
 type Operation struct {
 	// ClientOperationId: [Output Only] The value of `requestId` if you
 	// provided it in the request. Not present otherwise.
@@ -36682,14 +37023,16 @@ type PacketMirroringFilter struct {
 	// IPProtocols: Protocols that apply as filter on mirrored traffic. If
 	// no protocols are specified, all traffic that matches the specified
 	// CIDR ranges is mirrored. If neither cidrRanges nor IPProtocols is
-	// specified, all traffic is mirrored.
+	// specified, all IPv4 traffic is mirrored.
 	IPProtocols []string `json:"IPProtocols,omitempty"`
 
-	// CidrRanges: IP CIDR ranges that apply as filter on the source
-	// (ingress) or destination (egress) IP in the IP header. Only IPv4 is
-	// supported. If no ranges are specified, all traffic that matches the
+	// CidrRanges: One or more IPv4 or IPv6 CIDR ranges that apply as filter
+	// on the source (ingress) or destination (egress) IP in the IP header.
+	// If no ranges are specified, all IPv4 traffic that matches the
 	// specified IPProtocols is mirrored. If neither cidrRanges nor
-	// IPProtocols is specified, all traffic is mirrored.
+	// IPProtocols is specified, all IPv4 traffic is mirrored. To mirror all
+	// IPv4 and IPv6 traffic, use "0.0.0.0/0,::/0". Note: Support for IPv6
+	// traffic is in preview.
 	CidrRanges []string `json:"cidrRanges,omitempty"`
 
 	// Direction: Direction of traffic to mirror, either INGRESS, EGRESS, or
@@ -39211,6 +39554,7 @@ type Quota struct {
 	//   "COMMITTED_N2_CPUS"
 	//   "COMMITTED_NVIDIA_A100_80GB_GPUS"
 	//   "COMMITTED_NVIDIA_A100_GPUS"
+	//   "COMMITTED_NVIDIA_H100_GPUS"
 	//   "COMMITTED_NVIDIA_K80_GPUS"
 	//   "COMMITTED_NVIDIA_L4_GPUS"
 	//   "COMMITTED_NVIDIA_P100_GPUS"
@@ -39219,6 +39563,7 @@ type Quota struct {
 	//   "COMMITTED_NVIDIA_V100_GPUS"
 	//   "COMMITTED_T2A_CPUS"
 	//   "COMMITTED_T2D_CPUS"
+	//   "COMMITTED_Z3_CPUS"
 	//   "CPUS" - Guest CPUs
 	//   "CPUS_ALL_REGIONS"
 	//   "DISKS_TOTAL_GB"
@@ -39286,6 +39631,7 @@ type Quota struct {
 	//   "PREEMPTIBLE_LOCAL_SSD_GB"
 	//   "PREEMPTIBLE_NVIDIA_A100_80GB_GPUS"
 	//   "PREEMPTIBLE_NVIDIA_A100_GPUS"
+	//   "PREEMPTIBLE_NVIDIA_H100_GPUS"
 	//   "PREEMPTIBLE_NVIDIA_K80_GPUS"
 	//   "PREEMPTIBLE_NVIDIA_L4_GPUS"
 	//   "PREEMPTIBLE_NVIDIA_P100_GPUS"
@@ -39295,6 +39641,9 @@ type Quota struct {
 	//   "PREEMPTIBLE_NVIDIA_T4_GPUS"
 	//   "PREEMPTIBLE_NVIDIA_T4_VWS_GPUS"
 	//   "PREEMPTIBLE_NVIDIA_V100_GPUS"
+	//   "PREEMPTIBLE_TPU_LITE_DEVICE_V5"
+	//   "PREEMPTIBLE_TPU_LITE_PODSLICE_V5"
+	//   "PREEMPTIBLE_TPU_PODSLICE_V4"
 	//   "PSC_ILB_CONSUMER_FORWARDING_RULES_PER_PRODUCER_NETWORK"
 	//   "PSC_INTERNAL_LB_FORWARDING_RULES"
 	//   "PUBLIC_ADVERTISED_PREFIXES"
@@ -39333,6 +39682,9 @@ type Quota struct {
 	//   "TARGET_SSL_PROXIES"
 	//   "TARGET_TCP_PROXIES"
 	//   "TARGET_VPN_GATEWAYS"
+	//   "TPU_LITE_DEVICE_V5"
+	//   "TPU_LITE_PODSLICE_V5"
+	//   "TPU_PODSLICE_V4"
 	//   "URL_MAPS"
 	//   "VPN_GATEWAYS"
 	//   "VPN_TUNNELS"
@@ -41869,6 +42221,10 @@ func (s *RequestMirrorPolicy) MarshalJSON() ([]byte, error) {
 // that capacity is held in a specific zone even if the reserved VMs are
 // not running. For more information, read Reserving zonal resources.
 type Reservation struct {
+	// AggregateReservation: Reservation for aggregated resources, providing
+	// shape flexibility.
+	AggregateReservation *AllocationAggregateReservation `json:"aggregateReservation,omitempty"`
+
 	// Commitment: [Output Only] Full or partial URL to a parent commitment.
 	// This field displays for reservations that are tied to a commitment.
 	Commitment string `json:"commitment,omitempty"`
@@ -41949,20 +42305,22 @@ type Reservation struct {
 	// server.
 	googleapi.ServerResponse `json:"-"`
 
-	// ForceSendFields is a list of field names (e.g. "Commitment") to
-	// unconditionally include in API requests. By default, fields with
-	// empty or default values are omitted from API requests. However, any
-	// non-pointer, non-interface field appearing in ForceSendFields will be
-	// sent to the server regardless of whether the field is empty or not.
-	// This may be used to include empty fields in Patch requests.
+	// ForceSendFields is a list of field names (e.g.
+	// "AggregateReservation") to unconditionally include in API requests.
+	// By default, fields with empty or default values are omitted from API
+	// requests. However, any non-pointer, non-interface field appearing in
+	// ForceSendFields will be sent to the server regardless of whether the
+	// field is empty or not. This may be used to include empty fields in
+	// Patch requests.
 	ForceSendFields []string `json:"-"`
 
-	// NullFields is a list of field names (e.g. "Commitment") to include in
-	// API requests with the JSON null value. By default, fields with empty
-	// values are omitted from API requests. However, any field with an
-	// empty value appearing in NullFields will be sent to the server as
-	// null. It is an error if a field in this list has a non-empty value.
-	// This may be used to include null fields in Patch requests.
+	// NullFields is a list of field names (e.g. "AggregateReservation") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
 	NullFields []string `json:"-"`
 }
 
@@ -43855,6 +44213,8 @@ type ResourceStatus struct {
 	// is running.
 	PhysicalHost string `json:"physicalHost,omitempty"`
 
+	UpcomingMaintenance *UpcomingMaintenance `json:"upcomingMaintenance,omitempty"`
+
 	// ForceSendFields is a list of field names (e.g. "PhysicalHost") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
@@ -45501,6 +45861,14 @@ type RouterNat struct {
 	// connections. Defaults to 30s if not set.
 	TcpTransitoryIdleTimeoutSec int64 `json:"tcpTransitoryIdleTimeoutSec,omitempty"`
 
+	// Type: Indicates whether this NAT is used for public or private IP
+	// translation. If unspecified, it defaults to PUBLIC.
+	//
+	// Possible values:
+	//   "PRIVATE" - NAT used for private IP translation.
+	//   "PUBLIC" - NAT used for public IP translation. This is the default.
+	Type string `json:"type,omitempty"`
+
 	// UdpIdleTimeoutSec: Timeout (in seconds) for UDP connections. Defaults
 	// to 30s if not set.
 	UdpIdleTimeoutSec int64 `json:"udpIdleTimeoutSec,omitempty"`
@@ -45625,11 +45993,22 @@ type RouterNatRuleAction struct {
 	// addresses assigned to the project. This field is used for public NAT.
 	SourceNatActiveIps []string `json:"sourceNatActiveIps,omitempty"`
 
+	// SourceNatActiveRanges: A list of URLs of the subnetworks used as
+	// source ranges for this NAT Rule. These subnetworks must have purpose
+	// set to PRIVATE_NAT. This field is used for private NAT.
+	SourceNatActiveRanges []string `json:"sourceNatActiveRanges,omitempty"`
+
 	// SourceNatDrainIps: A list of URLs of the IP resources to be drained.
 	// These IPs must be valid static external IPs that have been assigned
 	// to the NAT. These IPs should be used for updating/patching a NAT rule
 	// only. This field is used for public NAT.
 	SourceNatDrainIps []string `json:"sourceNatDrainIps,omitempty"`
+
+	// SourceNatDrainRanges: A list of URLs of subnetworks representing
+	// source ranges to be drained. This is only supported on patch/update,
+	// and these subnetworks must have previously been used as active ranges
+	// in this NAT Rule. This field is used for private NAT.
+	SourceNatDrainRanges []string `json:"sourceNatDrainRanges,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "SourceNatActiveIps")
 	// to unconditionally include in API requests. By default, fields with
@@ -46242,7 +46621,7 @@ type SSLHealthCheck struct {
 	// PortSpecification: Specifies how a port is selected for health
 	// checking. Can be one of the following values: USE_FIXED_PORT:
 	// Specifies a port number explicitly using the port field in the health
-	// check. Supported by backend services for pass-through load balancers
+	// check. Supported by backend services for passthrough load balancers
 	// and backend services for proxy load balancers. Not supported by
 	// target pools. The health check supports all backends supported by the
 	// backend service provided the backend can be health checked. For
@@ -46252,7 +46631,7 @@ type SSLHealthCheck struct {
 	// specifying the health check port by referring to the backend service.
 	// Only supported by backend services for proxy load balancers. Not
 	// supported by target pools. Not supported by backend services for
-	// pass-through load balancers. Supports all backends that can be health
+	// passthrough load balancers. Supports all backends that can be health
 	// checked; for example, GCE_VM_IP_PORT network endpoint groups and
 	// instance group backends. For GCE_VM_IP_PORT network endpoint group
 	// backends, the health check uses the port number specified for each
@@ -47411,12 +47790,17 @@ type SecurityPolicyAdvancedOptionsConfig struct {
 	// Possible values:
 	//   "DISABLED"
 	//   "STANDARD"
+	//   "STANDARD_WITH_GRAPHQL"
 	JsonParsing string `json:"jsonParsing,omitempty"`
 
 	// Possible values:
 	//   "NORMAL"
 	//   "VERBOSE"
 	LogLevel string `json:"logLevel,omitempty"`
+
+	// UserIpRequestHeaders: An optional list of case-insensitive request
+	// header names to use for resolving the callers client IP address.
+	UserIpRequestHeaders []string `json:"userIpRequestHeaders,omitempty"`
 
 	// ForceSendFields is a list of field names (e.g. "JsonCustomConfig") to
 	// unconditionally include in API requests. By default, fields with
@@ -47947,6 +48331,10 @@ type SecurityPolicyRuleMatcher struct {
 	// Security Policies.
 	Expr *Expr `json:"expr,omitempty"`
 
+	// ExprOptions: The configuration options available when specifying a
+	// user defined CEVAL expression (i.e., 'expr').
+	ExprOptions *SecurityPolicyRuleMatcherExprOptions `json:"exprOptions,omitempty"`
+
 	// VersionedExpr: Preconfigured versioned expression. If this field is
 	// specified, config must also be specified. Available preconfigured
 	// expressions along with their requirements are: SRC_IPS_V1 - must
@@ -48004,6 +48392,73 @@ type SecurityPolicyRuleMatcherConfig struct {
 
 func (s *SecurityPolicyRuleMatcherConfig) MarshalJSON() ([]byte, error) {
 	type NoMethod SecurityPolicyRuleMatcherConfig
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type SecurityPolicyRuleMatcherExprOptions struct {
+	// RecaptchaOptions: reCAPTCHA configuration options to be applied for
+	// the rule. If the rule does not evaluate reCAPTCHA tokens, this field
+	// has no effect.
+	RecaptchaOptions *SecurityPolicyRuleMatcherExprOptionsRecaptchaOptions `json:"recaptchaOptions,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "RecaptchaOptions") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "RecaptchaOptions") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *SecurityPolicyRuleMatcherExprOptions) MarshalJSON() ([]byte, error) {
+	type NoMethod SecurityPolicyRuleMatcherExprOptions
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
+type SecurityPolicyRuleMatcherExprOptionsRecaptchaOptions struct {
+	// ActionTokenSiteKeys: A list of site keys to be used during the
+	// validation of reCAPTCHA action-tokens. The provided site keys need to
+	// be created from reCAPTCHA API under the same project where the
+	// security policy is created.
+	ActionTokenSiteKeys []string `json:"actionTokenSiteKeys,omitempty"`
+
+	// SessionTokenSiteKeys: A list of site keys to be used during the
+	// validation of reCAPTCHA session-tokens. The provided site keys need
+	// to be created from reCAPTCHA API under the same project where the
+	// security policy is created.
+	SessionTokenSiteKeys []string `json:"sessionTokenSiteKeys,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "ActionTokenSiteKeys")
+	// to unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "ActionTokenSiteKeys") to
+	// include in API requests with the JSON null value. By default, fields
+	// with empty values are omitted from API requests. However, any field
+	// with an empty value appearing in NullFields will be sent to the
+	// server as null. It is an error if a field in this list has a
+	// non-empty value. This may be used to include null fields in Patch
+	// requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *SecurityPolicyRuleMatcherExprOptionsRecaptchaOptions) MarshalJSON() ([]byte, error) {
+	type NoMethod SecurityPolicyRuleMatcherExprOptionsRecaptchaOptions
 	raw := NoMethod(*s)
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
@@ -48263,7 +48718,13 @@ type SecurityPolicyRuleRateLimitOptions struct {
 	// Server name indication in the TLS session of the HTTPS request. The
 	// key value is truncated to the first 128 bytes. The key type defaults
 	// to ALL on a HTTP session. - REGION_CODE: The country/region from
-	// which the request originates.
+	// which the request originates. - TLS_JA3_FINGERPRINT: JA3 TLS/SSL
+	// fingerprint if the client connects using HTTPS, HTTP/2 or HTTP/3. If
+	// not available, the key type defaults to ALL. - USER_IP: The IP
+	// address of the originating client, which is resolved based on
+	// "userIpRequestHeaders" configured with the security policy. If there
+	// is no "userIpRequestHeaders" configuration or an IP address cannot be
+	// resolved from it, the key type defaults to IP.
 	//
 	// Possible values:
 	//   "ALL"
@@ -48273,6 +48734,8 @@ type SecurityPolicyRuleRateLimitOptions struct {
 	//   "IP"
 	//   "REGION_CODE"
 	//   "SNI"
+	//   "TLS_JA3_FINGERPRINT"
+	//   "USER_IP"
 	//   "XFF_IP"
 	EnforceOnKey string `json:"enforceOnKey,omitempty"`
 
@@ -48359,7 +48822,14 @@ type SecurityPolicyRuleRateLimitOptionsEnforceOnKeyConfig struct {
 	// bytes. - SNI: Server name indication in the TLS session of the HTTPS
 	// request. The key value is truncated to the first 128 bytes. The key
 	// type defaults to ALL on a HTTP session. - REGION_CODE: The
-	// country/region from which the request originates.
+	// country/region from which the request originates. -
+	// TLS_JA3_FINGERPRINT: JA3 TLS/SSL fingerprint if the client connects
+	// using HTTPS, HTTP/2 or HTTP/3. If not available, the key type
+	// defaults to ALL. - USER_IP: The IP address of the originating client,
+	// which is resolved based on "userIpRequestHeaders" configured with the
+	// security policy. If there is no "userIpRequestHeaders" configuration
+	// or an IP address cannot be resolved from it, the key type defaults to
+	// IP.
 	//
 	// Possible values:
 	//   "ALL"
@@ -48369,6 +48839,8 @@ type SecurityPolicyRuleRateLimitOptionsEnforceOnKeyConfig struct {
 	//   "IP"
 	//   "REGION_CODE"
 	//   "SNI"
+	//   "TLS_JA3_FINGERPRINT"
+	//   "USER_IP"
 	//   "XFF_IP"
 	EnforceOnKeyType string `json:"enforceOnKeyType,omitempty"`
 
@@ -49851,6 +50323,17 @@ type Snapshot struct {
 	// snapshot to a disk.
 	DownloadBytes int64 `json:"downloadBytes,omitempty,string"`
 
+	// EnableConfidentialCompute: Whether this snapshot is created from a
+	// confidential compute mode disk. [Output Only]: This field is not set
+	// by user, but from source disk.
+	EnableConfidentialCompute bool `json:"enableConfidentialCompute,omitempty"`
+
+	// GuestOsFeatures: [Output Only] A list of features to enable on the
+	// guest operating system. Applicable only for bootable images. Read
+	// Enabling guest operating system features to see a list of available
+	// options.
+	GuestOsFeatures []*GuestOsFeature `json:"guestOsFeatures,omitempty"`
+
 	// Id: [Output Only] The unique identifier for the resource. This
 	// identifier is defined by the server.
 	Id uint64 `json:"id,omitempty,string"`
@@ -49895,6 +50378,9 @@ type Snapshot struct {
 	// characters must be a dash, lowercase letter, or digit, except the
 	// last character, which cannot be a dash.
 	Name string `json:"name,omitempty"`
+
+	// SatisfiesPzi: Output only. Reserved for future use.
+	SatisfiesPzi bool `json:"satisfiesPzi,omitempty"`
 
 	// SatisfiesPzs: [Output Only] Reserved for future use.
 	SatisfiesPzs bool `json:"satisfiesPzs,omitempty"`
@@ -51833,9 +52319,9 @@ func (s *SslPoliciesScopedListWarningData) MarshalJSON() ([]byte, error) {
 }
 
 // SslPolicy: Represents an SSL Policy resource. Use SSL policies to
-// control the SSL features, such as versions and cipher suites, offered
-// by an HTTPS or SSL Proxy load balancer. For more information, read
-// SSL Policy Concepts.
+// control SSL features, such as versions and cipher suites, that are
+// offered by Application Load Balancers and proxy Network Load
+// Balancers. For more information, read SSL policies overview.
 type SslPolicy struct {
 	// CreationTimestamp: [Output Only] Creation timestamp in RFC3339 text
 	// format.
@@ -52410,27 +52896,27 @@ type Subnetwork struct {
 	PrivateIpv6GoogleAccess string `json:"privateIpv6GoogleAccess,omitempty"`
 
 	// Purpose: The purpose of the resource. This field can be either
-	// PRIVATE, REGIONAL_MANAGED_PROXY, PRIVATE_SERVICE_CONNECT, or
-	// INTERNAL_HTTPS_LOAD_BALANCER. PRIVATE is the default purpose for
+	// PRIVATE, GLOBAL_MANAGED_PROXY, REGIONAL_MANAGED_PROXY,
+	// PRIVATE_SERVICE_CONNECT, or PRIVATE is the default purpose for
 	// user-created subnets or subnets that are automatically created in
-	// auto mode networks. A subnet with purpose set to
-	// REGIONAL_MANAGED_PROXY is a user-created subnetwork that is reserved
-	// for regional Envoy-based load balancers. A subnet with purpose set to
+	// auto mode networks. Subnets with purpose set to GLOBAL_MANAGED_PROXY
+	// or REGIONAL_MANAGED_PROXY are user-created subnetworks that are
+	// reserved for Envoy-based load balancers. A subnet with purpose set to
 	// PRIVATE_SERVICE_CONNECT is used to publish services using Private
-	// Service Connect. A subnet with purpose set to
-	// INTERNAL_HTTPS_LOAD_BALANCER is a proxy-only subnet that can be used
-	// only by regional internal HTTP(S) load balancers. Note that
-	// REGIONAL_MANAGED_PROXY is the preferred setting for all regional
-	// Envoy load balancers. If unspecified, the subnet purpose defaults to
+	// Service Connect. If unspecified, the subnet purpose defaults to
 	// PRIVATE. The enableFlowLogs field isn't supported if the subnet
-	// purpose field is set to REGIONAL_MANAGED_PROXY.
+	// purpose field is set to GLOBAL_MANAGED_PROXY or
+	// REGIONAL_MANAGED_PROXY.
 	//
 	// Possible values:
 	//   "GLOBAL_MANAGED_PROXY" - Subnet reserved for Global Envoy-based
 	// Load Balancing.
 	//   "INTERNAL_HTTPS_LOAD_BALANCER" - Subnet reserved for Internal
-	// HTTP(S) Load Balancing.
+	// HTTP(S) Load Balancing. This is a legacy purpose, please use
+	// REGIONAL_MANAGED_PROXY instead.
 	//   "PRIVATE" - Regular user created or automatically created subnet.
+	//   "PRIVATE_NAT" - Subnetwork used as source range for Private NAT
+	// Gateways.
 	//   "PRIVATE_RFC_1918" - Regular user created or automatically created
 	// subnet.
 	//   "PRIVATE_SERVICE_CONNECT" - Subnetworks created for Private Service
@@ -52443,12 +52929,16 @@ type Subnetwork struct {
 	// can be set only at resource creation time.
 	Region string `json:"region,omitempty"`
 
+	// ReservedInternalRange: The URL of the reserved internal range.
+	ReservedInternalRange string `json:"reservedInternalRange,omitempty"`
+
 	// Role: The role of subnetwork. Currently, this field is only used when
-	// purpose = REGIONAL_MANAGED_PROXY. The value can be set to ACTIVE or
-	// BACKUP. An ACTIVE subnetwork is one that is currently being used for
-	// Envoy-based load balancers in a region. A BACKUP subnetwork is one
-	// that is ready to be promoted to ACTIVE or is currently draining. This
-	// field can be updated with a patch request.
+	// purpose is set to GLOBAL_MANAGED_PROXY or REGIONAL_MANAGED_PROXY. The
+	// value can be set to ACTIVE or BACKUP. An ACTIVE subnetwork is one
+	// that is currently being used for Envoy-based load balancers in a
+	// region. A BACKUP subnetwork is one that is ready to be promoted to
+	// ACTIVE or is currently draining. This field can be updated with a
+	// patch request.
 	//
 	// Possible values:
 	//   "ACTIVE" - The ACTIVE subnet that is currently used.
@@ -53014,6 +53504,9 @@ type SubnetworkSecondaryRange struct {
 	// unique within the subnetwork.
 	RangeName string `json:"rangeName,omitempty"`
 
+	// ReservedInternalRange: The URL of the reserved internal range.
+	ReservedInternalRange string `json:"reservedInternalRange,omitempty"`
+
 	// ForceSendFields is a list of field names (e.g. "IpCidrRange") to
 	// unconditionally include in API requests. By default, fields with
 	// empty or default values are omitted from API requests. However, any
@@ -53321,7 +53814,7 @@ type TCPHealthCheck struct {
 	// PortSpecification: Specifies how a port is selected for health
 	// checking. Can be one of the following values: USE_FIXED_PORT:
 	// Specifies a port number explicitly using the port field in the health
-	// check. Supported by backend services for pass-through load balancers
+	// check. Supported by backend services for passthrough load balancers
 	// and backend services for proxy load balancers. Not supported by
 	// target pools. The health check supports all backends supported by the
 	// backend service provided the backend can be health checked. For
@@ -53331,7 +53824,7 @@ type TCPHealthCheck struct {
 	// specifying the health check port by referring to the backend service.
 	// Only supported by backend services for proxy load balancers. Not
 	// supported by target pools. Not supported by backend services for
-	// pass-through load balancers. Supports all backends that can be health
+	// passthrough load balancers. Supports all backends that can be health
 	// checked; for example, GCE_VM_IP_PORT network endpoint groups and
 	// instance group backends. For GCE_VM_IP_PORT network endpoint group
 	// backends, the health check uses the port number specified for each
@@ -55726,10 +56219,10 @@ func (s *TargetInstancesScopedListWarningData) MarshalJSON() ([]byte, error) {
 }
 
 // TargetPool: Represents a Target Pool resource. Target pools are used
-// for network TCP/UDP load balancing. A target pool references member
-// instances, an associated legacy HttpHealthCheck resource, and,
-// optionally, a backup target pool. For more information, read Using
-// target pools.
+// with external passthrough Network Load Balancers. A target pool
+// references member instances, an associated legacy HttpHealthCheck
+// resource, and, optionally, a backup target pool. For more
+// information, read Using target pools.
 type TargetPool struct {
 	// BackupPool: The server-defined URL for the resource. This field is
 	// applicable only when the containing target pool is serving a
@@ -56745,10 +57238,10 @@ func (s *TargetSslProxiesSetSslCertificatesRequest) MarshalJSON() ([]byte, error
 }
 
 // TargetSslProxy: Represents a Target SSL Proxy resource. A target SSL
-// proxy is a component of a SSL Proxy load balancer. Global forwarding
-// rules reference a target SSL proxy, and the target proxy then
-// references an external backend service. For more information, read
-// Using Target Proxies.
+// proxy is a component of a Proxy Network Load Balancer. The forwarding
+// rule references the target SSL proxy, and the target proxy then
+// references a backend service. For more information, read Proxy
+// Network Load Balancer overview.
 type TargetSslProxy struct {
 	// CertificateMap: URL of a certificate map that identifies a
 	// certificate map associated with the given target proxy. This field
@@ -57262,10 +57755,10 @@ func (s *TargetTcpProxiesSetProxyHeaderRequest) MarshalJSON() ([]byte, error) {
 }
 
 // TargetTcpProxy: Represents a Target TCP Proxy resource. A target TCP
-// proxy is a component of a TCP Proxy load balancer. Global forwarding
-// rules reference target TCP proxy, and the target proxy then
-// references an external backend service. For more information, read
-// TCP Proxy Load Balancing overview.
+// proxy is a component of a Proxy Network Load Balancer. The forwarding
+// rule references the target TCP proxy, and the target proxy then
+// references a backend service. For more information, read Proxy
+// Network Load Balancer overview.
 type TargetTcpProxy struct {
 	// CreationTimestamp: [Output Only] Creation timestamp in RFC3339 text
 	// format.
@@ -58548,6 +59041,63 @@ func (s *Uint128) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
 }
 
+// UpcomingMaintenance: Upcoming Maintenance notification information.
+type UpcomingMaintenance struct {
+	// CanReschedule: Indicates if the maintenance can be customer
+	// triggered.
+	CanReschedule bool `json:"canReschedule,omitempty"`
+
+	// LatestWindowStartTime: The latest time for the planned maintenance
+	// window to start. This timestamp value is in RFC3339 text format.
+	LatestWindowStartTime string `json:"latestWindowStartTime,omitempty"`
+
+	// Possible values:
+	//   "ONGOING" - There is ongoing maintenance on this VM.
+	//   "PENDING" - There is pending maintenance.
+	//   "UNKNOWN" - Unknown maintenance status. Do not use this value.
+	MaintenanceStatus string `json:"maintenanceStatus,omitempty"`
+
+	// Type: Defines the type of maintenance.
+	//
+	// Possible values:
+	//   "SCHEDULED" - Scheduled maintenance (e.g. maintenance after uptime
+	// guarantee is complete).
+	//   "UNKNOWN_TYPE" - No type specified. Do not use this value.
+	//   "UNSCHEDULED" - Unscheduled maintenance (e.g. emergency maintenance
+	// during uptime guarantee).
+	Type string `json:"type,omitempty"`
+
+	// WindowEndTime: The time by which the maintenance disruption will be
+	// completed. This timestamp value is in RFC3339 text format.
+	WindowEndTime string `json:"windowEndTime,omitempty"`
+
+	// WindowStartTime: The current start time of the maintenance window.
+	// This timestamp value is in RFC3339 text format.
+	WindowStartTime string `json:"windowStartTime,omitempty"`
+
+	// ForceSendFields is a list of field names (e.g. "CanReschedule") to
+	// unconditionally include in API requests. By default, fields with
+	// empty or default values are omitted from API requests. However, any
+	// non-pointer, non-interface field appearing in ForceSendFields will be
+	// sent to the server regardless of whether the field is empty or not.
+	// This may be used to include empty fields in Patch requests.
+	ForceSendFields []string `json:"-"`
+
+	// NullFields is a list of field names (e.g. "CanReschedule") to include
+	// in API requests with the JSON null value. By default, fields with
+	// empty values are omitted from API requests. However, any field with
+	// an empty value appearing in NullFields will be sent to the server as
+	// null. It is an error if a field in this list has a non-empty value.
+	// This may be used to include null fields in Patch requests.
+	NullFields []string `json:"-"`
+}
+
+func (s *UpcomingMaintenance) MarshalJSON() ([]byte, error) {
+	type NoMethod UpcomingMaintenance
+	raw := NoMethod(*s)
+	return gensupport.MarshalJSON(raw, s.ForceSendFields, s.NullFields)
+}
+
 // UrlMap: Represents a URL Map resource. Compute Engine has two URL Map
 // resources: * Global (/compute/docs/reference/rest/v1/urlMaps) *
 // Regional (/compute/docs/reference/rest/v1/regionUrlMaps) A URL map
@@ -59578,27 +60128,27 @@ type UsableSubnetwork struct {
 	Network string `json:"network,omitempty"`
 
 	// Purpose: The purpose of the resource. This field can be either
-	// PRIVATE, REGIONAL_MANAGED_PROXY, PRIVATE_SERVICE_CONNECT, or
-	// INTERNAL_HTTPS_LOAD_BALANCER. PRIVATE is the default purpose for
+	// PRIVATE, GLOBAL_MANAGED_PROXY, REGIONAL_MANAGED_PROXY,
+	// PRIVATE_SERVICE_CONNECT, or PRIVATE is the default purpose for
 	// user-created subnets or subnets that are automatically created in
-	// auto mode networks. A subnet with purpose set to
-	// REGIONAL_MANAGED_PROXY is a user-created subnetwork that is reserved
-	// for regional Envoy-based load balancers. A subnet with purpose set to
+	// auto mode networks. Subnets with purpose set to GLOBAL_MANAGED_PROXY
+	// or REGIONAL_MANAGED_PROXY are user-created subnetworks that are
+	// reserved for Envoy-based load balancers. A subnet with purpose set to
 	// PRIVATE_SERVICE_CONNECT is used to publish services using Private
-	// Service Connect. A subnet with purpose set to
-	// INTERNAL_HTTPS_LOAD_BALANCER is a proxy-only subnet that can be used
-	// only by regional internal HTTP(S) load balancers. Note that
-	// REGIONAL_MANAGED_PROXY is the preferred setting for all regional
-	// Envoy load balancers. If unspecified, the subnet purpose defaults to
+	// Service Connect. If unspecified, the subnet purpose defaults to
 	// PRIVATE. The enableFlowLogs field isn't supported if the subnet
-	// purpose field is set to REGIONAL_MANAGED_PROXY.
+	// purpose field is set to GLOBAL_MANAGED_PROXY or
+	// REGIONAL_MANAGED_PROXY.
 	//
 	// Possible values:
 	//   "GLOBAL_MANAGED_PROXY" - Subnet reserved for Global Envoy-based
 	// Load Balancing.
 	//   "INTERNAL_HTTPS_LOAD_BALANCER" - Subnet reserved for Internal
-	// HTTP(S) Load Balancing.
+	// HTTP(S) Load Balancing. This is a legacy purpose, please use
+	// REGIONAL_MANAGED_PROXY instead.
 	//   "PRIVATE" - Regular user created or automatically created subnet.
+	//   "PRIVATE_NAT" - Subnetwork used as source range for Private NAT
+	// Gateways.
 	//   "PRIVATE_RFC_1918" - Regular user created or automatically created
 	// subnet.
 	//   "PRIVATE_SERVICE_CONNECT" - Subnetworks created for Private Service
@@ -59608,11 +60158,12 @@ type UsableSubnetwork struct {
 	Purpose string `json:"purpose,omitempty"`
 
 	// Role: The role of subnetwork. Currently, this field is only used when
-	// purpose = REGIONAL_MANAGED_PROXY. The value can be set to ACTIVE or
-	// BACKUP. An ACTIVE subnetwork is one that is currently being used for
-	// Envoy-based load balancers in a region. A BACKUP subnetwork is one
-	// that is ready to be promoted to ACTIVE or is currently draining. This
-	// field can be updated with a patch request.
+	// purpose is set to GLOBAL_MANAGED_PROXY or REGIONAL_MANAGED_PROXY. The
+	// value can be set to ACTIVE or BACKUP. An ACTIVE subnetwork is one
+	// that is currently being used for Envoy-based load balancers in a
+	// region. A BACKUP subnetwork is one that is ready to be promoted to
+	// ACTIVE or is currently draining. This field can be updated with a
+	// patch request.
 	//
 	// Possible values:
 	//   "ACTIVE" - The ACTIVE subnet that is currently used.
@@ -62745,7 +63296,9 @@ func (c *AcceleratorTypesAggregatedListCall) ReturnPartialSuccess(returnPartialS
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *AcceleratorTypesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *AcceleratorTypesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -62899,6 +63452,7 @@ func (c *AcceleratorTypesAggregatedListCall) Do(opts ...googleapi.CallOption) (*
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -63518,7 +64072,9 @@ func (c *AddressesAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess 
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *AddressesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *AddressesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -63672,6 +64228,7 @@ func (c *AddressesAggregatedListCall) Do(opts ...googleapi.CallOption) (*Address
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -65023,7 +65580,9 @@ func (c *AutoscalersAggregatedListCall) ReturnPartialSuccess(returnPartialSucces
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *AutoscalersAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *AutoscalersAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -65177,6 +65736,7 @@ func (c *AutoscalersAggregatedListCall) Do(opts ...googleapi.CallOption) (*Autos
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -67907,7 +68467,7 @@ type BackendBucketsSetEdgeSecurityPolicyCall struct {
 // SetEdgeSecurityPolicy: Sets the edge security policy for the
 // specified backend bucket.
 //
-//   - backendBucket: Name of the BackendService resource to which the
+//   - backendBucket: Name of the BackendBucket resource to which the
 //     security policy should be set. The name should conform to RFC1035.
 //   - project: Project ID for this request.
 func (r *BackendBucketsService) SetEdgeSecurityPolicy(project string, backendBucket string, securitypolicyreference *SecurityPolicyReference) *BackendBucketsSetEdgeSecurityPolicyCall {
@@ -68036,7 +68596,7 @@ func (c *BackendBucketsSetEdgeSecurityPolicyCall) Do(opts ...googleapi.CallOptio
 	//   ],
 	//   "parameters": {
 	//     "backendBucket": {
-	//       "description": "Name of the BackendService resource to which the security policy should be set. The name should conform to RFC1035.",
+	//       "description": "Name of the BackendBucket resource to which the security policy should be set. The name should conform to RFC1035.",
 	//       "location": "path",
 	//       "required": true,
 	//       "type": "string"
@@ -68853,7 +69413,9 @@ func (c *BackendServicesAggregatedListCall) ReturnPartialSuccess(returnPartialSu
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *BackendServicesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *BackendServicesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -69007,6 +69569,7 @@ func (c *BackendServicesAggregatedListCall) Do(opts ...googleapi.CallOption) (*B
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -71748,7 +72311,9 @@ func (c *DiskTypesAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess 
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *DiskTypesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *DiskTypesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -71902,6 +72467,7 @@ func (c *DiskTypesAggregatedListCall) Do(opts ...googleapi.CallOption) (*DiskTyp
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -72711,7 +73277,9 @@ func (c *DisksAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess bool
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *DisksAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *DisksAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -72865,6 +73433,7 @@ func (c *DisksAggregatedListCall) Do(opts ...googleapi.CallOption) (*DiskAggrega
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -81317,7 +81886,9 @@ func (c *ForwardingRulesAggregatedListCall) ReturnPartialSuccess(returnPartialSu
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *ForwardingRulesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *ForwardingRulesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -81471,6 +82042,7 @@ func (c *ForwardingRulesAggregatedListCall) Do(opts ...googleapi.CallOption) (*F
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -86811,7 +87383,9 @@ func (c *GlobalOperationsAggregatedListCall) ReturnPartialSuccess(returnPartialS
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *GlobalOperationsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *GlobalOperationsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -86965,6 +87539,7 @@ func (c *GlobalOperationsAggregatedListCall) Do(opts ...googleapi.CallOption) (*
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -89339,7 +89914,9 @@ func (c *HealthChecksAggregatedListCall) ReturnPartialSuccess(returnPartialSucce
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *HealthChecksAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *HealthChecksAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -89493,6 +90070,7 @@ func (c *HealthChecksAggregatedListCall) Do(opts ...googleapi.CallOption) (*Heal
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -95351,7 +95929,9 @@ func (c *InstanceGroupManagersAggregatedListCall) ReturnPartialSuccess(returnPar
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *InstanceGroupManagersAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *InstanceGroupManagersAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -95506,6 +96086,7 @@ func (c *InstanceGroupManagersAggregatedListCall) Do(opts ...googleapi.CallOptio
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -97428,8 +98009,8 @@ type InstanceGroupManagersListManagedInstancesCall struct {
 // instance, the currentAction is CREATING. If a previous action failed,
 // the list displays the errors for that failed action. The orderBy
 // query parameter is not supported. The `pageToken` query parameter is
-// supported only in the alpha and beta API and only if the group's
-// `listManagedInstancesResults` field is set to `PAGINATED`.
+// supported only if the group's `listManagedInstancesResults` field is
+// set to `PAGINATED`.
 //
 //   - instanceGroupManager: The name of the managed instance group.
 //   - project: Project ID for this request.
@@ -97615,7 +98196,7 @@ func (c *InstanceGroupManagersListManagedInstancesCall) Do(opts ...googleapi.Cal
 	}
 	return ret, nil
 	// {
-	//   "description": "Lists all of the instances in the managed instance group. Each instance in the list has a currentAction, which indicates the action that the managed instance group is performing on the instance. For example, if the group is still creating an instance, the currentAction is CREATING. If a previous action failed, the list displays the errors for that failed action. The orderBy query parameter is not supported. The `pageToken` query parameter is supported only in the alpha and beta API and only if the group's `listManagedInstancesResults` field is set to `PAGINATED`.",
+	//   "description": "Lists all of the instances in the managed instance group. Each instance in the list has a currentAction, which indicates the action that the managed instance group is performing on the instance. For example, if the group is still creating an instance, the currentAction is CREATING. If a previous action failed, the list displays the errors for that failed action. The orderBy query parameter is not supported. The `pageToken` query parameter is supported only if the group's `listManagedInstancesResults` field is set to `PAGINATED`.",
 	//   "flatPath": "projects/{project}/zones/{zone}/instanceGroupManagers/{instanceGroupManager}/listManagedInstances",
 	//   "httpMethod": "POST",
 	//   "id": "compute.instanceGroupManagers.listManagedInstances",
@@ -99673,7 +100254,9 @@ func (c *InstanceGroupsAggregatedListCall) ReturnPartialSuccess(returnPartialSuc
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *InstanceGroupsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *InstanceGroupsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -99827,6 +100410,7 @@ func (c *InstanceGroupsAggregatedListCall) Do(opts ...googleapi.CallOption) (*In
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -101483,7 +102067,9 @@ func (c *InstanceTemplatesAggregatedListCall) ReturnPartialSuccess(returnPartial
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *InstanceTemplatesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *InstanceTemplatesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -101637,6 +102223,7 @@ func (c *InstanceTemplatesAggregatedListCall) Do(opts ...googleapi.CallOption) (
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -103447,7 +104034,9 @@ func (c *InstancesAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess 
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *InstancesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *InstancesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -103601,6 +104190,7 @@ func (c *InstancesAggregatedListCall) Do(opts ...googleapi.CallOption) (*Instanc
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -106695,6 +107285,184 @@ func (c *InstancesListReferrersCall) Pages(ctx context.Context, f func(*Instance
 		}
 		c.PageToken(x.NextPageToken)
 	}
+}
+
+// method id "compute.instances.performMaintenance":
+
+type InstancesPerformMaintenanceCall struct {
+	s          *Service
+	project    string
+	zone       string
+	instance   string
+	urlParams_ gensupport.URLParams
+	ctx_       context.Context
+	header_    http.Header
+}
+
+// PerformMaintenance: Perform a manual maintenance on the instance.
+//
+// - instance: Name of the instance scoping this request.
+// - project: Project ID for this request.
+// - zone: The name of the zone for this request.
+func (r *InstancesService) PerformMaintenance(project string, zone string, instance string) *InstancesPerformMaintenanceCall {
+	c := &InstancesPerformMaintenanceCall{s: r.s, urlParams_: make(gensupport.URLParams)}
+	c.project = project
+	c.zone = zone
+	c.instance = instance
+	return c
+}
+
+// RequestId sets the optional parameter "requestId": An optional
+// request ID to identify requests. Specify a unique request ID so that
+// if you must retry your request, the server will know to ignore the
+// request if it has already been completed. For example, consider a
+// situation where you make an initial request and the request times
+// out. If you make the request again with the same request ID, the
+// server can check if original operation with the same request ID was
+// received, and if so, will ignore the second request. This prevents
+// clients from accidentally creating duplicate commitments. The request
+// ID must be a valid UUID with the exception that zero UUID is not
+// supported ( 00000000-0000-0000-0000-000000000000).
+func (c *InstancesPerformMaintenanceCall) RequestId(requestId string) *InstancesPerformMaintenanceCall {
+	c.urlParams_.Set("requestId", requestId)
+	return c
+}
+
+// Fields allows partial responses to be retrieved. See
+// https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
+// for more information.
+func (c *InstancesPerformMaintenanceCall) Fields(s ...googleapi.Field) *InstancesPerformMaintenanceCall {
+	c.urlParams_.Set("fields", googleapi.CombineFields(s))
+	return c
+}
+
+// Context sets the context to be used in this call's Do method. Any
+// pending HTTP request will be aborted if the provided context is
+// canceled.
+func (c *InstancesPerformMaintenanceCall) Context(ctx context.Context) *InstancesPerformMaintenanceCall {
+	c.ctx_ = ctx
+	return c
+}
+
+// Header returns an http.Header that can be modified by the caller to
+// add HTTP headers to the request.
+func (c *InstancesPerformMaintenanceCall) Header() http.Header {
+	if c.header_ == nil {
+		c.header_ = make(http.Header)
+	}
+	return c.header_
+}
+
+func (c *InstancesPerformMaintenanceCall) doRequest(alt string) (*http.Response, error) {
+	reqHeaders := make(http.Header)
+	reqHeaders.Set("x-goog-api-client", "gl-go/"+gensupport.GoVersion()+" gdcl/"+internal.Version)
+	for k, v := range c.header_ {
+		reqHeaders[k] = v
+	}
+	reqHeaders.Set("User-Agent", c.s.userAgent())
+	var body io.Reader = nil
+	c.urlParams_.Set("alt", alt)
+	c.urlParams_.Set("prettyPrint", "false")
+	urls := googleapi.ResolveRelative(c.s.BasePath, "projects/{project}/zones/{zone}/instances/{instance}/performMaintenance")
+	urls += "?" + c.urlParams_.Encode()
+	req, err := http.NewRequest("POST", urls, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = reqHeaders
+	googleapi.Expand(req.URL, map[string]string{
+		"project":  c.project,
+		"zone":     c.zone,
+		"instance": c.instance,
+	})
+	return gensupport.SendRequest(c.ctx_, c.s.client, req)
+}
+
+// Do executes the "compute.instances.performMaintenance" call.
+// Exactly one of *Operation or error will be non-nil. Any non-2xx
+// status code is an error. Response headers are in either
+// *Operation.ServerResponse.Header or (if a response was returned at
+// all) in error.(*googleapi.Error).Header. Use googleapi.IsNotModified
+// to check whether the returned error was because
+// http.StatusNotModified was returned.
+func (c *InstancesPerformMaintenanceCall) Do(opts ...googleapi.CallOption) (*Operation, error) {
+	gensupport.SetOptions(c.urlParams_, opts...)
+	res, err := c.doRequest("json")
+	if res != nil && res.StatusCode == http.StatusNotModified {
+		if res.Body != nil {
+			res.Body.Close()
+		}
+		return nil, gensupport.WrapError(&googleapi.Error{
+			Code:   res.StatusCode,
+			Header: res.Header,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer googleapi.CloseBody(res)
+	if err := googleapi.CheckResponse(res); err != nil {
+		return nil, gensupport.WrapError(err)
+	}
+	ret := &Operation{
+		ServerResponse: googleapi.ServerResponse{
+			Header:         res.Header,
+			HTTPStatusCode: res.StatusCode,
+		},
+	}
+	target := &ret
+	if err := gensupport.DecodeResponse(target, res); err != nil {
+		return nil, err
+	}
+	return ret, nil
+	// {
+	//   "description": "Perform a manual maintenance on the instance.",
+	//   "flatPath": "projects/{project}/zones/{zone}/instances/{instance}/performMaintenance",
+	//   "httpMethod": "POST",
+	//   "id": "compute.instances.performMaintenance",
+	//   "parameterOrder": [
+	//     "project",
+	//     "zone",
+	//     "instance"
+	//   ],
+	//   "parameters": {
+	//     "instance": {
+	//       "description": "Name of the instance scoping this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?|[1-9][0-9]{0,19}",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "project": {
+	//       "description": "Project ID for this request.",
+	//       "location": "path",
+	//       "pattern": "(?:(?:[-a-z0-9]{1,63}\\.)*(?:[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?):)?(?:[0-9]{1,19}|(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?))",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "requestId": {
+	//       "description": "An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. For example, consider a situation where you make an initial request and the request times out. If you make the request again with the same request ID, the server can check if original operation with the same request ID was received, and if so, will ignore the second request. This prevents clients from accidentally creating duplicate commitments. The request ID must be a valid UUID with the exception that zero UUID is not supported ( 00000000-0000-0000-0000-000000000000).",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "zone": {
+	//       "description": "The name of the zone for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?",
+	//       "required": true,
+	//       "type": "string"
+	//     }
+	//   },
+	//   "path": "projects/{project}/zones/{zone}/instances/{instance}/performMaintenance",
+	//   "response": {
+	//     "$ref": "Operation"
+	//   },
+	//   "scopes": [
+	//     "https://www.googleapis.com/auth/cloud-platform",
+	//     "https://www.googleapis.com/auth/compute"
+	//   ]
+	// }
+
 }
 
 // method id "compute.instances.removeResourcePolicies":
@@ -110063,6 +110831,14 @@ func (c *InstancesSimulateMaintenanceEventCall) RequestId(requestId string) *Ins
 	return c
 }
 
+// WithExtendedNotifications sets the optional parameter
+// "withExtendedNotifications": Determines whether the customers receive
+// notifications before migration. Only applicable to SF vms.
+func (c *InstancesSimulateMaintenanceEventCall) WithExtendedNotifications(withExtendedNotifications bool) *InstancesSimulateMaintenanceEventCall {
+	c.urlParams_.Set("withExtendedNotifications", fmt.Sprint(withExtendedNotifications))
+	return c
+}
+
 // Fields allows partial responses to be retrieved. See
 // https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
 // for more information.
@@ -110179,6 +110955,11 @@ func (c *InstancesSimulateMaintenanceEventCall) Do(opts ...googleapi.CallOption)
 	//       "description": "An optional request ID to identify requests. Specify a unique request ID so that if you must retry your request, the server will know to ignore the request if it has already been completed. For example, consider a situation where you make an initial request and the request times out. If you make the request again with the same request ID, the server can check if original operation with the same request ID was received, and if so, will ignore the second request. This prevents clients from accidentally creating duplicate commitments. The request ID must be a valid UUID with the exception that zero UUID is not supported ( 00000000-0000-0000-0000-000000000000).",
 	//       "location": "query",
 	//       "type": "string"
+	//     },
+	//     "withExtendedNotifications": {
+	//       "description": "Determines whether the customers receive notifications before migration. Only applicable to SF vms.",
+	//       "location": "query",
+	//       "type": "boolean"
 	//     },
 	//     "zone": {
 	//       "description": "The name of the zone for this request.",
@@ -110599,9 +111380,11 @@ func (r *InstancesService) Stop(project string, zone string, instance string) *I
 	return c
 }
 
-// DiscardLocalSsd sets the optional parameter "discardLocalSsd": If
-// true, discard the contents of any attached localSSD partitions.
-// Default value is false.
+// DiscardLocalSsd sets the optional parameter "discardLocalSsd": This
+// property is required if the instance has any attached Local SSD
+// disks. If false, Local SSD data will be preserved when the instance
+// is suspended. If true, the contents of any attached Local SSD disks
+// will be discarded.
 func (c *InstancesStopCall) DiscardLocalSsd(discardLocalSsd bool) *InstancesStopCall {
 	c.urlParams_.Set("discardLocalSsd", fmt.Sprint(discardLocalSsd))
 	return c
@@ -110722,7 +111505,7 @@ func (c *InstancesStopCall) Do(opts ...googleapi.CallOption) (*Operation, error)
 	//   ],
 	//   "parameters": {
 	//     "discardLocalSsd": {
-	//       "description": "If true, discard the contents of any attached localSSD partitions. Default value is false.",
+	//       "description": "This property is required if the instance has any attached Local SSD disks. If false, Local SSD data will be preserved when the instance is suspended. If true, the contents of any attached Local SSD disks will be discarded.",
 	//       "location": "query",
 	//       "type": "boolean"
 	//     },
@@ -110797,9 +111580,11 @@ func (r *InstancesService) Suspend(project string, zone string, instance string)
 	return c
 }
 
-// DiscardLocalSsd sets the optional parameter "discardLocalSsd": If
-// true, discard the contents of any attached localSSD partitions.
-// Default value is false.
+// DiscardLocalSsd sets the optional parameter "discardLocalSsd": This
+// property is required if the instance has any attached Local SSD
+// disks. If false, Local SSD data will be preserved when the instance
+// is suspended. If true, the contents of any attached Local SSD disks
+// will be discarded.
 func (c *InstancesSuspendCall) DiscardLocalSsd(discardLocalSsd bool) *InstancesSuspendCall {
 	c.urlParams_.Set("discardLocalSsd", fmt.Sprint(discardLocalSsd))
 	return c
@@ -110920,7 +111705,7 @@ func (c *InstancesSuspendCall) Do(opts ...googleapi.CallOption) (*Operation, err
 	//   ],
 	//   "parameters": {
 	//     "discardLocalSsd": {
-	//       "description": "If true, discard the contents of any attached localSSD partitions. Default value is false.",
+	//       "description": "This property is required if the instance has any attached Local SSD disks. If false, Local SSD data will be preserved when the instance is suspended. If true, the contents of any attached Local SSD disks will be discarded.",
 	//       "location": "query",
 	//       "type": "boolean"
 	//     },
@@ -112293,7 +113078,9 @@ func (c *InterconnectAttachmentsAggregatedListCall) ReturnPartialSuccess(returnP
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *InterconnectAttachmentsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *InterconnectAttachmentsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -112448,6 +113235,7 @@ func (c *InterconnectAttachmentsAggregatedListCall) Do(opts ...googleapi.CallOpt
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -119009,7 +119797,9 @@ func (c *MachineTypesAggregatedListCall) ReturnPartialSuccess(returnPartialSucce
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *MachineTypesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *MachineTypesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -119163,6 +119953,7 @@ func (c *MachineTypesAggregatedListCall) Do(opts ...googleapi.CallOption) (*Mach
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -119783,7 +120574,9 @@ func (c *NetworkAttachmentsAggregatedListCall) ReturnPartialSuccess(returnPartia
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *NetworkAttachmentsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *NetworkAttachmentsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -119937,6 +120730,7 @@ func (c *NetworkAttachmentsAggregatedListCall) Do(opts ...googleapi.CallOption) 
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -121630,7 +122424,9 @@ func (c *NetworkEdgeSecurityServicesAggregatedListCall) ReturnPartialSuccess(ret
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *NetworkEdgeSecurityServicesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *NetworkEdgeSecurityServicesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -121786,6 +122582,7 @@ func (c *NetworkEdgeSecurityServicesAggregatedListCall) Do(opts ...googleapi.Cal
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -122697,7 +123494,9 @@ func (c *NetworkEndpointGroupsAggregatedListCall) ReturnPartialSuccess(returnPar
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *NetworkEndpointGroupsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *NetworkEndpointGroupsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -122852,6 +123651,7 @@ func (c *NetworkEndpointGroupsAggregatedListCall) Do(opts ...googleapi.CallOptio
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -129926,7 +130726,9 @@ func (c *NodeGroupsAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *NodeGroupsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *NodeGroupsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -130080,6 +130882,7 @@ func (c *NodeGroupsAggregatedListCall) Do(opts ...googleapi.CallOption) (*NodeGr
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -132635,7 +133438,9 @@ func (c *NodeTemplatesAggregatedListCall) ReturnPartialSuccess(returnPartialSucc
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *NodeTemplatesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *NodeTemplatesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -132789,6 +133594,7 @@ func (c *NodeTemplatesAggregatedListCall) Do(opts ...googleapi.CallOption) (*Nod
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -134286,7 +135092,9 @@ func (c *NodeTypesAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess 
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *NodeTypesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *NodeTypesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -134440,6 +135248,7 @@ func (c *NodeTypesAggregatedListCall) Do(opts ...googleapi.CallOption) (*NodeTyp
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -135059,7 +135868,9 @@ func (c *PacketMirroringsAggregatedListCall) ReturnPartialSuccess(returnPartialS
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *PacketMirroringsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *PacketMirroringsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -135213,6 +136024,7 @@ func (c *PacketMirroringsAggregatedListCall) Do(opts ...googleapi.CallOption) (*
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -140164,7 +140976,9 @@ func (c *PublicDelegatedPrefixesAggregatedListCall) ReturnPartialSuccess(returnP
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *PublicDelegatedPrefixesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *PublicDelegatedPrefixesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -140319,6 +141133,7 @@ func (c *PublicDelegatedPrefixesAggregatedListCall) Do(opts ...googleapi.CallOpt
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -145423,7 +146238,9 @@ func (c *RegionCommitmentsAggregatedListCall) ReturnPartialSuccess(returnPartial
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *RegionCommitmentsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *RegionCommitmentsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -145577,6 +146394,7 @@ func (c *RegionCommitmentsAggregatedListCall) Do(opts ...googleapi.CallOption) (
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -154456,9 +155274,8 @@ type RegionInstanceGroupManagersListManagedInstancesCall struct {
 // group and instances that are scheduled to be created. The list
 // includes any current actions that the group has scheduled for its
 // instances. The orderBy query parameter is not supported. The
-// `pageToken` query parameter is supported only in the alpha and beta
-// API and only if the group's `listManagedInstancesResults` field is
-// set to `PAGINATED`.
+// `pageToken` query parameter is supported only if the group's
+// `listManagedInstancesResults` field is set to `PAGINATED`.
 //
 // - instanceGroupManager: The name of the managed instance group.
 // - project: Project ID for this request.
@@ -154643,7 +155460,7 @@ func (c *RegionInstanceGroupManagersListManagedInstancesCall) Do(opts ...googlea
 	}
 	return ret, nil
 	// {
-	//   "description": "Lists the instances in the managed instance group and instances that are scheduled to be created. The list includes any current actions that the group has scheduled for its instances. The orderBy query parameter is not supported. The `pageToken` query parameter is supported only in the alpha and beta API and only if the group's `listManagedInstancesResults` field is set to `PAGINATED`.",
+	//   "description": "Lists the instances in the managed instance group and instances that are scheduled to be created. The list includes any current actions that the group has scheduled for its instances. The orderBy query parameter is not supported. The `pageToken` query parameter is supported only if the group's `listManagedInstancesResults` field is set to `PAGINATED`.",
 	//   "flatPath": "projects/{project}/regions/{region}/instanceGroupManagers/{instanceGroupManager}/listManagedInstances",
 	//   "httpMethod": "POST",
 	//   "id": "compute.regionInstanceGroupManagers.listManagedInstances",
@@ -173103,6 +173920,298 @@ func (c *RegionUrlMapsValidateCall) Do(opts ...googleapi.CallOption) (*UrlMapsVa
 
 }
 
+// method id "compute.regionZones.list":
+
+type RegionZonesListCall struct {
+	s            *Service
+	project      string
+	region       string
+	urlParams_   gensupport.URLParams
+	ifNoneMatch_ string
+	ctx_         context.Context
+	header_      http.Header
+}
+
+// List: Retrieves the list of Zone resources under the specific region
+// available to the specified project.
+//
+// - project: Project ID for this request.
+// - region: Region for this request.
+func (r *RegionZonesService) List(project string, region string) *RegionZonesListCall {
+	c := &RegionZonesListCall{s: r.s, urlParams_: make(gensupport.URLParams)}
+	c.project = project
+	c.region = region
+	return c
+}
+
+// Filter sets the optional parameter "filter": A filter expression that
+// filters resources listed in the response. Most Compute resources
+// support two types of filter expressions: expressions that support
+// regular expressions and expressions that follow API improvement
+// proposal AIP-160. These two types of filter expressions cannot be
+// mixed in one request. If you want to use AIP-160, your expression
+// must specify the field name, an operator, and the value that you want
+// to use for filtering. The value must be a string, a number, or a
+// boolean. The operator must be either `=`, `!=`, `>`, `<`, `<=`, `>=`
+// or `:`. For example, if you are filtering Compute Engine instances,
+// you can exclude instances named `example-instance` by specifying
+// `name != example-instance`. The `:*` comparison can be used to test
+// whether a key has been defined. For example, to find all objects with
+// `owner` label use: ``` labels.owner:* ``` You can also filter nested
+// fields. For example, you could specify `scheduling.automaticRestart =
+// false` to include instances only if they are not scheduled for
+// automatic restarts. You can use filtering on nested fields to filter
+// based on resource labels. To filter on multiple expressions, provide
+// each separate expression within parentheses. For example: ```
+// (scheduling.automaticRestart = true) (cpuPlatform = "Intel Skylake")
+// ``` By default, each expression is an `AND` expression. However, you
+// can include `AND` and `OR` expressions explicitly. For example: ```
+// (cpuPlatform = "Intel Skylake") OR (cpuPlatform = "Intel Broadwell")
+// AND (scheduling.automaticRestart = true) ``` If you want to use a
+// regular expression, use the `eq` (equal) or `ne` (not equal) operator
+// against a single un-parenthesized expression with or without quotes
+// or against multiple parenthesized expressions. Examples: `fieldname
+// eq unquoted literal` `fieldname eq 'single quoted literal'`
+// `fieldname eq "double quoted literal" `(fieldname1 eq literal)
+// (fieldname2 ne "literal")` The literal value is interpreted as a
+// regular expression using Google RE2 library syntax. The literal value
+// must match the entire field. For example, to filter for instances
+// that do not end with name "instance", you would use `name ne
+// .*instance`. You cannot combine constraints on multiple fields using
+// regular expressions.
+func (c *RegionZonesListCall) Filter(filter string) *RegionZonesListCall {
+	c.urlParams_.Set("filter", filter)
+	return c
+}
+
+// MaxResults sets the optional parameter "maxResults": The maximum
+// number of results per page that should be returned. If the number of
+// available results is larger than `maxResults`, Compute Engine returns
+// a `nextPageToken` that can be used to get the next page of results in
+// subsequent list requests. Acceptable values are `0` to `500`,
+// inclusive. (Default: `500`)
+func (c *RegionZonesListCall) MaxResults(maxResults int64) *RegionZonesListCall {
+	c.urlParams_.Set("maxResults", fmt.Sprint(maxResults))
+	return c
+}
+
+// OrderBy sets the optional parameter "orderBy": Sorts list results by
+// a certain order. By default, results are returned in alphanumerical
+// order based on the resource name. You can also sort results in
+// descending order based on the creation timestamp using
+// `orderBy="creationTimestamp desc". This sorts results based on the
+// `creationTimestamp` field in reverse chronological order (newest
+// result first). Use this to sort resources like operations so that the
+// newest operation is returned first. Currently, only sorting by `name`
+// or `creationTimestamp desc` is supported.
+func (c *RegionZonesListCall) OrderBy(orderBy string) *RegionZonesListCall {
+	c.urlParams_.Set("orderBy", orderBy)
+	return c
+}
+
+// PageToken sets the optional parameter "pageToken": Specifies a page
+// token to use. Set `pageToken` to the `nextPageToken` returned by a
+// previous list request to get the next page of results.
+func (c *RegionZonesListCall) PageToken(pageToken string) *RegionZonesListCall {
+	c.urlParams_.Set("pageToken", pageToken)
+	return c
+}
+
+// ReturnPartialSuccess sets the optional parameter
+// "returnPartialSuccess": Opt-in for partial success behavior which
+// provides partial results in case of failure. The default value is
+// false.
+func (c *RegionZonesListCall) ReturnPartialSuccess(returnPartialSuccess bool) *RegionZonesListCall {
+	c.urlParams_.Set("returnPartialSuccess", fmt.Sprint(returnPartialSuccess))
+	return c
+}
+
+// Fields allows partial responses to be retrieved. See
+// https://developers.google.com/gdata/docs/2.0/basics#PartialResponse
+// for more information.
+func (c *RegionZonesListCall) Fields(s ...googleapi.Field) *RegionZonesListCall {
+	c.urlParams_.Set("fields", googleapi.CombineFields(s))
+	return c
+}
+
+// IfNoneMatch sets the optional parameter which makes the operation
+// fail if the object's ETag matches the given value. This is useful for
+// getting updates only after the object has changed since the last
+// request. Use googleapi.IsNotModified to check whether the response
+// error from Do is the result of In-None-Match.
+func (c *RegionZonesListCall) IfNoneMatch(entityTag string) *RegionZonesListCall {
+	c.ifNoneMatch_ = entityTag
+	return c
+}
+
+// Context sets the context to be used in this call's Do method. Any
+// pending HTTP request will be aborted if the provided context is
+// canceled.
+func (c *RegionZonesListCall) Context(ctx context.Context) *RegionZonesListCall {
+	c.ctx_ = ctx
+	return c
+}
+
+// Header returns an http.Header that can be modified by the caller to
+// add HTTP headers to the request.
+func (c *RegionZonesListCall) Header() http.Header {
+	if c.header_ == nil {
+		c.header_ = make(http.Header)
+	}
+	return c.header_
+}
+
+func (c *RegionZonesListCall) doRequest(alt string) (*http.Response, error) {
+	reqHeaders := make(http.Header)
+	reqHeaders.Set("x-goog-api-client", "gl-go/"+gensupport.GoVersion()+" gdcl/"+internal.Version)
+	for k, v := range c.header_ {
+		reqHeaders[k] = v
+	}
+	reqHeaders.Set("User-Agent", c.s.userAgent())
+	if c.ifNoneMatch_ != "" {
+		reqHeaders.Set("If-None-Match", c.ifNoneMatch_)
+	}
+	var body io.Reader = nil
+	c.urlParams_.Set("alt", alt)
+	c.urlParams_.Set("prettyPrint", "false")
+	urls := googleapi.ResolveRelative(c.s.BasePath, "projects/{project}/regions/{region}/zones")
+	urls += "?" + c.urlParams_.Encode()
+	req, err := http.NewRequest("GET", urls, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = reqHeaders
+	googleapi.Expand(req.URL, map[string]string{
+		"project": c.project,
+		"region":  c.region,
+	})
+	return gensupport.SendRequest(c.ctx_, c.s.client, req)
+}
+
+// Do executes the "compute.regionZones.list" call.
+// Exactly one of *ZoneList or error will be non-nil. Any non-2xx status
+// code is an error. Response headers are in either
+// *ZoneList.ServerResponse.Header or (if a response was returned at
+// all) in error.(*googleapi.Error).Header. Use googleapi.IsNotModified
+// to check whether the returned error was because
+// http.StatusNotModified was returned.
+func (c *RegionZonesListCall) Do(opts ...googleapi.CallOption) (*ZoneList, error) {
+	gensupport.SetOptions(c.urlParams_, opts...)
+	res, err := c.doRequest("json")
+	if res != nil && res.StatusCode == http.StatusNotModified {
+		if res.Body != nil {
+			res.Body.Close()
+		}
+		return nil, gensupport.WrapError(&googleapi.Error{
+			Code:   res.StatusCode,
+			Header: res.Header,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer googleapi.CloseBody(res)
+	if err := googleapi.CheckResponse(res); err != nil {
+		return nil, gensupport.WrapError(err)
+	}
+	ret := &ZoneList{
+		ServerResponse: googleapi.ServerResponse{
+			Header:         res.Header,
+			HTTPStatusCode: res.StatusCode,
+		},
+	}
+	target := &ret
+	if err := gensupport.DecodeResponse(target, res); err != nil {
+		return nil, err
+	}
+	return ret, nil
+	// {
+	//   "description": "Retrieves the list of Zone resources under the specific region available to the specified project.",
+	//   "flatPath": "projects/{project}/regions/{region}/zones",
+	//   "httpMethod": "GET",
+	//   "id": "compute.regionZones.list",
+	//   "parameterOrder": [
+	//     "project",
+	//     "region"
+	//   ],
+	//   "parameters": {
+	//     "filter": {
+	//       "description": "A filter expression that filters resources listed in the response. Most Compute resources support two types of filter expressions: expressions that support regular expressions and expressions that follow API improvement proposal AIP-160. These two types of filter expressions cannot be mixed in one request. If you want to use AIP-160, your expression must specify the field name, an operator, and the value that you want to use for filtering. The value must be a string, a number, or a boolean. The operator must be either `=`, `!=`, `\u003e`, `\u003c`, `\u003c=`, `\u003e=` or `:`. For example, if you are filtering Compute Engine instances, you can exclude instances named `example-instance` by specifying `name != example-instance`. The `:*` comparison can be used to test whether a key has been defined. For example, to find all objects with `owner` label use: ``` labels.owner:* ``` You can also filter nested fields. For example, you could specify `scheduling.automaticRestart = false` to include instances only if they are not scheduled for automatic restarts. You can use filtering on nested fields to filter based on resource labels. To filter on multiple expressions, provide each separate expression within parentheses. For example: ``` (scheduling.automaticRestart = true) (cpuPlatform = \"Intel Skylake\") ``` By default, each expression is an `AND` expression. However, you can include `AND` and `OR` expressions explicitly. For example: ``` (cpuPlatform = \"Intel Skylake\") OR (cpuPlatform = \"Intel Broadwell\") AND (scheduling.automaticRestart = true) ``` If you want to use a regular expression, use the `eq` (equal) or `ne` (not equal) operator against a single un-parenthesized expression with or without quotes or against multiple parenthesized expressions. Examples: `fieldname eq unquoted literal` `fieldname eq 'single quoted literal'` `fieldname eq \"double quoted literal\"` `(fieldname1 eq literal) (fieldname2 ne \"literal\")` The literal value is interpreted as a regular expression using Google RE2 library syntax. The literal value must match the entire field. For example, to filter for instances that do not end with name \"instance\", you would use `name ne .*instance`. You cannot combine constraints on multiple fields using regular expressions.",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "maxResults": {
+	//       "default": "500",
+	//       "description": "The maximum number of results per page that should be returned. If the number of available results is larger than `maxResults`, Compute Engine returns a `nextPageToken` that can be used to get the next page of results in subsequent list requests. Acceptable values are `0` to `500`, inclusive. (Default: `500`)",
+	//       "format": "uint32",
+	//       "location": "query",
+	//       "minimum": "0",
+	//       "type": "integer"
+	//     },
+	//     "orderBy": {
+	//       "description": "Sorts list results by a certain order. By default, results are returned in alphanumerical order based on the resource name. You can also sort results in descending order based on the creation timestamp using `orderBy=\"creationTimestamp desc\"`. This sorts results based on the `creationTimestamp` field in reverse chronological order (newest result first). Use this to sort resources like operations so that the newest operation is returned first. Currently, only sorting by `name` or `creationTimestamp desc` is supported.",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "pageToken": {
+	//       "description": "Specifies a page token to use. Set `pageToken` to the `nextPageToken` returned by a previous list request to get the next page of results.",
+	//       "location": "query",
+	//       "type": "string"
+	//     },
+	//     "project": {
+	//       "description": "Project ID for this request.",
+	//       "location": "path",
+	//       "pattern": "(?:(?:[-a-z0-9]{1,63}\\.)*(?:[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?):)?(?:[0-9]{1,19}|(?:[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?))",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "region": {
+	//       "description": "Region for this request.",
+	//       "location": "path",
+	//       "pattern": "[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?",
+	//       "required": true,
+	//       "type": "string"
+	//     },
+	//     "returnPartialSuccess": {
+	//       "description": "Opt-in for partial success behavior which provides partial results in case of failure. The default value is false.",
+	//       "location": "query",
+	//       "type": "boolean"
+	//     }
+	//   },
+	//   "path": "projects/{project}/regions/{region}/zones",
+	//   "response": {
+	//     "$ref": "ZoneList"
+	//   },
+	//   "scopes": [
+	//     "https://www.googleapis.com/auth/cloud-platform",
+	//     "https://www.googleapis.com/auth/compute",
+	//     "https://www.googleapis.com/auth/compute.readonly"
+	//   ]
+	// }
+
+}
+
+// Pages invokes f for each page of results.
+// A non-nil error returned from f will halt the iteration.
+// The provided context supersedes any context provided to the Context method.
+func (c *RegionZonesListCall) Pages(ctx context.Context, f func(*ZoneList) error) error {
+	c.ctx_ = ctx
+	defer c.PageToken(c.urlParams_.Get("pageToken")) // reset paging to original point
+	for {
+		x, err := c.Do()
+		if err != nil {
+			return err
+		}
+		if err := f(x); err != nil {
+			return err
+		}
+		if x.NextPageToken == "" {
+			return nil
+		}
+		c.PageToken(x.NextPageToken)
+	}
+}
+
 // method id "compute.regions.get":
 
 type RegionsGetCall struct {
@@ -173673,7 +174782,9 @@ func (c *ReservationsAggregatedListCall) ReturnPartialSuccess(returnPartialSucce
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *ReservationsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *ReservationsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -173827,6 +174938,7 @@ func (c *ReservationsAggregatedListCall) Do(opts ...googleapi.CallOption) (*Rese
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -175726,7 +176838,9 @@ func (c *ResourcePoliciesAggregatedListCall) ReturnPartialSuccess(returnPartialS
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *ResourcePoliciesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *ResourcePoliciesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -175880,6 +176994,7 @@ func (c *ResourcePoliciesAggregatedListCall) Do(opts ...googleapi.CallOption) (*
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -177577,7 +178692,9 @@ func (c *RoutersAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess bo
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *RoutersAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *RoutersAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -177731,6 +178848,7 @@ func (c *RoutersAggregatedListCall) Do(opts ...googleapi.CallOption) (*RouterAgg
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -180873,7 +181991,9 @@ func (c *SecurityPoliciesAggregatedListCall) ReturnPartialSuccess(returnPartialS
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *SecurityPoliciesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *SecurityPoliciesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -181027,6 +182147,7 @@ func (c *SecurityPoliciesAggregatedListCall) Do(opts ...googleapi.CallOption) (*
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -183105,7 +184226,9 @@ func (c *ServiceAttachmentsAggregatedListCall) ReturnPartialSuccess(returnPartia
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *ServiceAttachmentsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *ServiceAttachmentsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -183259,6 +184382,7 @@ func (c *ServiceAttachmentsAggregatedListCall) Do(opts ...googleapi.CallOption) 
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -186697,7 +187821,9 @@ func (c *SslCertificatesAggregatedListCall) ReturnPartialSuccess(returnPartialSu
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *SslCertificatesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *SslCertificatesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -186851,6 +187977,7 @@ func (c *SslCertificatesAggregatedListCall) Do(opts ...googleapi.CallOption) (*S
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -187778,7 +188905,9 @@ func (c *SslPoliciesAggregatedListCall) ReturnPartialSuccess(returnPartialSucces
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *SslPoliciesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *SslPoliciesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -187932,6 +189061,7 @@ func (c *SslPoliciesAggregatedListCall) Do(opts ...googleapi.CallOption) (*SslPo
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -189298,7 +190428,9 @@ func (c *SubnetworksAggregatedListCall) ReturnPartialSuccess(returnPartialSucces
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *SubnetworksAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *SubnetworksAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -189452,6 +190584,7 @@ func (c *SubnetworksAggregatedListCall) Do(opts ...googleapi.CallOption) (*Subne
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -192770,7 +193903,9 @@ func (c *TargetHttpProxiesAggregatedListCall) ReturnPartialSuccess(returnPartial
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *TargetHttpProxiesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *TargetHttpProxiesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -192924,6 +194059,7 @@ func (c *TargetHttpProxiesAggregatedListCall) Do(opts ...googleapi.CallOption) (
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -194205,7 +195341,9 @@ func (c *TargetHttpsProxiesAggregatedListCall) ReturnPartialSuccess(returnPartia
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *TargetHttpsProxiesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *TargetHttpsProxiesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -194359,6 +195497,7 @@ func (c *TargetHttpsProxiesAggregatedListCall) Do(opts ...googleapi.CallOption) 
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -196351,7 +197490,9 @@ func (c *TargetInstancesAggregatedListCall) ReturnPartialSuccess(returnPartialSu
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *TargetInstancesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *TargetInstancesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -196505,6 +197646,7 @@ func (c *TargetInstancesAggregatedListCall) Do(opts ...googleapi.CallOption) (*T
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -198045,7 +199187,9 @@ func (c *TargetPoolsAggregatedListCall) ReturnPartialSuccess(returnPartialSucces
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *TargetPoolsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *TargetPoolsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -198199,6 +199343,7 @@ func (c *TargetPoolsAggregatedListCall) Do(opts ...googleapi.CallOption) (*Targe
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -201489,8 +202634,8 @@ type TargetSslProxiesSetSslPolicyCall struct {
 
 // SetSslPolicy: Sets the SSL policy for TargetSslProxy. The SSL policy
 // specifies the server-side support for SSL features. This affects
-// connections between clients and the SSL proxy load balancer. They do
-// not affect the connection between the load balancer and the backends.
+// connections between clients and the load balancer. They do not affect
+// the connection between the load balancer and the backends.
 //
 //   - project: Project ID for this request.
 //   - targetSslProxy: Name of the TargetSslProxy resource whose SSL
@@ -201612,7 +202757,7 @@ func (c *TargetSslProxiesSetSslPolicyCall) Do(opts ...googleapi.CallOption) (*Op
 	}
 	return ret, nil
 	// {
-	//   "description": "Sets the SSL policy for TargetSslProxy. The SSL policy specifies the server-side support for SSL features. This affects connections between clients and the SSL proxy load balancer. They do not affect the connection between the load balancer and the backends.",
+	//   "description": "Sets the SSL policy for TargetSslProxy. The SSL policy specifies the server-side support for SSL features. This affects connections between clients and the load balancer. They do not affect the connection between the load balancer and the backends.",
 	//   "flatPath": "projects/{project}/global/targetSslProxies/{targetSslProxy}/setSslPolicy",
 	//   "httpMethod": "POST",
 	//   "id": "compute.targetSslProxies.setSslPolicy",
@@ -201772,7 +202917,9 @@ func (c *TargetTcpProxiesAggregatedListCall) ReturnPartialSuccess(returnPartialS
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *TargetTcpProxiesAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *TargetTcpProxiesAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -201926,6 +203073,7 @@ func (c *TargetTcpProxiesAggregatedListCall) Do(opts ...googleapi.CallOption) (*
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -203206,7 +204354,9 @@ func (c *TargetVpnGatewaysAggregatedListCall) ReturnPartialSuccess(returnPartial
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *TargetVpnGatewaysAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *TargetVpnGatewaysAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -203360,6 +204510,7 @@ func (c *TargetVpnGatewaysAggregatedListCall) Do(opts ...googleapi.CallOption) (
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -204524,7 +205675,9 @@ func (c *UrlMapsAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess bo
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *UrlMapsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *UrlMapsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -204678,6 +205831,7 @@ func (c *UrlMapsAggregatedListCall) Do(opts ...googleapi.CallOption) (*UrlMapsAg
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -206295,7 +207449,9 @@ func (c *VpnGatewaysAggregatedListCall) ReturnPartialSuccess(returnPartialSucces
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *VpnGatewaysAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *VpnGatewaysAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -206449,6 +207605,7 @@ func (c *VpnGatewaysAggregatedListCall) Do(opts ...googleapi.CallOption) (*VpnGa
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"
@@ -207953,7 +209110,9 @@ func (c *VpnTunnelsAggregatedListCall) ReturnPartialSuccess(returnPartialSuccess
 }
 
 // ServiceProjectNumber sets the optional parameter
-// "serviceProjectNumber":
+// "serviceProjectNumber": The Shared VPC service project id or service
+// project number for which aggregated list request is invoked for
+// subnetworks list-usable api.
 func (c *VpnTunnelsAggregatedListCall) ServiceProjectNumber(serviceProjectNumber int64) *VpnTunnelsAggregatedListCall {
 	c.urlParams_.Set("serviceProjectNumber", fmt.Sprint(serviceProjectNumber))
 	return c
@@ -208107,6 +209266,7 @@ func (c *VpnTunnelsAggregatedListCall) Do(opts ...googleapi.CallOption) (*VpnTun
 	//       "type": "boolean"
 	//     },
 	//     "serviceProjectNumber": {
+	//       "description": "The Shared VPC service project id or service project number for which aggregated list request is invoked for subnetworks list-usable api.",
 	//       "format": "int64",
 	//       "location": "query",
 	//       "type": "string"

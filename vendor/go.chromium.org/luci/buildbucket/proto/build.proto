@@ -126,11 +126,10 @@ message Build {
     Status status = 6;
     StatusDetails status_details = 7;
     // Deprecated. Use summary_markdown instead.
-    string summary_html = 8;
+    string summary_html = 8 [deprecated = true];
     string summary_markdown = 2;
   }
 
-  reserved 5; // view_url
   reserved 13; // infra_failure_reason was moved into status_details.
   reserved 14; // cancel_reason was moved into status_details.
 
@@ -179,6 +178,9 @@ message Build {
 
   // Verified LUCI identity that created this build.
   string created_by = 4 [ (google.api.field_behavior) = OUTPUT_ONLY ];
+
+  // Redirect url for the build.
+  string view_url = 5;
 
   // Verified LUCI identity that canceled this build.
   //
@@ -525,7 +527,8 @@ message BuildInfra {
 
         Status status = 2;
         StatusDetails status_details = 3;
-        string summary_html = 4;
+        // Deprecated. Use summary_markdown instead.
+        string summary_html = 4 [deprecated = true];
 
         // The agent's resolved CIPD ${platform} (e.g. "linux-amd64",
         // "windows-386", etc.).
@@ -541,6 +544,7 @@ message BuildInfra {
         // Total installation duration for all input data. Currently only record
         // cipd packages installation time.
         google.protobuf.Duration total_duration = 6;
+        string summary_markdown = 7;
       }
 
       // TODO(crbug.com/1297809): for a long-term solution, we may need to add
@@ -575,6 +579,13 @@ message BuildInfra {
       //
       // If a path is not listed here, it is the same as PURPOSE_UNSPECIFIED.
       map<string, Purpose> purposes = 4;
+
+      // Cache for the cipd client.
+      // The cache name should be in the format like `cipd_client_<sha(client_version)>`.
+      CacheEntry cipd_client_cache = 5;
+      // Cache for the cipd packages.
+      // The cache name should be in the format like `cipd_cache_<sha(task_service_account)>`.
+      CacheEntry cipd_packages_cache = 6;
     }
 
     reserved 4; // field "canary" was moved to Build message.
@@ -796,6 +807,12 @@ message BuildInfra {
     luci.resultdb.v1.HistoryOptions history_options = 5;
   }
 
+  // Led specific information.
+  message Led {
+    // The original bucket this led build is shadowing.
+    string shadowed_bucket = 1;
+  }
+
   // BBAgent-specific information.
   //
   // All paths are relateive to bbagent's working directory, and must be delimited
@@ -876,4 +893,6 @@ message BuildInfra {
   ResultDB resultdb = 5 [ (visible_with) = BUILDS_GET_LIMITED_PERMISSION ];
   BBAgent bbagent = 6;
   Backend backend = 7;
+  // It should only be set for led builds.
+  Led led = 8;
 }
