@@ -103,8 +103,12 @@ func newRepoClient(ctx context.Context, t *testing.T) api.RepositoryClient {
 }
 
 func TestAddMetadata(t *testing.T) {
+	// This test reaches out to the CIPD service which assumes some base ACLs
+	// that are not available on all bots that run the test.
+	t.Skip("skipping non-hermetic test")
+
 	_, err := exec.LookPath("cipd")
-	if testing.Short() || err != nil {
+	if err != nil {
 		// Testing without cipd is so trivial there's no point in doing anything.
 		// Even if the code is only using the client library, it does assume that
 		// the required auth flow for cipd has already been completed (e.g. `cipd auth-login`).
