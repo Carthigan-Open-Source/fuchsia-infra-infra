@@ -69,6 +69,7 @@ func createSubmodules(t *testing.T, submodules map[string]string) Submodules {
 	var subModules = Submodules{}
 	for subPath, rev := range submodules {
 		subM := Submodule{
+			Name:     subPath,
 			Path:     subPath,
 			Revision: rev,
 			// For testing, fake the remote
@@ -96,60 +97,93 @@ func TestSubmoduleDiff(t *testing.T) {
 	remoteSub1.Remote = path.Join("new", "remote", "sub1")
 	remoteChangeSub[Key("sub1")] = remoteSub1
 
-	emptyDiff := Diff{}
 	type diffTest struct {
-		sub1 Submodules
-		sub2 Submodules
-		want Diff
+		name           string
+		gitSubmodules  Submodules
+		jiriSubmodules Submodules
+		want           Diff
 	}
 	testCases := []diffTest{
-		// No diff
 		{
-			initialSub,
-			initialSub,
-			emptyDiff,
+			name:           "no diff",
+			gitSubmodules:  initialSub,
+			jiriSubmodules: initialSub,
+			want:           Diff{},
 		},
-		// Add sub3
 		{
-			initialSub,
-			createSubmodules(t, map[string]string{"sub1": "12345a", "sub2": "12345b", "sub3": "12345c"}),
-			Diff{
+			name:          "add sub3",
+			gitSubmodules: initialSub,
+			jiriSubmodules: createSubmodules(t, map[string]string{
+				"sub1": "12345a",
+				"sub2": "12345b",
+				"sub3": "12345c",
+			}),
+			want: Diff{
 				NewSubmodules: []DiffSubmodule{{
+					Name:     "sub3",
 					Path:     "sub3",
 					Revision: "12345c",
 					Remote:   path.Join("remote", "sub3"),
 				}},
 			},
 		},
-		// Delete sub1
 		{
-			initialSub,
-			createSubmodules(t, map[string]string{"sub2": "12345b"}),
-			Diff{
+			name:          "delete sub1",
+			gitSubmodules: initialSub,
+			jiriSubmodules: createSubmodules(t, map[string]string{
+				"sub2": "12345b",
+			}),
+			want: Diff{
 				DeletedSubmodules: []DiffSubmodule{{
 					Path:     "sub1",
 					Revision: "12345a",
 					Remote:   path.Join("remote", "sub1")}},
 			},
 		},
-		// Update sub1 (new revision)
 		{
-			initialSub,
-			createSubmodules(t, map[string]string{"sub1": "12346a", "sub2": "12345b"}),
-			Diff{
+			name: "don't delete nameless submodule",
+			gitSubmodules: func() Submodules {
+				submodules := createSubmodules(t, map[string]string{
+					"sub1":     "12345a",
+					"nameless": "12345b",
+				})
+				subm := submodules[Key("nameless")]
+				subm.Name = ""
+				submodules[Key("nameless")] = subm
+				return submodules
+			}(),
+			jiriSubmodules: createSubmodules(t, map[string]string{
+				"sub1": "12345a",
+			}),
+			want: Diff{},
+		},
+		{
+			name:          "update sub1 (new revision)",
+			gitSubmodules: initialSub,
+			jiriSubmodules: createSubmodules(t, map[string]string{
+				"sub1": "12346a",
+				"sub2": "12345b",
+			}),
+			want: Diff{
 				UpdatedSubmodules: []DiffSubmodule{{
+					Name:        "sub1",
 					Path:        "sub1",
 					Revision:    "12346a",
 					OldRevision: "12345a",
 				}},
 			},
 		},
-		// Move sub1 (change path) - Processed as a delete (old path) and a new submodule (new path)
 		{
-			initialSub,
-			createSubmodules(t, map[string]string{"sub3": "12345a", "sub2": "12345b"}),
-			Diff{
+			// Processed as a delete (old path) and a new submodule (new path).
+			name:          "move sub1 (change path)",
+			gitSubmodules: initialSub,
+			jiriSubmodules: createSubmodules(t, map[string]string{
+				"sub3": "12345a",
+				"sub2": "12345b",
+			}),
+			want: Diff{
 				NewSubmodules: []DiffSubmodule{{
+					Name:     "sub3",
 					Path:     "sub3",
 					Revision: "12345a",
 					Remote:   path.Join("remote", "sub3")}},
@@ -159,12 +193,14 @@ func TestSubmoduleDiff(t *testing.T) {
 					Remote:   path.Join("remote", "sub1")}},
 			},
 		},
-		// Move sub1 (change remote) - Processed as a delete (old remote) and a new submodule (new remote)
 		{
-			initialSub,
-			remoteChangeSub,
-			Diff{
+			// Processed as a delete (old remote) and a new submodule (new remote)
+			name:           "move sub1 (change remote)",
+			gitSubmodules:  initialSub,
+			jiriSubmodules: remoteChangeSub,
+			want: Diff{
 				NewSubmodules: []DiffSubmodule{{
+					Name:     "sub1",
 					Path:     "sub1",
 					Revision: "12345a",
 					Remote:   path.Join("new", "remote", "sub1")}},
@@ -177,14 +213,16 @@ func TestSubmoduleDiff(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		got, err := getDiff(tc.sub1, tc.sub2)
-		if err != nil {
-			t.Fatalf("GetDiff failed with: %s", err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := getDiff(tc.gitSubmodules, tc.jiriSubmodules)
+			if err != nil {
+				t.Fatalf("GetDiff failed with: %s", err)
+			}
 
-		if diff := cmp.Diff(tc.want, got); diff != "" {
-			t.Errorf("GetDiff failed (-want +got):\n%s", diff)
-		}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("GetDiff failed (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

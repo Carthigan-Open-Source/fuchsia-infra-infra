@@ -421,13 +421,18 @@ func (g *Git) ConfigGetKey(key string) (string, error) {
 }
 
 // ConfigGetKeyFromFile gets current git configuration value for the given key from file.
+//
+// Returns an empty string if the configuration value is not found.
 func (g *Git) ConfigGetKeyFromFile(key string, file string) (string, error) {
-	out, err := g.runOutput("config", "--file", file, "--get", key)
+	out, err := g.runOutput("config", "--file", file, "--default", "", "--get", key)
 	if err != nil {
 		return "", err
 	}
-	if got, want := len(out), 1; got != want {
-		glog.Warning("wanted one line log, got %d line log: %q", got, out)
+	if len(out) == 0 {
+		return "", nil
+	}
+	if len(out) > 1 {
+		glog.Warning("wanted one line log, got %d line log: %q", len(out), out)
 	}
 	return out[0], nil
 }

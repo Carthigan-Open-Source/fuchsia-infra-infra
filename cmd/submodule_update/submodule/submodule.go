@@ -42,19 +42,17 @@ func (s Submodule) Key() Key {
 	return Key(s.Path)
 }
 
-var /* const */ submoduleStatusRe = regexp.MustCompile(`(?m)^[+\-U\s]?([0-9a-f]{40})\s([a-zA-Z0-9_.\-\/]+).*$`)
+var submoduleStatusRe = regexp.MustCompile(`(?m)^[+\-U\s]?([0-9a-f]{40})\s([a-zA-Z0-9_.\-\/]+).*$`)
 
 func gitSubmodules(g *gitutil.Git, cached bool) (Submodules, error) {
 	gitSubmoduleStatus, err := g.SubmoduleStatus(gitutil.CachedOpt(cached))
 	if err != nil {
 		return nil, err
 	}
-	gitSubmodules := gitSubmoduleStatusToSubmodule(gitSubmoduleStatus)
-	addRemoteToSubmodules(g, gitSubmodules)
-	return gitSubmodules, nil
+	return gitSubmoduleStatusToSubmodule(g, gitSubmoduleStatus)
 }
 
-func gitSubmoduleStatusToSubmodule(status string) Submodules {
+func gitSubmoduleStatusToSubmodule(g *gitutil.Git, status string) (Submodules, error) {
 	var subModules = Submodules{}
 	subStatus := submoduleStatusRe.FindAllStringSubmatch(status, -1)
 	for _, status := range subStatus {
@@ -66,22 +64,23 @@ func gitSubmoduleStatusToSubmodule(status string) Submodules {
 			Path:     status[2],
 			Revision: status[1],
 		}
-		subModules[subM.Key()] = subM
-	}
-	return subModules
-}
-
-func addRemoteToSubmodules(g *gitutil.Git, s Submodules) error {
-	for _, subM := range s {
-		configKey := fmt.Sprintf("submodule.%s.url", subM.Path)
-		url, err := g.ConfigGetKeyFromFile(configKey, ".gitmodules")
+		url, err := g.ConfigGetKeyFromFile(
+			fmt.Sprintf("submodule.%s.url", subM.Path),
+			".gitmodules")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		subM.Remote = url
-		s[Key(subM.Path)] = subM
+		name, err := g.ConfigGetKeyFromFile(
+			fmt.Sprintf("submodule.%s.name", subM.Path),
+			".gitmodules")
+		if err != nil {
+			return nil, err
+		}
+		subM.Name = name
+		subModules[subM.Key()] = subM
 	}
-	return nil
+	return subModules, nil
 }
 
 func addIgnoreToSubmodulesConfig(g *gitutil.Git, s Submodule) error {
@@ -296,11 +295,18 @@ func updateSubmodulesIgnore(g *gitutil.Git, gitSubMs, jiriSubMs Submodules) erro
 	return nil
 }
 
-func getDiff(submodules1, submodules2 Submodules) (Diff, error) {
+func getDiff(gitSubmodules, jiriSubmodules Submodules) (Diff, error) {
 	diff := Diff{}
 	// Get deleted submodules
-	for key, s1 := range submodules1 {
-		if _, ok := submodules2[key]; !ok {
+	for key, s1 := range gitSubmodules {
+		if s1.Name == "" {
+			// Submodules that are source-of-truth in the superproject will not
+			// have the `name` field set. It is only set for submodules that
+			// correspond to Jiri projects. Submodules that intentionally do not
+			// correspond to any Jiri project should not be deleted.
+			continue
+		}
+		if _, ok := jiriSubmodules[key]; !ok {
 			diff.DeletedSubmodules = append(diff.DeletedSubmodules, DiffSubmodule{
 				Path:     s1.Path,
 				Revision: s1.Revision,
@@ -310,8 +316,8 @@ func getDiff(submodules1, submodules2 Submodules) (Diff, error) {
 	}
 
 	// Get new and updated submodules
-	for key, s2 := range submodules2 {
-		if s1, ok := submodules1[key]; !ok {
+	for key, s2 := range jiriSubmodules {
+		if s1, ok := gitSubmodules[key]; !ok {
 			diff.NewSubmodules = append(diff.NewSubmodules, DiffSubmodule{
 				Name:     s2.Name,
 				Path:     s2.Path,
