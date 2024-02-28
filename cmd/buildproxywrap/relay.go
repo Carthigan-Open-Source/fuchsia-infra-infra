@@ -215,7 +215,6 @@ func multiRelayWrap(ctx context.Context, relays []*socketRelay, tempDir string, 
 	// Setup wait for all relays to be ready to accept connections.
 	var readyWg sync.WaitGroup
 	for _, r := range relays {
-		r := r
 		readyWg.Add(1)
 		go func() {
 			defer readyWg.Done()
@@ -231,7 +230,6 @@ func multiRelayWrap(ctx context.Context, relays []*socketRelay, tempDir string, 
 	var wg sync.WaitGroup
 	ctx, cancel := context.WithCancel(ctx)
 	for _, r := range relays {
-		r := r
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

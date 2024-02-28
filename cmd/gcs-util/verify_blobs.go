@@ -139,7 +139,7 @@ func verifyBlobs(ctx context.Context, blobs []types.Upload, tool string, f merkl
 	}
 
 	go queueBlobs()
-	for i := 0; i < j; i++ {
+	for range j {
 		go verify()
 	}
 	go func() {

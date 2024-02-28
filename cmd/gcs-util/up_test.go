@@ -150,7 +150,7 @@ func TestUploading(t *testing.T) {
 
 	t.Run("behaves under high concurrency", func(t *testing.T) {
 		actual := make(map[string][]byte)
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			s := strconv.Itoa(i)
 			actual[s] = []byte(s)
 		}

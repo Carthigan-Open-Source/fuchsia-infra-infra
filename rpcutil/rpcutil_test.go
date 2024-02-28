@@ -143,7 +143,7 @@ func newGRPCError(code codes.Code) error {
 
 // multiplyError returns a slice of length `n`, with `err` at every index.
 func multiplyError(err error, n int) (res []error) {
-	for i := 0; i < n; i++ {
+	for range n {
 		res = append(res, err)
 	}
 	return res

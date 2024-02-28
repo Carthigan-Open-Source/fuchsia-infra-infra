@@ -39,7 +39,6 @@ func Test_hasEnded(t *testing.T) {
 		},
 	}
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.status.String(), func(t *testing.T) {
 			t.Parallel()
 			if got := hasEnded(&buildbucketpb.Build{Status: tc.status}); got != tc.want {

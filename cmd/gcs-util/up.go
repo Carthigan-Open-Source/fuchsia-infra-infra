@@ -495,7 +495,7 @@ func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int
 	}
 
 	go queueUploads()
-	for i := 0; i < j; i++ {
+	for range j {
 		go upload()
 	}
 	go func() {

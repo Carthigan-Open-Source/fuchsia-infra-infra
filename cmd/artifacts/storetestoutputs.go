@@ -135,7 +135,7 @@ func (cmd *StoreTestOutputsCommand) execute(ctx context.Context, manifest TestOu
 	success := true
 	outputs := make(chan TestOutputs)
 	errs := make(chan error, workerCount)
-	for i := 0; i < workerCount; i++ {
+	for range workerCount {
 		cmd.workers.Add(1)
 		go cmd.worker(ctx, &cmd.workers, outputs, errs, opts)
 	}

@@ -207,7 +207,7 @@ func (pset pathConfigSet) find(path string) (pc *pathConfig, subpath string) {
 	// After binary search with the >= lexicographic comparison,
 	// nothing greater than i will be a prefix of path.
 	max := i
-	for i := 0; i < max; i++ {
+	for i := range max {
 		ps := pset[i]
 		if len(ps.path) >= len(path) {
 			// We previously didn't find the path by search, so any

@@ -186,7 +186,7 @@ func (cmd *CopyCommand) execute(ctx context.Context, buildsCli buildsClient, art
 		return nil
 	}
 	startTime := time.Now()
-	for i := 0; i < cmd.j; i++ {
+	for range cmd.j {
 		eg.Go(downloadFile)
 	}
 	err = eg.Wait()

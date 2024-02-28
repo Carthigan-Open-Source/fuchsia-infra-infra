@@ -39,7 +39,7 @@ func scoreChangedFileProximity(changedFiles []string, gnLabel string) int {
 		// a couple files close to the test, along with a large number of
 		// unrelated files, it should still be scored higher than a change that
 		// touches only files that are moderately close to the test.
-		for i := 0; i <= int(proximityScore/25); i++ {
+		for range int(proximityScore/25) + 1 {
 			proximityScores = append(proximityScores, proximityScore)
 		}
 	}
