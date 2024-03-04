@@ -19,6 +19,7 @@ import (
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
 	"go.fuchsia.dev/infra/gerrit"
 	"go.fuchsia.dev/infra/gitiles"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const (
@@ -191,22 +192,9 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	// Otherwise we haven't yet resolved an integration base revision, so we
 	// need to choose the correct integration ref to resolve and then resolve
 	// that ref to a revision.
-
-	overrideRef, err := props.String(build, "recipes_integration_ref_override")
+	ref, err := chooseRef(build)
 	if err != nil {
 		return nil, "", err
-	}
-	var ref string
-	if overrideRef != "" {
-		ref = overrideRef
-	} else if commit.Ref != "" {
-		// This assumes that for every ref `refs/heads/foo` of every repository
-		// pinned in integration that we care about submitting changes to, there
-		// exists a corresponding ref `refs/heads/foo` in the integration
-		// repository.
-		ref = commit.Ref
-	} else {
-		ref = FallbackRef
 	}
 
 	revision, err := resolveRef(ctx, integrationURL.Host, integrationURL.Path, ref)
@@ -215,4 +203,40 @@ func resolveIntegration(ctx context.Context, build *buildbucketpb.Build) (*url.U
 	}
 
 	return integrationURL, revision, nil
+}
+
+func chooseRef(build *buildbucketpb.Build) (string, error) {
+	overrideRef, err := props.String(build, "recipes_integration_ref_override")
+	if err != nil {
+		return "", err
+	}
+	var ref string
+	if overrideRef != "" {
+		ref = overrideRef
+	} else if build.Input.GitilesCommit.Ref != "" {
+		// This assumes that for every ref `refs/heads/foo` of every repository
+		// pinned in integration that we care about submitting changes to, there
+		// exists a corresponding ref `refs/heads/foo` in the integration
+		// repository.
+		ref = build.Input.GitilesCommit.Ref
+	} else {
+		ref = FallbackRef
+	}
+
+	refMapping := &structpb.Struct{}
+	if err := props.Proto(build, "recipes_integration_ref_mapping", refMapping); err != nil {
+		return "", err
+	}
+
+	if rawMappedRef, ok := refMapping.AsMap()[ref]; ok {
+		if mappedRef, ok := rawMappedRef.(string); ok {
+			ref = mappedRef
+		} else {
+			return "", fmt.Errorf(
+				"invalid type for recipes_integration_ref_mapping value: %+v",
+				rawMappedRef)
+		}
+	}
+
+	return ref, nil
 }

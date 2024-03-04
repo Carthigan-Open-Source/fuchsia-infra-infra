@@ -116,6 +116,20 @@ Similar to `recipes_host_override`, this is useful for builders that are
 triggered by non-Fuchsia-owned repositories, for which we can't assume that the
 triggering ref will correspond to a valid integration.git ref.
 
+### `recipes_integration_ref_mapping`
+
+Example: `{"refs/heads/foo": "refs/heads/bar"}`
+
+This property also overrides the integration.git ref that recipe_wrapper
+resolves, but only depending on the original resolved ref (the ref from the
+build input). Given the above example property value, if the build is triggered
+on a change to the `foo` branch, recipe_wrapper would check out the `bar` branch
+of the integration repository.
+
+This is useful for builders that checkout integration repositories that use
+different branch naming schemes from global integration, and that still need to
+run against changes to global integration-based repositories.
+
 ## Testing with led
 
 recipe_wrapper has unit tests, and in general as much logic as possible should
