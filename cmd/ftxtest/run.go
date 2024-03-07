@@ -79,7 +79,7 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
-		if err := r.resultStep(ctx, bbCtx, swarming, taskId, buildOutput); err != nil {
+		if err := r.resultStep(ctx, bbCtx, swarming, taskId, buildInput, buildOutput); err != nil {
 			err = fmt.Errorf("resultStep: %v", err)
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
@@ -151,9 +151,9 @@ func (r *runImpl) waitTaskStep(bbCtx context.Context, swarming *Swarming, taskId
 	return nil
 }
 
-func (r *runImpl) resultStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, taskId string, buildOutput *ftxproto.OutputProperties) error {
+func (r *runImpl) resultStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, taskId string, buildInput *ftxproto.InputProperties, buildOutput *ftxproto.OutputProperties) error {
 	step, bbCtx := build.StartStep(bbCtx, "Result")
-	if err := swarming.CheckTestFailure(ctx, taskId, buildOutput); err != nil {
+	if err := swarming.CheckTestFailure(ctx, taskId, buildInput, buildOutput); err != nil {
 		step.End(err)
 		return err
 	}

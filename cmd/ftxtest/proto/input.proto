@@ -18,6 +18,8 @@ message InputProperties {
         GenericTest test = 8;
         // Generic metadata about the build.
         map<string, string> metadata = 9;
+        // Path to the the output summary json file in the CAS outputs.
+        string summary_path = 10;
 }
 
 message HostTest {

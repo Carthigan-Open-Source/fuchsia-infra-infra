@@ -30,6 +30,7 @@ const (
 	taskExpiration       = 5 * time.Hour
 	taskExecutionTimeout = 2 * time.Hour
 	poolTaskInterval     = 10 * time.Second
+	defaultSummaryPath   = "out/summary.json"
 )
 
 func NewSwarming(httpClient *http.Client, instance string, cas *CAS) (*Swarming, error) {
@@ -145,7 +146,7 @@ type testSummary struct {
 	Success bool `json:"success"`
 }
 
-func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string, buildOutput *ftxproto.OutputProperties) error {
+func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string, buildInput *ftxproto.InputProperties, buildOutput *ftxproto.OutputProperties) error {
 	task, err := s.service.Task.Result(taskId).Do()
 	if err != nil {
 		return fmt.Errorf("task.request: %v", err)
@@ -159,9 +160,14 @@ func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string, buildOut
 	if err != nil {
 		return fmt.Errorf("cas.Download: %v", err)
 	}
+	summaryPath := defaultSummaryPath
+	if buildInput.SummaryPath != "" {
+		summaryPath = buildInput.SummaryPath
+	}
 	summary := testSummary{}
-	err = readJSON(filepath.Join(dir, "out", "summary.json"), &summary)
+	err = readJSON(filepath.Join(dir, summaryPath), &summary)
 	if err != nil {
+
 		return fmt.Errorf("readJSON: %v", err)
 	}
 	if !summary.Success {
