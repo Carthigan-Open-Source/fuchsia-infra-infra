@@ -120,6 +120,8 @@ func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buil
 	parentTaskId := ""
 	if state.Build() != nil && state.Build().Infra != nil && state.Build().Infra.Swarming != nil {
 		parentTaskId = state.Build().Infra.Swarming.TaskId
+	} else {
+		parentTaskId = state.Build().GetInfra().GetBackend().GetTask().GetId().GetId()
 	}
 	task, err := swarming.LaunchTask(buildInput, parentTaskId)
 	if err != nil {
