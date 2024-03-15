@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go/bigquery v1.59.1
 	cloud.google.com/go/logging v1.9.0
 	cloud.google.com/go/storage v1.39.1
-	github.com/bazelbuild/remote-apis-sdks v0.0.0-20240307232732-0019a74882b6
+	github.com/bazelbuild/remote-apis-sdks v0.0.0-20240313174854-ae0c0768e6a6
 	github.com/fsnotify/fsnotify v1.7.0
 	github.com/golang-collections/collections v0.0.0-20130729185459-604e922904d3
 	github.com/golang/glog v1.2.0
@@ -19,24 +19,24 @@ require (
 	github.com/maruel/subcommands v1.1.1
 	github.com/pkg/errors v0.9.1
 	github.com/texttheater/golang-levenshtein v1.0.1
-	go.chromium.org/luci v0.0.0-20240313071910-ef95b8508e75
-	go.skia.org/infra v0.0.0-20240313151539-3a7664900628
-	golang.org/x/exp v0.0.0-20240222234643-814bf88cf225
+	go.chromium.org/luci v0.0.0-20240315044859-b75bd8e3da02
+	go.skia.org/infra v0.0.0-20240315042337-decb591ea60d
+	golang.org/x/exp v0.0.0-20240314144324-c7f7c6466f7f
 	golang.org/x/oauth2 v0.18.0
 	golang.org/x/sync v0.6.0
 	golang.org/x/time v0.5.0
-	google.golang.org/api v0.169.0
-	google.golang.org/genproto v0.0.0-20240311173647-c811ad7063a7
+	google.golang.org/api v0.170.0
+	google.golang.org/genproto v0.0.0-20240314234333-6e1732d8331c
 	google.golang.org/grpc v1.62.1
 	google.golang.org/protobuf v1.33.0
 )
 
 require (
 	cloud.google.com/go v0.112.1 // indirect
-	cloud.google.com/go/compute v1.25.0 // indirect
+	cloud.google.com/go/compute v1.25.1 // indirect
 	cloud.google.com/go/compute/metadata v0.2.3 // indirect
-	cloud.google.com/go/iam v1.1.6 // indirect
-	cloud.google.com/go/longrunning v0.5.5 // indirect
+	cloud.google.com/go/iam v1.1.7 // indirect
+	cloud.google.com/go/longrunning v0.5.6 // indirect
 	github.com/Microsoft/go-winio v0.6.1 // indirect
 	github.com/apache/arrow/go/v14 v14.0.2 // indirect
 	github.com/bazelbuild/remote-apis v0.0.0-20240215191509-9ff14cecffe5 // indirect
@@ -56,7 +56,7 @@ require (
 	github.com/google/s2a-go v0.1.7 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.2 // indirect
-	github.com/googleapis/gax-go/v2 v2.12.2 // indirect
+	github.com/googleapis/gax-go/v2 v2.12.3 // indirect
 	github.com/hashicorp/errwrap v1.1.0 // indirect
 	github.com/hashicorp/go-multierror v1.1.1 // indirect
 	github.com/jcgregorio/logger v0.1.3 // indirect
@@ -92,7 +92,7 @@ require (
 	golang.org/x/tools v0.19.0 // indirect
 	golang.org/x/xerrors v0.0.0-20231012003039-104605ab7028 // indirect
 	google.golang.org/appengine v1.6.8 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20240311173647-c811ad7063a7 // indirect
-	google.golang.org/genproto/googleapis/bytestream v0.0.0-20240311173647-c811ad7063a7 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20240311173647-c811ad7063a7 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20240314234333-6e1732d8331c // indirect
+	google.golang.org/genproto/googleapis/bytestream v0.0.0-20240314234333-6e1732d8331c // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20240314234333-6e1732d8331c // indirect
 )
