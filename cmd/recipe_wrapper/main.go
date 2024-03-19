@@ -88,16 +88,6 @@ func initEnvironment(ctx context.Context) (*env.Build, func(), error) {
 		return nil, nil, err
 	}
 
-	// TODO(https://fxbug.dev/329690757): Delete once the swarming PRPC CLI is rolled out.
-	useSwarmingPRPCCLI, err := props.Bool(build, "use_swarming_prpc_cli")
-	if err != nil {
-		return nil, nil, err
-	}
-	if useSwarmingPRPCCLI {
-		logging.Infof(ctx, "use_swarming_prpc_cli=true, enabling swarming.prpc.cli buildbucket experiment")
-		build.Input.Experiments = append(build.Input.Experiments, "swarming.prpc.cli")
-	}
-
 	// TODO(fxbug.dev/89307): Remove support for Python 2 once branches prior to
 	// f11 are no longer supported.
 	// Ideally this input property would be read in main() only (same as flags),
