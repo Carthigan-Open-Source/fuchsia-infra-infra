@@ -192,7 +192,10 @@ func propertiesFileForBuilder(builder *buildbucketpb.BuilderID) string {
 		"generated",
 		builder.Project,
 		"properties",
-		builder.Bucket,
+		// Builders launched by led with -real-build use shadow buckets in the form of
+		// `original_bucket.shadow`, but use the same properties file as the
+		// corresponding builder in the original bucket it shadows.
+		strings.ReplaceAll(builder.Bucket, ".shadow", ""),
 		builder.Builder+".json",
 	)
 }

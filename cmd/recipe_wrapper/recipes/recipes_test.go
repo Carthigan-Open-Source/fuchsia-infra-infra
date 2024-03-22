@@ -152,6 +152,19 @@ func TestReadVersionedProperties(t *testing.T) {
 	if diff := cmp.Diff(props, got.AsMap()); diff != "" {
 		t.Errorf("readVersionedProperties() output differs (-want, +got):\n%s", diff)
 	}
+
+	// Shadow builders should use same properties file as non-shadow counterparts.
+	shadowBuilder := &buildbucketpb.BuilderID{
+		Project: "fuchsia", Bucket: "ci.shadow", Builder: "bldr",
+	}
+	got, err = versionedProperties(context.Background(), integrationDir, shadowBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if diff := cmp.Diff(props, got.AsMap()); diff != "" {
+		t.Errorf("readVersionedProperties() output differs (-want, +got):\n%s", diff)
+	}
 }
 
 func writeFile(t *testing.T, path string, contents []byte) {
