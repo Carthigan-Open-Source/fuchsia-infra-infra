@@ -149,5 +149,5 @@ led job's isolated input. This work is handled by
 commands. For example:
 
 ```sh
-led get-build 8841535313446777120 | ./scripts/led-edit-recipe-wrapper.py | led launch
+led get-build -real-build 8841535313446777120 | ./scripts/led-edit-recipe-wrapper.py | led launch
 ```

@@ -8,7 +8,7 @@
 To launch a led job using your local modifications to recipe_wrapper, run this
 from the root of the infra/infra repo:
 
-    led get-build ... | ./scripts/led-edit-recipe-wrapper.py | led launch
+    led get-build -real-build ... | ./scripts/led-edit-recipe-wrapper.py | led launch
 """
 
 import json
@@ -20,19 +20,6 @@ import tempfile
 
 def main():
     job = json.load(sys.stdin)
-
-    # led populates the buildbucket.name field with a string corresponding to
-    # the led command that produced the job definition, generally of the form
-    # "led: get-build <bid>" or "led: get-builder <builder>".
-    if not job["buildbucket"]["name"].startswith("led: get-build "):
-        # TODO(olivernewman): Figure out why
-        # `led get-builder <builder> | led edit-isolated` causes jobs to fail to
-        # find the luciexe executable.
-        print(
-            "led-edit-recipe-wrapper.py: input must come from `led get-build <bid>`",
-            file=sys.stderr,
-        )
-        sys.exit(1)
 
     # Clear the CIPD package info out of the `exe` field to force the build to
     # use the `luciexe` executable included in the CAS input instead.
