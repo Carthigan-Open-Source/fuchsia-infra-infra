@@ -37,9 +37,10 @@ func cmdWaitForCQ(authOpts auth.Options) *subcommands.Command {
 
 type waitForCQRun struct {
 	commonFlags
-	changeNum  int64
-	jsonOutput string
-	timeout    time.Duration
+	changeNum   int64
+	jsonOutput  string
+	timeout     time.Duration
+	gerritLabel string
 }
 
 func (c *waitForCQRun) Init(defaultAuthOpts auth.Options) {
@@ -47,6 +48,7 @@ func (c *waitForCQRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Gerrit change number.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Path to write CQ status to.")
 	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for CQ to finish; indefinite if not set.")
+	c.Flags.StringVar(&c.gerritLabel, "gerrit-label", "", "Gerrit label indicating CQ pass/fail status. If not set, comment text is used to determine pass/fail status.")
 }
 
 func (c *waitForCQRun) Parse(a subcommands.Application, args []string) error {
@@ -107,7 +109,7 @@ func (c *waitForCQRun) main(a subcommands.Application) error {
 	var passed bool
 	if err := retry.Retry(ctx, retryPolicy, func() error {
 		var err error
-		passed, err = client.CQDryRunPassed(ctx, c.changeNum)
+		passed, err = client.CQDryRunPassed(ctx, c.changeNum, c.gerritLabel)
 		return err
 	}, nil); err != nil {
 		return err

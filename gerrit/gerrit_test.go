@@ -442,9 +442,11 @@ func TestCheckCQCompletion(t *testing.T) {
 func TestCQDryRunPassed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		message   string
-		expectErr bool
-		expected  bool
+		message     string
+		expectErr   bool
+		expected    bool
+		gerritLabel string
+		labels      map[string]*gerritpb.LabelInfo
 	}{
 		{
 			message:   passedDryRunMessages[0],
@@ -471,6 +473,52 @@ func TestCQDryRunPassed(t *testing.T) {
 			expectErr: true,
 			expected:  false,
 		},
+		{
+			message:     "gerrit label recommended",
+			expectErr:   false,
+			expected:    true,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Recommended: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
+		},
+		{
+			message:     "gerrit label approved",
+			expectErr:   false,
+			expected:    true,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Approved: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
+		},
+		{
+			message:     "gerrit label rejected",
+			expectErr:   false,
+			expected:    false,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Rejected: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
+		},
+		{
+			message:     "gerrit label nil",
+			expectErr:   false,
+			expected:    false,
+			gerritLabel: "Verified",
+			labels:      nil,
+		},
 	}
 	changeNum := int64(123456)
 	for _, test := range tests {
@@ -479,13 +527,14 @@ func TestCQDryRunPassed(t *testing.T) {
 		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
 		req := gerritpb.GetChangeRequest{
 			Number:  changeNum,
-			Options: []gerritpb.QueryOption{gerritpb.QueryOption_MESSAGES},
+			Options: []gerritpb.QueryOption{gerritpb.QueryOption_MESSAGES, gerritpb.QueryOption_LABELS},
 		}
 		resp := gerritpb.ChangeInfo{
 			Messages: []*gerritpb.ChangeMessageInfo{
 				{Message: "not the most recent message"},
 				{Message: test.message},
 			},
+			Labels: test.labels,
 		}
 		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
 		mockGerritClientWrapper := Client{
@@ -493,7 +542,7 @@ func TestCQDryRunPassed(t *testing.T) {
 			project: "test-project",
 		}
 		ctx := context.Background()
-		passed, err := mockGerritClientWrapper.CQDryRunPassed(ctx, changeNum)
+		passed, err := mockGerritClientWrapper.CQDryRunPassed(ctx, changeNum, test.gerritLabel)
 		if test.expectErr {
 			if err == nil {
 				t.Fatalf("expected err, got nil")

@@ -175,12 +175,18 @@ func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64) error {
 // CQDryRunPassed returns true iff a Gerrit change's dry run was successful.
 // Assumes that CQ has already finished.
 // TODO(atyfto): Rename to CV terminology.
-func (c *Client) CQDryRunPassed(ctx context.Context, changeNum int64) (bool, error) {
-	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_MESSAGES)
+func (c *Client) CQDryRunPassed(ctx context.Context, changeNum int64, gerritLabel string) (bool, error) {
+	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_MESSAGES, gerritpb.QueryOption_LABELS)
 	if err != nil {
 		return false, fmt.Errorf("failed to get change: %w", err)
 	}
-	// Unfortunately the only way to determine whether the dry run has passed or
+	if gerritLabel != "" {
+		labels := changeInfo.GetLabels()
+		labelInfo := labels[gerritLabel]
+		areBuildersSuccessful := labelInfo != nil && (labelInfo.Recommended != nil || labelInfo.Approved != nil)
+		return areBuildersSuccessful, nil
+	}
+	// If gerritLabel is unset, unfortunately the only way to determine whether the dry run has passed or
 	// failed is to check whether CQ's most recent dry run message has a
 	// specific string.
 	m := changeInfo.Messages[len(changeInfo.Messages)-1].Message
