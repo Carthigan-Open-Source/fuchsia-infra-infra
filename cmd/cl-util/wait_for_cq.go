@@ -92,7 +92,7 @@ func (c *waitForCQRun) main(a subcommands.Application) error {
 		defer cancel()
 	}
 	if err := retry.Retry(ctx, retryPolicy, func() error {
-		return client.CheckCQCompletion(ctx, c.changeNum)
+		return client.CheckCQCompletion(ctx, c.changeNum, c.gerritLabel)
 	}, nil); err != nil {
 		return err
 	}

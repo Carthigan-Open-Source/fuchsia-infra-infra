@@ -7,6 +7,7 @@ package gerrit
 import (
 	"context"
 	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -404,12 +405,73 @@ func TestInvalidSetCQLabel(t *testing.T) {
 func TestCheckCQCompletion(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		project   string
-		changeNum int64
+		project     string
+		changeNum   int64
+		expectErr   bool
+		gerritLabel string
+		labels      map[string]*gerritpb.LabelInfo
 	}{
 		{
 			project:   "test-project",
 			changeNum: int64(123456),
+		},
+		{
+			project:     "test-project",
+			changeNum:   int64(123456),
+			expectErr:   true,
+			gerritLabel: "Verified",
+		},
+		{
+			project:     "test-project",
+			changeNum:   int64(123456),
+			expectErr:   false,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Recommended: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
+		},
+		{
+			project:     "test-project",
+			changeNum:   int64(123456),
+			expectErr:   false,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Approved: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
+		},
+		{
+			project:     "test-project",
+			changeNum:   int64(123456),
+			expectErr:   false,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Rejected: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
+		},
+		{
+			project:     "test-project",
+			changeNum:   int64(123456),
+			expectErr:   false,
+			gerritLabel: "Verified",
+			labels: map[string]*gerritpb.LabelInfo{
+				"Verified": {
+					Disliked: &gerritpb.AccountInfo{
+						Name: "test",
+					},
+				},
+			},
 		},
 	}
 	for _, test := range tests {
@@ -425,6 +487,7 @@ func TestCheckCQCompletion(t *testing.T) {
 				commitQueueLabel: {Value: int32(0)},
 			},
 		}
+		maps.Copy(resp.Labels, test.labels)
 		// Client returns an finished CQ response.
 		mockGerritClient.EXPECT().GetChange(gomock.Any(), &req).Return(&resp, nil)
 		mockGerritClientWrapper := Client{
@@ -432,8 +495,12 @@ func TestCheckCQCompletion(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum)
-		if err != nil {
+		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum, test.gerritLabel)
+		if test.expectErr {
+			if err == nil {
+				t.Fatalf("expected err, got nil")
+			}
+		} else if err != nil {
 			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
@@ -587,7 +654,7 @@ func TestUnfinishedCheckCQCompletion(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum)
+		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum, "")
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}

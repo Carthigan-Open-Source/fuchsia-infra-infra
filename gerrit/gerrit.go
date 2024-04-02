@@ -155,11 +155,22 @@ func (c *Client) SetCQLabel(ctx context.Context, changeNum int64, dryRun bool) e
 	return nil
 }
 
-// CheckCQCompletion checks if a Gerrit change's CQ label is unset.
-func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64) error {
+// CheckCQCompletion checks if a Gerrit change's CQ label is unset or if the
+// given Gerrit label is set to a value.
+func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64, verifiedGerritLabel string) error {
 	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_LABELS)
 	if err != nil {
 		return fmt.Errorf("failed to get change: %w", err)
+	}
+	if verifiedGerritLabel != "" {
+		labelInfo, ok := changeInfo.Labels[verifiedGerritLabel]
+		if !ok {
+			return fmt.Errorf("%s label was not returned", verifiedGerritLabel)
+		}
+		if labelInfo.Recommended != nil || labelInfo.Approved != nil || labelInfo.Rejected != nil || labelInfo.Disliked != nil {
+			return nil
+		}
+		return fmt.Errorf("%s label was not initialized with a value", verifiedGerritLabel)
 	}
 	labelInfo, ok := changeInfo.Labels[commitQueueLabel]
 	if !ok {

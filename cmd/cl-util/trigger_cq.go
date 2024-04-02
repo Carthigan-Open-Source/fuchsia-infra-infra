@@ -105,7 +105,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 		defer cancel()
 	}
 	return retry.Retry(ctx, retryPolicy, func() error {
-		return client.CheckCQCompletion(ctx, c.changeNum)
+		return client.CheckCQCompletion(ctx, c.changeNum, "")
 	}, nil)
 }
 
