@@ -170,7 +170,7 @@ func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64, verifie
 		if labelInfo.Recommended != nil || labelInfo.Approved != nil || labelInfo.Rejected != nil || labelInfo.Disliked != nil {
 			return nil
 		}
-		return fmt.Errorf("%s label was not initialized with a value", verifiedGerritLabel)
+		return errors.New(fmt.Sprintf("%s label was not initialized with a value", verifiedGerritLabel), transient.Tag)
 	}
 	labelInfo, ok := changeInfo.Labels[commitQueueLabel]
 	if !ok {
