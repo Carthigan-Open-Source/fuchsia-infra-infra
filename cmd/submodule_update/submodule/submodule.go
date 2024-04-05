@@ -123,6 +123,11 @@ func jiriProjectsToSubmodule(path string) (Submodules, error) {
 
 	var subModules = Submodules{}
 	for _, project := range jiriProjects {
+		// If the project name is empty that means it's a source-of-truth
+		// submodule that's not actually known to Jiri.
+		if project.Name == "" && project.GitSubmoduleOf != "" {
+			continue
+		}
 		// Drop "integration" and "fuchsia" (relative path "'") and not a submodule of fuchsia
 		if project.RelativePath == "." || project.RelativePath == "integration" || project.GitSubmoduleOf != "fuchsia" {
 			continue
