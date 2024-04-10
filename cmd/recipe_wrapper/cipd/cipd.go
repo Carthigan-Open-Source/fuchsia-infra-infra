@@ -11,17 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	v1 "github.com/in-toto/attestation/go/v1"
-	"go.chromium.org/luci/cipd/client/cipd"
 	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/common/logging"
-	"go.fuchsia.dev/infra/cmd/recipe_wrapper/bcid"
-	"go.fuchsia.dev/infra/cmd/recipe_wrapper/env"
-)
-
-const (
-	SERVICE_URL     = "https://chrome-infra-packages.appspot.com"
-	SERVICE_DEV_URL = "https://chrome-infra-packages-dev.appspot.com"
 )
 
 type Package struct {
@@ -47,10 +38,6 @@ var (
 		version: "version:2@2.7.18.chromium.44",
 		binDir:  "bin",
 	}
-	AttestToolPkg = Package{
-		name:    "fuchsia/infra/attestation_tool/${platform}",
-		version: "A5A21ls2KKN_H59cvEI2IKtIT3-TnNnNY49sguw56BoC",
-	}
 )
 
 func Install(ctx context.Context, dir string, packages ...Package) ([]string, error) {
@@ -75,91 +62,4 @@ func Install(ctx context.Context, dir string, packages ...Package) ([]string, er
 	}
 
 	return binDirs, nil
-}
-
-type PkgFile struct {
-	PackageName string `json:"cipd_package"`     //`json:"package"`
-	InstanceID  string `json:"cipd_instance_id"` //`json:"instance_id"`
-	Path        string `json:"path"`
-}
-
-func (pf *PkgFile) AsPin() *common.Pin {
-	return &common.Pin{
-		PackageName: pf.PackageName,
-		InstanceID:  pf.InstanceID,
-	}
-}
-
-type StmtBundle struct {
-	Package   *PkgFile
-	Statement *v1.Statement
-	Bundle    *bcid.InTotoBundle
-}
-
-// AttestPkgs searches for packages that were registered to CIPD and
-// generates attestations for them.
-func AttestPkgs(pkgs []*PkgFile, keyID string, buildEnv *env.Build) ([]*StmtBundle, []error) {
-	var stmtBundles []*StmtBundle
-	var errs []error
-	for _, pkg := range pkgs {
-		data, err := os.Open(pkg.Path)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("can't open package file %q: %v", pkg, err))
-			continue
-		}
-		defer data.Close()
-
-		stmt, err := bcid.NewStmt(&bcid.Subject{
-			Pkg:  pkg.AsPin(),
-			Data: data,
-		}, buildEnv)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("can't create statement for package %q: %v", pkg, err))
-			continue
-		}
-		b, err := bcid.Attest(context.TODO(), stmt, keyID)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("can't attest package %q: %v", pkg, err))
-			continue
-		}
-		stmtBundles = append(stmtBundles, &StmtBundle{
-			Package:   pkg,
-			Statement: stmt,
-			Bundle:    b,
-		})
-	}
-
-	return stmtBundles, errs
-}
-
-type CombinedOutputer interface {
-	CombinedOutput(context.Context, ...string) ([]byte, error)
-}
-
-type cipdOutputter struct{}
-
-func (*cipdOutputter) CombinedOutput(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "cipd", args...).CombinedOutput()
-}
-
-// AddMetadata wraps `cipd set-metadata`.
-// The value is assumed to be a text/plain content type.
-// It's named `Add` and not `Set` because using the same key multiple times
-// will result in the key appearing multiple times, not once with the last updated
-// value.
-// Package and version name examples can be found at
-// https://chromium.googlesource.com/infra/luci/luci-go/+/HEAD/cipd/README.md
-func AddMetadata(ctx context.Context, pkg *common.Pin, md []cipd.Metadata) error {
-	return addMetadataWithOutputter(ctx, &cipdOutputter{}, SERVICE_URL, pkg, md)
-}
-
-func addMetadataWithOutputter(ctx context.Context, cmd CombinedOutputer, serviceURL string, pkg *common.Pin, md []cipd.Metadata) error {
-	// TODO(cflewis): This code would be faster if the client was kept around rather than remade each time.
-	c, err := cipd.NewClientFromEnv(ctx, cipd.ClientOptions{ServiceURL: serviceURL})
-	if err != nil {
-		return err
-	}
-	defer c.Close(ctx)
-
-	return c.AttachMetadataWhenReady(ctx, *pkg, md)
 }
