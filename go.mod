@@ -15,7 +15,6 @@ require (
 	github.com/google/go-cmp v0.6.0
 	github.com/google/subcommands v1.2.0
 	github.com/gorhill/cronexpr v0.0.0-20180427100037-88b0669f7d75
-	github.com/in-toto/attestation v1.0.1
 	github.com/maruel/subcommands v1.1.1
 	github.com/pkg/errors v0.9.1
 	github.com/texttheater/golang-levenshtein v1.0.1
