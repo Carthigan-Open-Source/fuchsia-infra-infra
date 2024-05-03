@@ -20,6 +20,7 @@ func getApplication() *subcommands.DefaultApplication {
 		Title: "Tool to maintain and deploy auto-roller definitions",
 		Commands: []*subcommands.Command{
 			cmdValidate(),
+			cmdResolve(),
 			versioncli.CmdVersion(version),
 			subcommands.CmdHelp,
 		},

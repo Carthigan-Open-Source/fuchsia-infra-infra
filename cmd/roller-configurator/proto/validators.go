@@ -13,10 +13,10 @@ import (
 	"strings"
 )
 
-func (s *GitSubmodule) Validate(ctx context.Context, repoRoot string) error {
+func (s *GitSubmodule) url(ctx context.Context, repoRoot string) (string, error) {
 	gitmodules := filepath.Join(repoRoot, ".gitmodules")
 	if _, err := os.Stat(gitmodules); err != nil {
-		return fmt.Errorf("no .gitmodules file in repository root")
+		return "", fmt.Errorf("no .gitmodules file in repository root")
 	}
 
 	// TODO(olivernewman): Run `git config --list` once to get all submodule
@@ -31,19 +31,24 @@ func (s *GitSubmodule) Validate(ctx context.Context, repoRoot string) error {
 		if stderr.Len() > 0 {
 			suffix = fmt.Sprintf(": %s", stderr.String())
 		}
-		return fmt.Errorf("%w%s", err, suffix)
+		return "", fmt.Errorf("%w%s", err, suffix)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-		key, _, ok := strings.Cut(line, "=")
+		key, val, ok := strings.Cut(line, "=")
 		if !ok {
-			return fmt.Errorf("invalid `git config --list --file .gitmodules` line: %q", line)
+			return "", fmt.Errorf("invalid `git config --list --file .gitmodules` line: %q", line)
 		}
 		// Assumes the submodule's path is the same as its name.
 		if key == fmt.Sprintf("submodule.%s.url", s.GetPath()) {
-			return nil
+			return val, nil
 		}
 	}
-	return fmt.Errorf("no such submodule %q listed in .gitmodules", s.GetPath())
+	return "", fmt.Errorf("no such submodule %q listed in .gitmodules", s.GetPath())
+}
+
+func (s *GitSubmodule) Validate(ctx context.Context, repoRoot string) error {
+	_, err := s.url(ctx, repoRoot)
+	return err
 }
 
 func (c *CIPDEnsureFile) Validate(ctx context.Context, repoRoot string) error {
