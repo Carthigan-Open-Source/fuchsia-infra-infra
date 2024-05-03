@@ -56,6 +56,7 @@ func (c *validateRun) Run(a subcommands.Application, args []string, env subcomma
 }
 
 func validate(ctx context.Context, repoRoot string, config *proto.Config) error {
+	var hasJiriEntities bool
 	for i, roller := range config.GetRollers() {
 		toRollDesc := roller.ProtoReflect().Descriptor().Oneofs().ByName("to_roll")
 		field := roller.ProtoReflect().WhichOneof(toRollDesc)
@@ -73,8 +74,10 @@ func validate(ctx context.Context, repoRoot string, config *proto.Config) error 
 			toValidate = roller.GetCipdEnsureFile()
 		case "jiri_project":
 			toValidate = roller.GetJiriProject()
+			hasJiriEntities = true
 		case "jiri_packages":
 			toValidate = roller.GetJiriPackages()
+			hasJiriEntities = true
 		default:
 			log.Panicf("unknown to_roll type: %q", field.Name())
 		}
@@ -94,6 +97,11 @@ func validate(ctx context.Context, repoRoot string, config *proto.Config) error 
 				return err
 			}
 		}
+	}
+	if hasJiriEntities && config.GetDefaultCheckoutJiriManifest() == "" {
+		return fmt.Errorf("default_checkout_jiri_manifest is required to enable jiri rollers")
+	} else if !hasJiriEntities && config.GetDefaultCheckoutJiriManifest() != "" {
+		return fmt.Errorf("default_checkout_jiri_manifest need not be set")
 	}
 	return nil
 }

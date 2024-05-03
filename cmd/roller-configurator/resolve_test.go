@@ -67,7 +67,9 @@ func TestResolve(t *testing.T) {
 					"path": "path/to/submodule",
 					"remote": "https://example.com/lib",
 					"schedule": "* * * * *",
-					"notify_emails": []
+					"force_submit": false,
+					"notify_emails": [],
+					"owner_email": ""
 				}
 			]`,
 		},
@@ -80,7 +82,9 @@ func TestResolve(t *testing.T) {
 						project: "foo-project"
 					}
 				}
-			]`,
+			]
+			default_checkout_jiri_manifest: "manifest"
+			`,
 			want: `[
 				{
 					"type": "jiri_project",
@@ -88,8 +92,11 @@ func TestResolve(t *testing.T) {
 					"project": "foo-project",
 					"remote": "https://example.com/jiri-project",
 					"remote_branch": "",
+					"checkout_manifest": "manifest",
 					"schedule": "",
-					"notify_emails": []
+					"force_submit": false,
+					"notify_emails": [],
+					"owner_email": ""
 				}
 			]`,
 		},
@@ -121,7 +128,9 @@ func TestResolve(t *testing.T) {
 						]
 					}
 				}
-			]`,
+			]
+			default_checkout_jiri_manifest: "manifest"
+			`,
 			want: `[
 				{
 					"type": "jiri_packages",
@@ -134,7 +143,10 @@ func TestResolve(t *testing.T) {
 						}
 					],
 					"ref": "foo",
+					"checkout_manifest": "manifest",
 					"schedule": "",
+					"force_submit": false,
+					"owner_email": "",
 					"notify_emails": []
 				},
 				{
@@ -148,7 +160,10 @@ func TestResolve(t *testing.T) {
 						}
 					],
 					"ref": "latest",
+					"checkout_manifest": "manifest",
 					"schedule": "",
+					"force_submit": false,
+					"owner_email": "",
 					"notify_emails": []
 				}
 			]`,

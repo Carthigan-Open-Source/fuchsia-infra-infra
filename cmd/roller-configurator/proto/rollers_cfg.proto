@@ -8,6 +8,11 @@ option go_package = "go.fuchsia.dev/infra/cmd/roller-configurator/proto";
 
 message Config {
   repeated Roller rollers = 1;
+
+  // Path to the manifest that defines the checkout to use when rolling Jiri
+  // projects/packages, since some Jiri roller operations require access to the
+  // whole Jiri checkout and not just the repository containing the manifests.
+  string default_checkout_jiri_manifest = 2;
 }
 
 message Roller {
@@ -28,8 +33,14 @@ message Roller {
   // https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/main/lucicfg/doc/README.md#schedules-doc
   string schedule = 5;
 
+  // Email of the owner of the roller.
+  string owner_email = 6;
+
   // Emails to alert when the roller fails.
-  repeated string notify_emails = 6;
+  repeated string notify_emails = 7;
+
+  // Whether the roller should bypass presubmit checks.
+  bool force_submit = 8;
 
   // TODO(olivernewman): owner, justification issue URL, pause status
 }

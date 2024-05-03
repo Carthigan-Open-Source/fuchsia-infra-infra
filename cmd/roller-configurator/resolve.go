@@ -72,7 +72,7 @@ func resolve(ctx context.Context, repoRoot string, config *proto.Config, output 
 		}
 
 		var toResolve interface {
-			Resolve(ctx context.Context, repoRoot string) (map[string]any, error)
+			Resolve(ctx context.Context, params proto.ResolveParams) (map[string]any, error)
 		}
 		switch field.Name() { // TODO(olivernewman): Deduplicate this logic with validate.go.
 		case "submodule":
@@ -92,7 +92,10 @@ func resolve(ctx context.Context, repoRoot string, config *proto.Config, output 
 			return err
 		}
 		delete(resolved, string(field.Name()))
-		addl, err := toResolve.Resolve(ctx, repoRoot)
+		addl, err := toResolve.Resolve(ctx, proto.ResolveParams{
+			RepoRoot:                    repoRoot,
+			DefaultCheckoutJiriManifest: config.DefaultCheckoutJiriManifest,
+		})
 		if err != nil {
 			return err
 		}

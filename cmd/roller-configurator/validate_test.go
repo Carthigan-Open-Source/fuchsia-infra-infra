@@ -94,6 +94,7 @@ func TestValidate_valid(t *testing.T) {
 						},
 					},
 				},
+				DefaultCheckoutJiriManifest: "manifest",
 			},
 			files: filesWithJiriManifest,
 		},
@@ -115,6 +116,7 @@ func TestValidate_valid(t *testing.T) {
 						}},
 					},
 				},
+				DefaultCheckoutJiriManifest: "manifest",
 			},
 			files: filesWithJiriManifest,
 		},
@@ -144,6 +146,14 @@ func TestValidate_invalid(t *testing.T) {
 		err    string
 		files  map[string]string
 	}{
+		{
+			name: "unnecessary default_checkout_jiri_manifest",
+			config: &proto.Config{
+				// Shouldn't be set unless `Rollers` contains any Jiri rollers.
+				DefaultCheckoutJiriManifest: "manifest",
+			},
+			err: "default_checkout_jiri_manifest need not be set",
+		},
 		{
 			name: "no entity to roll",
 			config: &proto.Config{
@@ -349,6 +359,43 @@ func TestValidate_invalid(t *testing.T) {
 			},
 			files: filesWithJiriManifest,
 			err:   `no package "bad-package1" in manifest "path/to/jiri_manifest"`,
+		},
+		{
+			name: "jiri project roller with no default checkout manifest",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_JiriProject{JiriProject: &proto.JiriProject{
+							Manifest: "path/to/jiri_manifest",
+							Project:  "foo-project",
+						}},
+					},
+				},
+			},
+			files: filesWithJiriManifest,
+			err:   `default_checkout_jiri_manifest is required to enable jiri rollers`,
+		},
+		{
+			name: "jiri package roller with no default checkout manifest",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_JiriPackages{JiriPackages: &proto.JiriPackages{
+							Manifests: []*proto.JiriPackages_Manifest{
+								{
+									Path: "path/to/jiri_manifest",
+									Packages: []string{
+										"package1",
+										"package2",
+									},
+								},
+							},
+						}},
+					},
+				},
+			},
+			files: filesWithJiriManifest,
+			err:   `default_checkout_jiri_manifest is required to enable jiri rollers`,
 		},
 	}
 

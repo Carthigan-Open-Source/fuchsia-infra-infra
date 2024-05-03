@@ -8,12 +8,19 @@ import (
 	"context"
 )
 
-func (s *GitSubmodule) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
+// ResolveParams represents additional parameters that get passed into each
+// roller type's `Resolve` function.
+type ResolveParams struct {
+	RepoRoot                    string
+	DefaultCheckoutJiriManifest string
+}
+
+func (s *GitSubmodule) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
 	res, err := ProtoToMap(s)
 	if err != nil {
 		return nil, err
 	}
-	res["remote"], err = s.url(ctx, repoRoot)
+	res["remote"], err = s.url(ctx, params.RepoRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -21,7 +28,7 @@ func (s *GitSubmodule) Resolve(ctx context.Context, repoRoot string) (map[string
 	return res, nil
 }
 
-func (c *CIPDEnsureFile) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
+func (c *CIPDEnsureFile) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
 	res, err := ProtoToMap(c)
 	if err != nil {
 		return nil, err
@@ -30,8 +37,8 @@ func (c *CIPDEnsureFile) Resolve(ctx context.Context, repoRoot string) (map[stri
 	return res, nil
 }
 
-func (p *JiriProject) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
-	me, err := p.manifestEntry(repoRoot)
+func (p *JiriProject) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
+	me, err := p.manifestEntry(params.RepoRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -41,11 +48,12 @@ func (p *JiriProject) Resolve(ctx context.Context, repoRoot string) (map[string]
 	}
 	res["remote"] = me.Remote
 	res["remote_branch"] = me.RemoteBranch
+	res["checkout_manifest"] = params.DefaultCheckoutJiriManifest
 	res["type"] = "jiri_project"
 	return res, nil
 }
 
-func (p *JiriPackages) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
+func (p *JiriPackages) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
 	if p.Ref == "" {
 		p.Ref = "latest"
 	}
@@ -53,6 +61,7 @@ func (p *JiriPackages) Resolve(ctx context.Context, repoRoot string) (map[string
 	if err != nil {
 		return nil, err
 	}
+	res["checkout_manifest"] = params.DefaultCheckoutJiriManifest
 	res["type"] = "jiri_packages"
 	return res, nil
 }
