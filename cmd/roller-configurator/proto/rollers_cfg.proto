@@ -4,8 +4,6 @@
 
 syntax = "proto3";
 
-import "google/protobuf/struct.proto";
-
 option go_package = "go.fuchsia.dev/infra/cmd/roller-configurator/proto";
 
 message Config {
@@ -62,8 +60,13 @@ message JiriProject {
 
 // CIPD packages pinned in a Jiri manifest to roll.
 message JiriPackages {
-  // Mapping from Jiri manifest path to list of packages to roll within that
-  map<string, google.protobuf.ListValue> packages_by_manifest = 1;
+  message Manifest {
+    string path = 1;
+    repeated string packages = 2;
+  }
+
+  // Jiri manifests containing packages to roll.
+  repeated Manifest manifests = 1;
 
   // CIPD ref to track. Default is "latest".
   string ref = 2;

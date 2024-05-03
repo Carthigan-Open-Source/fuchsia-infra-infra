@@ -6,18 +6,14 @@ package proto
 
 import (
 	"context"
-	"encoding/json"
-
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 func (s *GitSubmodule) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
-	res, err := protoToMap(s)
+	res, err := ProtoToMap(s)
 	if err != nil {
 		return nil, err
 	}
-	res["url"], err = s.url(ctx, repoRoot)
+	res["remote"], err = s.url(ctx, repoRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +22,7 @@ func (s *GitSubmodule) Resolve(ctx context.Context, repoRoot string) (map[string
 }
 
 func (c *CIPDEnsureFile) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
-	res, err := protoToMap(c)
+	res, err := ProtoToMap(c)
 	if err != nil {
 		return nil, err
 	}
@@ -35,35 +31,28 @@ func (c *CIPDEnsureFile) Resolve(ctx context.Context, repoRoot string) (map[stri
 }
 
 func (p *JiriProject) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
-	res, err := protoToMap(p)
+	me, err := p.manifestEntry(repoRoot)
 	if err != nil {
 		return nil, err
 	}
+	res, err := ProtoToMap(p)
+	if err != nil {
+		return nil, err
+	}
+	res["remote"] = me.Remote
+	res["remote_branch"] = me.RemoteBranch
 	res["type"] = "jiri_project"
 	return res, nil
 }
 
 func (p *JiriPackages) Resolve(ctx context.Context, repoRoot string) (map[string]any, error) {
-	res, err := protoToMap(p)
+	if p.Ref == "" {
+		p.Ref = "latest"
+	}
+	res, err := ProtoToMap(p)
 	if err != nil {
 		return nil, err
 	}
 	res["type"] = "jiri_packages"
-	return res, nil
-}
-
-func protoToMap(m proto.Message) (map[string]any, error) {
-	opts := protojson.MarshalOptions{
-		UseProtoNames:   true,
-		EmitUnpopulated: true,
-	}
-	b, err := opts.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-	res := make(map[string]any)
-	if err := json.Unmarshal(b, &res); err != nil {
-		return nil, err
-	}
 	return res, nil
 }

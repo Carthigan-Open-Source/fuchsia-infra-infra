@@ -6,11 +6,15 @@ package proto
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"go.fuchsia.dev/infra/cmd/roller-configurator/jiri"
 )
 
 func (s *GitSubmodule) url(ctx context.Context, repoRoot string) (string, error) {
@@ -59,21 +63,53 @@ func (c *CIPDEnsureFile) Validate(ctx context.Context, repoRoot string) error {
 }
 
 func (p *JiriProject) Validate(ctx context.Context, repoRoot string) error {
-	if _, err := os.Stat(filepath.Join(repoRoot, p.Manifest)); err != nil {
-		return fmt.Errorf("no such file: %s", p.Manifest)
+	_, err := p.manifestEntry(repoRoot)
+	return err
+}
+
+func (p *JiriProject) manifestEntry(repoRoot string) (jiri.Project, error) {
+	manifest, err := jiri.LoadManifest(filepath.Join(repoRoot, p.Manifest))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("no such file: %s", p.Manifest)
+		}
+		return jiri.Project{}, err
 	}
-	// TODO(olivernewman): Check that the project name refers to a valid entry
-	// in the manifest.
-	return nil
+	for _, proj := range manifest.Projects {
+		if proj.Name == p.Project {
+			return proj, nil
+		}
+	}
+	return jiri.Project{}, fmt.Errorf("no project %q in manifest %q", p.Project, p.Manifest)
 }
 
 func (p *JiriPackages) Validate(ctx context.Context, repoRoot string) error {
-	for manifest := range p.PackagesByManifest {
-		if _, err := os.Stat(filepath.Join(repoRoot, manifest)); err != nil {
-			return fmt.Errorf("no such file: %s", manifest)
+	_, err := p.manifestEntries(repoRoot)
+	return err
+}
+
+func (p *JiriPackages) manifestEntries(repoRoot string) ([]jiri.Package, error) {
+	var entries []jiri.Package
+	for _, m := range p.Manifests {
+		manifest, err := jiri.LoadManifest(filepath.Join(repoRoot, m.Path))
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				err = fmt.Errorf("no such file: %s", m.Path)
+			}
+			return nil, err
+		}
+		for _, pkg := range m.Packages {
+			var found bool
+			for _, entry := range manifest.Packages {
+				if entry.Name == pkg {
+					entries = append(entries, entry)
+					found = true
+				}
+			}
+			if !found {
+				return nil, fmt.Errorf("no package %q in manifest %q", pkg, m.Path)
+			}
 		}
 	}
-	// TODO(olivernewman): Check that the package names refer to valid entries
-	// in the manifest.
-	return nil
+	return entries, nil
 }

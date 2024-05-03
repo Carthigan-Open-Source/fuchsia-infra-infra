@@ -19,7 +19,23 @@ var testFiles = map[string]string{
 	".gitmodules": `
 		[submodule "path/to/submodule"]
 			url = "https://example.com/lib"
-		`,
+	`,
+	"path/to/jiri_manifest": `
+		<?xml version="1.0" encoding="UTF-8"?>
+		<manifest>
+			<projects>
+				<project name="foo-project"
+						 remote="https://example.com/jiri-project"
+						 anotherfield="bar"/>
+			</projects>
+			<packages>
+				<package name="foo/package1/${platform}"
+						 anotherfield="baz"/>
+				<package name="foo/package2/${platform}"
+						 anotherfield="baz"/>
+			</packages>
+		</manifest>
+	`,
 }
 
 func TestResolve(t *testing.T) {
@@ -42,13 +58,98 @@ func TestResolve(t *testing.T) {
 					submodule: {
 						path: "path/to/submodule"
 					}
+					schedule: "* * * * *"
 				}
 			]`,
 			want: `[
 				{
 					"type": "submodule",
 					"path": "path/to/submodule",
-					"url": "https://example.com/lib"
+					"remote": "https://example.com/lib",
+					"schedule": "* * * * *",
+					"notify_emails": []
+				}
+			]`,
+		},
+		{
+			name: "jiri project roller",
+			input: `rollers: [
+				{
+					jiri_project: {
+						manifest: "path/to/jiri_manifest"
+						project: "foo-project"
+					}
+				}
+			]`,
+			want: `[
+				{
+					"type": "jiri_project",
+					"manifest": "path/to/jiri_manifest",
+					"project": "foo-project",
+					"remote": "https://example.com/jiri-project",
+					"remote_branch": "",
+					"schedule": "",
+					"notify_emails": []
+				}
+			]`,
+		},
+		{
+			name: "jiri package roller",
+			input: `rollers: [
+				{
+					jiri_packages: {
+						ref: "foo"
+						manifests: [
+							{
+								path: "path/to/jiri_manifest"
+								packages: [
+									"foo/package1/${platform}"
+								]
+							}
+						]
+					}
+				},
+				{
+					jiri_packages: {
+						manifests: [
+							{
+								path: "path/to/jiri_manifest"
+								packages: [
+									"foo/package2/${platform}"
+								]
+							}
+						]
+					}
+				}
+			]`,
+			want: `[
+				{
+					"type": "jiri_packages",
+					"manifests": [
+						{
+							"path": "path/to/jiri_manifest",
+							"packages": [
+								"foo/package1/${platform}"
+							]
+						}
+					],
+					"ref": "foo",
+					"schedule": "",
+					"notify_emails": []
+				},
+				{
+					"type": "jiri_packages",
+					"manifests": [
+						{
+							"path": "path/to/jiri_manifest",
+							"packages": [
+								"foo/package2/${platform}"
+							]
+						}
+					],
+					"ref": "latest",
+					"schedule": "",
+					"notify_emails": []
 				}
 			]`,
 		},

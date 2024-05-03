@@ -11,13 +11,28 @@ import (
 	"testing"
 
 	"go.fuchsia.dev/infra/cmd/roller-configurator/proto"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 var filesWithGitmodules = map[string]string{
 	".gitmodules": `
 		[submodule "path/to/submodule"]
 		url = "https://example.com/asubmodule"
+	`,
+}
+
+var filesWithJiriManifest = map[string]string{
+	"path/to/jiri_manifest": `
+		<?xml version="1.0" encoding="UTF-8"?>
+		<manifest>
+			<projects>
+				<project name="foo-project"
+						 remote="https://example.com/jiri-project"/>
+			</projects>
+			<packages>
+				<package name="package1"/>
+				<package name="package2"/>
+			</packages>
+		</manifest>
 	`,
 }
 
@@ -70,8 +85,8 @@ func TestValidate_valid(t *testing.T) {
 				Rollers: []*proto.Roller{
 					{
 						ToRoll: &proto.Roller_JiriProject{JiriProject: &proto.JiriProject{
-							Manifest: "path/to/manifest",
-							Project:  "project-name",
+							Manifest: "path/to/jiri_manifest",
+							Project:  "foo-project",
 						}},
 						NotifyEmails: []string{
 							"foo@example.com",
@@ -80,9 +95,7 @@ func TestValidate_valid(t *testing.T) {
 					},
 				},
 			},
-			files: map[string]string{
-				"path/to/manifest": ``,
-			},
+			files: filesWithJiriManifest,
 		},
 		{
 			name: "jiri packages",
@@ -90,11 +103,12 @@ func TestValidate_valid(t *testing.T) {
 				Rollers: []*proto.Roller{
 					{
 						ToRoll: &proto.Roller_JiriPackages{JiriPackages: &proto.JiriPackages{
-							PackagesByManifest: map[string]*structpb.ListValue{
-								"path/to/manifest": {
-									Values: []*structpb.Value{
-										structpb.NewStringValue("package1"),
-										structpb.NewStringValue("package2"),
+							Manifests: []*proto.JiriPackages_Manifest{
+								{
+									Path: "path/to/jiri_manifest",
+									Packages: []string{
+										"package1",
+										"package2",
 									},
 								},
 							},
@@ -102,9 +116,7 @@ func TestValidate_valid(t *testing.T) {
 					},
 				},
 			},
-			files: map[string]string{
-				"path/to/manifest": ``,
-			},
+			files: filesWithJiriManifest,
 		},
 	}
 
@@ -286,11 +298,12 @@ func TestValidate_invalid(t *testing.T) {
 				Rollers: []*proto.Roller{
 					{
 						ToRoll: &proto.Roller_JiriPackages{JiriPackages: &proto.JiriPackages{
-							PackagesByManifest: map[string]*structpb.ListValue{
-								"path/to/manifest": {
-									Values: []*structpb.Value{
-										structpb.NewStringValue("package1"),
-										structpb.NewStringValue("package2"),
+							Manifests: []*proto.JiriPackages_Manifest{
+								{
+									Path: "path/to/manifest",
+									Packages: []string{
+										"package1",
+										"package2",
 									},
 								},
 							},
@@ -299,6 +312,43 @@ func TestValidate_invalid(t *testing.T) {
 				},
 			},
 			err: "no such file: path/to/manifest",
+		},
+		{
+			name: "invalid jiri project",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_JiriProject{JiriProject: &proto.JiriProject{
+							Manifest: "path/to/jiri_manifest",
+							Project:  "not-a-project",
+						}},
+					},
+				},
+			},
+			files: filesWithJiriManifest,
+			err:   `no project "not-a-project" in manifest "path/to/jiri_manifest"`,
+		},
+		{
+			name: "invalid jiri package",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_JiriPackages{JiriPackages: &proto.JiriPackages{
+							Manifests: []*proto.JiriPackages_Manifest{
+								{
+									Path: "path/to/jiri_manifest",
+									Packages: []string{
+										"bad-package1",
+										"bad-package2",
+									},
+								},
+							},
+						}},
+					},
+				},
+			},
+			files: filesWithJiriManifest,
+			err:   `no package "bad-package1" in manifest "path/to/jiri_manifest"`,
 		},
 	}
 

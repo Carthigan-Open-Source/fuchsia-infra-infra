@@ -87,11 +87,18 @@ func resolve(ctx context.Context, repoRoot string, config *proto.Config, output 
 			log.Panicf("unknown to_roll type: %q", field.Name())
 		}
 
-		resolved, err := toResolve.Resolve(ctx, repoRoot)
+		resolved, err := proto.ProtoToMap(roller)
 		if err != nil {
 			return err
 		}
-
+		delete(resolved, string(field.Name()))
+		addl, err := toResolve.Resolve(ctx, repoRoot)
+		if err != nil {
+			return err
+		}
+		for k, v := range addl {
+			resolved[k] = v
+		}
 		out = append(out, resolved)
 	}
 	enc := json.NewEncoder(output)
