@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/mail"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -52,6 +53,7 @@ func (c *validateRun) Run(a subcommands.Application, args []string, env subcomma
 		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
 		return 1
 	}
+	fmt.Fprintln(a.GetOut(), "Successful validation")
 	return 0
 }
 
@@ -128,9 +130,8 @@ func validateSchedule(schedule string) error {
 }
 
 func validateEmail(email string) error {
-	// Do a super-basic validity check to make sure it roughly looks like an
-	// email.
-	if strings.Count(email, "@") != 1 {
+	// Do a basic validity check to make sure it roughly looks like an email.
+	if _, err := mail.ParseAddress(email); err != nil {
 		return fmt.Errorf("invalid email %q", email)
 	}
 	return nil
