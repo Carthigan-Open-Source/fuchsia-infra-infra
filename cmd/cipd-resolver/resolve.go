@@ -295,12 +295,18 @@ func (cr *cipdResolver) resolve(ctx context.Context, strictPackages, flexiblePac
 // an instance I of each package where I is tagged with every tag in S.
 func (cr *cipdResolver) filterCommonTags(ctx context.Context, pkgs []string, candidateTags tagSet) (tagSet, error) {
 	allTags := maps.Values(candidateTags)
-	// Sort tags in reverse chronological order (newest first) to make sure we
-	// select the newest set of instances possible. This is only a best effort
-	// because tags may be registered out of order, so there's no guarantee that
-	// the timestamp ordering corresponds to the version ordering.
 	slices.SortFunc(allTags, func(a, b cipd.TagInfo) int {
-		return unixTimeCmp(b.RegisteredTs, a.RegisteredTs)
+		// Sort tags in reverse chronological order (newest first) to try to
+		// select the most up-to-date set of instances possible. This is only a
+		// best effort because tags may be registered out of order, so there's
+		// no guarantee that the timestamp ordering corresponds to the semantic
+		// version ordering.
+		if c := unixTimeCmp(b.RegisteredTs, a.RegisteredTs); c != 0 {
+			return c
+		}
+		// Fall back to sorting by tag name if the timestamps are equal to
+		// ensure determinism.
+		return strings.Compare(a.Tag, b.Tag)
 	})
 
 	for _, tagInfo := range allTags {
@@ -435,7 +441,12 @@ func (ts tagSet) contains(t string) bool {
 func (ts tagSet) keys() []string {
 	tags := maps.Values(ts)
 	slices.SortFunc(tags, func(a, b cipd.TagInfo) int {
-		return unixTimeCmp(a.RegisteredTs, b.RegisteredTs)
+		if c := unixTimeCmp(a.RegisteredTs, b.RegisteredTs); c != 0 {
+			return c
+		}
+		// Fall back to sorting by tag name if the timestamps are equal to
+		// ensure determinism.
+		return strings.Compare(a.Tag, b.Tag)
 	})
 	var res []string
 	for _, t := range tags {
