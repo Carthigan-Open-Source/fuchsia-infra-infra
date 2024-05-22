@@ -19,11 +19,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.fuchsia.dev/infra/functools"
-	"golang.org/x/exp/maps"
 )
 
 var errZeroTotalRuns = errors.New("cannot calculate average duration for tests with zero total runs")
@@ -43,6 +43,12 @@ const (
 	// and clear about its purpose (an empty string would less clearly be a
 	// fallback, and might even suggest a bug in the updater).
 	defaultTestName = "*"
+
+	// How long to keep around old entries in test duration files before
+	// deleting them. Old entries are kept around for some time so we still have
+	// data in case a builder or test gets deleted and then reintroduced within
+	// the time window.
+	garbageCollectionAge = 24 * 30 * time.Hour
 )
 
 func cmdRun(authOpts auth.Options) *subcommands.Command {
@@ -80,27 +86,21 @@ type test struct {
 	// The median duration of the test, in milliseconds, across all included runs.
 	MedianDurationMS int64 `json:"median_duration_ms"`
 
-	// The builder that ran this test. Test durations are separated into files
-	// by builder, so it's not necessary to include the builder name in the
-	// output JSON.
+	// The builder that ran this test.
+	//
+	// Test durations are separated into files by builder, so it's not necessary
+	// to include the builder name in the output JSON.
 	Builder string `json:"-"`
+
+	// The timestamp of the last test duration update that included new data for
+	// this test. Used for garbage-collecting old duration data.
+	LastSeen time.Time `json:"last_seen"`
 }
 
 // testDurationsMap maps from the name of a builder to a list of tests that were
 // run by that builder. Each entry in the map corresponds to one file in the
 // resulting test duration files.
 type testDurationMap map[string][]test
-
-// durationFileOptions contains feature flags for splitTestsByBuilder. This is
-// primarily for testing purposes; turning off some features makes it easier to
-// construct expected data for tests where we're making assertions that aren't
-// related to those features.
-//
-// All features should always be enabled in production.
-type durationFileOptions struct {
-	includeDefaultTests   bool
-	includeDefaultBuilder bool
-}
 
 func (c *runCmd) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
@@ -160,69 +160,114 @@ func (c *runCmd) main(ctx context.Context) error {
 		return err
 	}
 
-	durations, err := splitTestsByBuilder(rows, durationFileOptions{
-		includeDefaultTests:   true,
-		includeDefaultBuilder: true,
-	})
+	date := time.Now().UTC().Round(24 * time.Hour)
+	return update(rows, c.previousVersionDir, c.outputDir, false, date)
+}
+
+func update(newData []test, previousVersionDir string, outputDir string, indentOutput bool, date time.Time) error {
+	oldDurations, err := unmarshalDurations(previousVersionDir, date)
 	if err != nil {
 		return err
 	}
 
-	newFileContents, err := marshalDurations(durations)
+	newDurations, err := splitTestsByBuilder(newData)
 	if err != nil {
 		return err
 	}
 
-	oldFileContents, err := previousVersionContents(c.previousVersionDir)
-	if err != nil {
-		return err
-	}
-
-	finalContents := overlayFileContents(oldFileContents, newFileContents)
-	for name, contents := range finalContents {
-		path := filepath.Join(c.outputDir, name)
-		if err := os.WriteFile(path, contents, 0o600); err != nil {
-			return fmt.Errorf("failed to write: %w", err)
+	for builder := range newDurations {
+		for i := range newDurations[builder] {
+			newDurations[builder][i].LastSeen = date
 		}
 	}
 
-	return nil
+	for builder, oldTests := range oldDurations {
+		newTestNames := make(map[string]struct{})
+		for _, newTest := range newDurations[builder] {
+			newTestNames[newTest.Name] = struct{}{}
+		}
+
+		for _, t := range oldTests {
+			if t.LastSeen.IsZero() {
+				// For backwards compatibility with files from before the
+				// LastSeen field was added.
+				t.LastSeen = date
+			}
+			if date.Sub(t.LastSeen) > garbageCollectionAge {
+				continue
+			}
+			if _, ok := newTestNames[t.Name]; ok {
+				// Ignore old data if there is new data for the test.
+				continue
+			}
+			newDurations[builder] = append(newDurations[builder], t)
+		}
+	}
+
+	defaultDurations, err := calculateDefaultDurations(newDurations)
+	if err != nil {
+		return err
+	}
+	newDurations[defaultBuilderName] = defaultDurations
+
+	if err := addDefaultEntries(newDurations); err != nil {
+		return err
+	}
+
+	return writeDurations(newDurations, outputDir, indentOutput)
+}
+
+func unmarshalDurations(dir string, date time.Time) (testDurationMap, error) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory: %w", err)
+	}
+	res := make(testDurationMap)
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
+			continue
+		}
+		builderName := strings.TrimSuffix(f.Name(), ".json")
+		if builderName == defaultBuilderName {
+			// Don't bother deserializing the default builder data, we'll
+			// recompute it from scratch based on up-to-date data.
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("failed to read file: %w", err)
+		}
+		var tests []test
+		if err := json.Unmarshal(b, &tests); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal file %s: %w", f.Name(), err)
+		}
+		for _, test := range tests {
+			// Don't bother deserializing the default test data, we'll recompute
+			// it from scratch based on up-to-date data.
+			if test.Name == defaultTestName {
+				continue
+			}
+			if test.LastSeen.IsZero() {
+				test.LastSeen = date
+			}
+			res[builderName] = append(res[builderName], test)
+		}
+	}
+	return res, nil
 }
 
 // splitTestsByBuilder takes a collection of tests and arranges them into a
 // mapping corresponding to the data that should be written to each per-builder
 // test duration file.
-func splitTestsByBuilder(tests []test, opts durationFileOptions) (testDurationMap, error) {
+func splitTestsByBuilder(tests []test) (testDurationMap, error) {
 	// Mapping from builder name to list of tests.
 	durations := make(testDurationMap)
 
-	if len(tests) == 0 {
-		return durations, nil
-	}
-
-	// Mapping from test name to list of tests, across all builders. Only
-	// used as intermediate storage for producing the default test duration file.
-	testsByName := make(map[string][]test)
 	for _, t := range tests {
 		if t.Builder == "" {
 			return nil, fmt.Errorf("test has empty builder: %+v", t)
 		}
 		durations[t.Builder] = append(durations[t.Builder], t)
-		testsByName[t.Name] = append(testsByName[t.Name], t)
-	}
-
-	if opts.includeDefaultBuilder {
-		defaultDurations, err := calculateDefaultDurations(testsByName)
-		if err != nil {
-			return nil, err
-		}
-		durations[defaultBuilderName] = defaultDurations
-	}
-
-	if opts.includeDefaultTests {
-		if err := addDefaultEntries(durations); err != nil {
-			return nil, err
-		}
 	}
 
 	return durations, nil
@@ -240,7 +285,14 @@ func splitTestsByBuilder(tests []test, opts durationFileOptions) (testDurationMa
 // few shards when executing testsharder with a target per-shard duration.
 //
 // See unit tests for examples.
-func calculateDefaultDurations(testsByName map[string][]test) ([]test, error) {
+func calculateDefaultDurations(durations testDurationMap) ([]test, error) {
+	testsByName := make(map[string][]test)
+	for _, tests := range durations {
+		for _, t := range tests {
+			testsByName[t.Name] = append(testsByName[t.Name], t)
+		}
+	}
+
 	var defaultDurations []test
 	for name, sameNameTests := range testsByName {
 		var totalRuns int64
@@ -316,71 +368,29 @@ func averageDurationMS(tests []test) (int64, error) {
 	return int64(math.Round(avg)), nil
 }
 
-func marshalDurations(durations testDurationMap) (map[string][]byte, error) {
-	files := make(map[string][]byte, len(durations))
+func writeDurations(durations testDurationMap, dir string, indentOutput bool) error {
 	for builder, tests := range durations {
 		functools.SortBy(tests, func(t test) string {
 			return t.Name
 		})
-		b, err := json.Marshal(tests)
+		var b []byte
+		var err error
+		if indentOutput {
+			b, err = json.MarshalIndent(tests, "", "  ")
+		} else {
+			b, err = json.Marshal(tests)
+		}
 		if err != nil {
-			return nil, err
+			return err
+		}
+
+		if indentOutput {
+			b = append(b, '\n')
 		}
 		fileName := fmt.Sprintf("%s.json", builder)
-		files[fileName] = b
-	}
-
-	return files, nil
-}
-
-// previousVersionContents downloads the version of `pkg` identified by `ref`
-// and returns a mapping from file basename to file contents for all the non-
-// hidden files in the root of the package.
-func previousVersionContents(previousDurationsDir string) (map[string][]byte, error) {
-	files, err := os.ReadDir(previousDurationsDir)
-	if err != nil {
-		return nil, err
-	}
-
-	contents := make(map[string][]byte)
-	for _, file := range files {
-		name := file.Name()
-		// Ignore hidden files and directories to ensure we only copy duration
-		// files into the updated package, and not any special files installed
-		// by CIPD itself.
-		if strings.HasPrefix(name, ".") || file.IsDir() {
-			continue
+		if err := os.WriteFile(filepath.Join(dir, fileName), b, 0o600); err != nil {
+			return err
 		}
-		b, err := os.ReadFile(filepath.Join(previousDurationsDir, name))
-		if err != nil {
-			return nil, err
-		}
-		contents[name] = b
 	}
-
-	return contents, nil
-}
-
-// overlayFileContents takes an in-memory listing of the current contents of a
-// directory and overlays that listing with a listing of new files. It leaves in
-// place any entries from `oldFiles` that do not have a corresponding entry in
-// `newFiles`.
-//
-// The purpose of this is to keep around duration files from previous package
-// versions even if we don't have any data for their builders from this run of
-// the updater. By keeping the old files around, we'll ensure that future builds
-// still have test duration data to use.
-//
-// This is useful if, for example, a builder is paused or breaks for a few days
-// and we stop getting data from it, but then it gets fixed/restored. We still
-// want the builder to have duration data to use when it comes back online, so
-// we intentionally keep its duration file around.
-//
-// TODO(olivernewman): Set up a garbage collection system so we don't keep old
-// files around forever.
-func overlayFileContents(oldFiles, newFiles map[string][]byte) map[string][]byte {
-	result := make(map[string][]byte)
-	maps.Copy(result, oldFiles)
-	maps.Copy(result, newFiles)
-	return result
+	return nil
 }
