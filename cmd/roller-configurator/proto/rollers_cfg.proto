@@ -58,6 +58,9 @@ message CIPDEnsureFile {
 
   // CIPD ref to track. Default is "latest".
   string ref = 2;
+
+  // CIPD tag type to track.
+  string tag = 3;
 }
 
 // A Jiri project (git repository pinned in a manifest) to roll.
