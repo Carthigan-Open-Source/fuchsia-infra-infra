@@ -56,8 +56,10 @@ func (s *GitSubmodule) Validate(ctx context.Context, repoRoot string) error {
 }
 
 func (c *CIPDEnsureFile) Validate(ctx context.Context, repoRoot string) error {
-	if _, err := os.Stat(filepath.Join(repoRoot, c.Path)); err != nil {
-		return fmt.Errorf("no such file: %s", c.Path)
+	for i := 0; i < len(c.EnsureFiles); i++ {
+		if _, err := os.Stat(filepath.Join(repoRoot, c.EnsureFiles[i].Path)); err != nil {
+			return fmt.Errorf("no such file: %s", c.EnsureFiles[i].Path)
+		}
 	}
 	return nil
 }

@@ -53,8 +53,15 @@ message GitSubmodule {
 
 // A CIPD ensure file containing packages to roll.
 message CIPDEnsureFile {
-  // Path to the CIPD ensure file.
-  string path = 1;
+  message EnsureFile {
+    // Path to the ensure file.
+    string path = 1;
+
+    // Packages in the ensure file.
+    repeated string packages = 2;
+  }
+  // Ensure files and their listed packages.
+  repeated EnsureFile ensure_files = 4;
 
   // CIPD ref to track. Default is "latest".
   string ref = 2;
