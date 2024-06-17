@@ -67,8 +67,9 @@ func TestValidate_valid(t *testing.T) {
 			config: &proto.Config{
 				Rollers: []*proto.Roller{
 					{
-						ToRoll: &proto.Roller_CipdEnsureFile{CipdEnsureFile: &proto.CIPDEnsureFile{
-							EnsureFiles: []*proto.CIPDEnsureFile_EnsureFile{
+						ToRoll: &proto.Roller_CipdPackages{CipdPackages: &proto.CipdPackages{
+							DepName: "dependency_name",
+							EnsureFiles: []*proto.CipdPackages_EnsureFile{
 								{Path: "path/to/cipd.ensure",
 									Packages: []string{
 										"package1",
@@ -287,8 +288,8 @@ func TestValidate_invalid(t *testing.T) {
 			config: &proto.Config{
 				Rollers: []*proto.Roller{
 					{
-						ToRoll: &proto.Roller_CipdEnsureFile{CipdEnsureFile: &proto.CIPDEnsureFile{
-							EnsureFiles: []*proto.CIPDEnsureFile_EnsureFile{
+						ToRoll: &proto.Roller_CipdPackages{CipdPackages: &proto.CipdPackages{
+							EnsureFiles: []*proto.CipdPackages_EnsureFile{
 								{Path: "path/to/cipd.ensure",
 									Packages: []string{
 										"package1",

@@ -28,7 +28,7 @@ func (s *GitSubmodule) Resolve(ctx context.Context, params ResolveParams) (map[s
 	return res, nil
 }
 
-func (c *CIPDEnsureFile) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
+func (c *CipdPackages) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
 	res, err := ProtoToMap(c)
 	if err != nil {
 		return nil, err

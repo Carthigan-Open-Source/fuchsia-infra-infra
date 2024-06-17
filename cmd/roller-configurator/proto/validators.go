@@ -55,11 +55,14 @@ func (s *GitSubmodule) Validate(ctx context.Context, repoRoot string) error {
 	return err
 }
 
-func (c *CIPDEnsureFile) Validate(ctx context.Context, repoRoot string) error {
+func (c *CipdPackages) Validate(ctx context.Context, repoRoot string) error {
 	for i := 0; i < len(c.EnsureFiles); i++ {
 		if _, err := os.Stat(filepath.Join(repoRoot, c.EnsureFiles[i].Path)); err != nil {
 			return fmt.Errorf("no such file: %s", c.EnsureFiles[i].Path)
 		}
+	}
+	if c.DepName == "" {
+		return fmt.Errorf("the dep_name is empty")
 	}
 	return nil
 }

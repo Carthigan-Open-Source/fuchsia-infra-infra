@@ -77,8 +77,8 @@ func resolve(ctx context.Context, repoRoot string, config *proto.Config, output 
 		switch field.Name() { // TODO(olivernewman): Deduplicate this logic with validate.go.
 		case "submodule":
 			toResolve = roller.GetSubmodule()
-		case "cipd_ensure_file":
-			toResolve = roller.GetCipdEnsureFile()
+		case "cipd_packages":
+			toResolve = roller.GetCipdPackages()
 		case "jiri_project":
 			toResolve = roller.GetJiriProject()
 		case "jiri_packages":

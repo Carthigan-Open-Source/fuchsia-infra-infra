@@ -19,7 +19,7 @@ message Roller {
   // Entity that should be rolled.
   oneof to_roll {
     GitSubmodule submodule = 1;
-    CIPDEnsureFile cipd_ensure_file = 2;
+    CipdPackages cipd_packages = 2;
     JiriProject jiri_project = 3;
     JiriPackages jiri_packages = 4;
   }
@@ -51,23 +51,29 @@ message GitSubmodule {
   string path = 1;
 }
 
-// A CIPD ensure file containing packages to roll.
-message CIPDEnsureFile {
+// CIPD packages pinned in ensure files to roll.
+message CipdPackages {
   message EnsureFile {
     // Path to the ensure file.
     string path = 1;
 
-    // Packages in the ensure file.
+    // Packages listed in the ensure file.
     repeated string packages = 2;
   }
-  // Ensure files and their listed packages.
-  repeated EnsureFile ensure_files = 4;
+
+  // This is a human-readable name describing the entity represented by all the
+  // CIPD packages listed. E.g. "clang". It must be unique.
+  string dep_name = 1;
+
+  // CIPD Ensure files that lists packages, their versions, and their
+  // installation subdirectories ("subdirs").
+  repeated EnsureFile ensure_files = 2;
 
   // CIPD ref to track. Default is "latest".
-  string ref = 2;
+  string ref = 3;
 
   // CIPD tag type to track.
-  string tag = 3;
+  string tag = 4;
 }
 
 // A Jiri project (git repository pinned in a manifest) to roll.

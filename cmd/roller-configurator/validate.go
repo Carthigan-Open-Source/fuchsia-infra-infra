@@ -72,8 +72,8 @@ func validate(ctx context.Context, repoRoot string, config *proto.Config) error 
 		switch field.Name() {
 		case "submodule":
 			toValidate = roller.GetSubmodule()
-		case "cipd_ensure_file":
-			toValidate = roller.GetCipdEnsureFile()
+		case "cipd_packages":
+			toValidate = roller.GetCipdPackages()
 		case "jiri_project":
 			toValidate = roller.GetJiriProject()
 			hasJiriEntities = true
