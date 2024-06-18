@@ -59,13 +59,13 @@ func (c *validateRun) Run(a subcommands.Application, args []string, env subcomma
 
 func validate(ctx context.Context, repoRoot string, config *proto.Config) error {
 	var hasJiriEntities bool
+	cipdDependenciesMap := make(map[string]bool)
 	for i, roller := range config.GetRollers() {
 		toRollDesc := roller.ProtoReflect().Descriptor().Oneofs().ByName("to_roll")
 		field := roller.ProtoReflect().WhichOneof(toRollDesc)
 		if field == nil {
 			return fmt.Errorf("entry %d is missing an entity to roll", i)
 		}
-
 		var toValidate interface {
 			Validate(ctx context.Context, repoRoot string) error
 		}
@@ -73,7 +73,12 @@ func validate(ctx context.Context, repoRoot string, config *proto.Config) error 
 		case "submodule":
 			toValidate = roller.GetSubmodule()
 		case "cipd_packages":
-			toValidate = roller.GetCipdPackages()
+			cipdPackages := roller.GetCipdPackages()
+			if _, ok := cipdDependenciesMap[cipdPackages.DepName]; ok {
+				return fmt.Errorf("dep_name %s is not unique", cipdPackages.DepName)
+			}
+			cipdDependenciesMap[cipdPackages.DepName] = true
+			toValidate = cipdPackages
 		case "jiri_project":
 			toValidate = roller.GetJiriProject()
 			hasJiriEntities = true
