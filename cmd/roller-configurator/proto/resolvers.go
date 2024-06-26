@@ -33,7 +33,7 @@ func (c *CipdPackages) Resolve(ctx context.Context, params ResolveParams) (map[s
 	if err != nil {
 		return nil, err
 	}
-	res["type"] = "cipd_ensure_file"
+	res["type"] = "cipd_packages"
 	return res, nil
 }
 
