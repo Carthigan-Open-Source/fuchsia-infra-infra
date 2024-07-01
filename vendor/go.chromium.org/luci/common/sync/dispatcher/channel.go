@@ -23,11 +23,11 @@ import (
 )
 
 // Channel holds a chan which you can push individual work items to.
-type Channel struct {
+type Channel[T any] struct {
 	// C is an unbuffered channel which you can push single work items into.
 	//
 	// Close this to shut down the Channel.
-	C chan<- any
+	C chan<- T
 
 	// DrainC will unblock when this Channel is closed/canceled and fully drained.
 	DrainC <-chan struct{}
@@ -35,14 +35,34 @@ type Channel struct {
 
 // Close is a convenience function which closes C (and swallows panic if
 // already closed).
-func (c Channel) Close() {
+//
+// Close is safe to call on a nil pointer or a Channel containing a nil chan<-.
+// It is safe and recommended to call close in a defer block before checking
+// for errors.
+//
+//	c, err := NewChannel(...)
+//	defer c.Close()
+//	if err != nil {
+//		...
+//	}
+func (c *Channel[T]) Close() {
+	if c == nil || c.C == nil {
+		return
+	}
 	defer func() { recover() }()
 	close(c.C)
 }
 
 // CloseAndDrain is a convenience function which closes C (and swallows panic if
 // already closed) and then blocks on DrainC/ctx.Done().
-func (c Channel) CloseAndDrain(ctx context.Context) {
+//
+// CloseAndDrain is safe to call on a nil pointer or a channel containing a nil
+// chan<-. It is safe and recommended to call close in a defer block before
+// checking for errors.  See close for an example.
+func (c *Channel[T]) CloseAndDrain(ctx context.Context) {
+	if c == nil || c.C == nil {
+		return
+	}
 	c.Close()
 	select {
 	case <-ctx.Done():
@@ -51,13 +71,49 @@ func (c Channel) CloseAndDrain(ctx context.Context) {
 }
 
 // IsDrained returns true iff the Channel is closed and drained.
-func (c Channel) IsDrained() bool {
+func (c Channel[T]) IsDrained() bool {
 	select {
 	case <-c.DrainC:
 		return true
 	default:
 		return false
 	}
+}
+
+// Consume takes a source channel of items and feeds each item into the
+// dispatcher.Channel. We then call SendFn repeatedly on batches of elements as
+// usual.
+//
+// Control is handed back to the caller when the deadline is exceeded or every
+// item from the channel is consumed.
+//
+// Consume returns a non-nil error precisely when the deadline was exceeded.
+func (c Channel[T]) Consume(ctx context.Context, source <-chan T) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case item, more := <-source:
+			if !more {
+				return nil
+			}
+			c.C <- item
+		}
+	}
+}
+
+// Process consumes a standard channel and blocks until all the items are consumed.
+// It accepts the same arguments as NewChannel.
+func Process[T any](ctx context.Context, source <-chan T, options *Options[T], consumer SendFn[T]) error {
+	sink, err := NewChannel(ctx, options, consumer)
+	if err != nil {
+		return err
+	}
+	if err := sink.Consume(ctx, source); err != nil {
+		return err
+	}
+	sink.CloseAndDrain(ctx)
+	return nil
 }
 
 // SendFn is the function which does the work to actually transmit the Batch to
@@ -77,7 +133,7 @@ func (c Channel) IsDrained() bool {
 // bound to a derived Context.
 //
 // Non-nil errors returned by this function will be handled by ErrorFn.
-type SendFn func(data *buffer.Batch) error
+type SendFn[T any] func(data *buffer.Batch[T]) error
 
 // NewChannel produces a new Channel ready to listen and send work items.
 //
@@ -104,39 +160,39 @@ type SendFn func(data *buffer.Batch) error
 // of NewChannel is effectively the sender (owner) of Channel.C, they must
 // coordinate closure of this channel with all their use of sends to this
 // channel.
-func NewChannel(ctx context.Context, opts *Options, send SendFn) (Channel, error) {
+func NewChannel[T any](ctx context.Context, opts *Options[T], send SendFn[T]) (Channel[T], error) {
 	if send == nil {
-		return Channel{}, errors.New("send is required: got nil")
+		return Channel[T]{}, errors.New("send is required: got nil")
 	}
 
-	var optsCopy Options
+	var optsCopy Options[T]
 	if opts != nil {
 		optsCopy = *opts
 	}
 
-	buf, err := buffer.NewBuffer(&optsCopy.Buffer)
+	buf, err := buffer.NewBuffer[T](&optsCopy.Buffer)
 	if err != nil {
-		return Channel{}, errors.Annotate(err, "allocating Buffer").Err()
+		return Channel[T]{}, errors.Annotate(err, "allocating Buffer").Err()
 	}
 
 	if err = optsCopy.normalize(ctx); err != nil {
-		return Channel{}, errors.Annotate(err, "normalizing dispatcher.Options").Err()
+		return Channel[T]{}, errors.Annotate(err, "normalizing dispatcher.Options").Err()
 	}
 
-	itemCh := make(chan any)
+	itemCh := make(chan T)
 	drainCh := make(chan struct{})
 
-	cstate := coordinatorState{
+	cstate := coordinatorState[T]{
 		opts:    optsCopy,
 		buf:     buf,
 		itemCh:  itemCh,
 		drainCh: drainCh,
 
-		resultCh: make(chan workerResult),
+		resultCh: make(chan workerResult[T]),
 
 		timer: clock.NewTimer(clock.Tag(ctx, "coordinator")),
 	}
 
 	go cstate.run(ctx, send)
-	return Channel{C: itemCh, DrainC: drainCh}, nil
+	return Channel[T]{C: itemCh, DrainC: drainCh}, nil
 }

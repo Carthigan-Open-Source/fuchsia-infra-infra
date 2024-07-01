@@ -129,6 +129,8 @@ func (m *Config) validate(all bool) error {
 
 	// no validation rules for ProjectScopedAccount
 
+	// no validation rules for HonorGerritLinkedAccounts
+
 	if len(errors) > 0 {
 		return ConfigMultiError(errors)
 	}
@@ -2711,6 +2713,8 @@ func (m *Verifiers_TreeStatus) validate(all bool) error {
 	}
 
 	var errors []error
+
+	// no validation rules for TreeName
 
 	// no validation rules for Url
 

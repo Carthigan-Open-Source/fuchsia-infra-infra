@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	apipb "go.chromium.org/luci/swarming/proto/api"
+	apipb "go.chromium.org/luci/swarming/proto/api_v2"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/structpb"
 )

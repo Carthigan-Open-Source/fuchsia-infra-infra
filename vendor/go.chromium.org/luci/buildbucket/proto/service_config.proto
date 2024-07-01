@@ -19,6 +19,7 @@ syntax = "proto3";
 package buildbucket;
 
 import "google/protobuf/duration.proto";
+
 import "go.chromium.org/luci/buildbucket/proto/project_config.proto";
 
 option go_package = "go.chromium.org/luci/buildbucket/proto;buildbucketpb";
@@ -49,6 +50,13 @@ message SettingsCfg {
   // derive a backend config from swarming related configs.
   // So we could control the migration process behind the scene.
   map<string, string> swarming_backends = 8;
+
+  // Custom metrics.
+  //
+  // Global config to register custom build metrics that more than one LUCI
+  // projects may report data to.
+  // Therefore, the metric names must be unique globally.
+  repeated CustomMetric custom_metrics = 9;
 }
 
 // Backend setting.
@@ -138,7 +146,26 @@ message BackendSetting {
     // If set to true, visiting "cr-buildbucket.appspot.com/build/<build_id>"
     // will be redirected to the corresponding task page instead of the Milo
     // build page.
+    //
+    // To visit the Milo build page with this configuration on, please use
+    // "ci.chromium.org/b/<build_id>".
     bool redirect_to_task_page = 3;
+
+    // If set to true, Buildbucket will set the final build status to SUCCESS
+    // if the backend task is SUCCESS, regardless the build's output status.
+    //
+    // For standard backends like Swarming, the build should always finish
+    // before the backend task - unless the task crashes or being killed.
+    // So in the case that build output status is not ended, Buildbucket
+    // sets the build's final status with the task's status -if it ends
+    // with a non SUCCESS status. But if the task has
+    // ended with a SUCCESS status while the build is still running, Buildbucket
+    // considers that impossible and sets the build to INFRA_FAILURE.
+    //
+    // But for other backends e.g. Skia, we cannot have the assumption that
+    // build always finishes before task. And to them a successful task always
+    // means a successful build.
+    bool succeed_build_if_task_is_succeeded = 4;
   }
 
   // The corresponding backend should be a `TaskBackendLite` implementation,
@@ -314,4 +341,95 @@ message CipdSettings {
 
   // Source of the cipd package itself
   Source source = 2;
+}
+
+// A CustomBuildMetricBase tells the base metric of a given custom metric.
+//
+// Buildbucket will determine what to report to and the annotation for
+// a given CustomMetric, based on the specified metric base. Visit
+// http://shortn/_6bc0aXIouD to find all the supported metric bases.
+enum CustomBuildMetricBase {
+  CUSTOM_BUILD_METRIC_BASE_UNSET = 0;
+  CUSTOM_BUILD_METRIC_BASE_CREATED = 1;
+  CUSTOM_BUILD_METRIC_BASE_STARTED = 2;
+  CUSTOM_BUILD_METRIC_BASE_COMPLETED = 3;
+  CUSTOM_BUILD_METRIC_BASE_CYCLE_DURATIONS = 4;
+  CUSTOM_BUILD_METRIC_BASE_RUN_DURATIONS = 5;
+  CUSTOM_BUILD_METRIC_BASE_SCHEDULING_DURATIONS = 6;
+  CUSTOM_BUILD_METRIC_BASE_MAX_AGE_SCHEDULED = 7;
+  CUSTOM_BUILD_METRIC_BASE_COUNT = 8;
+  CUSTOM_BUILD_METRIC_BASE_CONSECUTIVE_FAILURE_COUNT = 9;
+}
+
+// CustomMetric is a metric object that collects a series of data
+// exported by a given metric class.
+//
+// All metrics are using luci.Builder schema at https://source.chromium.org/chromium/infra/infra/+/main:go/src/go.chromium.org/luci/buildbucket/metrics/builder.go;l=26-48;drc=b77d0c2bd4bbb536f8e349e993e3ca18818c51e7.
+//
+// Builders can then reference a custom metric by name to report their build
+// metrics.
+//
+// Note: if you ever want to remove a custom metric, the best practice is to
+// remove its references from builders first, then remove it from the service
+// config. Otherwise any change to a builder config refers to this custom metric
+// would fail validation (for using an unregistered custom metric). But this
+// is not a hard error for build creation or event reporting: missing metric
+// would just be silently ignored.
+message CustomMetric {
+  // Name of the metric.
+  //
+  // Each builder that uses this metric needs to add a CustomBuildMetric entry in
+  // their config, with the same name as here.
+  //
+  // Must be unique globally across all LUCI projects.
+  // Must conform to ^(/[a-zA-Z0-9_-]+)+$ (See
+  // https://source.chromium.org/chromium/infra/infra/+/main:go/src/go.chromium.org/luci/common/tsmon/registry/registry.go;l=33;drc=b77d0c2bd4bbb536f8e349e993e3ca18818c51e7).
+  string name = 1;
+
+  // Description of the metric.
+  string description = 2;
+
+  // Metric field names.
+  //
+  // Each builder that uses this metric must specify how to populate each
+  // field's value in their configurations, see BuilderConfig.CustomBuildMetric.Fields.
+  //
+  // Must not have duplicates.
+  //
+  // There are some default metric fields in standard metrics, and the
+  // custom metrics based on them should have those fields as defaults.
+  //
+  // Custom builder metric cannot have any custom fields in addition to their
+  // defaults, i.e. if it's one of
+  // * CUSTOM_BUILD_METRIC_BASE_MAX_AGE_SCHEDULED
+  // * CUSTOM_BUILD_METRIC_BASE_COUNT
+  // * CUSTOM_BUILD_METRIC_BASE_CONSECUTIVE_FAILURE_COUNT
+  //
+  // The value type of all metric fields is always string.
+  // Each Field must conform to ^[A-Za-z_][A-Za-z0-9_]*$ (See
+  // https://source.chromium.org/chromium/infra/infra/+/main:go/src/go.chromium.org/luci/common/tsmon/registry/registry.go;l=34;drc=b77d0c2bd4bbb536f8e349e993e3ca18818c51e7).
+  //
+  // Note that the possible values of each field should be bounded.
+  // So below fields should not be included:
+  // * build id
+  // * any timestamp (e.g. build's creation time)
+  // * any markdown strings (e.g. build's summary_markdown)
+  // * any log strings (e.g. build's output logs)
+  // * any PII
+  // * build's gitiles commit hash
+  // * build's gerrit change number
+  // * etc
+  repeated string fields = 3;
+
+  // True if the metric is disabled.
+  //
+  // This is useful for pausing a metric report pipeline temporary
+  // in an emergency situation.
+  bool disabled = 4;
+
+  // Metric class determines which data to be collected and reported
+  // to the metric.
+  oneof class {
+      CustomBuildMetricBase metric_base = 5;
+  }
 }

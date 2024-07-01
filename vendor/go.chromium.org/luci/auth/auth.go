@@ -404,8 +404,30 @@ type Options struct {
 	// Default: false (don't "sniff" GCE environment).
 	GCEAllowAsDefault bool
 
+	// GCESupportsArbitraryScopes is true if the GCE metadata server is expected
+	// to produce tokens with an arbitrary set of scopes (not only ones it reports
+	// via "/scopes" endpoint) when asked via "/token?scopes=...".
+	//
+	// As of Apr 2024, this is true for at least GAE and Cloud Run metadata
+	// servers. It is not true for GCE VM metadata server.
+	//
+	// When false, the default token produced by the metadata server will always
+	// be used, regardless of requested set of scopes (they will be ignored). This
+	// matches the standard GCE VM metadata experience.
+	//
+	// This field is primarily exposed to be used by go.chromium.org/luci/server,
+	// which knows details of the environment the server runs in.
+	//
+	// Ignored when not using GCEMetadataMethod.
+	//
+	// Default is conservative false.
+	GCESupportsArbitraryScopes bool
+
 	// SecretsDir can be used to set the path to a directory where tokens
 	// are cached.
+	//
+	// Do not try to extract or use the tokens stored in this
+	// directory, as the format is not guaranteed.
 	//
 	// If not set, tokens will be cached only in the process memory. For refresh
 	// tokens it means the user would have to go through the login process each
@@ -816,7 +838,7 @@ func (a *Authenticator) CheckLoginRequired() error {
 	return nil
 }
 
-// Login perform an interaction with the user to get a long term refresh token
+// Login performs an interaction with the user to get a long term refresh token
 // and cache it.
 //
 // Blocks for user input, can use stdin. It overwrites currently cached
@@ -1534,26 +1556,22 @@ func makeBaseTokenProvider(ctx context.Context, opts *Options, scopes []string, 
 		if opts.ClientID == "" || opts.ClientSecret == "" {
 			return nil, errors.Reason("OAuth client is not configured, can't use interactive login").Err()
 		}
-		// Note: both LoginSessionTokenProvider and UserAuthTokenProvider support
-		// ID tokens and OAuth access tokens at the same time. They ignore audience
-		// (it always matches ClientID).
-		if opts.LoginSessionsHost != "" {
-			if internal.NewLoginSessionTokenProvider == nil {
-				return nil, errors.New("support for interactive login flow is not compiled into this binary")
-			}
-			return internal.NewLoginSessionTokenProvider(
-				ctx,
-				opts.LoginSessionsHost,
-				opts.ClientID,
-				opts.ClientSecret,
-				scopes,
-				opts.Transport)
+		if internal.NewLoginSessionTokenProvider == nil {
+			return nil, errors.Reason("support for interactive login flow is not compiled into this binary").Err()
 		}
-		return internal.NewUserAuthTokenProvider(
+		if opts.LoginSessionsHost == "" {
+			return nil, errors.Reason("no login session host configured").Err()
+		}
+		// Note: LoginSessionTokenProvider supports ID tokens
+		// and OAuth access tokens at the same time.
+		// It ignores audience (it always matches ClientID).
+		return internal.NewLoginSessionTokenProvider(
 			ctx,
+			opts.LoginSessionsHost,
 			opts.ClientID,
 			opts.ClientSecret,
-			scopes)
+			scopes,
+			opts.Transport)
 	case ServiceAccountMethod:
 		serviceAccountPath := ""
 		if len(opts.ServiceAccountJSON) == 0 {
@@ -1569,6 +1587,7 @@ func makeBaseTokenProvider(ctx context.Context, opts *Options, scopes []string, 
 		return internal.NewGCETokenProvider(
 			ctx,
 			opts.GCEAccountName,
+			opts.GCESupportsArbitraryScopes,
 			scopes,
 			audience)
 	case LUCIContextMethod:

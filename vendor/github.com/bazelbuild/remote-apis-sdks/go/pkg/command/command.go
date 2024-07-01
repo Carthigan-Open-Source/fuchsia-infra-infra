@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
-	"github.com/pborman/uuid"
+	log "github.com/golang/glog"
+	"github.com/google/uuid"
 
 	cpb "github.com/bazelbuild/remote-apis-sdks/go/api/command"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
@@ -79,14 +80,18 @@ type InputExclusion struct {
 	Type InputType
 }
 
-// VirtualInput represents an input that does not actually exist on disk, but we want
-// to stage it on disk for the command execution.
+// VirtualInput represents an input that may exist on disk but shouldn't be accessed.
+// We want to stage it on disk for the command execution.
 type VirtualInput struct {
 	// The path for the input to be staged at, relative to the ExecRoot.
 	Path string
 
 	// The byte contents of the file to be staged.
 	Contents []byte
+
+	// The digest of the virtual input that is expected to exist in the CAS.
+	// Should not be used together with Contents.
+	Digest string
 
 	// Whether the file should be staged as executable.
 	IsExecutable bool
@@ -95,6 +100,12 @@ type VirtualInput struct {
 	// empty directory inputs. When this is set, Contents and IsExecutable are
 	// ignored.
 	IsEmptyDirectory bool
+
+	// Mtime of the virtual input.
+	Mtime time.Time
+
+	// The virtual inputs' mode and permissions bits.
+	FileMode os.FileMode
 }
 
 // InputSpec represents all the required inputs to a remote command.
@@ -285,10 +296,18 @@ func (c *Command) FillDefaultFieldValues() {
 		c.Identifiers.ToolName = "remote-client"
 	}
 	if c.Identifiers.InvocationID == "" {
-		c.Identifiers.InvocationID = uuid.New()
+		if id, err := uuid.NewRandom(); err == nil {
+			c.Identifiers.InvocationID = id.String()
+		} else {
+			log.Warningf("Failed to generate InvocationID: %s", err)
+		}
 	}
 	if c.Identifiers.ExecutionID == "" {
-		c.Identifiers.ExecutionID = uuid.New()
+		if id, err := uuid.NewRandom(); err == nil {
+			c.Identifiers.ExecutionID = id.String()
+		} else {
+			log.Warningf("Failed to generate ExecutionID: %s", err)
+		}
 	}
 	if c.InputSpec == nil {
 		c.InputSpec = &InputSpec{}
@@ -524,6 +543,8 @@ type Metadata struct {
 	TotalOutputBytes int64
 	// Output File digests.
 	OutputFileDigests map[string]digest.Digest
+	// Output File executable bit.
+	OutputFileIsExecutable map[string]bool
 	// Output Directory digests.
 	OutputDirectoryDigests map[string]digest.Digest
 	// Output Symlinks.
@@ -662,6 +683,9 @@ func inputSpecFromProto(is *cpb.InputSpec) *InputSpec {
 			Contents:         contents,
 			IsExecutable:     vi.IsExecutable,
 			IsEmptyDirectory: vi.IsEmptyDirectory,
+			Digest:           vi.Digest,
+			Mtime:            vi.Mtime.AsTime(),
+			FileMode:         os.FileMode(vi.Filemode),
 		})
 	}
 	return &InputSpec{
@@ -731,6 +755,9 @@ func inputSpecToProto(is *InputSpec) *cpb.InputSpec {
 			Contents:         contents,
 			IsExecutable:     vi.IsExecutable,
 			IsEmptyDirectory: vi.IsEmptyDirectory,
+			Digest:           vi.Digest,
+			Mtime:            tspb.New(vi.Mtime),
+			Filemode:         uint32(vi.FileMode),
 		})
 	}
 	return &cpb.InputSpec{
@@ -849,6 +876,7 @@ func ToProto(cmd *Command) *cpb.Command {
 			CommandId:    cmd.Identifiers.CommandID,
 			InvocationId: cmd.Identifiers.InvocationID,
 			ToolName:     cmd.Identifiers.ToolName,
+			ToolVersion:  cmd.Identifiers.ToolVersion,
 			ExecutionId:  cmd.Identifiers.ExecutionID,
 		}
 	}
