@@ -152,14 +152,28 @@ func (d *directory) copyOnce(ctx context.Context, src, dest string) (int64, erro
 	if err := os.MkdirAll(filepath.Dir(dest), os.ModePerm); err != nil {
 		return size, err
 	}
-	output, err := os.Create(dest)
+
+	// Atomically write into a file so we don't leave around partially written files on error.
+	tmp, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest))
 	if err != nil {
 		return size, err
 	}
-	defer output.Close()
+	defer os.Remove(tmp.Name())
 
-	_, err = io.Copy(output, input)
-	return size, err
+	_, err = io.Copy(tmp, input)
+	if err != nil {
+		return size, err
+	}
+
+	if err = tmp.Close(); err != nil {
+		return size, err
+	}
+
+	if err := os.Rename(tmp.Name(), dest); err != nil {
+		return size, err
+	}
+
+	return size, nil
 }
 
 // isTransientDownloadError returns whether an error corresponds to a GCS
