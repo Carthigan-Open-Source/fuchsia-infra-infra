@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,7 +16,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/golang/protobuf/proto"
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
@@ -29,6 +27,7 @@ import (
 	"go.fuchsia.dev/infra/gitiles"
 	"google.golang.org/genproto/protobuf/field_mask"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -266,25 +265,29 @@ func (c *rptCmd) getLUCIConfigs(ctx context.Context, gitilesClient gitiles.Clien
 		return LUCIConfigurationFiles{}, err
 	}
 
-	if err := proto.UnmarshalText(commitQueueFileContents, commitQueueConfig); err != nil {
+	unmarshalOpts := prototext.UnmarshalOptions{
+		// Ignore unknown fields - new fields being added to the proto generally
+		// shouldn't affect this tool's behavior.
+		DiscardUnknown: true,
+	}
+
+	if err := unmarshalOpts.Unmarshal([]byte(commitQueueFileContents), commitQueueConfig); err != nil {
 		return LUCIConfigurationFiles{}, err
 	}
 
 	for _, projectPath := range c.CrBuildBucketCfgPaths {
 		projectPathSplit := strings.Split(projectPath, ",")
 		if len(projectPathSplit) != 2 {
-			return LUCIConfigurationFiles{}, errors.New(
-				fmt.Sprintf(
-					"Invalid entry to cr-buildbucket-cfg-project-path, expected 'project,path/to/cr-buildbucket.cfg' got %s",
-					projectPath,
-				),
+			return LUCIConfigurationFiles{}, fmt.Errorf(
+				"Invalid entry to cr-buildbucket-cfg-project-path, expected 'project,path/to/cr-buildbucket.cfg' got %s",
+				projectPath,
 			)
 		}
 		project := projectPathSplit[0]
 		path := projectPathSplit[1]
 
 		cfg := &buildbucketpb.BuildbucketCfg{}
-		CrBuildBucketFileContents, err := gitilesClient.DownloadFile(
+		crBuildBucketFileContents, err := gitilesClient.DownloadFile(
 			ctx,
 			path,
 			"refs/heads/main",
@@ -293,7 +296,7 @@ func (c *rptCmd) getLUCIConfigs(ctx context.Context, gitilesClient gitiles.Clien
 			return LUCIConfigurationFiles{}, err
 		}
 
-		if err = proto.UnmarshalText(CrBuildBucketFileContents, cfg); err != nil {
+		if err = unmarshalOpts.Unmarshal([]byte(crBuildBucketFileContents), cfg); err != nil {
 			return LUCIConfigurationFiles{}, err
 		}
 
