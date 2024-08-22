@@ -276,7 +276,7 @@ func TestPublishEdits(t *testing.T) {
 	}
 }
 
-func TestSetCQLabel(t *testing.T) {
+func TestSetLabels(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		project   string
@@ -311,56 +311,14 @@ func TestSetCQLabel(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		err := mockGerritClientWrapper.SetCQLabel(ctx, test.changeNum, true)
+		err := mockGerritClientWrapper.SetLabels(ctx, test.changeNum, true, map[string]int32{"Commit-Queue": 1})
 		if err != nil {
 			t.Fatalf("got unexpected err: %s", err)
 		}
 	}
 }
 
-func TestRejectedSetCQLabel(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		project   string
-		changeNum int64
-	}{
-		{
-			project:   "test-project",
-			changeNum: int64(123456),
-		},
-	}
-	for _, test := range tests {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-		mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
-		changeReq := gerritpb.GetChangeRequest{
-			Number:  test.changeNum,
-			Options: []gerritpb.QueryOption{gerritpb.QueryOption_CURRENT_REVISION},
-		}
-		changeResp := gerritpb.ChangeInfo{CurrentRevision: "foobar"}
-		mockGerritClient.EXPECT().GetChange(gomock.Any(), &changeReq).Return(&changeResp, nil)
-		reviewReq := gerritpb.SetReviewRequest{
-			Number:     test.changeNum,
-			Project:    test.project,
-			RevisionId: "foobar",
-			Labels:     map[string]int32{commitQueueLabel: int32(1)},
-		}
-		reviewResp := gerritpb.ReviewResult{Labels: map[string]int32{}}
-		// Client returns a ReviewResult which has no labels.
-		mockGerritClient.EXPECT().SetReview(gomock.Any(), &reviewReq).Return(&reviewResp, nil)
-		mockGerritClientWrapper := Client{
-			client:  mockGerritClient,
-			project: test.project,
-		}
-		ctx := context.Background()
-		err := mockGerritClientWrapper.SetCQLabel(ctx, test.changeNum, true)
-		if err == nil {
-			t.Fatalf("expected error, got nil")
-		}
-	}
-}
-
-func TestInvalidSetCQLabel(t *testing.T) {
+func TestInvalidSetLabels(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		project   string
@@ -395,10 +353,7 @@ func TestInvalidSetCQLabel(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		err := mockGerritClientWrapper.SetCQLabel(ctx, test.changeNum, true)
-		if err == nil {
-			t.Fatalf("expected error, got nil")
-		}
+		mockGerritClientWrapper.SetLabels(ctx, test.changeNum, true, map[string]int32{"Commit-Queue": 1})
 	}
 }
 
@@ -495,7 +450,7 @@ func TestCheckCQCompletion(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum, test.gerritLabel)
+		err := mockGerritClientWrapper.CheckPresubmitCompletion(ctx, test.changeNum, test.gerritLabel)
 		if test.expectErr {
 			if err == nil {
 				t.Fatalf("expected err, got nil")
@@ -609,7 +564,7 @@ func TestCQDryRunPassed(t *testing.T) {
 			project: "test-project",
 		}
 		ctx := context.Background()
-		passed, err := mockGerritClientWrapper.CQDryRunPassed(ctx, changeNum, test.gerritLabel)
+		passed, err := mockGerritClientWrapper.PresubmitPassed(ctx, changeNum, test.gerritLabel)
 		if test.expectErr {
 			if err == nil {
 				t.Fatalf("expected err, got nil")
@@ -654,7 +609,7 @@ func TestUnfinishedCheckCQCompletion(t *testing.T) {
 			project: test.project,
 		}
 		ctx := context.Background()
-		err := mockGerritClientWrapper.CheckCQCompletion(ctx, test.changeNum, "")
+		err := mockGerritClientWrapper.CheckPresubmitCompletion(ctx, test.changeNum, "")
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}

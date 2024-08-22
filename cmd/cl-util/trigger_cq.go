@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/maruel/subcommands"
@@ -17,6 +19,7 @@ import (
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
 
+	"go.fuchsia.dev/infra/flagutil"
 	"go.fuchsia.dev/infra/gerrit"
 )
 
@@ -39,6 +42,7 @@ type triggerCQRun struct {
 	wait      bool
 	timeout   time.Duration
 	dryRun    bool
+	labels    flagutil.RepeatedStringValue
 }
 
 func (c *triggerCQRun) Init(defaultAuthOpts auth.Options) {
@@ -46,13 +50,16 @@ func (c *triggerCQRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Gerrit change number.")
 	c.Flags.BoolVar(&c.wait, "wait", false, "If set, wait for CQ to complete.")
 	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for CQ to finish; indefinite if not set.")
+	// TODO(danikay) Delete dryrun flag once no longer in use.
 	c.Flags.BoolVar(&c.dryRun, "dryrun", false, "If set, apply CQ+1; otherwise apply CQ+2.")
+	c.Flags.Var(&c.labels, "labels", "If set, apply given labels. E.g. 'Commit-Queue=1'")
 }
 
 func (c *triggerCQRun) Parse(a subcommands.Application, args []string) error {
 	if err := c.commonFlags.Parse(); err != nil {
 		return err
 	}
+	// TODO(danikay) Make labels flag required once we remove the dryrun flag
 	if c.changeNum == 0 {
 		return errors.New("-change-num is required")
 	}
@@ -81,8 +88,23 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 			Multiplier: 1,
 		}
 	})
+
+	labelMap := make(map[string]int32)
+	for _, item := range c.labels {
+		key, valueStr, ok := strings.Cut(item, "=")
+		if !ok {
+			return fmt.Errorf("invalid label format: %q", item)
+		}
+
+		value, err := strconv.ParseInt(valueStr, 10, 32)
+		if err != nil {
+			return err
+		}
+		labelMap[key] = int32(value)
+	}
+
 	if err := retry.Retry(ctx, setLabelRetryPolicy, func() error {
-		return client.SetCQLabel(ctx, c.changeNum, c.dryRun)
+		return client.SetLabels(ctx, c.changeNum, true, labelMap)
 	}, nil); err != nil {
 		return err
 	}
@@ -105,7 +127,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 		defer cancel()
 	}
 	return retry.Retry(ctx, retryPolicy, func() error {
-		return client.CheckCQCompletion(ctx, c.changeNum, "")
+		return client.CheckPresubmitCompletion(ctx, c.changeNum, "")
 	}, nil)
 }
 

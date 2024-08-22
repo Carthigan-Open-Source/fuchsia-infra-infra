@@ -122,42 +122,50 @@ func (c *Client) PublishEdits(ctx context.Context, changeNum int64) error {
 	return nil
 }
 
-// SetCQLabel sets the CQ+1/2 label on a Gerrit change.
-func (c *Client) SetCQLabel(ctx context.Context, changeNum int64, dryRun bool) error {
-	cqValue := int32(2)
-	if dryRun {
-		cqValue = int32(1)
+// SetLabels sets labels on a Gerrit change.
+func (c *Client) SetLabels(ctx context.Context, changeNum int64, dryRun bool, labels map[string]int32) error {
+	// TODO(danikay) Delete once dryrun flag is no longer used
+	if len(labels) == 0 {
+		if dryRun {
+			labels[commitQueueLabel] = 1
+		} else {
+			labels[commitQueueLabel] = 2
+		}
 	}
+
 	changeResp, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_CURRENT_REVISION)
 	if err != nil {
 		return err
 	}
 	var reviewResp *gerritpb.ReviewResult
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
-		var err error
 		reviewResp, err = c.client.SetReview(ctx, &gerritpb.SetReviewRequest{
 			Number:     changeNum,
 			Project:    c.project,
 			RevisionId: changeResp.CurrentRevision,
-			Labels:     map[string]int32{commitQueueLabel: cqValue},
+			Labels:     labels,
 		})
 		return err
 	}, extraTransientRPCCodes...); err != nil {
 		return fmt.Errorf("failed to set CQ label: %w", err)
 	}
-	setValue, ok := reviewResp.Labels[commitQueueLabel]
-	if !ok {
-		return fmt.Errorf("%s label was rejected", commitQueueLabel)
-	}
-	if setValue != cqValue {
-		return fmt.Errorf("%s label is %d; expected %d", commitQueueLabel, setValue, cqValue)
+
+	for key, value := range labels {
+		setValue, ok := reviewResp.Labels[key]
+		if !ok {
+			return fmt.Errorf("%s label was rejected", key)
+		}
+		if setValue != labels[commitQueueLabel] {
+			return fmt.Errorf("%s label is %d; expected %d", key, value, labels[key])
+		}
+
 	}
 	return nil
 }
 
-// CheckCQCompletion checks if a Gerrit change's CQ label is unset or if the
+// CheckPresubmitCompletion checks if a Gerrit change's CQ label is unset or if the
 // given Gerrit label is set to a value.
-func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64, verifiedGerritLabel string) error {
+func (c *Client) CheckPresubmitCompletion(ctx context.Context, changeNum int64, verifiedGerritLabel string) error {
 	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_LABELS)
 	if err != nil {
 		return fmt.Errorf("failed to get change: %w", err)
@@ -183,10 +191,9 @@ func (c *Client) CheckCQCompletion(ctx context.Context, changeNum int64, verifie
 	return nil
 }
 
-// CQDryRunPassed returns true iff a Gerrit change's dry run was successful.
+// PresubmitPassed returns true iff a Gerrit change's dry run was successful.
 // Assumes that CQ has already finished.
-// TODO(atyfto): Rename to CV terminology.
-func (c *Client) CQDryRunPassed(ctx context.Context, changeNum int64, gerritLabel string) (bool, error) {
+func (c *Client) PresubmitPassed(ctx context.Context, changeNum int64, gerritLabel string) (bool, error) {
 	changeInfo, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_MESSAGES, gerritpb.QueryOption_LABELS)
 	if err != nil {
 		return false, fmt.Errorf("failed to get change: %w", err)
