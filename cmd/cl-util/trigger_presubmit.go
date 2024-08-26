@@ -23,20 +23,34 @@ import (
 	"go.fuchsia.dev/infra/gerrit"
 )
 
+// TODO(danikay) Delete the old trigger-cq command once recipes have migrated to trigger-presubmit
 func cmdTriggerCQ(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "trigger-cq -host <gerrit-host> -project <gerrit-project> -change-num <change-num> [-wait] [-timeout <timeout>] [-dryrun]",
 		ShortDesc: "Trigger CQ on a CL.",
 		LongDesc:  "Trigger CQ on a CL.",
 		CommandRun: func() subcommands.CommandRun {
-			c := &triggerCQRun{}
+			c := &triggerPresubmitRun{}
 			c.Init(authOpts)
 			return c
 		},
 	}
 }
 
-type triggerCQRun struct {
+func cmdTriggerPresubmit(authOpts auth.Options) *subcommands.Command {
+	return &subcommands.Command{
+		UsageLine: "trigger-presubmit -host <gerrit-host> -project <gerrit-project> -change-num <change-num> [-wait] [-timeout <timeout>] [-dryrun]",
+		ShortDesc: "Trigger presubmit on a CL.",
+		LongDesc:  "Trigger presubmit on a CL.",
+		CommandRun: func() subcommands.CommandRun {
+			c := &triggerPresubmitRun{}
+			c.Init(authOpts)
+			return c
+		},
+	}
+}
+
+type triggerPresubmitRun struct {
 	commonFlags
 	changeNum int64
 	wait      bool
@@ -45,17 +59,17 @@ type triggerCQRun struct {
 	labels    flagutil.RepeatedStringValue
 }
 
-func (c *triggerCQRun) Init(defaultAuthOpts auth.Options) {
+func (c *triggerPresubmitRun) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Gerrit change number.")
-	c.Flags.BoolVar(&c.wait, "wait", false, "If set, wait for CQ to complete.")
-	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for CQ to finish; indefinite if not set.")
+	c.Flags.BoolVar(&c.wait, "wait", false, "If set, wait for presubmit to complete.")
+	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for presubmit to finish; indefinite if not set.")
 	// TODO(danikay) Delete dryrun flag once no longer in use.
 	c.Flags.BoolVar(&c.dryRun, "dryrun", false, "If set, apply CQ+1; otherwise apply CQ+2.")
 	c.Flags.Var(&c.labels, "labels", "If set, apply given labels. E.g. 'Commit-Queue=1'")
 }
 
-func (c *triggerCQRun) Parse(a subcommands.Application, args []string) error {
+func (c *triggerPresubmitRun) Parse(a subcommands.Application, args []string) error {
 	if err := c.commonFlags.Parse(); err != nil {
 		return err
 	}
@@ -66,7 +80,7 @@ func (c *triggerCQRun) Parse(a subcommands.Application, args []string) error {
 	return nil
 }
 
-func (c *triggerCQRun) main(a subcommands.Application) error {
+func (c *triggerPresubmitRun) main(a subcommands.Application) error {
 	ctx := context.Background()
 	ctx = logging.SetLevel(ctx, c.logLevel)
 	ctx = gologger.StdConfig.Use(ctx)
@@ -78,7 +92,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	// Retry transient failures when setting CQ label.
+	// Retry transient failures when setting presubmit label.
 	setLabelRetryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
@@ -111,7 +125,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 	if !c.wait {
 		return nil
 	}
-	// Check for CQ completion once a minute.
+	// Check for presubmit completion once a minute.
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
@@ -131,7 +145,7 @@ func (c *triggerCQRun) main(a subcommands.Application) error {
 	}, nil)
 }
 
-func (c *triggerCQRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
+func (c *triggerPresubmitRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
 	if err := c.Parse(a, args); err != nil {
 		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
 		return 1

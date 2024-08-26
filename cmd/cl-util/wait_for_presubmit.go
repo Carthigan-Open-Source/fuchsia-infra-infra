@@ -22,20 +22,34 @@ import (
 	"go.fuchsia.dev/infra/gerrit"
 )
 
+// TODO(danikay) Delete the old wait-for-cq command once recipes have migrated to wait-for-presubmit
 func cmdWaitForCQ(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "wait-for-cq -host <gerrit-host> -project <gerrit-project> -change-num <change-num> -json-output <json-output> [-timeout <timeout>]",
 		ShortDesc: "Wait for CQ result for a CL.",
 		LongDesc:  "wait for CQ result for a CL. Note this currently only supports CQ dry runs.",
 		CommandRun: func() subcommands.CommandRun {
-			c := &waitForCQRun{}
+			c := &waitForPresubmitRun{}
 			c.Init(authOpts)
 			return c
 		},
 	}
 }
 
-type waitForCQRun struct {
+func cmdWaitForPresubmit(authOpts auth.Options) *subcommands.Command {
+	return &subcommands.Command{
+		UsageLine: "wait-for-presubmit -host <gerrit-host> -project <gerrit-project> -change-num <change-num> -json-output <json-output> [-timeout <timeout>]",
+		ShortDesc: "Wait for presubmit result for a CL.",
+		LongDesc:  "wait for presubmit result for a CL.",
+		CommandRun: func() subcommands.CommandRun {
+			c := &waitForPresubmitRun{}
+			c.Init(authOpts)
+			return c
+		},
+	}
+}
+
+type waitForPresubmitRun struct {
 	commonFlags
 	changeNum   int64
 	jsonOutput  string
@@ -43,15 +57,15 @@ type waitForCQRun struct {
 	gerritLabel string
 }
 
-func (c *waitForCQRun) Init(defaultAuthOpts auth.Options) {
+func (c *waitForPresubmitRun) Init(defaultAuthOpts auth.Options) {
 	c.commonFlags.Init(defaultAuthOpts)
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Gerrit change number.")
-	c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Path to write CQ status to.")
-	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for CQ to finish; indefinite if not set.")
+	c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Path to write presubmit status to.")
+	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for presubmit to finish; indefinite if not set.")
 	c.Flags.StringVar(&c.gerritLabel, "gerrit-label", "", "Gerrit label indicating Presubmit pass/fail status. If not set, comment text is used to determine pass/fail status.")
 }
 
-func (c *waitForCQRun) Parse(a subcommands.Application, args []string) error {
+func (c *waitForPresubmitRun) Parse(a subcommands.Application, args []string) error {
 	if err := c.commonFlags.Parse(); err != nil {
 		return err
 	}
@@ -64,7 +78,7 @@ func (c *waitForCQRun) Parse(a subcommands.Application, args []string) error {
 	return nil
 }
 
-func (c *waitForCQRun) main(a subcommands.Application) error {
+func (c *waitForPresubmitRun) main(a subcommands.Application) error {
 	ctx := context.Background()
 	ctx = logging.SetLevel(ctx, c.logLevel)
 	ctx = gologger.StdConfig.Use(ctx)
@@ -76,7 +90,7 @@ func (c *waitForCQRun) main(a subcommands.Application) error {
 	if err != nil {
 		return err
 	}
-	// Check for CQ completion once a minute.
+	// Check for presubmit completion once a minute.
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
@@ -96,7 +110,7 @@ func (c *waitForCQRun) main(a subcommands.Application) error {
 	}, nil); err != nil {
 		return err
 	}
-	// Retry transient failures once when looking for CQ pass/fail message.
+	// Retry transient failures once when looking for presubmit pass/fail message.
 	retryPolicy = transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
 			Limited: retry.Limited{
@@ -129,7 +143,7 @@ func (c *waitForCQRun) main(a subcommands.Application) error {
 	return nil
 }
 
-func (c *waitForCQRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
+func (c *waitForPresubmitRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
 	if err := c.Parse(a, args); err != nil {
 		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
 		return 1
