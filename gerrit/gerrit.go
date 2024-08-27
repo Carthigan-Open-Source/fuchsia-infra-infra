@@ -124,15 +124,6 @@ func (c *Client) PublishEdits(ctx context.Context, changeNum int64) error {
 
 // SetLabels sets labels on a Gerrit change.
 func (c *Client) SetLabels(ctx context.Context, changeNum int64, dryRun bool, labels map[string]int32) error {
-	// TODO(danikay) Delete once dryrun flag is no longer used
-	if len(labels) == 0 {
-		if dryRun {
-			labels[commitQueueLabel] = 1
-		} else {
-			labels[commitQueueLabel] = 2
-		}
-	}
-
 	changeResp, err := c.GetChange(ctx, changeNum, gerritpb.QueryOption_CURRENT_REVISION)
 	if err != nil {
 		return err

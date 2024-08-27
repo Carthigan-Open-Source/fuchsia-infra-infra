@@ -22,20 +22,6 @@ import (
 	"go.fuchsia.dev/infra/gerrit"
 )
 
-// TODO(danikay) Delete the old wait-for-cq command once recipes have migrated to wait-for-presubmit
-func cmdWaitForCQ(authOpts auth.Options) *subcommands.Command {
-	return &subcommands.Command{
-		UsageLine: "wait-for-cq -host <gerrit-host> -project <gerrit-project> -change-num <change-num> -json-output <json-output> [-timeout <timeout>]",
-		ShortDesc: "Wait for CQ result for a CL.",
-		LongDesc:  "wait for CQ result for a CL. Note this currently only supports CQ dry runs.",
-		CommandRun: func() subcommands.CommandRun {
-			c := &waitForPresubmitRun{}
-			c.Init(authOpts)
-			return c
-		},
-	}
-}
-
 func cmdWaitForPresubmit(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "wait-for-presubmit -host <gerrit-host> -project <gerrit-project> -change-num <change-num> -json-output <json-output> [-timeout <timeout>]",

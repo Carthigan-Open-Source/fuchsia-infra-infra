@@ -23,20 +23,6 @@ import (
 	"go.fuchsia.dev/infra/gerrit"
 )
 
-// TODO(danikay) Delete the old trigger-cq command once recipes have migrated to trigger-presubmit
-func cmdTriggerCQ(authOpts auth.Options) *subcommands.Command {
-	return &subcommands.Command{
-		UsageLine: "trigger-cq -host <gerrit-host> -project <gerrit-project> -change-num <change-num> [-wait] [-timeout <timeout>] [-dryrun]",
-		ShortDesc: "Trigger CQ on a CL.",
-		LongDesc:  "Trigger CQ on a CL.",
-		CommandRun: func() subcommands.CommandRun {
-			c := &triggerPresubmitRun{}
-			c.Init(authOpts)
-			return c
-		},
-	}
-}
-
 func cmdTriggerPresubmit(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "trigger-presubmit -host <gerrit-host> -project <gerrit-project> -change-num <change-num> [-wait] [-timeout <timeout>] [-dryrun]",
@@ -64,8 +50,6 @@ func (c *triggerPresubmitRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.Int64Var(&c.changeNum, "change-num", 0, "Gerrit change number.")
 	c.Flags.BoolVar(&c.wait, "wait", false, "If set, wait for presubmit to complete.")
 	c.Flags.DurationVar(&c.timeout, "timeout", 0, "Wait this long for presubmit to finish; indefinite if not set.")
-	// TODO(danikay) Delete dryrun flag once no longer in use.
-	c.Flags.BoolVar(&c.dryRun, "dryrun", false, "If set, apply CQ+1; otherwise apply CQ+2.")
 	c.Flags.Var(&c.labels, "labels", "If set, apply given labels. E.g. 'Commit-Queue=1'")
 }
 
@@ -73,7 +57,9 @@ func (c *triggerPresubmitRun) Parse(a subcommands.Application, args []string) er
 	if err := c.commonFlags.Parse(); err != nil {
 		return err
 	}
-	// TODO(danikay) Make labels flag required once we remove the dryrun flag
+	if len(c.labels) == 0 {
+		return errors.New("-labels is required")
+	}
 	if c.changeNum == 0 {
 		return errors.New("-change-num is required")
 	}

@@ -28,10 +28,8 @@ func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplicatio
 		Title: "Client for manipulating gerrit CLs.",
 		Commands: []*subcommands.Command{
 			cmdCreateCL(defaultAuthOpts),
-			cmdTriggerCQ(defaultAuthOpts),
 			cmdTriggerPresubmit(defaultAuthOpts),
 			cmdRunPostsubmitTryjobs(defaultAuthOpts),
-			cmdWaitForCQ(defaultAuthOpts),
 			cmdWaitForPresubmit(defaultAuthOpts),
 			cmdAbandonCL(defaultAuthOpts),
 			authcli.SubcommandInfo(defaultAuthOpts, "whoami", false),
