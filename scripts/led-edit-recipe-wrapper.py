@@ -34,7 +34,7 @@ def main():
     # future.
     dimensions = {
         dim["key"]: dim["value"]
-        for dim in build["infra"]["swarming"]["task_dimensions"]
+        for dim in build["infra"]["backend"]["task_dimensions"]
     }
     os_dimension = dimensions.get("os", "Linux").lower()
     cpu_dimension = dimensions.get("cpu", "x64").lower()

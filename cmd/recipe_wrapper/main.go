@@ -117,10 +117,25 @@ func initEnvironment(ctx context.Context) (*environment, func(), error) {
 	path := strings.Join(append(binDirs, os.Getenv("PATH")), string(os.PathListSeparator))
 	os.Setenv("PATH", path)
 
-	logging.Infof(ctx, "Initialized execution environment to:\n%+v", os.Environ())
+	recipeEnv := os.Environ()
+
+	xdgEnvVars := []string{
+		"HOME",
+		"XDG_CACHE_HOME",
+		"XDG_CONFIG_HOME",
+		"XDG_DATA_HOME",
+		"XDG_HOME",
+		"XDG_STATE_HOME",
+	}
+	tmpdir := os.Getenv("TMPDIR")
+	for _, envVar := range xdgEnvVars {
+		recipeEnv = append(recipeEnv, fmt.Sprintf("%s=%s", envVar, tmpdir))
+	}
+
+	logging.Infof(ctx, "Initialized execution environment to:\n%+v", recipeEnv)
 
 	return &environment{
-			environ:    os.Environ(),
+			environ:    recipeEnv,
 			recipesExe: exe,
 			buildProto: build,
 		}, func() {
