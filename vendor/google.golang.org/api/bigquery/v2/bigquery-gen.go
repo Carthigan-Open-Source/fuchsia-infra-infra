@@ -145,6 +145,7 @@ func NewService(ctx context.Context, opts ...option.ClientOption) (*Service, err
 	opts = append(opts, internaloption.WithDefaultEndpoint(basePath))
 	opts = append(opts, internaloption.WithDefaultEndpointTemplate(basePathTemplate))
 	opts = append(opts, internaloption.WithDefaultMTLSEndpoint(mtlsBasePath))
+	opts = append(opts, internaloption.EnableNewAuthLibrary())
 	client, endpoint, err := htransport.NewClient(ctx, opts...)
 	if err != nil {
 		return nil, err
@@ -1899,6 +1900,30 @@ func (s DataMaskingStatistics) MarshalJSON() ([]byte, error) {
 	return gensupport.MarshalJSON(NoMethod(s), s.ForceSendFields, s.NullFields)
 }
 
+// DataPolicyOption: Data policy option proto, it currently supports name only,
+// will support precedence later.
+type DataPolicyOption struct {
+	// Name: Data policy resource name in the form of
+	// projects/project_id/locations/location_id/dataPolicies/data_policy_id.
+	Name string `json:"name,omitempty"`
+	// ForceSendFields is a list of field names (e.g. "Name") to unconditionally
+	// include in API requests. By default, fields with empty or default values are
+	// omitted from API requests. See
+	// https://pkg.go.dev/google.golang.org/api#hdr-ForceSendFields for more
+	// details.
+	ForceSendFields []string `json:"-"`
+	// NullFields is a list of field names (e.g. "Name") to include in API requests
+	// with the JSON null value. By default, fields with empty values are omitted
+	// from API requests. See
+	// https://pkg.go.dev/google.golang.org/api#hdr-NullFields for more details.
+	NullFields []string `json:"-"`
+}
+
+func (s DataPolicyOption) MarshalJSON() ([]byte, error) {
+	type NoMethod DataPolicyOption
+	return gensupport.MarshalJSON(NoMethod(s), s.ForceSendFields, s.NullFields)
+}
+
 // DataSplitResult: Data split result. This contains references to the training
 // and evaluation data tables that were used to train the model.
 type DataSplitResult struct {
@@ -1935,7 +1960,10 @@ type Dataset struct {
 	// for the following entities: access.specialGroup: projectReaders;
 	// access.role: READER; access.specialGroup: projectWriters; access.role:
 	// WRITER; access.specialGroup: projectOwners; access.role: OWNER;
-	// access.userByEmail: [dataset creator email]; access.role: OWNER;
+	// access.userByEmail: [dataset creator email]; access.role: OWNER; If you
+	// patch a dataset, then this field is overwritten by the patched dataset's
+	// access field. To add entities, you must supply the entire existing access
+	// array in addition to any new entities that you want to add.
 	Access []*DatasetAccess `json:"access,omitempty"`
 	// CreationTime: Output only. The time when this dataset was created, in
 	// milliseconds since the epoch.
@@ -2078,7 +2106,8 @@ type Dataset struct {
 	//   "LOGICAL" - Billing for logical bytes.
 	//   "PHYSICAL" - Billing for physical bytes.
 	StorageBillingModel string `json:"storageBillingModel,omitempty"`
-	// Tags: Output only. Tags for the Dataset.
+	// Tags: Output only. Tags for the dataset. To provide tags as inputs, use the
+	// `resourceTags` field.
 	Tags []*DatasetTags `json:"tags,omitempty"`
 	// Type: Output only. Same as `type` in `ListFormatDataset`. The type of the
 	// dataset, one of: * DEFAULT - only accessible by owner and authorized
@@ -4160,9 +4189,8 @@ type Job struct {
 	Etag string `json:"etag,omitempty"`
 	// Id: Output only. Opaque ID field of the job.
 	Id string `json:"id,omitempty"`
-	// JobCreationReason: Output only. If set, it provides the reason why a Job was
-	// created. If not set, it should be treated as the default: REQUESTED. This
-	// feature is not yet available. Jobs will always be created.
+	// JobCreationReason: Output only. The reason why a Job was created. Preview
+	// (/products/#product-launch-stages)
 	JobCreationReason *JobCreationReason `json:"jobCreationReason,omitempty"`
 	// JobReference: Optional. Reference describing the unique-per-user name of the
 	// job.
@@ -4865,8 +4893,8 @@ func (s JobConfigurationTableCopy) MarshalJSON() ([]byte, error) {
 // (https://cloud.google.com/bigquery/docs/reference/rest/v2/jobs/query) method
 // when used with `JOB_CREATION_OPTIONAL` Job creation mode. For `jobs.insert`
 // (https://cloud.google.com/bigquery/docs/reference/rest/v2/jobs/insert)
-// method calls it will always be `REQUESTED`. This feature is not yet
-// available. Jobs will always be created.
+// method calls it will always be `REQUESTED`. Preview
+// (/products/#product-launch-stages)
 type JobCreationReason struct {
 	// Code: Output only. Specifies the high level reason why a Job was created.
 	//
@@ -5025,6 +5053,16 @@ type JobStatistics struct {
 	// DataMaskingStatistics: Output only. Statistics for data-masking. Present
 	// only for query and extract jobs.
 	DataMaskingStatistics *DataMaskingStatistics `json:"dataMaskingStatistics,omitempty"`
+	// Edition: Output only. Name of edition corresponding to the reservation for
+	// this job at the time of this update.
+	//
+	// Possible values:
+	//   "RESERVATION_EDITION_UNSPECIFIED" - Default value, which will be treated
+	// as ENTERPRISE.
+	//   "STANDARD" - Standard edition.
+	//   "ENTERPRISE" - Enterprise edition.
+	//   "ENTERPRISE_PLUS" - Enterprise plus edition.
+	Edition string `json:"edition,omitempty"`
 	// EndTime: Output only. End time of this job, in milliseconds since the epoch.
 	// This field will be present whenever a job is in the DONE state.
 	EndTime int64 `json:"endTime,omitempty,string"`
@@ -6861,8 +6899,8 @@ type QueryRequest struct {
 	// FormatOptions: Optional. Output format adjustments.
 	FormatOptions *DataFormatOptions `json:"formatOptions,omitempty"`
 	// JobCreationMode: Optional. If not set, jobs are always required. If set, the
-	// query request will follow the behavior described JobCreationMode. This
-	// feature is not yet available. Jobs will always be created.
+	// query request will follow the behavior described JobCreationMode. Preview
+	// (/products/#product-launch-stages)
 	//
 	// Possible values:
 	//   "JOB_CREATION_MODE_UNSPECIFIED" - If unspecified JOB_CREATION_REQUIRED is
@@ -6989,18 +7027,17 @@ type QueryResponse struct {
 	// are present, this will always be true. If this is false, totalRows will not
 	// be available.
 	JobComplete bool `json:"jobComplete,omitempty"`
-	// JobCreationReason: Optional. Only relevant when a job_reference is present
-	// in the response. If job_reference is not present it will always be unset.
-	// When job_reference is present, this field should be interpreted as follows:
-	// If set, it will provide the reason of why a Job was created. If not set, it
-	// should be treated as the default: REQUESTED. This feature is not yet
-	// available. Jobs will always be created.
+	// JobCreationReason: Optional. The reason why a Job was created. Only relevant
+	// when a job_reference is present in the response. If job_reference is not
+	// present it will always be unset. Preview (/products/#product-launch-stages)
 	JobCreationReason *JobCreationReason `json:"jobCreationReason,omitempty"`
 	// JobReference: Reference to the Job that was created to run the query. This
 	// field will be present even if the original request timed out, in which case
 	// GetQueryResults can be used to read the results once the query has
 	// completed. Since this API only returns the first page of results, subsequent
-	// pages can be fetched via the same mechanism (GetQueryResults).
+	// pages can be fetched via the same mechanism (GetQueryResults). If
+	// job_creation_mode was set to `JOB_CREATION_OPTIONAL` and the query completes
+	// without creating a job, this field will be empty.
 	JobReference *JobReference `json:"jobReference,omitempty"`
 	// Kind: The resource type.
 	Kind string `json:"kind,omitempty"`
@@ -7014,9 +7051,8 @@ type QueryResponse struct {
 	// method. For more information, see Paging through table data
 	// (https://cloud.google.com/bigquery/docs/paging-results).
 	PageToken string `json:"pageToken,omitempty"`
-	// QueryId: Query ID for the completed query. This ID will be auto-generated.
-	// This field is not yet available and it is currently not guaranteed to be
-	// populated.
+	// QueryId: Auto-generated ID for the query. Preview
+	// (/products/#product-launch-stages)
 	QueryId string `json:"queryId,omitempty"`
 	// Rows: An object with as many results as can be contained within the maximum
 	// permitted reply size. To get any additional rows, you can call
@@ -8177,7 +8213,8 @@ func (s StagePerformanceStandaloneInsight) MarshalJSON() ([]byte, error) {
 // "typeKind": "ARRAY", "arrayElementType": {"typeKind": "STRING"} } * STRUCT>:
 // { "typeKind": "STRUCT", "structType": { "fields": [ { "name": "x", "type":
 // {"typeKind": "STRING"} }, { "name": "y", "type": { "typeKind": "ARRAY",
-// "arrayElementType": {"typeKind": "DATE"} } } ] } }
+// "arrayElementType": {"typeKind": "DATE"} } } ] } } * RANGE: { "typeKind":
+// "RANGE", "rangeElementType": {"typeKind": "DATE"} }
 type StandardSqlDataType struct {
 	// ArrayElementType: The type of the array's elements, if type_kind = "ARRAY".
 	ArrayElementType *StandardSqlDataType `json:"arrayElementType,omitempty"`
@@ -8941,6 +8978,8 @@ type TableFieldSchema struct {
 	// locale, case insensitive. * '': empty string. Default to case-sensitive
 	// behavior.
 	Collation string `json:"collation,omitempty"`
+	// DataPolicies: Optional. Data policy options, will replace the data_policies.
+	DataPolicies []*DataPolicyOption `json:"dataPolicies,omitempty"`
 	// DefaultValueExpression: Optional. A SQL expression to specify the [default
 	// value] (https://cloud.google.com/bigquery/docs/default-values) for this
 	// field.
@@ -9012,8 +9051,8 @@ type TableFieldSchema struct {
 	// Type: Required. The field data type. Possible values include: * STRING *
 	// BYTES * INTEGER (or INT64) * FLOAT (or FLOAT64) * BOOLEAN (or BOOL) *
 	// TIMESTAMP * DATE * TIME * DATETIME * GEOGRAPHY * NUMERIC * BIGNUMERIC * JSON
-	// * RECORD (or STRUCT) * RANGE (Preview (/products/#product-launch-stages))
-	// Use of RECORD/STRUCT indicates that the field contains a nested schema.
+	// * RECORD (or STRUCT) * RANGE Use of RECORD/STRUCT indicates that the field
+	// contains a nested schema.
 	Type string `json:"type,omitempty"`
 	// ForceSendFields is a list of field names (e.g. "Categories") to
 	// unconditionally include in API requests. By default, fields with empty or

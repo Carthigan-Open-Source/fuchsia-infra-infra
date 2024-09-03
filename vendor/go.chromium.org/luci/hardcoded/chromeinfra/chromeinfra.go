@@ -62,11 +62,11 @@ const (
 	// MachineDatabaseDevHost is the URL of the Machine Database dev instance.
 	MachineDatabaseDevHost = "machine-db-dev.appspot.com"
 
-	// MiloHost is the hostname of the production Milo service.
-	MiloHost = "luci-milo.appspot.com"
+	// MiloUIHost is the hostname of the production Milo UI.
+	MiloUIHost = "luci-milo.appspot.com"
 
-	// MiloDevHost is the hostname of the development Milo service.
-	MiloDevHost = "luci-milo-dev.appspot.com"
+	// MiloDevUIHost is the hostname of the development Milo UI.
+	MiloDevUIHost = "luci-milo-dev.appspot.com"
 
 	// UFSProdHost is the URL of the ufs service.
 	UFSProdHost = "ufs.api.cr.dev"
@@ -103,8 +103,8 @@ func DefaultAuthOptions() auth.Options {
 		TokenServerHost:   TokenServerHost,
 		SecretsDir:        SecretsDir(),
 		LoginSessionsHost: LoginSessionsHost,
-		ClientID:          "446450136466-mj75ourhccki9fffaq8bc1e50di315po.apps.googleusercontent.com",
-		ClientSecret:      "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",
+		ClientID:          "608762726021-luma271nfkof2jrmn0pucj3tv3bvkjf0.apps.googleusercontent.com",
+		ClientSecret:      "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",
 	}
 }
 

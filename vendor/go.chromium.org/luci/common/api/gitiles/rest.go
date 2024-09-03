@@ -163,8 +163,21 @@ func (c *client) DownloadFile(ctx context.Context, req *gitiles.DownloadFileRequ
 	if err := checkArgs(opts, req); err != nil {
 		return nil, err
 	}
+
+	base64Encoded := false
+	var format string
+	switch req.Format {
+	case gitiles.DownloadFileRequest_JSON:
+		format = "JSON"
+	case gitiles.DownloadFileRequest_TEXT:
+		fallthrough
+	default:
+		format = "TEXT"
+		base64Encoded = true
+	}
+
 	query := make(url.Values, 1)
-	query.Set("format", "TEXT")
+	query.Set("format", format)
 	ref := strings.TrimRight(req.Committish, "/")
 	path := fmt.Sprintf("/%s/+/%s/%s", url.PathEscape(req.Project), url.PathEscape(ref), req.Path)
 	_, b, err := c.getRaw(ctx, path, query)
@@ -172,12 +185,16 @@ func (c *client) DownloadFile(ctx context.Context, req *gitiles.DownloadFileRequ
 		return nil, err
 	}
 
-	d, err := base64.StdEncoding.DecodeString(string(b))
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to decode response: %s", err)
+	contents := string(b)
+	if base64Encoded {
+		d, err := base64.StdEncoding.DecodeString(contents)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to decode response: %s", err)
+		}
+		contents = string(d)
 	}
 
-	return &gitiles.DownloadFileResponse{Contents: string(d)}, nil
+	return &gitiles.DownloadFileResponse{Contents: contents}, nil
 }
 
 func (c *client) DownloadDiff(ctx context.Context, req *gitiles.DownloadDiffRequest, opts ...grpc.CallOption) (*gitiles.DownloadDiffResponse, error) {
@@ -239,6 +256,19 @@ func (c *client) Archive(ctx context.Context, req *gitiles.ArchiveRequest, opts 
 		return resp, status.Errorf(codes.Internal, "received too many (%d) filenames for archive", len(filenames))
 	}
 	return resp, nil
+}
+
+func (c *client) GetProject(ctx context.Context, req *gitiles.GetProjectRequest, opts ...grpc.CallOption) (*gitiles.Project, error) {
+	resp := struct {
+		Name     string `json:"name"`
+		CloneURL string `json:"clone_url"`
+	}{}
+
+	path := fmt.Sprintf("/%s", req.Name)
+	if err := c.get(ctx, path, url.Values{}, &resp); err != nil {
+		return nil, err
+	}
+	return &gitiles.Project{Name: resp.Name, CloneUrl: resp.CloneURL}, nil
 }
 
 func (c *client) Projects(ctx context.Context, req *gitiles.ProjectsRequest, opts ...grpc.CallOption) (*gitiles.ProjectsResponse, error) {

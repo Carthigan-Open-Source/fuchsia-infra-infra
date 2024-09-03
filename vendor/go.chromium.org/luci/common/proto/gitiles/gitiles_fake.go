@@ -16,11 +16,17 @@ package gitiles
 
 import (
 	context "context"
+	"encoding/hex"
 	"fmt"
+	"math/rand"
+	sync "sync"
+
+	"google.golang.org/grpc"
+	codes "google.golang.org/grpc/codes"
+	status "google.golang.org/grpc/status"
 
 	"go.chromium.org/luci/common/errors"
-	git "go.chromium.org/luci/common/proto/git"
-	grpc "google.golang.org/grpc"
+	"go.chromium.org/luci/common/proto/git"
 )
 
 const defaultPageSize = 100
@@ -36,6 +42,7 @@ type fakeRepository struct {
 type Fake struct {
 	// key: repository name, value fakeRepository
 	m        map[string]fakeRepository
+	mu       sync.Mutex
 	callLogs []any
 }
 
@@ -54,7 +61,7 @@ func (f *Fake) Log(ctx context.Context, in *LogRequest, opts ...grpc.CallOption)
 	}
 	commit, ok := repository.commits[committish]
 	if !ok {
-		return nil, fmt.Errorf("Commit %s not found", committish)
+		return nil, fmt.Errorf("commit %s not found", committish)
 	}
 	size := int(in.GetPageSize())
 	if size == 0 {
@@ -130,6 +137,12 @@ func (f *Fake) DownloadFile(ctx context.Context, in *DownloadFileRequest, opts .
 	panic("not implemented")
 }
 
+// DownloadDiff retrieves a diff of a revision from the project. This is not implemented.
+func (f *Fake) DownloadDiff(ctx context.Context, in *DownloadDiffRequest, opts ...grpc.CallOption) (*DownloadDiffResponse, error) {
+	f.addCallLog(in)
+	panic("not implemented")
+}
+
 // Projects retrieves list of available Gitiles projects
 func (f *Fake) Projects(ctx context.Context, in *ProjectsRequest, opts ...grpc.CallOption) (*ProjectsResponse, error) {
 	f.addCallLog(in)
@@ -142,6 +155,27 @@ func (f *Fake) Projects(ctx context.Context, in *ProjectsRequest, opts ...grpc.C
 		i++
 	}
 	return resp, nil
+}
+
+// GetProject retrieves a project.
+func (f *Fake) GetProject(ctx context.Context, in *GetProjectRequest, opts ...grpc.CallOption) (*Project, error) {
+	f.addCallLog(in)
+
+	_, ok := f.m[in.Name]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "project not found")
+	}
+
+	return &Project{
+		Name:     in.Name,
+		CloneUrl: fmt.Sprintf("https://fake.googlesource.com/%s", in.Name),
+	}, nil
+}
+
+// ListFiles retrieves a list of files at the given revision. This is not implemented.
+func (f *Fake) ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (*ListFilesResponse, error) {
+	f.addCallLog(in)
+	panic("not implemented")
 }
 
 // SetRepository stores provided references and commits to desired repository.
@@ -195,5 +229,35 @@ func (f *Fake) GetCallLogs() []any {
 }
 
 func (f *Fake) addCallLog(in any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.callLogs = append(f.callLogs, in)
+}
+
+// MakeFakeCommits returns a list of chained commits with randomly generated ID.
+//
+// The commits have the following relationship:
+// ret[0] -> ret[1] -> ... -> ret[n-1] -> parents
+//
+// This can be used to create a chain of fake commits to be passed to
+// Fake.SetRepository.
+//
+// Take a `*rand.Rand` instead of a seed so that the caller can use the same
+// seed to create multiple commit chains and combine them into a more complex
+// tree. It's recommended to seed the `*rand.Rand` so the tests are
+// deterministic.
+func MakeFakeCommits(rng *rand.Rand, n int, parents []string) (ret []*git.Commit) {
+	ret = make([]*git.Commit, n)
+	sha1 := make([]byte, 20)
+
+	for i := n - 1; i >= 0; i-- {
+		rng.Read(sha1)
+		ret[i] = &git.Commit{
+			Id:      hex.EncodeToString(sha1),
+			Parents: parents,
+		}
+		parents = []string{ret[i].Id}
+	}
+
+	return ret
 }
