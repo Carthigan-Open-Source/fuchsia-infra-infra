@@ -169,7 +169,6 @@ func (c *rptCmd) Parse(a subcommands.Application, args []string) error {
 	if len(c.CrBuildBucketCfgPaths) == 0 {
 		c.CrBuildBucketCfgPaths = flagutil.RepeatedStringValue{
 			"turquoise,infra/config/generated/turquoise/luci/cr-buildbucket.cfg",
-			"fuchsia,infra/config/generated/fuchsia/luci/cr-buildbucket.cfg",
 		}
 	}
 
@@ -332,13 +331,23 @@ func (c *rptCmd) getChangeDetails(ctx context.Context, gerritClient gerrit.Clien
 // the list of builders we check to trigger.
 func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles, gerritHost string, gerritProject string) []*buildbucketpb.BuilderID {
 	// Throw buckets into a map for cross referencing.
-	flaggedBuildersByBucketAndProjectMap := map[string]map[string]map[string]bool{}
+	flaggedBuildersMap := map[string]*buildbucketpb.BuilderID{}
+
 	for project, cfg := range lucicfg.crBuildBucketConfigs {
-		if _, ok := flaggedBuildersByBucketAndProjectMap[project]; !ok {
-			flaggedBuildersByBucketAndProjectMap[project] = map[string]map[string]bool{}
-		}
 		for _, bucket := range cfg.GetBuckets() {
-			flaggedBuildersByBucketAndProjectMap[project][bucket.GetName()] = getBuildersFlaggedForRpt(bucket)
+			builders := getBuildersFlaggedForRpt(bucket)
+			for builder, ok := range builders {
+				if !ok {
+					continue
+				}
+				if _, ok := flaggedBuildersMap[builder]; !ok {
+					flaggedBuildersMap[builder] = &buildbucketpb.BuilderID{
+						Project: project,
+						Bucket:  bucket.GetName(),
+						Builder: builder,
+					}
+				}
+			}
 		}
 	}
 
@@ -359,7 +368,9 @@ func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles, g
 					Builder: builderSplit[2],
 				}
 
-				if c.allPresubmit || flaggedBuildersByBucketAndProjectMap[builderID.Project][builderID.Bucket][builderID.Builder] {
+				if b, ok := flaggedBuildersMap[builderID.Builder]; ok {
+					availablePresubmitBuilders = append(availablePresubmitBuilders, b)
+				} else if c.allPresubmit {
 					availablePresubmitBuilders = append(availablePresubmitBuilders, builderID)
 				}
 			}
@@ -529,7 +540,7 @@ func (c *rptCmd) writeJSONOutput(builders []*buildbucketpb.BuilderID) error {
 	// Assemble builder data into easy to consume json output.
 	jsonOutput := &BuildersToTrigger{Builders: []string{}}
 	for _, b := range builders {
-		jsonOutput.Builders = append(jsonOutput.Builders, b.Builder)
+		jsonOutput.Builders = append(jsonOutput.Builders, strings.Join([]string{b.Project, b.Bucket, b.Builder}, "/"))
 	}
 
 	// Marshal output to json.
