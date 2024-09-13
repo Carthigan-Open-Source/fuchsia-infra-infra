@@ -24,6 +24,9 @@ func main() {
 	description := newIssueCmd.String("description", "", "issue body text")
 	componentID := newIssueCmd.Int64("component-id", 0, "component to file under")
 
+	markAsFixedCmd := flag.NewFlagSet("mark-as-fixed", flag.ExitOnError)
+	issueId := markAsFixedCmd.String("issue-id", "", "issue id")
+
 	if len(os.Args) < 2 {
 		log.Fatalf("expected subcommand")
 	}
@@ -34,6 +37,12 @@ func main() {
 		err := createNewIssue(*summary, *description, *componentID)
 		if err != nil {
 			log.Fatalf("failed to create issue: %s", err)
+		}
+	case markAsFixedCmd.Name():
+		markAsFixedCmd.Parse(os.Args[2:])
+		err := markIssueAsFixed(*issueId)
+		if err != nil {
+			log.Fatalf("failed to mark issue as fixed and close issue: %s", err)
 		}
 	default:
 		log.Fatalf("invalid subcommand: %q", os.Args[1])
@@ -68,6 +77,40 @@ func createNewIssue(summary, description string, componentID int64) error {
 		return err
 	}
 	output, err := json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(output))
+	return nil
+}
+
+func markIssueAsFixed(issueId string) error {
+	issueTrackerClient, err := issuetracker.NewIssueTrackerFromLUCIContext()
+	if err != nil {
+		return err
+	}
+	issue, err := issueTrackerClient.GetIssue(issueId)
+	if err != nil {
+		return err
+	}
+	issueState := issue.IssueState
+
+	request := issuetracker.ModifyIssueRequest{
+		AddMask: "status",
+		Add: issuetracker.IssueState{
+			ComponentID: issueState.ComponentID,
+			Type:        issueState.Type,
+			Status:      "FIXED",
+			Priority:    issueState.Priority,
+			Severity:    issueState.Severity,
+			AccessLimit: issueState.AccessLimit,
+		},
+	}
+	updatedIssue, err := issueTrackerClient.ModifyIssue(request, issueId)
+	if err != nil {
+		return err
+	}
+	output, err := json.Marshal(updatedIssue)
 	if err != nil {
 		return err
 	}

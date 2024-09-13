@@ -56,6 +56,11 @@ type IssueComment struct {
 	FormattingMode string `json:"formattingMode,omitempty"`
 }
 
+type ModifyIssueRequest struct {
+	AddMask string     `json:"addMask"`
+	Add     IssueState `json:"add"`
+}
+
 // NewIssueTracker creates and returns an IssueTracker instance.
 func NewIssueTracker(client *http.Client) *IssueTracker {
 	return &IssueTracker{
@@ -87,6 +92,62 @@ func (m *IssueTracker) AddIssue(issue Issue) (Issue, error) {
 	}
 	err := post(m.client, m.url, issue, callback)
 	return newIssueResponse, err
+}
+
+// Modify the issue with the values in the ModifyIssueRequest
+func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueId string) (Issue, error) {
+	modifiedIssue := Issue{}
+	url := fmt.Sprintf("%s/%s:modify", issuesURL, issueId)
+
+	callback := func(resp []byte) error {
+		if err := json.Unmarshal(resp, &modifiedIssue); err != nil {
+			return errors.Wrap(err, "unable to unmarshal modify issue response")
+		}
+		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", modifiedIssue.IssueID)
+		log.Printf("Issue marked as fixed!\nIssue:\n%v\nReference: %s\n", modifiedIssue, issueURL)
+		return nil
+	}
+	err := post(m.client, url, request, callback)
+	return modifiedIssue, err
+}
+
+// Fetch the issue using its issue id.
+func (m *IssueTracker) GetIssue(issueId string) (Issue, error) {
+	issue := Issue{}
+	url := fmt.Sprintf("%s/%s", issuesURL, issueId)
+
+	callback := func(resp []byte) error {
+		if err := json.Unmarshal(resp, &issue); err != nil {
+			return errors.Wrap(err, "unable to unmarshal get issue response")
+		}
+		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", issue.IssueID)
+		log.Printf("Issue fetched!\nIssue:\n%v\nReference: %s\n", issue, issueURL)
+		return nil
+	}
+	err := get(m.client, url, callback)
+	return issue, err
+}
+
+func get(client *http.Client, dst string, callback func(r []byte) error) error {
+	resp, err := client.Get(dst)
+	if err != nil || resp == nil {
+		return errors.Wrap(err, "failed to retrieve IssueTracker response")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d", http.StatusOK, resp.StatusCode)
+	}
+
+	defer util.Close(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return errors.Wrap(err, "failed to read response body")
+	}
+
+	if err := callback(body); err != nil {
+		return errors.Wrap(err, "failed to log IssueTracker get request")
+	}
+
+	return nil
 }
 
 func post(client *http.Client, dst string, request any, callback func(r []byte) error) error {
