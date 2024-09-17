@@ -78,7 +78,9 @@ func NewIssueTrackerFromLUCIContext() (*IssueTracker, error) {
 	return NewIssueTracker(client), nil
 }
 
-// AddIssue creates an issue with the passed in params.
+// AddIssue creates an issue with the passed in params using the API linked
+// below.
+// https://developers.google.com/issue-tracker/public/rest/v1/issues/create
 func (m *IssueTracker) AddIssue(issue Issue) (Issue, error) {
 	newIssueResponse := Issue{}
 
@@ -94,7 +96,9 @@ func (m *IssueTracker) AddIssue(issue Issue) (Issue, error) {
 	return newIssueResponse, err
 }
 
-// Modify the issue with the values in the ModifyIssueRequest
+// Modify the issue with the values in the ModifyIssueRequest using the API
+// linked below.
+// https://developers.google.com/issue-tracker/public/rest/v1/issues/modify
 func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueId string) (Issue, error) {
 	modifiedIssue := Issue{}
 	url := fmt.Sprintf("%s/%s:modify", issuesURL, issueId)
@@ -111,7 +115,8 @@ func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueId string) (
 	return modifiedIssue, err
 }
 
-// Fetch the issue using its issue id.
+// Fetch the issue using its issue id using the API linked below.
+// https://developers.google.com/issue-tracker/public/rest/v1/issues/get
 func (m *IssueTracker) GetIssue(issueId string) (Issue, error) {
 	issue := Issue{}
 	url := fmt.Sprintf("%s/%s", issuesURL, issueId)
