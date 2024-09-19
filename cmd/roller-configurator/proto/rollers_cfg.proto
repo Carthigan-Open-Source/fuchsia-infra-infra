@@ -49,6 +49,9 @@ message Roller {
 message GitSubmodule {
   // Path to the submodule.
   string path = 1;
+
+  // Ref to track. Default is "refs/heads/main".
+  string ref = 2;
 }
 
 // CIPD packages pinned in ensure files to roll.

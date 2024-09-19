@@ -65,6 +65,31 @@ func TestResolve(t *testing.T) {
 				{
 					"type": "submodule",
 					"path": "path/to/submodule",
+					"ref": "refs/heads/main",
+					"remote": "https://example.com/lib",
+					"schedule": "* * * * *",
+					"force_submit": false,
+					"notify_emails": [],
+					"owner_email": ""
+				}
+			]`,
+		},
+		{
+			name: "submodule roller with ref",
+			input: `rollers: [
+				{
+					submodule: {
+						path: "path/to/submodule"
+						ref: "upstream/main"
+					}
+					schedule: "* * * * *"
+				}
+			]`,
+			want: `[
+				{
+					"type": "submodule",
+					"path": "path/to/submodule",
+					"ref": "upstream/main",
 					"remote": "https://example.com/lib",
 					"schedule": "* * * * *",
 					"force_submit": false,

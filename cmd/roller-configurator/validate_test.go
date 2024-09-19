@@ -55,6 +55,7 @@ func TestValidate_valid(t *testing.T) {
 					{
 						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
 							Path: "path/to/submodule",
+							Ref:  "upstream/main",
 						}},
 						Schedule: "with 24h interval",
 					},

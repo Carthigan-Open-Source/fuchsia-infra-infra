@@ -16,6 +16,9 @@ type ResolveParams struct {
 }
 
 func (s *GitSubmodule) Resolve(ctx context.Context, params ResolveParams) (map[string]any, error) {
+	if s.Ref == "" {
+		s.Ref = "refs/heads/main"
+	}
 	res, err := ProtoToMap(s)
 	if err != nil {
 		return nil, err
