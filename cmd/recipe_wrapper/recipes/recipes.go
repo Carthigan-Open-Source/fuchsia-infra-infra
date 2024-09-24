@@ -265,6 +265,7 @@ func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, in
 				Id:      proj.Revision,
 			},
 		}
+		logging.Infof(ctx, "Using recipe revision %s/+/%s", remote, proj.Revision)
 	}
 	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
 	defer cancel()

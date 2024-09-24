@@ -110,17 +110,17 @@ func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Execut
 		// Checkout the patch.
 		{Args: []string{git, "init", "--quiet"}},
 		{Args: []string{git, "remote", "add", "origin", url}},
-		{Args: []string{git, "fetch", fetchOpt, "origin", ref}},
-		{Args: []string{git, "checkout", "--force", "FETCH_HEAD"}},
+		{Args: []string{git, "fetch", "--quiet", fetchOpt, "origin", ref}},
+		{Args: []string{git, "checkout", "--quiet", "--force", "FETCH_HEAD"}},
 	}
 	if c.parent != nil {
 		cmds = append(cmds, []execution.Command{
 			// Rebase on top of parent.
-			{Args: []string{git, "fetch", "origin", c.parent.Id}},
+			{Args: []string{git, "fetch", "--quiet", "origin", c.parent.Id}},
 			// Rebase failures are generally user-caused, e.g. because the user
 			// is trying to rebase a change that has a merge conflict with the
 			// parent that needs to be manually fixed.
-			{Args: []string{git, "rebase", "FETCH_HEAD"}, UserCausedError: true},
+			{Args: []string{git, "rebase", "--quiet", "FETCH_HEAD"}, UserCausedError: true},
 		}...)
 	}
 	return executor.ExecAll(ctx, cmds)
@@ -149,8 +149,8 @@ func (c checkoutCommit) Checkout(ctx context.Context, executor *execution.Execut
 	return executor.ExecAll(ctx, []execution.Command{
 		{Args: []string{git, "init", "--quiet"}},
 		{Args: []string{git, "remote", "add", "origin", url}},
-		{Args: []string{git, "fetch", "--depth=1", "origin", c.commit.Id}},
-		{Args: []string{git, "checkout", "FETCH_HEAD"}},
+		{Args: []string{git, "fetch", "--depth=1", "--quiet", "origin", c.commit.Id}},
+		{Args: []string{git, "checkout", "--quiet", "FETCH_HEAD"}},
 	})
 }
 

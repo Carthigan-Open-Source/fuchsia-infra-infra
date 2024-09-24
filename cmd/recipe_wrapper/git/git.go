@@ -14,6 +14,7 @@ import (
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	gerritapi "go.chromium.org/luci/common/api/gerrit"
 	gitilesapi "go.chromium.org/luci/common/api/gitiles"
+	"go.chromium.org/luci/common/logging"
 	"go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
@@ -134,6 +135,7 @@ func CheckoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 	if err != nil {
 		return integrationDir, err
 	}
+	logging.Infof(ctx, "Using integration base revision %s/+/%s", integrationURL, integrationBaseRevision)
 	if err := props.SetBuildInputProperty(build, "integration_base_revision", integrationBaseRevision); err != nil {
 		return integrationDir, err
 	}
