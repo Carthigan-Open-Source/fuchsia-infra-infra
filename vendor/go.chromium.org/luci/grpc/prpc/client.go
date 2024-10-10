@@ -28,24 +28,24 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sync/semaphore"
-
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/golang/protobuf/proto"
+	"golang.org/x/sync/semaphore"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
-	"google.golang.org/protobuf/types/known/anypb"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
+
 	"go.chromium.org/luci/grpc/grpcutil"
+	"go.chromium.org/luci/grpc/prpc/prpcpb"
 )
 
 const (
@@ -66,18 +66,21 @@ const (
 	// The single value should match regexp `\d+[HMSmun]`.
 	HeaderTimeout = "X-Prpc-Grpc-Timeout"
 
-	// DefaultMaxContentLength is the default maximum content length (in bytes)
-	// for a Client. It is 32MiB.
-	DefaultMaxContentLength = 32 * 1024 * 1024
+	// HeaderMaxResponseSize is HTTP request header with the maximum response
+	// size the client will accept.
+	HeaderMaxResponseSize = "X-Prpc-Max-Response-Size"
+
+	// DefaultMaxResponseSize is the default maximum response size (in bytes)
+	// the client is willing to read from the server.
+	//
+	// It is 32MiB minus 32KiB. Its value is picked to fit into Appengine response
+	// size limits (taking into account potential overhead on headers).
+	DefaultMaxResponseSize = 32*1024*1024 - 32*1024
 )
 
 var (
 	// DefaultUserAgent is default User-Agent HTTP header for pRPC requests.
-	DefaultUserAgent = "pRPC Client 1.4"
-
-	// ErrResponseTooBig is returned by Call when the Response's body size exceeds
-	// the Client's MaxContentLength limit.
-	ErrResponseTooBig = status.Error(codes.Unavailable, "prpc: response too big")
+	DefaultUserAgent = "pRPC Client 1.5"
 
 	// ErrNoStreamingSupport is returned if a pRPC client is used to start a
 	// streaming RPC. They are not supported.
@@ -98,12 +101,18 @@ type Client struct {
 	// If non-positive, defaults to 256.
 	ErrBodySize int
 
-	// MaxContentLength, if > 0, is the maximum content length, in bytes, that a
-	// pRPC is willing to read from the server. If a larger content length is
-	// present in the response, ErrResponseTooBig will be returned.
+	// MaxResponseSize, if > 0, is the maximum response size, in bytes, that a
+	// pRPC client is willing to read from the server. If a larger response is
+	// sent by the server, the client will return UNAVAILABLE error with some
+	// additional details attached (use ProtocolErrorDetails to extract them
+	// from a gRPC error).
 	//
-	// If <= 0, DefaultMaxContentLength will be used.
-	MaxContentLength int
+	// This value is also sent to the server in a request header. The server MAY
+	// use it to skip sending too big response. Instead the server will reply
+	// with the same sort of UNAVAILABLE error (with details attached as well).
+	//
+	// If <= 0, DefaultMaxResponseSize will be used.
+	MaxResponseSize int
 
 	// MaxConcurrentRequests, if > 0, limits how many requests to the server can
 	// execute at the same time. If 0 (default), there's no limit.
@@ -243,26 +252,7 @@ func (c *Client) Call(ctx context.Context, serviceName, methodName string, in, o
 	if err != nil {
 		return err
 	}
-
-	switch options.outFormat {
-	case FormatBinary:
-		err = proto.Unmarshal(resp, out)
-	case FormatJSONPB:
-		// We AllowUnknownFields because otherwise all prpc clients become tightly
-		// coupled to the server implementation and will break with codes.Internal
-		// when the server adds a new field to the response.
-		//
-		// We presume here that decoding a partial response will be easier to
-		// recover from in a deployment scenario than breaking all callers.
-		err = (&jsonpb.Unmarshaler{AllowUnknownFields: true}).Unmarshal(bytes.NewReader(resp), out)
-	default:
-		err = errors.Reason("unsupported outFormat: %s", options.outFormat).Err()
-	}
-	if err != nil {
-		return status.Errorf(codes.Internal, "prpc: failed to unmarshal the response: %s", err)
-	}
-
-	return nil
+	return unmarshalMessage(resp, out, options.outFormat, "the response")
 }
 
 // CallWithFormats is like Call, but sends and returns raw data without
@@ -303,6 +293,17 @@ func (c *Client) call(ctx context.Context, options *Options, in []byte) ([]byte,
 	err = retry.Retry(ctx, transient.Only(options.Retry), func() (err error) {
 		// Note: `buf` is reset inside, it is safe to reuse it across attempts.
 		contentType, err = c.attemptCall(ctx, options, req, buf)
+		if err == nil {
+			return
+		}
+		// Do not retry on some protocol errors, regardless of the status code.
+		if details := ProtocolErrorDetails(err); details != nil {
+			switch details.Error.(type) {
+			// Retying is unlikely to reduce the response size.
+			case *prpcpb.ErrorDetails_ResponseTooBig:
+				return
+			}
+		}
 		// Retry on regular transient errors and on per-RPC deadline. If this is
 		// a global deadline (i.e. `ctx` expired), the retry loop will just exit.
 		return grpcutil.WrapIfTransientOr(err, codes.DeadlineExceeded)
@@ -466,8 +467,8 @@ func (c *Client) attemptCall(ctx context.Context, options *Options, req *http.Re
 		defer func() {
 			// Drain the body before closing it to enable HTTP connection reuse. This
 			// is all best effort cleanup, don't check errors.
-			io.Copy(io.Discard, res.Body)
-			res.Body.Close()
+			_, _ = io.Copy(io.Discard, res.Body)
+			_ = res.Body.Close()
 		}()
 	}
 	if c.testPostHTTP != nil {
@@ -495,33 +496,43 @@ func (c *Client) attemptCall(ctx context.Context, options *Options, req *http.Re
 		*options.resTrailerMetadata = md
 	}
 
-	// Read the RPC status (perhaps with details). This is nil on success.
-	err = c.readStatus(res, buf)
+	// Read the RPC status (perhaps with details). This is nil on success. Note
+	// that errors always have "text/plain" response Content-Type, so we can't
+	// rely on this header to know how to deserialize status details. Instead
+	// expect details to be encoded based on the "Accept" header in the request
+	// (which is the same as outFormat).
+	err = c.readStatus(res, buf, options.outFormat)
 
 	return res.Header.Get("Content-Type"), err
+}
+
+// maxResponseSize is a maximum length of the uncompressed response to read.
+func (c *Client) maxResponseSize() int64 {
+	if c.MaxResponseSize <= 0 {
+		return DefaultMaxResponseSize
+	}
+	return int64(c.MaxResponseSize)
 }
 
 // readResponseBody copies the response body into dest.
 //
 // Returns gRPC errors. If the response body size exceeds the limits or the
-// declared size, returns ErrResponseTooBig (which is also a gRPC error).
+// declared size, returns UNAVAILABLE grpc error with ResponseTooBig error
+// in the details.
 func (c *Client) readResponseBody(ctx context.Context, dest *bytes.Buffer, r *http.Response) error {
-	limit := c.MaxContentLength
-	if limit <= 0 {
-		limit = DefaultMaxContentLength
-	}
+	limit := c.maxResponseSize()
 
 	dest.Reset()
 	if l := r.ContentLength; l > 0 {
-		if l > int64(limit) {
+		if l > limit {
 			logging.Errorf(ctx, "ContentLength header exceeds response body limit: %d > %d.", l, limit)
-			return ErrResponseTooBig
+			return errResponseTooBig(l, limit)
 		}
-		limit = int(l)
-		dest.Grow(limit)
+		limit = l
+		dest.Grow(int(limit))
 	}
 
-	limitedBody := io.LimitReader(r.Body, int64(limit))
+	limitedBody := io.LimitReader(r.Body, limit)
 	if _, err := dest.ReadFrom(limitedBody); err != nil {
 		return status.Errorf(codeForErr(err), "prpc: reading response: %s", err)
 	}
@@ -531,7 +542,7 @@ func (c *Client) readResponseBody(ctx context.Context, dest *bytes.Buffer, r *ht
 	var probeB [1]byte
 	if n, err := r.Body.Read(probeB[:]); n > 0 || err != io.EOF {
 		logging.Errorf(ctx, "Response body limit %d exceeded.", limit)
-		return ErrResponseTooBig
+		return errResponseTooBig(0, limit)
 	}
 
 	return nil
@@ -555,7 +566,7 @@ func codeForErr(err error) codes.Code {
 // readStatus retrieves the detailed status from the response.
 //
 // Puts it into a status.New(...).Err() error.
-func (c *Client) readStatus(r *http.Response, bodyBuf *bytes.Buffer) error {
+func (c *Client) readStatus(r *http.Response, bodyBuf *bytes.Buffer, respFmt Format) error {
 	codeHeader := r.Header.Get(HeaderGRPCCode)
 	if codeHeader == "" {
 		if r.StatusCode >= 500 {
@@ -589,8 +600,10 @@ func (c *Client) readStatus(r *http.Response, bodyBuf *bytes.Buffer) error {
 		Code:    int32(code),
 		Message: strings.TrimSuffix(c.readErrorMessage(bodyBuf), "\n"),
 	}
-	if sp.Details, err = c.readStatusDetails(r); err != nil {
-		return err
+	if details := r.Header[HeaderStatusDetail]; len(details) != 0 {
+		if sp.Details, err = parseStatusDetails(details, respFmt); err != nil {
+			return err
+		}
 	}
 	return status.FromProto(sp).Err()
 }
@@ -614,15 +627,10 @@ func (c *Client) readErrorMessage(bodyBuf *bytes.Buffer) string {
 	return string(ret)
 }
 
-// readStatusDetails reads google.rpc.Status.details from the response headers.
+// parseStatusDetails parses headers with google.rpc.Status.details.
 //
 // Returns gRPC errors.
-func (c *Client) readStatusDetails(r *http.Response) ([]*anypb.Any, error) {
-	values := r.Header[HeaderStatusDetail]
-	if len(values) == 0 {
-		return nil, nil
-	}
-
+func parseStatusDetails(values []string, respFmt Format) ([]*anypb.Any, error) {
 	ret := make([]*anypb.Any, len(values))
 	var buf []byte
 	for i, v := range values {
@@ -637,13 +645,38 @@ func (c *Client) readStatusDetails(r *http.Response) ([]*anypb.Any, error) {
 		}
 
 		msg := &anypb.Any{}
-		if err := proto.Unmarshal(buf[:n], msg); err != nil {
-			return nil, status.Errorf(codes.Internal, "prpc: failed to unmarshal status detail: %s", err)
+		if err := unmarshalMessage(buf[:n], msg, respFmt, "the status details header"); err != nil {
+			return nil, err
 		}
 		ret[i] = msg
 	}
 
 	return ret, nil
+}
+
+// unmarshalMessage unmarshals the message encoded in the given format.
+//
+// Returns gRPC errors.
+func unmarshalMessage(blob []byte, out proto.Message, format Format, what string) error {
+	var err error
+	switch format {
+	case FormatBinary:
+		err = proto.Unmarshal(blob, out)
+	case FormatJSONPB:
+		// We AllowUnknownFields because otherwise all prpc clients become tightly
+		// coupled to the server implementation and will break with codes.Internal
+		// when the server adds a new field to the response.
+		//
+		// We presume here that decoding a partial response will be easier to
+		// recover from in a deployment scenario than breaking all callers.
+		err = (&jsonpb.Unmarshaler{AllowUnknownFields: true}).Unmarshal(bytes.NewReader(blob), out)
+	default:
+		err = errors.Reason("unsupported response format: %s", format).Err()
+	}
+	if err != nil {
+		return status.Errorf(codes.Internal, "prpc: failed to unmarshal %s: %s", what, err)
+	}
+	return nil
 }
 
 // prepareRequest creates an HTTP request for an RPC.
@@ -653,9 +686,9 @@ func (c *Client) readStatusDetails(r *http.Response) ([]*anypb.Any, error) {
 func (c *Client) prepareRequest(options *Options, md metadata.MD, requestMessage []byte) (*http.Request, error) {
 	// Convert metadata into HTTP headers in canonical form (i.e. Title-Case).
 	// Extract Host header, it is special and must be passed via
-	// http.Request.Host. Preallocate 5 more slots (for 4 headers below and for
+	// http.Request.Host. Preallocate 6 more slots (for 5 headers below and for
 	// the RPC deadline header).
-	headers := make(http.Header, len(md)+5)
+	headers := make(http.Header, len(md)+6)
 	if err := metaIntoHeaders(md, headers); err != nil {
 		return nil, status.Errorf(codes.Internal, "prpc: headers: %s", err)
 	}
@@ -666,6 +699,9 @@ func (c *Client) prepareRequest(options *Options, md metadata.MD, requestMessage
 	headers.Set("Content-Type", options.inFormat.MediaType())
 	headers.Set("Accept", options.outFormat.MediaType())
 	headers.Set("User-Agent", options.UserAgent)
+
+	// This tells the server to give up sending very large responses.
+	headers.Set(HeaderMaxResponseSize, strconv.FormatInt(c.maxResponseSize(), 10))
 
 	body := requestMessage
 	if c.EnableRequestCompression && len(requestMessage) > gzipThreshold {

@@ -49,14 +49,15 @@ func (r *runImpl) Run(a subcommands.Application, args []string, env subcommands.
 	return 0
 }
 
+var props = build.RegisterSplitProperty[*ftxproto.InputProperties, *ftxproto.OutputProperties]("")
+
 func (r *runImpl) luciexeInit() {
-	buildInput := &ftxproto.InputProperties{}
-	buildOutput := &ftxproto.OutputProperties{}
-	var writeOutputProps func(*ftxproto.OutputProperties)
-	build.Main(buildInput, &writeOutputProps, nil, func(bbCtx context.Context, extraArgs []string, state *build.State) error {
-		state.SetSummaryMarkdown(buildInput.Name)
+	build.Main(func(bbCtx context.Context, extraArgs []string, state *build.State) error {
 		ctx := context.Background()
-		defer writeOutputProps(buildOutput)
+		buildInput := props.GetInput(bbCtx)
+		buildOutput := &ftxproto.OutputProperties{}
+		defer props.SetOutput(bbCtx, buildOutput)
+		state.SetSummaryMarkdown(buildInput.Name)
 		swarming, err := r.authenticateStep(ctx, bbCtx, buildInput)
 		if err != nil {
 			err = fmt.Errorf("authenticateStep: %v", err)

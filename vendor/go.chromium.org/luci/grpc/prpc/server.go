@@ -23,11 +23,11 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/golang/protobuf/proto"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -42,12 +42,22 @@ var (
 	// Describes the default permitted headers for cross-origin requests.
 	//
 	// It explicitly includes a subset of the default CORS-safelisted request
-	// headers that are relevant to RPCs, as well as "Authorization" header.
+	// headers that are relevant to RPCs, as well as "Authorization" header plus
+	// some headers used in the pRPC protocol.
 	//
 	// Custom AccessControl implementations may allow more headers.
 	//
 	// See https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_request_header
-	allowHeaders = strings.Join([]string{"Origin", "Content-Type", "Accept", "Authorization"}, ", ")
+	allowHeaders = strings.Join([]string{
+		"Origin",
+		"Content-Type",
+		"Accept",
+		"Authorization",
+		HeaderTimeout,
+		HeaderMaxResponseSize,
+	}, ", ")
+
+	// What HTTP verbs are allowed for cross-origin requests.
 	allowMethods = strings.Join([]string{"OPTIONS", "POST"}, ", ")
 
 	// allowPreflightCacheAgeSecs is the amount of time to enable the browser to
@@ -57,8 +67,28 @@ var (
 	allowPreflightCacheAgeSecs = "600"
 
 	// exposeHeaders lists the non-standard response headers that are exposed to
-	// client that make cross-origin calls.
-	exposeHeaders = strings.Join([]string{HeaderGRPCCode}, ", ")
+	// clients that make cross-origin calls.
+	exposeHeaders = strings.Join([]string{
+		HeaderGRPCCode,
+		HeaderStatusDetail,
+	}, ", ")
+)
+
+// DefaultMaxRequestSize is the default maximum request size (in bytes)
+// the server is willing to read from the client.
+const DefaultMaxRequestSize = 64 * 1024 * 1024
+
+// ResponseCompression controls how the server compresses responses.
+//
+// See Server doc for details.
+type ResponseCompression string
+
+// Possible values for ResponseCompression.
+const (
+	CompressDefault ResponseCompression = "" // same as "never"
+	CompressNever   ResponseCompression = "never"
+	CompressAlways  ResponseCompression = "always"
+	CompressNotJSON ResponseCompression = "not JSON"
 )
 
 // AccessControlDecision describes how to handle a cross-origin request.
@@ -97,8 +127,7 @@ type AccessControlDecision struct {
 	// AllowHeaders is a list of request headers that a cross-origin request is
 	// allowed to have.
 	//
-	// Extends the default list of allowed headers, which is: "Accept",
-	// "Authorization", "Content-Type", Origin".
+	// Extends the default list of allowed headers.
 	//
 	// Use this option if the authentication interceptor checks some custom
 	// headers.
@@ -170,17 +199,54 @@ type Server struct {
 	// invoke handler to complete the RPC.
 	UnaryServerInterceptor grpc.UnaryServerInterceptor
 
-	// EnableResponseCompression allows the server to compress responses if they
-	// are larger than a certain threshold.
+	// ResponseCompression controls how the server compresses responses.
 	//
-	// If false (default), responses are never compressed.
+	// It applies only to eligible responses. A response is eligible for
+	// compression if the client sends "Accept-Encoding: gzip" request header
+	// (default for all Go clients, including the standard pRPC client) and
+	// the response size is larger than a certain threshold.
 	//
-	// If true and the client sends "Accept-Encoding: gzip" (default for all Go
-	// clients), responses larger than a certain threshold will be compressed.
+	// If ResponseCompression is CompressNever or CompressDefault, responses are
+	// never compressed. This is a conservative default (since the server
+	// generally doesn't know the trade off between CPU and network in the
+	// environment it runs in and assumes network is cheaper; in particular this
+	// situation is realized when the server is running on the localhost network).
+	//
+	// If ResponseCompression is CompressAlways, eligible responses are always
+	// compressed.
+	//
+	// If ResponseCompression is CompressNotJSON, only eligible responses that
+	// do **not** use JSON encoding will be compressed. JSON responses are left
+	// uncompressed at this layer. This is primarily added for the Appengine
+	// environment: GAE runtime compresses JSON responses on its own already,
+	// presumably using a more efficient compressor (C++ and all). Note that the
+	// client will see all eligible responses compressed (JSON ones will be
+	// compressed by the GAE, and non-JSON ones will be compressed by the pRPC
+	// server).
+	//
+	// A compressed response is accompanied by "Content-Encoding: gzip" response
+	// header, telling the client that it should decompress it.
 	//
 	// The request compression is configured independently on the client. The
 	// server always accepts compressed requests.
-	EnableResponseCompression bool
+	ResponseCompression ResponseCompression
+
+	// MaxRequestSize is how many bytes the server will read from the request body
+	// before rejecting it as too big.
+	//
+	// This is a protection against OOMing the server by big requests.
+	//
+	// When using request compression the limit is checked twice: when reading
+	// the original compressed request, and when decompressing it. Checking the
+	// decompressed request size is done to to prevent attacks like "zip bombs"
+	// where very small payloads decompress to enormous buffer sizes.
+	//
+	// Note that some environments impose their own request size limits. In
+	// particular, AppEngine and Cloud Run (but only when using HTTP/1), have
+	// a 32MiB request size limit.
+	//
+	// If <= 0, DefaultMaxRequestSize will be used.
+	MaxRequestSize int
 
 	mu        sync.RWMutex
 	services  map[string]*service
@@ -252,7 +318,32 @@ func (s *Server) InstallHandlers(r *router.Router, base router.MiddlewareChain) 
 	r.OPTIONS("/prpc/:service/:method", base, s.handleOPTIONS)
 }
 
-// handle handles RPCs.
+// maxRequestSize is a limit on the request size pre and post decompression.
+func (s *Server) maxRequestSize() int {
+	if s.MaxRequestSize > 0 {
+		return s.MaxRequestSize
+	}
+	return DefaultMaxRequestSize
+}
+
+// maxBytesReader wraps `r` with a reader that reads up to a maximum allowed
+// request size.
+//
+// When the limit is reached, it marks the request connection as "faulty" to
+// close it as soon as the response is written. Note that `w` must be an actual
+// http.Server's ResponseWriter for this to work (http.MaxBytesReader uses
+// special private API inside).
+func (s *Server) maxBytesReader(w http.ResponseWriter, r io.ReadCloser) io.ReadCloser {
+	// If `r` is a *reproducingReader, then we have applied the limit already.
+	// Applying it twice may do weird things to `w`.
+	if _, replaced := r.(*reproducingReader); replaced {
+		return r
+	}
+	return http.MaxBytesReader(w, r, int64(s.maxRequestSize()))
+}
+
+// handlePOST handles POST requests with pRPC messages.
+//
 // See https://godoc.org/go.chromium.org/luci/grpc/prpc#hdr-Protocol
 // for pRPC protocol.
 func (s *Server) handlePOST(c *router.Context) {
@@ -269,17 +360,24 @@ func (s *Server) handlePOST(c *router.Context) {
 			if originalReader != nil {
 				panic("the body callback should not be called more than once")
 			}
+			// Read as many bytes as we can (all of them if there's no IO errors).
+			body, err := io.ReadAll(s.maxBytesReader(c.Writer, c.Request.Body))
+			// Replace c.Request.Body with a reader that reproduces whatever we just
+			// read, including the final error (if any). That way this IO error will
+			// correctly be handled later (regardless if the override happens or not).
 			originalReader = c.Request.Body
-			body, err := io.ReadAll(originalReader)
+			c.Request.Body = &reproducingReader{r: bytes.NewReader(body), eofErr: err}
 			if err != nil {
 				return err
 			}
-			err = readMessage(bytes.NewReader(body), c.Request.Header, msg, s.HackFixFieldMasksForJSON)
-			if err != nil {
-				return err
-			}
-			c.Request.Body = io.NopCloser(bytes.NewReader(body))
-			return nil
+			// Try to decode the request body as an RPC message.
+			return readMessage(
+				bytes.NewReader(body),
+				c.Request.Header,
+				msg,
+				s.maxRequestSize(),
+				s.HackFixFieldMasksForJSON,
+			)
 		}
 
 		// This will potentially call `decode` inside.
@@ -295,7 +393,7 @@ func (s *Server) handlePOST(c *router.Context) {
 
 		switch {
 		case err != nil:
-			writeError(c.Request.Context(), c.Writer, requestReadErr(err, "failed to perform the override check"), FormatText)
+			writeError(c.Request.Context(), c.Writer, requestReadErr(err, "the override check"), FormatText)
 			return
 		case stop:
 			return
@@ -319,20 +417,52 @@ func (s *Server) handlePOST(c *router.Context) {
 			"method %q in service %q is not implemented",
 			methodName, serviceName)
 	default:
-		s.call(c, service, method, &res)
+		s.parseAndCall(c, service, method, &res)
 	}
 
-	if res.err != nil {
-		writeError(c.Request.Context(), c.Writer, res.err, res.fmt)
-		return
+	// Ignore client's gzip preference if the server doesn't want to do
+	// compression for this particular request.
+	if res.acceptsGZip {
+		switch s.ResponseCompression {
+		case CompressAlways:
+			res.acceptsGZip = true
+		case CompressNotJSON:
+			res.acceptsGZip = res.fmt != FormatJSONPB
+		default:
+			res.acceptsGZip = false
+		}
 	}
 
-	writeMessage(c.Request.Context(), c.Writer, res.out, res.fmt, s.EnableResponseCompression && res.acceptsGZip)
+	writeResponse(c.Request.Context(), c.Writer, &res)
 }
 
 func (s *Server) handleOPTIONS(c *router.Context) {
 	s.setAccessControlHeaders(c, true)
 	c.Writer.WriteHeader(http.StatusOK)
+}
+
+// reproducingReader returns all of `r` but then fails with `eofErr` instead of
+// io.EOF.
+//
+// This makes it reproduce a potentially faulty io.Reader from the original
+// request.
+type reproducingReader struct {
+	r      *bytes.Reader
+	eofErr error
+}
+
+func (r *reproducingReader) Read(p []byte) (n int, err error) {
+	n, err = r.r.Read(p)
+	if err == io.EOF {
+		if r.eofErr != nil {
+			err = r.eofErr
+		}
+	}
+	return
+}
+
+func (r *reproducingReader) Close() error {
+	return nil
 }
 
 var requestContextKey = "context key with *requestContext"
@@ -358,10 +488,11 @@ func SetHeader(ctx context.Context, md metadata.MD) error {
 }
 
 type response struct {
-	out         proto.Message
-	fmt         Format
-	acceptsGZip bool
-	err         error
+	out             proto.Message
+	fmt             Format
+	acceptsGZip     bool
+	maxResponseSize int64 // 0 => no limit
+	err             error
 }
 
 func (s *Server) lookup(serviceName, methodName string) (override Override, service *service, method grpc.MethodDesc, methodFound bool) {
@@ -378,12 +509,29 @@ func (s *Server) lookup(serviceName, methodName string) (override Override, serv
 	return
 }
 
-func (s *Server) call(c *router.Context, service *service, method grpc.MethodDesc, r *response) {
+func (s *Server) parseAndCall(c *router.Context, service *service, method grpc.MethodDesc, r *response) {
 	var perr *protocolError
 	r.fmt, perr = responseFormat(c.Request.Header.Get(headerAccept))
 	if perr != nil {
 		r.err = perr
 		return
+	}
+
+	var err error
+	if r.acceptsGZip, err = acceptsGZipResponse(c.Request.Header); err != nil {
+		r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad Accept header: %s", err)
+		return
+	}
+
+	if val := c.Request.Header.Get(HeaderMaxResponseSize); val != "" {
+		r.maxResponseSize, err = strconv.ParseInt(val, 10, 64)
+		if err == nil && r.maxResponseSize <= 0 {
+			err = fmt.Errorf("must be positive")
+		}
+		if err != nil {
+			r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad %s value %q: %s", HeaderMaxResponseSize, val, err)
+			return
+		}
 	}
 
 	methodCtx, cancelFunc, err := parseHeader(c.Request.Context(), c.Request.Header, c.Request.Host)
@@ -392,11 +540,6 @@ func (s *Server) call(c *router.Context, service *service, method grpc.MethodDes
 		return
 	}
 	defer cancelFunc()
-
-	if r.acceptsGZip, err = acceptsGZipResponse(c.Request.Header); err != nil {
-		r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad Accept headers: %s", err)
-		return
-	}
 
 	methodCtx = context.WithValue(methodCtx, &requestContextKey, &requestContext{header: c.Writer.Header()})
 
@@ -412,7 +555,13 @@ func (s *Server) call(c *router.Context, service *service, method grpc.MethodDes
 		if in == nil {
 			return status.Errorf(codes.Internal, "input message is nil")
 		}
-		return readMessage(c.Request.Body, c.Request.Header, in.(proto.Message), s.HackFixFieldMasksForJSON)
+		return readMessage(
+			s.maxBytesReader(c.Writer, c.Request.Body),
+			c.Request.Header,
+			in.(proto.Message),
+			s.maxRequestSize(),
+			s.HackFixFieldMasksForJSON,
+		)
 	}, s.UnaryServerInterceptor)
 
 	switch {
