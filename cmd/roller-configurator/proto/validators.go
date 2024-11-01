@@ -56,9 +56,32 @@ func (s *GitSubmodule) Validate(ctx context.Context, repoRoot string) error {
 }
 
 func (c *CipdPackages) Validate(ctx context.Context, repoRoot string) error {
-	for i := 0; i < len(c.EnsureFiles); i++ {
-		if _, err := os.Stat(filepath.Join(repoRoot, c.EnsureFiles[i].Path)); err != nil {
-			return fmt.Errorf("no such file: %s", c.EnsureFiles[i].Path)
+	for _, f := range c.EnsureFiles {
+		absPath := filepath.Join(repoRoot, f.Path)
+		b, err := os.ReadFile(absPath)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("no such file: %s", f.Path)
+			}
+			return err
+		}
+
+		// Check that each package is indeed specified in the ensure file.
+		ensureFileLines := strings.Split(string(b), "\n")
+		for _, pkg := range f.Packages {
+			found := false
+			for _, line := range ensureFileLines {
+				// Packages in ensure files are specified in lines of the form
+				// "package version", i.e. the package name and its pinned
+				// version separated by a space.
+				if strings.HasPrefix(line, pkg+" ") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("no such package %q in ensure file %s", pkg, f.Path)
+			}
 		}
 	}
 	if c.DepName == "" {

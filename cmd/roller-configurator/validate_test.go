@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.fuchsia.dev/infra/cmd/roller-configurator/proto"
@@ -86,7 +87,10 @@ func TestValidate_valid(t *testing.T) {
 				},
 			},
 			files: map[string]string{
-				"path/to/cipd.ensure": ``,
+				"path/to/cipd.ensure": strings.Join([]string{
+					"package1 version:1",
+					"package2 version:2",
+				}, "\n"),
 			},
 		},
 		{
@@ -304,6 +308,33 @@ func TestValidate_invalid(t *testing.T) {
 				},
 			},
 			err: "no such file: path/to/cipd.ensure",
+		},
+		{
+			name: "invalid package in CIPD ensure file",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_CipdPackages{CipdPackages: &proto.CipdPackages{
+							EnsureFiles: []*proto.CipdPackages_EnsureFile{
+								{Path: "path/to/cipd.ensure",
+									Packages: []string{
+										"package/valid",
+										"package/invalid",
+									},
+								},
+							},
+							Ref: "foo",
+						}},
+					},
+				},
+			},
+			files: map[string]string{
+				"path/to/cipd.ensure": strings.Join([]string{
+					"package/other version:1",
+					"package/valid version:1",
+				}, "\n"),
+			},
+			err: `no such package "package/invalid" in ensure file path/to/cipd.ensure`,
 		},
 		{
 			name: "missing jiri project manifest",
