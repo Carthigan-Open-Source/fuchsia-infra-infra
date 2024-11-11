@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/google/subcommands"
+	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 )
 
@@ -18,5 +19,8 @@ func main() {
 	flag.Parse()
 
 	ctx := gologger.StdConfig.Use(context.Background())
+	// This tool is primarily intended to run in infrastructure, so verbose
+	// logging is a sensible default.
+	ctx = logging.SetLevel(ctx, logging.Debug)
 	os.Exit(int(subcommands.Execute(ctx)))
 }
