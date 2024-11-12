@@ -29,7 +29,7 @@ type IssueTracker struct {
 }
 
 // Issue represents the body of the request/response for creating new issues.
-// The full schema can be found at https://go/issuetracker.proto.
+// The full schema can be found at http://go/issuetracker.proto.
 type Issue struct {
 	IssueID      string       `json:"issueId,omitempty"`
 	IssueState   IssueState   `json:"issueState"`
@@ -99,9 +99,9 @@ func (m *IssueTracker) AddIssue(issue Issue) (Issue, error) {
 // Modify the issue with the values in the ModifyIssueRequest using the API
 // linked below.
 // https://developers.google.com/issue-tracker/public/rest/v1/issues/modify
-func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueId string) (Issue, error) {
+func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueID int) (Issue, error) {
 	modifiedIssue := Issue{}
-	url := fmt.Sprintf("%s/%s:modify", issuesURL, issueId)
+	url := fmt.Sprintf("%s/%d:modify", issuesURL, issueID)
 
 	callback := func(resp []byte) error {
 		if err := json.Unmarshal(resp, &modifiedIssue); err != nil {
@@ -117,9 +117,9 @@ func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueId string) (
 
 // Fetch the issue using its issue id using the API linked below.
 // https://developers.google.com/issue-tracker/public/rest/v1/issues/get
-func (m *IssueTracker) GetIssue(issueId string) (Issue, error) {
+func (m *IssueTracker) GetIssue(issueID int) (Issue, error) {
 	issue := Issue{}
-	url := fmt.Sprintf("%s/%s", issuesURL, issueId)
+	url := fmt.Sprintf("%s/%d", issuesURL, issueID)
 
 	callback := func(resp []byte) error {
 		if err := json.Unmarshal(resp, &issue); err != nil {
