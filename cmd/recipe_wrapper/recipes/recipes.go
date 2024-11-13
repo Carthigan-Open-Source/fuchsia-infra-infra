@@ -58,12 +58,6 @@ type Checkout interface {
 	// LuciexeCommand returns a command that will run the recipes as a LUCI
 	// executable.
 	LuciexeCommand() ([]string, error)
-	// Repo returns the Git repo that these recipes were downloaded from.
-	// Returns an empty string if unknown.
-	Repo() string
-	// SHA1 returns the Git SHA1 that these recipes were found at.
-	// Returns an empty string if unknown.
-	SHA1() string
 }
 
 // bundle represents a recipe bundle directory downloaded from CAS and
@@ -75,20 +69,15 @@ type bundle struct {
 func (r *bundle) LuciexeCommand() ([]string, error) {
 	return []string{filepath.Join(r.dir, "luciexe")}, nil
 }
-func (*bundle) Repo() string { return "" }
-func (*bundle) SHA1() string { return "" }
 
 // Repo represents a recipe repository downloaded from Git.
 type Repo struct {
-	dir, repo, sha1 string
+	dir string
 }
 
 func (r *Repo) LuciexeCommand() ([]string, error) {
 	return pyCommand(r.dir, "luciexe")
 }
-
-func (r *Repo) Repo() string { return r.repo }
-func (r *Repo) SHA1() string { return r.sha1 }
 
 // SetUp processes the build input to determine which version of recipes
 // to use (possibly from CAS rather than from Git if run by a led job) and
@@ -219,14 +208,13 @@ func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integratio
 		return &bundle{dir: recipesDir}, nil
 	}
 
-	input, err := checkout(ctx, build, recipesRemote, integrationDir, recipesDir)
-	if err != nil {
+	if err := checkout(ctx, build, recipesRemote, integrationDir, recipesDir); err != nil {
 		return nil, err
 	}
 	if err := fetchDeps(ctx, recipesDir); err != nil {
 		return nil, err
 	}
-	return &Repo{dir: recipesDir, repo: recipesRemote, sha1: input.GitilesCommit.Id}, nil
+	return &Repo{dir: recipesDir}, nil
 }
 
 // checkout resolves the recipe version to check out, then checks out the
@@ -235,15 +223,15 @@ func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integratio
 // build input.
 // Otherwise, checkout at the revision specified by Build.Input.Properties.
 // The input resolved and used is returned.
-func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, integrationDir, recipesDir string) (*buildbucketpb.Build_Input, error) {
+func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, integrationDir, recipesDir string) error {
 	recipesURL, err := url.Parse(remote)
 	if err != nil {
-		return nil, fmt.Errorf("could not parse URL %s", remote)
+		return fmt.Errorf("could not parse URL %s", remote)
 	}
 	var input *buildbucketpb.Build_Input
 	hasRecipeChange, err := rbc.HasRepoChange(build.Input, recipesRemote)
 	if err != nil {
-		return nil, fmt.Errorf("could not determine whether build input has recipe change: %w", err)
+		return fmt.Errorf("could not determine whether build input has recipe change: %w", err)
 	}
 	if hasRecipeChange {
 		input = build.Input
@@ -251,12 +239,12 @@ func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, in
 		// Use the recipe version from the checkout integrationDir.
 		manifestXML, err := os.Open(filepath.Join(integrationDir, recipesManifest))
 		if err != nil {
-			return nil, fmt.Errorf("failed to read recipes manifest file: %s: %w", filepath.Join(integrationDir, recipesManifest), err)
+			return fmt.Errorf("failed to read recipes manifest file: %s: %w", filepath.Join(integrationDir, recipesManifest), err)
 		}
 		defer manifestXML.Close()
 		proj, err := manifest.ResolveRecipesProject(manifestXML, recipesRemote)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		input = &buildbucketpb.Build_Input{
 			GitilesCommit: &buildbucketpb.GitilesCommit{
@@ -270,9 +258,9 @@ func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, in
 	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
 	defer cancel()
 	if err := infracheckout.Checkout(tctx, input, *recipesURL, "", recipesDir); err != nil {
-		return nil, fmt.Errorf("failed to checkout recipes repo: %w", err)
+		return fmt.Errorf("failed to checkout recipes repo: %w", err)
 	}
-	return input, nil
+	return nil
 }
 
 // fetchDeps runs `recipes.py fetch`, which checks out all recipe git
