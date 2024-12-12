@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/maruel/subcommands"
 
@@ -57,7 +58,15 @@ func (c *budgetsRun) main() error {
 	if err != nil {
 		return err
 	}
-	for component, metadata := range binarySizes {
+
+	// Iterate over the sizes in sorted order of the component name.
+	components := make([]string, 0, len(binarySizes))
+	for c, _ := range binarySizes {
+		components = append(components, c)
+	}
+	sort.Strings(components)
+	for _, component := range components {
+		metadata := binarySizes[component]
 		if metadata.Size > metadata.Budget {
 			return fmt.Errorf("%q size exceeds budget by %d bytes", component, metadata.Size-metadata.Budget)
 		}
