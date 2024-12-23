@@ -100,6 +100,8 @@ func (r *runImpl) authenticateStep(ctx context.Context, bbCtx context.Context, b
 	}
 	cas, err := NewCAS(ctx, r.parsedAuthOpts, instance(buildInput))
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "You need to login first by running:\n")
+		fmt.Fprintf(os.Stderr, "  luci-auth login -scopes %q\n", "https://www.googleapis.com/auth/userinfo.email")
 		return nil, fmt.Errorf("NewCAS: %v", err)
 	}
 	swarming, err := NewSwarming(httpClient, instance(buildInput), cas)

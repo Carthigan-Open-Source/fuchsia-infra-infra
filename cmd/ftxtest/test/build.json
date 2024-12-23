@@ -2,19 +2,21 @@
     "input": {
         "properties": {
             "name": "hello_swarming_test",
-            "external": false,
             "metadata": {
-                "GUITAR_SPONGE_ID": "5f43313e-bacf-4fcc-b53d-49cf095ba36c"
+                "GUITAR_SPONGE_ID": "4cbc908e-592b-4c8a-8b77-feafc24f8667"
             },
-            "input_artifacts_digest": "716fd6c1f0d7415222c338124e0c21d7db744f6350534e934d495334f6dcf965/83",
+            "input_artifacts_digest": "5c18e0cb22d13ef6d66b45a0bfdf22dc1825511e3f1e15575310730546674bc3/83",
             "target_dimensions": {
                 "pool": "fuchsia.dev.tests",
                 "device_type": "Sherlock"
             },
-            "cipd_packages": [],
+            "summary_path": "out/test.outputs/summary.json",
             "test": {
                 "host": {
-                    "command": ["turquoise/infra/foundation/go/ftxclient/examples/hello_swarming/hello_swarming"],
+                    "command": [
+                        "turquoise/infra/foundation/go/ftxclient/builddefs/g3_test_setup.sh",
+                        "turquoise/infra/foundation/go/ftxclient/examples/hello_swarming/hello_swarming"
+                    ],
                     "env": {
                         "foo": "bar"
                     }
