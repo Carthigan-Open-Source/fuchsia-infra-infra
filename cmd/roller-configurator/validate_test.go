@@ -109,6 +109,27 @@ func TestValidate_valid(t *testing.T) {
 					},
 				},
 				DefaultCheckoutJiriManifest: "manifest",
+				DefaultNotifyEmails: []string{
+					"default@example.com",
+				},
+			},
+			files: filesWithJiriManifest,
+		},
+		{
+			name: "jiri project with default notify emails",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_JiriProject{JiriProject: &proto.JiriProject{
+							Manifest: "path/to/jiri_manifest",
+							Project:  "foo-project",
+						}},
+					},
+				},
+				DefaultCheckoutJiriManifest: "manifest",
+				DefaultNotifyEmails: []string{
+					"default@example.com",
+				},
 			},
 			files: filesWithJiriManifest,
 		},
@@ -235,6 +256,26 @@ func TestValidate_invalid(t *testing.T) {
 							"not-an-email",
 						},
 					},
+				},
+				DefaultNotifyEmails: []string{
+					"default@example.com",
+				},
+			},
+			files: filesWithGitmodules,
+			err:   `invalid email "not-an-email"`,
+		},
+		{
+			name: "invalid default notify email",
+			config: &proto.Config{
+				Rollers: []*proto.Roller{
+					{
+						ToRoll: &proto.Roller_Submodule{Submodule: &proto.GitSubmodule{
+							Path: "path/to/submodule",
+						}},
+					},
+				},
+				DefaultNotifyEmails: []string{
+					"not-an-email",
 				},
 			},
 			files: filesWithGitmodules,

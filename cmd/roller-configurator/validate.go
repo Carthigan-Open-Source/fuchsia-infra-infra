@@ -110,6 +110,12 @@ func validate(ctx context.Context, repoRoot string, config *proto.Config) error 
 	} else if !hasJiriEntities && config.GetDefaultCheckoutJiriManifest() != "" {
 		return fmt.Errorf("default_checkout_jiri_manifest need not be set")
 	}
+
+	for _, email := range config.GetDefaultNotifyEmails() {
+		if err := validateEmail(email); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

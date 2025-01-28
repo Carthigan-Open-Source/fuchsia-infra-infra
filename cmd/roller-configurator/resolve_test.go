@@ -70,6 +70,7 @@ func TestResolve(t *testing.T) {
 					"schedule": "* * * * *",
 					"force_submit": false,
 					"notify_emails": [],
+					"override_default_notify_emails": false,
 					"owner_email": ""
 				}
 			]`,
@@ -94,6 +95,7 @@ func TestResolve(t *testing.T) {
 					"schedule": "* * * * *",
 					"force_submit": false,
 					"notify_emails": [],
+					"override_default_notify_emails": false,
 					"owner_email": ""
 				}
 			]`,
@@ -121,6 +123,7 @@ func TestResolve(t *testing.T) {
 					"schedule": "",
 					"force_submit": false,
 					"notify_emails": [],
+					"override_default_notify_emails": false,
 					"owner_email": ""
 				}
 			]`,
@@ -172,7 +175,8 @@ func TestResolve(t *testing.T) {
 					"schedule": "",
 					"force_submit": false,
 					"owner_email": "",
-					"notify_emails": []
+					"notify_emails": [],
+					"override_default_notify_emails": false
 				},
 				{
 					"type": "jiri_packages",
@@ -189,7 +193,8 @@ func TestResolve(t *testing.T) {
 					"schedule": "",
 					"force_submit": false,
 					"owner_email": "",
-					"notify_emails": []
+					"notify_emails": [],
+					"override_default_notify_emails": false
 				}
 			]`,
 		},

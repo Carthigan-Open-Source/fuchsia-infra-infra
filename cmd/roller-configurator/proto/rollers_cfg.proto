@@ -13,6 +13,9 @@ message Config {
   // projects/packages, since some Jiri roller operations require access to the
   // whole Jiri checkout and not just the repository containing the manifests.
   string default_checkout_jiri_manifest = 2;
+
+  // Default emails to alert when the roller fails.
+  repeated string default_notify_emails = 7;
 }
 
 message Roller {
@@ -36,11 +39,16 @@ message Roller {
   // Email of the owner of the roller.
   string owner_email = 6;
 
-  // Emails to alert when the roller fails.
-  repeated string notify_emails = 7;
+  // Override the default_notify_emails
+  bool override_default_notify_emails = 7;
+
+  // Emails to alert when the roller fails. These are appended to the
+  // default_notify_emails list unless the override_default_notify_emails field
+  // is set to True.
+  repeated string notify_emails = 8;
 
   // Whether the roller should bypass presubmit checks.
-  bool force_submit = 8;
+  bool force_submit = 9;
 
   // TODO(olivernewman): owner, justification issue URL, pause status
 }
