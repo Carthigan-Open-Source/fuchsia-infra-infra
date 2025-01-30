@@ -70,7 +70,6 @@ func TestResolve(t *testing.T) {
 					"schedule": "* * * * *",
 					"force_submit": false,
 					"notify_emails": [],
-					"override_default_notify_emails": false,
 					"owner_email": ""
 				}
 			]`,
@@ -95,7 +94,6 @@ func TestResolve(t *testing.T) {
 					"schedule": "* * * * *",
 					"force_submit": false,
 					"notify_emails": [],
-					"override_default_notify_emails": false,
 					"owner_email": ""
 				}
 			]`,
@@ -123,7 +121,6 @@ func TestResolve(t *testing.T) {
 					"schedule": "",
 					"force_submit": false,
 					"notify_emails": [],
-					"override_default_notify_emails": false,
 					"owner_email": ""
 				}
 			]`,
@@ -175,8 +172,7 @@ func TestResolve(t *testing.T) {
 					"schedule": "",
 					"force_submit": false,
 					"owner_email": "",
-					"notify_emails": [],
-					"override_default_notify_emails": false
+					"notify_emails": []
 				},
 				{
 					"type": "jiri_packages",
@@ -193,8 +189,82 @@ func TestResolve(t *testing.T) {
 					"schedule": "",
 					"force_submit": false,
 					"owner_email": "",
+					"notify_emails": []
+				}
+			]`,
+		},
+		{
+			name: "submodule roller with default notify emails",
+			input: `default_notify_emails: ["example@google.com"],
+			rollers: [
+				{
+					submodule: {
+						path: "path/to/submodule"
+					}
+					schedule: "* * * * *"
+				}
+			]`,
+			want: `[
+				{
+					"type": "submodule",
+					"path": "path/to/submodule",
+					"ref": "refs/heads/main",
+					"remote": "https://example.com/lib",
+					"schedule": "* * * * *",
+					"force_submit": false,
+					"notify_emails": ["example@google.com"],
+					"owner_email": ""
+				}
+			]`,
+		},
+		{
+			name: "submodule roller that overrides default notify emails with an empty list",
+			input: `default_notify_emails: ["example@google.com"],
+			rollers: [
+				{
+					submodule: {
+						path: "path/to/submodule"
+					}
+					schedule: "* * * * *"
+					override_default_notify_emails: true
+				}
+			]`,
+			want: `[
+				{
+					"type": "submodule",
+					"path": "path/to/submodule",
+					"ref": "refs/heads/main",
+					"remote": "https://example.com/lib",
+					"schedule": "* * * * *",
+					"force_submit": false,
 					"notify_emails": [],
-					"override_default_notify_emails": false
+					"owner_email": ""
+				}
+			]`,
+		},
+		{
+			name: "submodule roller that overrides default notify emails",
+			input: `default_notify_emails: ["example@google.com"],
+			rollers: [
+				{
+					submodule: {
+						path: "path/to/submodule"
+					}
+					schedule: "* * * * *"
+					override_default_notify_emails: true
+					notify_emails: ["different-example@google.com"]
+				}
+			]`,
+			want: `[
+				{
+					"type": "submodule",
+					"path": "path/to/submodule",
+					"ref": "refs/heads/main",
+					"remote": "https://example.com/lib",
+					"schedule": "* * * * *",
+					"force_submit": false,
+					"notify_emails": ["different-example@google.com"],
+					"owner_email": ""
 				}
 			]`,
 		},

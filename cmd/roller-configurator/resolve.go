@@ -12,7 +12,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
+
+	// "slices"
 
 	"github.com/maruel/subcommands"
 	"go.fuchsia.dev/infra/cmd/roller-configurator/proto"
@@ -65,7 +66,6 @@ func (c *resolveRun) Run(a subcommands.Application, args []string, env subcomman
 
 func resolve(ctx context.Context, repoRoot string, config *proto.Config, output io.Writer) error {
 	out := []map[string]any{}
-	defaultNotifyEmails := config.GetDefaultNotifyEmails()
 	for i, roller := range config.GetRollers() {
 		toRollDesc := roller.ProtoReflect().Descriptor().Oneofs().ByName("to_roll")
 		field := roller.ProtoReflect().WhichOneof(toRollDesc)
@@ -90,15 +90,18 @@ func resolve(ctx context.Context, repoRoot string, config *proto.Config, output 
 		}
 
 		resolved, err := proto.ProtoToMap(roller)
-		notifyEmails, _ := resolved["notify_emails"].([]string)
-		allNotifyEmails := slices.Concat(defaultNotifyEmails, notifyEmails)
-		if len(allNotifyEmails) > 0 {
-			resolved["notify_emails"] = allNotifyEmails
-		}
 		if err != nil {
 			return err
 		}
+		allNotifyEmails := roller.GetNotifyEmails()
+		if !roller.GetOverrideDefaultNotifyEmails() {
+			allNotifyEmails = append(allNotifyEmails, config.GetDefaultNotifyEmails()...)
+		}
+		if len(allNotifyEmails) > 0 {
+			resolved["notify_emails"] = allNotifyEmails
+		}
 		delete(resolved, string(field.Name()))
+		delete(resolved, "override_default_notify_emails")
 		addl, err := toResolve.Resolve(ctx, proto.ResolveParams{
 			RepoRoot:                    repoRoot,
 			DefaultCheckoutJiriManifest: config.DefaultCheckoutJiriManifest,
