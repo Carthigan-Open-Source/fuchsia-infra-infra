@@ -19,6 +19,17 @@ Once it completes, copy CAS input hash from the guitar Sponge link, and replace
 `input_artifacts_digest` field inside of test/build.json. You can also
 optionally update the `GUITAR_SPONGE_ID` field too.
 
-If you run into authentication issues, make sure you use the `luci-auth`
-executable from `<jiri_root>/infra/fuchsia/prebuilt/tools/luci-auth`, since
+
+## Authentication
+
+- Use the `luci-auth`
+executable from `tools/luci-auth` of the [prebuilt infra repository](https://fuchsia.googlesource.com/infra/prebuilt), since
 some older versions of `luci-auth` use a different application id.
+
+- Run BOTH commands:
+
+```
+$ ./prebuilt/tools/luci-auth login -scopes "https://www.googleapis.com/auth/userinfo.email"
+
+$ ./prebuilt/tools/luci-auth login -scopes "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email"
+```
