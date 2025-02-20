@@ -67,7 +67,7 @@ func PrivateKey(keyPath string) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("failed to read pkey: %w", err)
 	}
 	block, _ := pem.Decode(pemData)
-	if len(block.Bytes) == 0 {
+	if block == nil || len(block.Bytes) == 0 {
 		return nil, fmt.Errorf("failed to decode private key")
 	}
 	// The decoded key should be in PKCS#8, ASN.1 DER form.
