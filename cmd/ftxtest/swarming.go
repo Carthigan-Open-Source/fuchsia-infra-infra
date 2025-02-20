@@ -15,14 +15,15 @@ import (
 	"strings"
 	"time"
 
-	"go.chromium.org/luci/common/api/swarming/swarming/v1"
+	"go.chromium.org/luci/grpc/prpc"
+	swarmingv2 "go.chromium.org/luci/swarming/proto/api_v2"
 	ftxproto "go.fuchsia.dev/infra/cmd/ftxtest/proto"
 )
 
 type Swarming struct {
-	instance string
-	service  *swarming.Service
-	cas      *CAS
+	instance    string
+	tasksClient swarmingv2.TasksClient
+	cas         *CAS
 }
 
 const (
@@ -34,98 +35,102 @@ const (
 )
 
 func NewSwarming(httpClient *http.Client, instance string, cas *CAS) (*Swarming, error) {
-	swarmingService, err := swarming.New(httpClient)
-	swarmingService.BasePath = fmt.Sprintf("https://%s.appspot.com/_ah/api/swarming/v1/", instance)
-	if err != nil {
-		return nil, fmt.Errorf("swarming.New: %v", err)
-	}
 	swarming := &Swarming{
-		service:  swarmingService,
 		instance: instance,
 		cas:      cas,
+		tasksClient: swarmingv2.NewTasksClient(&prpc.Client{
+			C:    httpClient,
+			Host: fmt.Sprintf("%s.appspot.com", instance),
+		}),
 	}
 	return swarming, nil
 }
 
-func (s *Swarming) LaunchTask(buildInput *ftxproto.InputProperties, parentTaskId string) (*swarming.SwarmingRpcsTaskRequestMetadata, error) {
+func (s *Swarming) LaunchTask(ctx context.Context, buildInput *ftxproto.InputProperties, parentTaskId string) (*swarmingv2.TaskRequestMetadataResponse, error) {
 	casInput, err := s.casInput(buildInput)
 	if err != nil {
 		return nil, fmt.Errorf("casInput: %v", err)
 	}
 	hostTest := buildInput.Test.GetHost()
-	properties := &swarming.SwarmingRpcsTaskProperties{
-		ExecutionTimeoutSecs: int64(taskExpiration.Seconds()),
+	properties := &swarmingv2.TaskProperties{
+		ExecutionTimeoutSecs: int32(taskExpiration.Seconds()),
 		Command:              hostTest.Command,
 		CasInputRoot:         casInput,
 		Outputs:              []string{"out"},
 		Dimensions:           swarmmingStringPair(buildInput.TargetDimensions),
 		Env:                  swarmmingStringPair(hostTest.Env),
 	}
+	slice := &swarmingv2.TaskSlice{
+		Properties:     properties,
+		ExpirationSecs: int32(taskExpiration.Seconds()),
+	}
 	if len(buildInput.CipdPackages) > 0 {
 		properties.CipdInput = cipdInput(buildInput.CipdPackages)
 	}
-	return s.service.Tasks.New(&swarming.SwarmingRpcsNewTaskRequest{
+	return s.tasksClient.NewTask(ctx, &swarmingv2.NewTaskRequest{
 		Name:           buildInput.Name,
 		ParentTaskId:   parentTaskId,
 		ServiceAccount: "internal-artifact-readers@fuchsia-infra.iam.gserviceaccount.com",
-		ExpirationSecs: int64(taskExpiration.Seconds()),
 		Priority:       taskPriority,
 		Realm:          realm(buildInput),
-		Properties:     properties,
-	}).Do()
+		TaskSlices:     []*swarmingv2.TaskSlice{slice},
+	})
 }
 
-func (s *Swarming) WaitTask(taskId string) error {
+func (s *Swarming) WaitTask(ctx context.Context, taskId string) error {
 	for {
-		result, err := s.service.Task.Result(taskId).Fields("state", "failure", "internal_failure").Do()
+		result, err := s.tasksClient.GetResult(ctx, &swarmingv2.TaskIdWithPerfRequest{
+			TaskId:                  taskId,
+			IncludePerformanceStats: false,
+		})
 		if err != nil {
 			err = fmt.Errorf("swarming.Task.Result RPC failed: %v", err)
 			return err
 		}
-		if result.State == "PENDING" || result.State == "RUNNING" {
+		if result.State == swarmingv2.TaskState_PENDING || result.State == swarmingv2.TaskState_RUNNING {
 			time.Sleep(poolTaskInterval)
 			continue
 		}
-		if result.State != "COMPLETED" || result.Failure || result.InternalFailure {
+		if result.State != swarmingv2.TaskState_COMPLETED || result.Failure || result.InternalFailure {
 			return fmt.Errorf("Task got %s want COMPLETED", result.State)
 		}
 		return nil
 	}
 }
 
-func (s *Swarming) casInput(buildInput *ftxproto.InputProperties) (*swarming.SwarmingRpcsCASReference, error) {
+func (s *Swarming) casInput(buildInput *ftxproto.InputProperties) (*swarmingv2.CASReference, error) {
 	digestSplit := strings.Split(buildInput.InputArtifactsDigest, "/")
 	sizeBytes, err := strconv.ParseInt(digestSplit[1], 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("sizeBytes: %v", err)
 	}
-	return &swarming.SwarmingRpcsCASReference{
+	return &swarmingv2.CASReference{
 		CasInstance: fmt.Sprintf("projects/%s/instances/default_instance", s.instance),
-		Digest: &swarming.SwarmingRpcsDigest{
+		Digest: &swarmingv2.Digest{
 			Hash:      digestSplit[0],
 			SizeBytes: sizeBytes,
 		},
 	}, nil
 }
 
-func cipdInput(cipdPackages []*ftxproto.CipdPackage) *swarming.SwarmingRpcsCipdInput {
-	packages := []*swarming.SwarmingRpcsCipdPackage{}
+func cipdInput(cipdPackages []*ftxproto.CipdPackage) *swarmingv2.CipdInput {
+	packages := []*swarmingv2.CipdPackage{}
 	for _, inputPkg := range cipdPackages {
-		packages = append(packages, &swarming.SwarmingRpcsCipdPackage{
+		packages = append(packages, &swarmingv2.CipdPackage{
 			Path:        inputPkg.Path,
 			Version:     inputPkg.Version,
 			PackageName: inputPkg.Name,
 		})
 	}
-	return &swarming.SwarmingRpcsCipdInput{
+	return &swarmingv2.CipdInput{
 		Packages: packages,
 	}
 }
 
-func swarmmingStringPair(m map[string]string) []*swarming.SwarmingRpcsStringPair {
-	result := []*swarming.SwarmingRpcsStringPair{}
+func swarmmingStringPair(m map[string]string) []*swarmingv2.StringPair {
+	result := []*swarmingv2.StringPair{}
 	for key, value := range m {
-		result = append(result, &swarming.SwarmingRpcsStringPair{
+		result = append(result, &swarmingv2.StringPair{
 			Key:   key,
 			Value: value,
 		})
@@ -147,7 +152,10 @@ type testSummary struct {
 }
 
 func (s *Swarming) CheckTestFailure(ctx context.Context, taskId string, buildInput *ftxproto.InputProperties, buildOutput *ftxproto.OutputProperties) error {
-	task, err := s.service.Task.Result(taskId).Do()
+	task, err := s.tasksClient.GetResult(ctx, &swarmingv2.TaskIdWithPerfRequest{
+		TaskId:                  taskId,
+		IncludePerformanceStats: false,
+	})
 	if err != nil {
 		return fmt.Errorf("task.request: %v", err)
 	}

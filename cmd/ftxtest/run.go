@@ -64,7 +64,7 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
-		taskId, err := r.launchTaskStep(bbCtx, swarming, buildInput, state)
+		taskId, err := r.launchTaskStep(ctx, bbCtx, swarming, buildInput, state)
 		if err != nil {
 			err = fmt.Errorf("launchTaskStep: %v", err)
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
@@ -75,7 +75,7 @@ func (r *runImpl) luciexeInit() {
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
 		}
-		if err := r.waitTaskStep(bbCtx, swarming, taskId); err != nil {
+		if err := r.waitTaskStep(ctx, bbCtx, swarming, taskId); err != nil {
 			err = fmt.Errorf("waitTaskStep: %v", err)
 			state.SetSummaryMarkdown(fmt.Sprintf("%v: %v", buildInput.Name, err))
 			return err
@@ -113,7 +113,7 @@ func (r *runImpl) authenticateStep(ctx context.Context, bbCtx context.Context, b
 	return swarming, nil
 }
 
-func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buildInput *ftxproto.InputProperties, state *build.State) (string, error) {
+func (r *runImpl) launchTaskStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, buildInput *ftxproto.InputProperties, state *build.State) (string, error) {
 	step, bbCtx := build.StartStep(bbCtx, "Launch Swarming Task")
 	if len(buildInput.Name) == 0 {
 		err := errors.New("Name is required.")
@@ -126,7 +126,7 @@ func (r *runImpl) launchTaskStep(bbCtx context.Context, swarming *Swarming, buil
 	} else {
 		parentTaskId = state.Build().GetInfra().GetBackend().GetTask().GetId().GetId()
 	}
-	task, err := swarming.LaunchTask(buildInput, parentTaskId)
+	task, err := swarming.LaunchTask(ctx, buildInput, parentTaskId)
 	if err != nil {
 		step.End(err)
 		return "", fmt.Errorf("LaunchTask: %v", err)
@@ -146,9 +146,9 @@ func (r *runImpl) linksStep(bbCtx context.Context, buildInput *ftxproto.InputPro
 	return nil
 }
 
-func (r *runImpl) waitTaskStep(bbCtx context.Context, swarming *Swarming, taskId string) error {
+func (r *runImpl) waitTaskStep(ctx context.Context, bbCtx context.Context, swarming *Swarming, taskId string) error {
 	step, bbCtx := build.StartStep(bbCtx, "Wait Task Completion")
-	if err := swarming.WaitTask(taskId); err != nil {
+	if err := swarming.WaitTask(ctx, taskId); err != nil {
 		step.End(err)
 		return err
 	}
