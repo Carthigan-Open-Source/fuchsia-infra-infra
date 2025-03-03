@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,12 +28,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/golang/protobuf/proto"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/server/router"
@@ -74,9 +75,15 @@ var (
 	}, ", ")
 )
 
-// DefaultMaxRequestSize is the default maximum request size (in bytes)
-// the server is willing to read from the client.
-const DefaultMaxRequestSize = 64 * 1024 * 1024
+const (
+	// DefaultMaxRequestSize is the default maximum request size (in bytes)
+	// the server is willing to read from the client.
+	DefaultMaxRequestSize = 64 * 1024 * 1024
+
+	// UnlimitedMaxRequestSize can be used as Server's MaxRequestSize to remove
+	// limits on the allowed request size (with the risk of OOMing the client).
+	UnlimitedMaxRequestSize = math.MaxInt
+)
 
 // ResponseCompression controls how the server compresses responses.
 //
@@ -188,12 +195,6 @@ type Server struct {
 	// overview of CORS policies.
 	AccessControl func(ctx context.Context, origin string) AccessControlDecision
 
-	// HackFixFieldMasksForJSON indicates whether to attempt a workaround for
-	// https://github.com/golang/protobuf/issues/745 when the request has
-	// Content-Type: application/json. This hack is scheduled for removal.
-	// TODO(crbug/1082369): Remove this workaround once field masks can be decoded.
-	HackFixFieldMasksForJSON bool
-
 	// UnaryServerInterceptor provides a hook to intercept the execution of
 	// a unary RPC on the server. It is the responsibility of the interceptor to
 	// invoke handler to complete the RPC.
@@ -245,8 +246,44 @@ type Server struct {
 	// particular, AppEngine and Cloud Run (but only when using HTTP/1), have
 	// a 32MiB request size limit.
 	//
-	// If <= 0, DefaultMaxRequestSize will be used.
+	// If <= 0, DefaultMaxRequestSize will be used. Use UnlimitedMaxRequestSize to
+	// disable the limit (with the risk of OOMing the server).
 	MaxRequestSize int
+
+	// EnableNonStandardFieldMasks enables support for non-standard values of
+	// google.protobuf.FieldMask in requests.
+	//
+	// Avoid if possible, especially in new servers. This option exists primarily
+	// for backward compatibility with some existing servers. Has performance and
+	// maintainability risks. See below for details.
+	//
+	// If false, only standard field masks are supported. Such masks can only use
+	// field paths composed of JSON field names (any advanced syntax like `*` is
+	// forbidden). They serialize to JSON as strings. See:
+	//  - https://protobuf.dev/reference/protobuf/google.protobuf/#field-mask
+	//  - https://github.com/protocolbuffers/protobuf/blob/main/src/google/protobuf/field_mask.proto
+	//
+	// If true, field mask paths can have arbitrary values in them. Additionally,
+	// field masks represented in JSONPB by objects (e.g. `{"paths": [...]}`)
+	// would be accepted (in additional to the standard string form).
+	//
+	// WARNING: Enabling this option has performance and maintainability risks.
+	// Since google.protobuf.FieldMask is a "well-known" protobuf type, rules of
+	// how to serialize it to/from JSON are hardcoded in the protobuf library, and
+	// this library supports only standard field masks (failing with errors if
+	// masks have non-standard paths or represented as JSON objects). Non-standard
+	// field masks are supported here through JSON pre-processing (which takes CPU
+	// time) and deserializing pre-processed JSON through an old deprecated JSONPB
+	// decoder (since it's so old it doesn't know FieldMasks are "well-known"
+	// types and ignores them). This decoder may stop working when new features
+	// are added to JSONPB encoding (making usage of non-standard field masks
+	// a maintainability risk).
+	//
+	// Some related issues:
+	//  - https://github.com/golang/protobuf/issues/1315
+	//  - https://github.com/golang/protobuf/issues/1435
+	//  - https://github.com/protocolbuffers/protobuf/issues/8547
+	EnableNonStandardFieldMasks bool
 
 	mu        sync.RWMutex
 	services  map[string]*service
@@ -318,10 +355,44 @@ func (s *Server) InstallHandlers(r *router.Router, base router.MiddlewareChain) 
 	r.OPTIONS("/prpc/:service/:method", base, s.handleOPTIONS)
 }
 
+// requestCodec decides what codec to use to deserialize requests, per format.
+func (s *Server) requestCodec(f Format) protoCodec {
+	switch f {
+	case FormatBinary:
+		return codecWireV2
+	case FormatJSONPB:
+		if s.EnableNonStandardFieldMasks {
+			return codecJSONV1WithHack // the only codec that supports advanced field masks
+		}
+		return codecJSONV2
+	case FormatText:
+		return codecTextV2
+	default:
+		panic(fmt.Sprintf("impossible invalid format %v", f))
+	}
+}
+
+// responseCodec decides what codec to use to serialize responses, per format.
+func (s *Server) responseCodec(f Format) protoCodec {
+	switch f {
+	case FormatBinary:
+		return codecWireV2
+	case FormatJSONPB:
+		return codecJSONV2
+	case FormatText:
+		return codecTextV2
+	default:
+		panic(fmt.Sprintf("impossible invalid format %v", f))
+	}
+}
+
 // maxRequestSize is a limit on the request size pre and post decompression.
-func (s *Server) maxRequestSize() int {
+//
+// Use int64 (not int) in case the server is 32-bit. We need to be able to
+// handle large requests in that case  (even if just to reject them).
+func (s *Server) maxRequestSize() int64 {
 	if s.MaxRequestSize > 0 {
-		return s.MaxRequestSize
+		return int64(s.MaxRequestSize)
 	}
 	return DefaultMaxRequestSize
 }
@@ -339,7 +410,7 @@ func (s *Server) maxBytesReader(w http.ResponseWriter, r io.ReadCloser) io.ReadC
 	if _, replaced := r.(*reproducingReader); replaced {
 		return r
 	}
-	return http.MaxBytesReader(w, r, int64(s.maxRequestSize()))
+	return http.MaxBytesReader(w, r, s.maxRequestSize())
 }
 
 // handlePOST handles POST requests with pRPC messages.
@@ -376,7 +447,7 @@ func (s *Server) handlePOST(c *router.Context) {
 				c.Request.Header,
 				msg,
 				s.maxRequestSize(),
-				s.HackFixFieldMasksForJSON,
+				s.requestCodec,
 			)
 		}
 
@@ -393,16 +464,18 @@ func (s *Server) handlePOST(c *router.Context) {
 
 		switch {
 		case err != nil:
-			writeError(c.Request.Context(), c.Writer, requestReadErr(err, "the override check"), FormatText)
+			s.writeInitialHeaders(c.Request, c.Writer.Header())
+			writeError(
+				c.Request.Context(),
+				c.Writer,
+				requestReadErr(err, "the override check"),
+				s.responseCodec(FormatText),
+			)
 			return
 		case stop:
 			return
 		}
 	}
-
-	s.setAccessControlHeaders(c, false)
-	c.Writer.Header().Set("X-Content-Type-Options", "nosniff")
-	c.Writer.Header()["Date"] = nil // omit, not part of the protocol
 
 	res := response{}
 	switch {
@@ -417,7 +490,9 @@ func (s *Server) handlePOST(c *router.Context) {
 			"method %q in service %q is not implemented",
 			methodName, serviceName)
 	default:
-		s.parseAndCall(c, service, method, &res)
+		// Note: this at most populates some of c.Writer.Header(). The actual RPC
+		// response or error are placed into `res` and flushed below.
+		s.parseAndCall(c.Request, c.Writer, service, method, &res)
 	}
 
 	// Ignore client's gzip preference if the server doesn't want to do
@@ -427,17 +502,18 @@ func (s *Server) handlePOST(c *router.Context) {
 		case CompressAlways:
 			res.acceptsGZip = true
 		case CompressNotJSON:
-			res.acceptsGZip = res.fmt != FormatJSONPB
+			res.acceptsGZip = res.codec.Format() != FormatJSONPB
 		default:
 			res.acceptsGZip = false
 		}
 	}
 
+	s.writeInitialHeaders(c.Request, c.Writer.Header())
 	writeResponse(c.Request.Context(), c.Writer, &res)
 }
 
 func (s *Server) handleOPTIONS(c *router.Context) {
-	s.setAccessControlHeaders(c, true)
+	s.writeAccessControlHeaders(c.Request, c.Writer.Header(), true)
 	c.Writer.WriteHeader(http.StatusOK)
 }
 
@@ -468,12 +544,20 @@ func (r *reproducingReader) Close() error {
 var requestContextKey = "context key with *requestContext"
 
 type requestContext struct {
-	// additional headers that will be sent in the response
+	// Additional headers that will be sent in the response.
 	header http.Header
 }
 
 // SetHeader sets the header metadata.
+//
 // When called multiple times, all the provided metadata will be merged.
+// Headers set this way will be sent whenever the RPC handler finishes
+// (successfully or not).
+//
+// Some headers are reserved for internal pRPC or HTTP needs and can't be
+// set this way. This includes all "x-prpc-*" headers, various core HTTP
+// headers (like "content-type") and all "access-control-*" headers (if you want
+// to configure CORS policies, use [Server.AccessControl] field instead).
 //
 // If ctx is not a pRPC server context, then SetHeader calls grpc.SetHeader
 // such that calling prpc.SetHeader works for both pRPC and gRPC.
@@ -489,7 +573,7 @@ func SetHeader(ctx context.Context, md metadata.MD) error {
 
 type response struct {
 	out             proto.Message
-	fmt             Format
+	codec           protoCodec
 	acceptsGZip     bool
 	maxResponseSize int64 // 0 => no limit
 	err             error
@@ -509,21 +593,27 @@ func (s *Server) lookup(serviceName, methodName string) (override Override, serv
 	return
 }
 
-func (s *Server) parseAndCall(c *router.Context, service *service, method grpc.MethodDesc, r *response) {
-	var perr *protocolError
-	r.fmt, perr = responseFormat(c.Request.Header.Get(headerAccept))
+// parseAndCall parses the request and calls the RPC implementation.
+//
+// All errors (either protocol-level or RPC errors) are placed into `r`.
+//
+// `rw` is used to pass it to http.MaxBytesReader(...) and to write headers to
+// via SetHeader(...).
+func (s *Server) parseAndCall(req *http.Request, rw http.ResponseWriter, service *service, method grpc.MethodDesc, r *response) {
+	respFmt, perr := responseFormat(req.Header.Get(headerAccept))
 	if perr != nil {
 		r.err = perr
 		return
 	}
+	r.codec = s.responseCodec(respFmt)
 
 	var err error
-	if r.acceptsGZip, err = acceptsGZipResponse(c.Request.Header); err != nil {
+	if r.acceptsGZip, err = acceptsGZipResponse(req.Header); err != nil {
 		r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad Accept header: %s", err)
 		return
 	}
 
-	if val := c.Request.Header.Get(HeaderMaxResponseSize); val != "" {
+	if val := req.Header.Get(HeaderMaxResponseSize); val != "" {
 		r.maxResponseSize, err = strconv.ParseInt(val, 10, 64)
 		if err == nil && r.maxResponseSize <= 0 {
 			err = fmt.Errorf("must be positive")
@@ -534,18 +624,18 @@ func (s *Server) parseAndCall(c *router.Context, service *service, method grpc.M
 		}
 	}
 
-	methodCtx, cancelFunc, err := parseHeader(c.Request.Context(), c.Request.Header, c.Request.Host)
+	methodCtx, cancelFunc, err := parseHeader(req.Context(), req.Header, req.Host)
 	if err != nil {
 		r.err = protocolErr(codes.InvalidArgument, http.StatusBadRequest, "bad request headers: %s", err)
 		return
 	}
 	defer cancelFunc()
 
-	methodCtx = context.WithValue(methodCtx, &requestContextKey, &requestContext{header: c.Writer.Header()})
+	methodCtx = context.WithValue(methodCtx, &requestContextKey, &requestContext{header: rw.Header()})
 
 	// Populate peer.Peer if we can manage to parse the address. This may fail
 	// if the server is exposed via a Unix socket, for example.
-	if addr, err := netip.ParseAddrPort(c.Request.RemoteAddr); err == nil {
+	if addr, err := netip.ParseAddrPort(req.RemoteAddr); err == nil {
 		methodCtx = peer.NewContext(methodCtx, &peer.Peer{
 			Addr: net.TCPAddrFromAddrPort(addr),
 		})
@@ -556,11 +646,11 @@ func (s *Server) parseAndCall(c *router.Context, service *service, method grpc.M
 			return status.Errorf(codes.Internal, "input message is nil")
 		}
 		return readMessage(
-			s.maxBytesReader(c.Writer, c.Request.Body),
-			c.Request.Header,
+			s.maxBytesReader(rw, req.Body),
+			req.Header,
 			in.(proto.Message),
 			s.maxRequestSize(),
-			s.HackFixFieldMasksForJSON,
+			s.requestCodec,
 		)
 	}, s.UnaryServerInterceptor)
 
@@ -574,42 +664,61 @@ func (s *Server) parseAndCall(c *router.Context, service *service, method grpc.M
 	}
 }
 
-func (s *Server) setAccessControlHeaders(c *router.Context, preflight bool) {
+// writeInitialHeaders populates headers present in all pRPC responses
+// (successful or not).
+func (s *Server) writeInitialHeaders(req *http.Request, headers http.Header) {
+	// CORS headers are necessary for successes and errors.
+	s.writeAccessControlHeaders(req, headers, false)
+
+	// Never interpret the response as e.g. HTML.
+	headers.Set("X-Content-Type-Options", "nosniff")
+
+	// This tells the http.Server not to auto-populate Date header. We do this
+	// because Date is not part of the pRPC protocol and its presence in responses
+	// is generally unexpected and should not be relied upon. If the header is set
+	// already, it means it was emitted via SetHeader(...) in the RPC handler and
+	// we should respect that.
+	if _, present := headers["Date"]; !present {
+		headers["Date"] = nil
+	}
+}
+
+// writeAccessControlHeaders populates Access-Control-* headers.
+func (s *Server) writeAccessControlHeaders(req *http.Request, headers http.Header, preflight bool) {
 	// Don't write out access control headers if the origin is unspecified.
 	const originHeader = "Origin"
-	origin := c.Request.Header.Get(originHeader)
+	origin := req.Header.Get(originHeader)
 	if origin == "" || s.AccessControl == nil {
 		return
 	}
-	accessControl := s.AccessControl(c.Request.Context(), origin)
+	accessControl := s.AccessControl(req.Context(), origin)
 	if !accessControl.AllowCrossOriginRequests {
 		if accessControl.AllowCredentials {
-			logging.Warningf(c.Request.Context(), "pRPC AccessControl: ignoring AllowCredentials since AllowCrossOriginRequests is false")
+			logging.Warningf(req.Context(), "pRPC AccessControl: ignoring AllowCredentials since AllowCrossOriginRequests is false")
 		}
 		if len(accessControl.AllowHeaders) != 0 {
-			logging.Warningf(c.Request.Context(), "pRPC AccessControl: ignoring AllowHeaders since AllowCrossOriginRequests is false")
+			logging.Warningf(req.Context(), "pRPC AccessControl: ignoring AllowHeaders since AllowCrossOriginRequests is false")
 		}
 		return
 	}
 
-	h := c.Writer.Header()
-	h.Add("Access-Control-Allow-Origin", origin)
-	h.Add("Vary", originHeader) // indicate the response depends on Origin header
+	headers.Add("Access-Control-Allow-Origin", origin)
+	headers.Add("Vary", originHeader) // indicate the response depends on Origin header
 	if accessControl.AllowCredentials {
-		h.Add("Access-Control-Allow-Credentials", "true")
+		headers.Add("Access-Control-Allow-Credentials", "true")
 	}
 
 	if preflight {
 		if len(accessControl.AllowHeaders) == 0 {
-			h.Add("Access-Control-Allow-Headers", allowHeaders)
+			headers.Add("Access-Control-Allow-Headers", allowHeaders)
 		} else {
-			h.Add("Access-Control-Allow-Headers",
+			headers.Add("Access-Control-Allow-Headers",
 				strings.Join(accessControl.AllowHeaders, ", ")+", "+allowHeaders)
 		}
-		h.Add("Access-Control-Allow-Methods", allowMethods)
-		h.Add("Access-Control-Max-Age", allowPreflightCacheAgeSecs)
+		headers.Add("Access-Control-Allow-Methods", allowMethods)
+		headers.Add("Access-Control-Max-Age", allowPreflightCacheAgeSecs)
 	} else {
-		h.Add("Access-Control-Expose-Headers", exposeHeaders)
+		headers.Add("Access-Control-Expose-Headers", exposeHeaders)
 	}
 }
 

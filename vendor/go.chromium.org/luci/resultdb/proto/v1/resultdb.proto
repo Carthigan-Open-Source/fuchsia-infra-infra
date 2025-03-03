@@ -29,6 +29,8 @@ import "go.chromium.org/luci/resultdb/proto/v1/test_variant.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/test_metadata.proto";
 
 option go_package = "go.chromium.org/luci/resultdb/proto/v1;resultpb";
+option java_package = "com.google.luci.resultdb.v1";
+option java_multiple_files = true;
 
 // Service to read test results.
 service ResultDB {
@@ -86,23 +88,6 @@ service ResultDB {
   rpc QueryNewTestVariants(QueryNewTestVariantsRequest)
       returns (QueryNewTestVariantsResponse) {};
 
-  // == Artifacts =============================================================
-
-  // Retrieves an artifact.
-  rpc GetArtifact(GetArtifactRequest) returns (Artifact) {};
-
-  // Retrieves artifacts for a parent invocation/testResult.
-  //
-  // Note: if the parent is an invocation, the response does not contain
-  // artifacts of included invocations. Use QueryArtifacts instead.
-  rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {};
-
-  // Retrieves artifacts from an invocation, recursively.
-  // Can retrieve artifacts of test results included in the invocation
-  // directly or indirectly.
-  // Supports invocation inclusions.
-  rpc QueryArtifacts(QueryArtifactsRequest) returns (QueryArtifactsResponse) {};
-
   // Retrieves test verdicts for a test run. A test run comprises only
   // the test results from a single invocation and not its included
   // invocations.
@@ -119,23 +104,6 @@ service ResultDB {
   // To use, the caller must have `resultdb.testResults.list` permission
   // on the queried invocation.
   rpc QueryRunTestVerdicts(QueryRunTestVerdictsRequest) returns (QueryRunTestVerdictsResponse) {};
-
-  // Lists the artifact contents as a list of log lines and
-  // performs best effort extraction of log information
-  // such as severity and timestamp for each line.
-  //
-  // Currently supports artifacts with content types: [text/plain,]
-  rpc ListArtifactLines(ListArtifactLinesRequest) returns (ListArtifactLinesResponse) {};
-
-  // Retrieves the line ranges in the given failure that do not usually appear
-  // in logs from passes.
-  //
-  // Lines are normalized before comparison to remove numbers, dates, tmp file
-  // paths, etc.
-  //
-  // Due to missed normalizations, sampling error or other reasons, this may
-  // not eliminate all lines that appear in passes.
-  rpc QueryArtifactFailureOnlyLines(QueryArtifactFailureOnlyLinesRequest) returns (QueryArtifactFailureOnlyLinesResponse) {};
 
   // Retrieves test verdicts from an invocation, recursively.
   // Supports invocation inclusions.
@@ -158,6 +126,42 @@ service ResultDB {
   // If an error occurs while traversing a chain (e.g. circular dependency, permission, not found...),
   // the chain will stop and the rpc will return whatever it has found so far.
   rpc QueryInstruction(QueryInstructionRequest) returns (QueryInstructionResponse) {};
+
+  // == Artifacts =============================================================
+
+  // Retrieves an artifact.
+  rpc GetArtifact(GetArtifactRequest) returns (Artifact) {};
+
+  // Retrieves artifacts for a parent invocation/testResult.
+  //
+  // Note: if the parent is an invocation, the response does not contain
+  // artifacts of included invocations. Use QueryArtifacts instead.
+  rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {};
+
+  // Retrieves artifacts from an invocation, recursively.
+  // Can retrieve artifacts of test results included in the invocation
+  // directly or indirectly.
+  // Supports invocation inclusions.
+  rpc QueryArtifacts(QueryArtifactsRequest) returns (QueryArtifactsResponse) {};
+
+  // Lists the artifact contents as a list of log lines and
+  // performs best effort extraction of log information
+  // such as severity and timestamp for each line.
+  //
+  // Currently supports artifacts with content types: [text/plain,]
+  rpc ListArtifactLines(ListArtifactLinesRequest) returns (ListArtifactLinesResponse) {};
+
+  // Retrieves the line ranges in the given failure that do not usually appear
+  // in logs from passes.
+  //
+  // Lines are normalized before comparison to remove numbers, dates, tmp file
+  // paths, etc.
+  //
+  // Due to missed normalizations, sampling error or other reasons, this may
+  // not eliminate all lines that appear in passes.
+  rpc QueryArtifactFailureOnlyLines(QueryArtifactFailureOnlyLinesRequest) returns (QueryArtifactFailureOnlyLinesResponse) {};
+
+  // == Log Search =============================================================
 
   // Queries result level artifacts that matches a search_string. Support regex or exact match.
   // Results are grouped by test_id, variant_hash, artifact_id.
@@ -320,7 +324,7 @@ message QueryTestResultsRequest {
   string page_token = 5;
 
   // Fields to include in the response.
-  // If not set, the default mask is used where summary_html and tags are
+  // If not set, the default mask is used where summary_html, properties and tags are
   // excluded.
   // Test result names will always be included even if "name" is not a part of
   // the mask.
@@ -344,8 +348,7 @@ message QueryTestExonerationsRequest {
   // Retrieve test exonerations included in these invocations, directly or
   // indirectly (via Invocation.included_invocations).
   //
-  // Specifying multiple invocations is equivalent to querying one invocation
-  // that includes these.
+  // As of February 2025, a maximum of one invocation may be specified.
   repeated string invocations = 1;
 
   // A test exoneration in the response must satisfy this predicate.

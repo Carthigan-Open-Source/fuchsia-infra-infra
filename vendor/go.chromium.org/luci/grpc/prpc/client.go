@@ -20,6 +20,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,14 +29,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang/protobuf/jsonpb"
-	"github.com/golang/protobuf/proto"
+	"golang.org/x/net/html"
 	"golang.org/x/sync/semaphore"
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"go.chromium.org/luci/common/clock"
@@ -76,6 +77,11 @@ const (
 	// It is 32MiB minus 32KiB. Its value is picked to fit into Appengine response
 	// size limits (taking into account potential overhead on headers).
 	DefaultMaxResponseSize = 32*1024*1024 - 32*1024
+
+	// UnlimitedMaxResponseSize can be used as Client's MaxResponseSize to remove
+	// the limit on maximum acceptable response size: any response will be
+	// accepted (with the risk of OOMing the client).
+	UnlimitedMaxResponseSize = math.MaxInt
 )
 
 var (
@@ -98,7 +104,7 @@ type Client struct {
 	// ErrBodySize is the number of bytes to truncate error messages from HTTP
 	// responses to.
 	//
-	// If non-positive, defaults to 256.
+	// If non-positive, defaults to 4096.
 	ErrBodySize int
 
 	// MaxResponseSize, if > 0, is the maximum response size, in bytes, that a
@@ -111,7 +117,8 @@ type Client struct {
 	// use it to skip sending too big response. Instead the server will reply
 	// with the same sort of UNAVAILABLE error (with details attached as well).
 	//
-	// If <= 0, DefaultMaxResponseSize will be used.
+	// If <= 0, DefaultMaxResponseSize will be used. Use UnlimitedMaxResponseSize
+	// to disable the limit (with the risk of OOMing the client).
 	MaxResponseSize int
 
 	// MaxConcurrentRequests, if > 0, limits how many requests to the server can
@@ -167,16 +174,16 @@ func (c *Client) Invoke(ctx context.Context, method string, args any, reply any,
 	serviceName, methodName := parts[1], parts[2]
 
 	// Inputs and outputs must be proto messages.
-	in, ok := args.(proto.Message)
+	req, ok := args.(proto.Message)
 	if !ok {
 		return status.Errorf(codes.Internal, "prpc: bad argument type %T, not a proto", args)
 	}
-	out, ok := reply.(proto.Message)
+	resp, ok := reply.(proto.Message)
 	if !ok {
 		return status.Errorf(codes.Internal, "prpc: bad reply type %T, not a proto", reply)
 	}
 
-	return c.Call(ctx, serviceName, methodName, in, out, opts...)
+	return c.Call(ctx, serviceName, methodName, req, resp, opts...)
 }
 
 // NewStream begins a streaming RPC.
@@ -205,13 +212,47 @@ func (c *Client) prepareOptions(opts []grpc.CallOption, serviceName, methodName 
 	return options
 }
 
+// requestCodec decides what codec to use to serialize requests, per format.
+func (c *Client) requestCodec(f Format) (protoCodec, error) {
+	switch f {
+	case FormatBinary:
+		return codecWireV2, nil
+	case FormatJSONPB:
+		return codecJSONV2, nil
+	case FormatText:
+		return codecTextV2, nil
+	default:
+		return 0, status.Errorf(codes.Internal, "prpc: unrecognized request format %v", f)
+	}
+}
+
+// responseCodec decides what codec to use to deserialize responses, per format.
+func (c *Client) responseCodec(f Format) (protoCodec, error) {
+	switch f {
+	case FormatBinary:
+		return codecWireV2, nil
+	case FormatJSONPB:
+		return codecJSONV2, nil
+	case FormatText:
+		return codecTextV2, nil
+	default:
+		return 0, status.Errorf(codes.Internal, "prpc: unrecognized response format %v", f)
+	}
+}
+
 // Call performs a remote procedure call.
 //
 // Used by the generated code. Calling from multiple goroutines concurrently
 // is safe.
 //
-// `opts` must be created by this package. Options from google.golang.org/grpc
-// package are not supported. Panics if they are used.
+// `opts` may include pRPC-specific options (like prpc.ExpectedCode), as well as
+// some of gRPC standard options (but not all). Passing an unsupported gRPC call
+// option will cause a panic.
+//
+// Following gRPC options are supported:
+//   - grpc.Header
+//   - grpc.Trailer
+//   - grpc.StaticMethod
 //
 // Propagates outgoing gRPC metadata provided via metadata.NewOutgoingContext.
 // It will be available via metadata.FromIncomingContext on the other side.
@@ -225,56 +266,54 @@ func (c *Client) prepareOptions(opts []grpc.CallOption, serviceName, methodName 
 // Returns gRPC errors, perhaps with extra structured details if the server
 // provided them. Context errors are converted into gRPC errors as well.
 // See google.golang.org/grpc/status package.
-func (c *Client) Call(ctx context.Context, serviceName, methodName string, in, out proto.Message, opts ...grpc.CallOption) error {
+func (c *Client) Call(ctx context.Context, serviceName, methodName string, req, resp proto.Message, opts ...grpc.CallOption) error {
 	options := c.prepareOptions(opts, serviceName, methodName)
 
-	// Due to https://github.com/golang/protobuf/issues/745 bug
-	// in jsonpb handling of FieldMask, which are typically present in the
-	// request, not the response, do request via binary format.
-	options.inFormat = FormatBinary
-	reqBody, err := proto.Marshal(in)
+	var err error
+	if options.reqCodec, err = c.requestCodec(options.RequestFormat); err != nil {
+		return err
+	}
+	if options.respCodec, err = c.responseCodec(options.ResponseFormat); err != nil {
+		return err
+	}
+
+	reqBody, err := options.reqCodec.Encode(nil, req)
 	if err != nil {
 		return status.Errorf(codes.Internal, "prpc: failed to marshal the request: %s", err)
 	}
-
-	switch options.AcceptContentSubtype {
-	case "", mtPRPCEncodingBinary:
-		options.outFormat = FormatBinary
-	case mtPRPCEncodingJSONPB:
-		options.outFormat = FormatJSONPB
-	case mtPRPCEncodingText:
-		return status.Errorf(codes.Internal, "prpc: text encoding for pRPC calls is not implemented")
-	default:
-		return status.Errorf(codes.Internal, "prpc: unrecognized contentSubtype %q of CallAcceptContentSubtype", options.AcceptContentSubtype)
-	}
-
-	resp, err := c.call(ctx, options, reqBody)
+	respBody, err := c.call(ctx, options, reqBody)
 	if err != nil {
 		return err
 	}
-	return unmarshalMessage(resp, out, options.outFormat, "the response")
+	if err := options.respCodec.Decode(respBody, resp); err != nil {
+		return status.Errorf(codes.Internal, "prpc: failed to unmarshal the response: %s", err)
+	}
+	return nil
 }
 
 // CallWithFormats is like Call, but sends and returns raw data without
 // marshaling it.
 //
+// Ignores RequestFormat and ResponseFormat options in favor of explicitly
+// passed formats. They are used to set corresponding headers on the request.
+//
 // Trims JSONPBPrefix from the response if necessary.
-func (c *Client) CallWithFormats(ctx context.Context, serviceName, methodName string, in []byte, inf, outf Format, opts ...grpc.CallOption) ([]byte, error) {
+func (c *Client) CallWithFormats(ctx context.Context, serviceName, methodName string, req []byte, reqFormat, respFormat Format, opts ...grpc.CallOption) ([]byte, error) {
 	options := c.prepareOptions(opts, serviceName, methodName)
-	if options.AcceptContentSubtype != "" {
-		return nil, status.Errorf(codes.Internal,
-			"prpc: CallAcceptContentSubtype option is not allowed with CallWithFormats "+
-				"because input/output formats are already specified")
+	var err error
+	if options.reqCodec, err = c.requestCodec(reqFormat); err != nil {
+		return nil, err
 	}
-	options.inFormat = inf
-	options.outFormat = outf
-	return c.call(ctx, options, in)
+	if options.respCodec, err = c.responseCodec(respFormat); err != nil {
+		return nil, err
+	}
+	return c.call(ctx, options, req)
 }
 
 // call implements Call and CallWithFormats.
-func (c *Client) call(ctx context.Context, options *Options, in []byte) ([]byte, error) {
+func (c *Client) call(ctx context.Context, options *Options, req []byte) ([]byte, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
-	req, err := c.prepareRequest(options, md, in)
+	httpReq, err := c.prepareRequest(options, md, req)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +331,7 @@ func (c *Client) call(ctx context.Context, options *Options, in []byte) ([]byte,
 	// signal from the loop body.
 	err = retry.Retry(ctx, transient.Only(options.Retry), func() (err error) {
 		// Note: `buf` is reset inside, it is safe to reuse it across attempts.
-		contentType, err = c.attemptCall(ctx, options, req, buf)
+		contentType, err = c.attemptCall(ctx, options, httpReq, buf)
 		if err == nil {
 			return
 		}
@@ -318,9 +357,9 @@ func (c *Client) call(ctx context.Context, options *Options, in []byte) ([]byte,
 		switch f, formatErr := FormatFromContentType(contentType); {
 		case formatErr != nil:
 			err = status.Errorf(codes.Internal, "prpc: bad response content type %q: %s", contentType, formatErr)
-		case f != options.outFormat:
+		case f != options.respCodec.Format():
 			err = status.Errorf(codes.Internal, "prpc: output format (%q) doesn't match expected format (%q)",
-				f.MediaType(), options.outFormat.MediaType())
+				f.MediaType(), options.respCodec.Format().MediaType())
 		}
 	}
 
@@ -358,9 +397,9 @@ func (c *Client) call(ctx context.Context, options *Options, in []byte) ([]byte,
 				logging.Warningf(ctx, "RPC failed permanently: %s", err)
 				if options.Debug {
 					if code == codes.InvalidArgument && strings.Contains(err.Error(), "could not decode body") {
-						logging.Warningf(ctx, "Original request size: %d", len(in))
-						logging.Warningf(ctx, "Content-type: %s", options.inFormat.MediaType())
-						b64 := base64.StdEncoding.EncodeToString(in)
+						logging.Warningf(ctx, "Original request size: %d", len(req))
+						logging.Warningf(ctx, "Content-type: %s", options.reqCodec.Format().MediaType())
+						b64 := base64.StdEncoding.EncodeToString(req)
 						logging.Warningf(ctx, "Original request in base64 encoding: %s", b64)
 					}
 				}
@@ -373,7 +412,7 @@ func (c *Client) call(ctx context.Context, options *Options, in []byte) ([]byte,
 	}
 
 	out := buf.Bytes()
-	if options.outFormat == FormatJSONPB {
+	if options.respCodec.Format() == FormatJSONPB {
 		out = bytes.TrimPrefix(out, bytesJSONPBPrefix)
 	}
 	return out, nil
@@ -500,13 +539,16 @@ func (c *Client) attemptCall(ctx context.Context, options *Options, req *http.Re
 	// that errors always have "text/plain" response Content-Type, so we can't
 	// rely on this header to know how to deserialize status details. Instead
 	// expect details to be encoded based on the "Accept" header in the request
-	// (which is the same as outFormat).
-	err = c.readStatus(res, buf, options.outFormat)
+	// (which matches the format of outCodec).
+	err = c.readStatus(res, buf, options.respCodec)
 
 	return res.Header.Get("Content-Type"), err
 }
 
 // maxResponseSize is a maximum length of the uncompressed response to read.
+//
+// Use int64 (not int) in case the client is 32-bit. We need to be able to
+// handle large responses in that case (even if just to reject them).
 func (c *Client) maxResponseSize() int64 {
 	if c.MaxResponseSize <= 0 {
 		return DefaultMaxResponseSize
@@ -524,6 +566,10 @@ func (c *Client) readResponseBody(ctx context.Context, dest *bytes.Buffer, r *ht
 
 	dest.Reset()
 	if l := r.ContentLength; l > 0 {
+		// Note here `limit` is guaranteed to be <= math.MaxInt (even on a 32-bit
+		// architecture), since maxResponseSize() derives it from an int-typed
+		// field. Thus `l` will also be <= math.MaxInt and the typecast below is
+		// sound.
 		if l > limit {
 			logging.Errorf(ctx, "ContentLength header exceeds response body limit: %d > %d.", l, limit)
 			return errResponseTooBig(l, limit)
@@ -566,19 +612,26 @@ func codeForErr(err error) codes.Code {
 // readStatus retrieves the detailed status from the response.
 //
 // Puts it into a status.New(...).Err() error.
-func (c *Client) readStatus(r *http.Response, bodyBuf *bytes.Buffer, respFmt Format) error {
+func (c *Client) readStatus(r *http.Response, bodyBuf *bytes.Buffer, respCodec protoCodec) error {
 	codeHeader := r.Header.Get(HeaderGRPCCode)
 	if codeHeader == "" {
-		if r.StatusCode >= 500 {
-			// It is possible that the request did not reach the pRPC server and
-			// that's why we don't have the code header. It's preferable to convert it
-			// to a gRPC status so that the client code treats the response
-			// appropriately.
+		// It is possible that the request did not reach the pRPC server and
+		// that's why we don't have the code header. This can happen either due to
+		// transient errors (HTTP status >= 500) or if some authenticating proxy
+		// aborts the request (HTTP statuses 401 and 403, happens on Cloud Run).
+		// It's preferable to convert the error to a gRPC status to make the client
+		// code treat the response appropriately.
+		if r.StatusCode >= 500 || r.StatusCode == http.StatusUnauthorized || r.StatusCode == http.StatusForbidden {
 			code := codes.Internal
-			if r.StatusCode == http.StatusServiceUnavailable {
+			switch r.StatusCode {
+			case http.StatusUnauthorized:
+				code = codes.Unauthenticated
+			case http.StatusForbidden:
+				code = codes.PermissionDenied
+			case http.StatusServiceUnavailable:
 				code = codes.Unavailable
 			}
-			return status.New(code, c.readErrorMessage(bodyBuf)).Err()
+			return status.New(code, recognizeHTMLErr(c.readErrorMessage(bodyBuf))).Err()
 		}
 
 		// Not a valid pRPC response.
@@ -601,7 +654,7 @@ func (c *Client) readStatus(r *http.Response, bodyBuf *bytes.Buffer, respFmt For
 		Message: strings.TrimSuffix(c.readErrorMessage(bodyBuf), "\n"),
 	}
 	if details := r.Header[HeaderStatusDetail]; len(details) != 0 {
-		if sp.Details, err = parseStatusDetails(details, respFmt); err != nil {
+		if sp.Details, err = parseStatusDetails(details, respCodec); err != nil {
 			return err
 		}
 	}
@@ -618,7 +671,7 @@ func (c *Client) readErrorMessage(bodyBuf *bytes.Buffer) string {
 	// Apply limits.
 	limit := c.ErrBodySize
 	if limit <= 0 {
-		limit = 256
+		limit = 4096
 	}
 	if len(ret) > limit {
 		return strings.ToValidUTF8(string(ret[:limit]), "") + "..."
@@ -627,10 +680,63 @@ func (c *Client) readErrorMessage(bodyBuf *bytes.Buffer) string {
 	return string(ret)
 }
 
+// recognizeHTMLErr strips HTML framing from an error message.
+//
+// Google frontends like to reply with an HTML errors which look very odd inside
+// pRPC statuses. This function recognizes some known kinds of HTML responses
+// and extracts an error message from them (best effort).
+func recognizeHTMLErr(htmlText string) string {
+	doc, err := html.Parse(strings.NewReader(htmlText))
+	if err != nil {
+		return htmlText
+	}
+
+	// Find <body>...</body> element.
+	var findBody func(*html.Node) *html.Node
+	findBody = func(n *html.Node) *html.Node {
+		if n.Type == html.ElementNode && n.Data == "body" {
+			return n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if found := findBody(c); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	body := findBody(doc)
+	if body == nil {
+		return htmlText
+	}
+
+	var chunks []string
+
+	// Collect all text within the body ignoring any HTML markup.
+	var collectText func(*html.Node)
+	collectText = func(n *html.Node) {
+		if n.Type == html.TextNode {
+			for _, line := range strings.Split(n.Data, "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					chunks = append(chunks, line)
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			collectText(c)
+		}
+	}
+	collectText(body)
+
+	if len(chunks) == 0 {
+		return htmlText
+	}
+	return strings.Join(chunks, " ")
+}
+
 // parseStatusDetails parses headers with google.rpc.Status.details.
 //
 // Returns gRPC errors.
-func parseStatusDetails(values []string, respFmt Format) ([]*anypb.Any, error) {
+func parseStatusDetails(values []string, respCodec protoCodec) ([]*anypb.Any, error) {
 	ret := make([]*anypb.Any, len(values))
 	var buf []byte
 	for i, v := range values {
@@ -645,38 +751,13 @@ func parseStatusDetails(values []string, respFmt Format) ([]*anypb.Any, error) {
 		}
 
 		msg := &anypb.Any{}
-		if err := unmarshalMessage(buf[:n], msg, respFmt, "the status details header"); err != nil {
-			return nil, err
+		if err := respCodec.Decode(buf[:n], msg); err != nil {
+			return nil, status.Errorf(codes.Internal, "prpc: failed to unmarshal the status details header: %s", err)
 		}
 		ret[i] = msg
 	}
 
 	return ret, nil
-}
-
-// unmarshalMessage unmarshals the message encoded in the given format.
-//
-// Returns gRPC errors.
-func unmarshalMessage(blob []byte, out proto.Message, format Format, what string) error {
-	var err error
-	switch format {
-	case FormatBinary:
-		err = proto.Unmarshal(blob, out)
-	case FormatJSONPB:
-		// We AllowUnknownFields because otherwise all prpc clients become tightly
-		// coupled to the server implementation and will break with codes.Internal
-		// when the server adds a new field to the response.
-		//
-		// We presume here that decoding a partial response will be easier to
-		// recover from in a deployment scenario than breaking all callers.
-		err = (&jsonpb.Unmarshaler{AllowUnknownFields: true}).Unmarshal(bytes.NewReader(blob), out)
-	default:
-		err = errors.Reason("unsupported response format: %s", format).Err()
-	}
-	if err != nil {
-		return status.Errorf(codes.Internal, "prpc: failed to unmarshal %s: %s", what, err)
-	}
-	return nil
 }
 
 // prepareRequest creates an HTTP request for an RPC.
@@ -696,12 +777,22 @@ func (c *Client) prepareRequest(options *Options, md metadata.MD, requestMessage
 	headers.Del("Host")
 
 	// Add protocol-related headers.
-	headers.Set("Content-Type", options.inFormat.MediaType())
-	headers.Set("Accept", options.outFormat.MediaType())
-	headers.Set("User-Agent", options.UserAgent)
+	headers.Set("Content-Type", options.reqCodec.Format().MediaType())
+	headers.Set("Accept", options.respCodec.Format().MediaType())
+	if headers.Get("User-Agent") == "" {
+		headers.Set("User-Agent", options.UserAgent)
+	}
 
-	// This tells the server to give up sending very large responses.
-	headers.Set(HeaderMaxResponseSize, strconv.FormatInt(c.maxResponseSize(), 10))
+	// This tells the server to give up sending very large responses. If the limit
+	// is disabled (by setting it to math.MaxInt), just don't set the header
+	// (math.MaxInt64 looks very scary as a text header). There's an edge case
+	// here: a 32-bit client won't be able to process more than 2GB of data either
+	// way (it will just fail to allocate a buffer for it), so omit the header
+	// only when the client is 64-bit and still send math.MaxInt32 value. It will
+	// tell the 64-bit server that responses larger than 2GB won't work.
+	if maxRespSize := c.maxResponseSize(); maxRespSize != math.MaxInt64 {
+		headers.Set(HeaderMaxResponseSize, strconv.FormatInt(maxRespSize, 10))
+	}
 
 	body := requestMessage
 	if c.EnableRequestCompression && len(requestMessage) > gzipThreshold {

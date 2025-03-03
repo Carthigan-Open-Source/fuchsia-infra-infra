@@ -144,7 +144,7 @@ type ConfigMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -526,7 +526,7 @@ type ConfigGroupMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroupMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -657,7 +657,7 @@ type SubmitOptionsMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m SubmitOptionsMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -821,7 +821,7 @@ type ModeMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ModeMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -966,7 +966,7 @@ type CombineCLsMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m CombineCLsMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -1210,7 +1210,7 @@ type VerifiersMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m VerifiersMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -1369,7 +1369,7 @@ type UserLimitMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m UserLimitMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -1505,7 +1505,7 @@ type ConfigGroup_GerritMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_GerritMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -1732,7 +1732,7 @@ type ConfigGroup_PostActionMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_PostActionMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -1874,7 +1874,7 @@ type ConfigGroup_TryjobExperimentMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_TryjobExperimentMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -1979,7 +1979,7 @@ type ConfigGroup_Gerrit_ProjectMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_Gerrit_ProjectMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2122,7 +2122,7 @@ type ConfigGroup_PostAction_TriggeringConditionMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_PostAction_TriggeringConditionMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2273,7 +2273,7 @@ type ConfigGroup_PostAction_VoteGerritLabelsMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_PostAction_VoteGerritLabelsMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2392,7 +2392,7 @@ type ConfigGroup_PostAction_VoteGerritLabels_VoteMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_PostAction_VoteGerritLabels_VoteMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2515,7 +2515,7 @@ type ConfigGroup_TryjobExperiment_ConditionMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m ConfigGroup_TryjobExperiment_ConditionMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2626,7 +2626,7 @@ type Verifiers_GerritCQAbilityMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_GerritCQAbilityMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2732,7 +2732,7 @@ type Verifiers_TreeStatusMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_TreeStatusMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2899,7 +2899,7 @@ type Verifiers_TryjobMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_TryjobMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -2999,7 +2999,7 @@ type Verifiers_CQLinterMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_CQLinterMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3107,7 +3107,7 @@ type Verifiers_FakeMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_FakeMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3270,6 +3270,40 @@ func (m *Verifiers_Tryjob_Builder) validate(all bool) error {
 
 	}
 
+	for idx, item := range m.GetSkipFooters() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, Verifiers_Tryjob_BuilderValidationError{
+						field:  fmt.Sprintf("SkipFooters[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, Verifiers_Tryjob_BuilderValidationError{
+						field:  fmt.Sprintf("SkipFooters[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return Verifiers_Tryjob_BuilderValidationError{
+					field:  fmt.Sprintf("SkipFooters[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
 	if len(errors) > 0 {
 		return Verifiers_Tryjob_BuilderMultiError(errors)
 	}
@@ -3284,7 +3318,7 @@ type Verifiers_Tryjob_BuilderMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_Tryjob_BuilderMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3394,7 +3428,7 @@ type Verifiers_Tryjob_EquivalentBuilderMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_Tryjob_EquivalentBuilderMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3501,7 +3535,7 @@ type Verifiers_Tryjob_IncludableBuilderMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_Tryjob_IncludableBuilderMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3614,7 +3648,7 @@ type Verifiers_Tryjob_RetryConfigMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_Tryjob_RetryConfigMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3730,7 +3764,7 @@ type Verifiers_Tryjob_Builder_LocationFilterMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m Verifiers_Tryjob_Builder_LocationFilterMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3797,6 +3831,115 @@ var _ interface {
 	ErrorName() string
 } = Verifiers_Tryjob_Builder_LocationFilterValidationError{}
 
+// Validate checks the field values on Verifiers_Tryjob_Builder_SkipFooter with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *Verifiers_Tryjob_Builder_SkipFooter) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on Verifiers_Tryjob_Builder_SkipFooter
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the result is a list of violation errors wrapped in
+// Verifiers_Tryjob_Builder_SkipFooterMultiError, or nil if none found.
+func (m *Verifiers_Tryjob_Builder_SkipFooter) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *Verifiers_Tryjob_Builder_SkipFooter) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Key
+
+	// no validation rules for ValueRegexp
+
+	if len(errors) > 0 {
+		return Verifiers_Tryjob_Builder_SkipFooterMultiError(errors)
+	}
+
+	return nil
+}
+
+// Verifiers_Tryjob_Builder_SkipFooterMultiError is an error wrapping multiple
+// validation errors returned by
+// Verifiers_Tryjob_Builder_SkipFooter.ValidateAll() if the designated
+// constraints aren't met.
+type Verifiers_Tryjob_Builder_SkipFooterMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m Verifiers_Tryjob_Builder_SkipFooterMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m Verifiers_Tryjob_Builder_SkipFooterMultiError) AllErrors() []error { return m }
+
+// Verifiers_Tryjob_Builder_SkipFooterValidationError is the validation error
+// returned by Verifiers_Tryjob_Builder_SkipFooter.Validate if the designated
+// constraints aren't met.
+type Verifiers_Tryjob_Builder_SkipFooterValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e Verifiers_Tryjob_Builder_SkipFooterValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e Verifiers_Tryjob_Builder_SkipFooterValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e Verifiers_Tryjob_Builder_SkipFooterValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e Verifiers_Tryjob_Builder_SkipFooterValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e Verifiers_Tryjob_Builder_SkipFooterValidationError) ErrorName() string {
+	return "Verifiers_Tryjob_Builder_SkipFooterValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e Verifiers_Tryjob_Builder_SkipFooterValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sVerifiers_Tryjob_Builder_SkipFooter.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = Verifiers_Tryjob_Builder_SkipFooterValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = Verifiers_Tryjob_Builder_SkipFooterValidationError{}
+
 // Validate checks the field values on UserLimit_Limit with the rules defined
 // in the proto definition for this message. If any rules are violated, the
 // first error encountered is returned, or nil if there are no violations.
@@ -3862,7 +4005,7 @@ type UserLimit_LimitMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m UserLimit_LimitMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -3993,7 +4136,7 @@ type UserLimit_RunMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m UserLimit_RunMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
@@ -4122,7 +4265,7 @@ type UserLimit_TryjobMultiError []error
 
 // Error returns a concatenation of all the error messages it wraps.
 func (m UserLimit_TryjobMultiError) Error() string {
-	var msgs []string
+	msgs := make([]string, 0, len(m))
 	for _, err := range m {
 		msgs = append(msgs, err.Error())
 	}
