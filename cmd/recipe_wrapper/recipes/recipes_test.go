@@ -82,6 +82,19 @@ func TestResolveBuildProperties(t *testing.T) {
 				"recipe": "request_recipe",
 			},
 		},
+		{
+			// Make sure it overwrites rather than concatenating list values.
+			name: "overwrites list props",
+			inputProperties: map[string]any{
+				"list_prop": []any{"foo"},
+			},
+			versionedProperties: map[string]any{
+				"list_prop": []any{"bar"},
+			},
+			expectProperties: map[string]any{
+				"list_prop": []any{"foo"},
+			},
+		},
 	}
 
 	for _, test := range tests {

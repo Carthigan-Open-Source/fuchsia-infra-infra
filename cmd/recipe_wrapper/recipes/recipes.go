@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -22,7 +23,6 @@ import (
 	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
-	"go.chromium.org/luci/luciexe/exe"
 	apipb "go.chromium.org/luci/swarming/proto/api_v2"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -133,9 +133,8 @@ func resolveBuildProperties(ctx context.Context, integrationDir string, build *b
 	if err != nil {
 		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
 	}
-	// Make a copy of the original input properties, which we'll use to override
-	// the versioned properties.
-	originalProperties := build.Input.Properties.AsMap()
+
+	originalProperties := build.Input.Properties
 
 	// The versioned "recipe" property should take precedence over the "recipe"
 	// property from the build input. This makes it possible to:
@@ -146,16 +145,18 @@ func resolveBuildProperties(ctx context.Context, integrationDir string, build *b
 	// will no longer behave correctly, but this isn't the end of the world
 	// because recipe swaps should be very rare and only affect a small number
 	// of release branch builds.
-	if versionedRecipe, ok := versionedProperties.AsMap()[recipeProperty]; ok {
-		originalProperties[recipeProperty] = versionedRecipe
+	if versionedRecipe, ok := versionedProperties.Fields[recipeProperty]; ok {
+		originalProperties.Fields[recipeProperty] = versionedRecipe
 	}
 
 	// Replace the input properties with the resolved versioned properties.
 	build.Input.Properties = versionedProperties
+
 	// Merge the original input properties (primarily request properties) into
-	// the versioned properties, letting the original input properties take
-	// precedence.
-	return exe.WriteProperties(build.Input.Properties, originalProperties)
+	// the versioned properties, with the original input properties taking
+	// precedence to allow for manual overrides.
+	maps.Copy(build.Input.Properties.Fields, originalProperties.Fields)
+	return nil
 }
 
 // versionedProperties loads the builder's properties from a JSON file in
