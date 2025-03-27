@@ -63,7 +63,7 @@ func (c *resolveCmd) Init(defaultAuthOpts auth.Options) {
 	c.Flags.StringVar(&c.tagName, "tag", "", "Only tags with this name will be considered.")
 	c.Flags.Var(&c.strictPackages, "strict-pkg", "Strict packages which must all be pinned to the ref.")
 	c.Flags.Var(&c.flexiblePackages, "flexible-pkg", "Flexible packages which need not be pinned to the ref.")
-	c.Flags.StringVar(&c.jsonOutputPath, "json-output", "", "Path to dump output to (defaults to stdout).")
+	c.Flags.StringVar(&c.jsonOutputPath, "json-output", "", "Path to dump JSON output to (optional).")
 	c.Flags.BoolVar(&c.verbose, "verbose", false, "Enable verbose output.")
 }
 
@@ -128,21 +128,29 @@ func (c *resolveCmd) main(ctx context.Context) error {
 		return err
 	}
 
-	outWriter := os.Stdout
 	if c.jsonOutputPath != "" {
-		outWriter, err = os.Create(c.jsonOutputPath)
+		outWriter, err := os.Create(c.jsonOutputPath)
 		if err != nil {
 			return fmt.Errorf("failed to open -output-json file: %w", err)
 		}
 		defer outWriter.Close()
+		enc := json.NewEncoder(outWriter)
+		enc.SetIndent("", "  ")
+		if tags == nil {
+			// Emit an empty JSON array instead of null.
+			tags = []string{}
+		}
+		if err := enc.Encode(tags); err != nil {
+			return err
+		}
 	}
-	enc := json.NewEncoder(outWriter)
-	enc.SetIndent("", "  ")
-	if tags == nil {
-		// Emit an empty JSON array instead of null.
-		tags = []string{}
+
+	for _, tag := range tags {
+		if _, err := fmt.Println(tag); err != nil {
+			return err
+		}
 	}
-	return enc.Encode(tags)
+	return nil
 }
 
 type cipdClient interface {
