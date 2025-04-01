@@ -20,6 +20,41 @@ option go_package = "go.chromium.org/luci/resultdb/proto/v1;resultpb";
 option java_package = "com.google.luci.resultdb.v1";
 option java_multiple_files = true;
 
+// Service to read test schema.
+//
+// Use of LUCI is subject to the Google [Terms of Service](https://policies.google.com/terms)
+// and [Privacy Policy](https://policies.google.com/privacy).
+service Schemas {
+  // Reads information about the test result schema used on this ResultDB deployment.
+  rpc Get(GetSchemaRequest) returns (Schema) {};
+
+  // Reads information about a particular test scheme.
+  rpc GetScheme(GetSchemeRequest) returns (Scheme) {};
+}
+
+message GetSchemaRequest {
+  // The resource name of the schema to retrieve.
+  // Note: This is currently a https://google.aip.dev/156 singleton resource, so
+  // the only valid resource name is "schema".
+  string name = 1;
+}
+
+// Schema contains information about the schema used for test results.
+message Schema {
+  // The resource name of the schema.
+  // Currently, this is always "schema".
+  string name = 1;
+
+  // The schemes available for use in test identifiers, by scheme identifier.
+  map<string, Scheme> schemes = 2;
+}
+
+message GetSchemeRequest {
+  // The resource name of the scheme to retrieve.
+  // Format: schema/schemes/{scheme_id}.
+  string name = 1;
+}
+
 // A scheme represents a kind of test type. For example, a JUnit tests
 // or Google Tests. Schemes control how tests with that type are
 // presented on the UI.
@@ -32,8 +67,7 @@ option java_multiple_files = true;
 // Next id: 6.
 message Scheme {
   // The resource name of the scheme.
-  //
-  // Format: schemes/{id}.
+  // Format: schema/schemes/{id}.
   string name = 1;
 
   // The identifier for the scheme, e.g. 'junit'.
@@ -98,34 +132,4 @@ message Scheme {
 
   // The case level in the test hierarchy. This is the finest level. Required.
   Level case = 6;
-}
-
-// Service to read test schemes.
-service Schemes {
-  // Reads all schemes supported by the ResultDB deployment.
-  rpc List(ListSchemesRequest) returns (ListSchemesResponse) {};
-}
-
-message ListSchemesRequest {
-  // The maximum number of schemes to return. The service may return fewer than
-  // this value.
-  // If unspecified, at most 1000 schemes will be returned.
-  // The maximum value is 1000; values above 1000 will be coerced to 1000.
-  int32 page_size = 1;
-
-  // A page token, received from a previous `ListSchemes` call.
-  // Provide this to retrieve the subsequent page.
-  //
-  // When paginating, all other parameters provided to `ListSchemes` must match
-  // the call that provided the page token.
-  string page_token = 2;
-}
-
-message ListSchemesResponse {
-  // The schemes.
-  repeated Scheme schemes = 1;
-
-  // A token, which can be sent as `page_token` to retrieve the next page.
-  // If this field is omitted, there are no subsequent pages.
-  string next_page_token = 2;
 }
