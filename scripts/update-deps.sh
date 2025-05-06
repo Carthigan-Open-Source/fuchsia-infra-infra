@@ -13,7 +13,13 @@ cipd ensure -log-level warning -root "${tempdir}" -ensure-file - <<EOF
 EOF
 go="${tempdir}/bin/go"
 
-"$go" get -u -t ./...
+# Only automatically update luci-go (and any of its transitive dependencies).
+# It's important to stay on an up-to-date version of luci-go to maintain
+# compatibility with LUCI services.
+#
+# luci-go is also 1P Google code and therefore safer to update automatically
+# compared to other deps.
+"$go" get -u -t go.chromium.org/luci
 "$go" mod tidy
 "$go" mod vendor
 
