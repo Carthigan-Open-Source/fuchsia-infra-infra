@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -226,36 +225,6 @@ func TestSubmoduleDiff(t *testing.T) {
 	}
 }
 
-func TestUpdateCommitMessage(t *testing.T) {
-	type msgTest struct {
-		message string
-		want    string
-	}
-	testCases := []msgTest{
-		// No [roll]
-		{
-			message: "Hello\nworld",
-			want:    "Hello\nworld",
-		},
-		// [roll] not at start
-		{
-			message: "Hello\nworld [roll] ",
-			want:    "Hello\nworld [roll] ",
-		},
-		// [roll] at start
-		{
-			message: "[roll] Hello\nworld",
-			want:    "[superproject] Hello\nworld",
-		},
-	}
-	for _, tc := range testCases {
-		got := updateCommitMessage(tc.message)
-		if diff := cmp.Diff(tc.want, got); diff != "" {
-			t.Errorf("updateCommitMessage failed (-want +got):\n%s", diff)
-		}
-	}
-}
-
 var gitSHA1Re = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func TestSubmoduleStatusParsing(t *testing.T) {
@@ -432,114 +401,3 @@ func TestAddSubmodulesEmpty(t *testing.T) {
 		t.Errorf("Submodule status changed (-want +got):\n%s", diff)
 	}
 }
-
-func TestCopyFile(t *testing.T) {
-	srcPath := "../testdata/ensure/cipd.ensure"
-	tempDir := t.TempDir()
-	dstPath := filepath.Join(tempDir, "copytest")
-
-	// Test new file creation
-	if err := copyFile(srcPath, dstPath); err != nil {
-		t.Fatalf("Failed to copy file: %s", err)
-	}
-	srcData, err := os.ReadFile(srcPath)
-	if err != nil {
-		t.Fatalf("Failed to read source file: %s", err)
-	}
-	dstData, err := os.ReadFile(dstPath)
-	if err != nil {
-		t.Fatalf("Failed to read destination file: %s", err)
-	}
-	if diff := cmp.Diff(string(srcData), string(dstData)); diff != "" {
-		t.Errorf("CopyFile to new file failed (-want +got):\n%s", diff)
-	}
-
-	// Test truncate/overwrite existing file
-	srcPath = "../testdata/ensure/cipd_internal.ensure"
-	if err = copyFile(srcPath, dstPath); err != nil {
-		t.Fatalf("Failed to copy file: %s", err)
-	}
-	srcData, err = os.ReadFile(srcPath)
-	if err != nil {
-		t.Fatalf("Failed to read source file: %s", err)
-	}
-	dstData, err = os.ReadFile(dstPath)
-	if err != nil {
-		t.Fatalf("Failed to read destination file: %s", err)
-	}
-	if diff := cmp.Diff(string(srcData), string(dstData)); diff != "" {
-		t.Errorf("CopyFile overwrite file failed (-want +got):\n%s", diff)
-	}
-}
-
-func TestCopyCIPDEnsure(t *testing.T) {
-	ensurePath := "../testdata/ensure/"
-	cipdPaths := map[string]string{
-		"ensure":          filepath.Join(ensurePath, "cipd.ensure"),
-		"internalEnsure":  filepath.Join(ensurePath, "cipd_internal.ensure"),
-		"internalVersion": filepath.Join(ensurePath, "cipd_internal.version"),
-		"version":         filepath.Join(ensurePath, "cipd.version"),
-	}
-	gitSuperproject, err := createSuperproject(t, false)
-	if err != nil {
-		t.Fatalf("Failed to create superproject: %s", err)
-	}
-	cipdPath := filepath.Join(gitSuperproject.RootDir(), "tools", "superproject")
-	err = copyCIPDEnsureToSuperproject(cipdPaths, cipdPath)
-	if err != nil {
-		t.Fatalf("Failed to copy ensure files: %s", err)
-	}
-	ensureFileList := []string{filepath.Join(cipdPath, path.Base(cipdPaths["ensure"])), filepath.Join(cipdPath, path.Base(cipdPaths["internalEnsure"]))}
-	versionFileList := []string{filepath.Join(cipdPath, path.Base(cipdPaths["version"])), filepath.Join(cipdPath, path.Base(cipdPaths["internalVersion"]))}
-	for _, dstPath := range ensureFileList {
-		dstDataBytes, err := os.ReadFile(dstPath)
-		if err != nil {
-			t.Fatalf("Failed to read destination file: %s", err)
-		}
-		dstData := string(dstDataBytes)
-		if !strings.HasSuffix(dstData, "Ensure updated\n") {
-			t.Fatalf("Ensure file not updated.")
-		}
-	}
-	for _, dstPath := range versionFileList {
-		dstDataBytes, err := os.ReadFile(dstPath)
-		if err != nil {
-			t.Fatalf("Failed to read destination file: %s", err)
-		}
-		dstData := string(dstDataBytes)
-		if !strings.HasSuffix(dstData, "Version updated\n") {
-			t.Fatalf("Version file not updated.")
-		}
-	}
-
-}
-
-// TODO(olivernewman): Re-enable these tests (or find another way to provide test-coverage)
-// This would require generating a jiri projects input file to match the remotes to the superproject temp directory
-// because remotes are considered in determining new/deleted/updated submodules.
-
-/*
-func TestUpdateSuperprojectRunsNoRecurse(t *testing.T) {
-	gitSuperproject, err := createSuperproject(t, false)
-	if err != nil {
-		t.Fatalf("Failed to create superproject: %s", err)
-	}
-	jiriProjectsPath := "../testdata/jiri_projects_public.json"
-	outputPath := t.TempDir()
-	outputJSONPath := filepath.Join(outputPath, "json_output.json")
-	message := "Commit Message"
-	UpdateSuperproject(gitSuperproject, message, jiriProjectsPath, outputJSONPath)
-}
-
-func TestUpdateSuperprojectRunsWithRecurse(t *testing.T) {
-	gitSuperproject, err := createSuperproject(t, true)
-	if err != nil {
-		t.Fatalf("Failed to create superproject: %s", err)
-	}
-	jiriProjectsPath := "../testdata/jiri_projects_public.json"
-	outputPath := t.TempDir()
-	outputJSONPath := filepath.Join(outputPath, "json_output.json")
-	message := "Commit Message"
-	UpdateSuperproject(gitSuperproject, message, jiriProjectsPath, outputJSONPath)
-}
-*/

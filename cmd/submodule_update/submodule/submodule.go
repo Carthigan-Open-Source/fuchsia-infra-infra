@@ -8,14 +8,11 @@ package submodule
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"path"
 	"regexp"
 	"sort"
-	"strings"
 
-	"github.com/google/subcommands"
 	"go.fuchsia.dev/infra/cmd/submodule_update/gitutil"
 )
 
@@ -108,7 +105,6 @@ type jiriProjectInfo struct {
 }
 
 func jiriProjectsToSubmodule(path string) (Submodules, error) {
-
 	jiriProjectsRaw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -245,16 +241,6 @@ func updateSubmodules(g *gitutil.Git, diff []DiffSubmodule, superprojectRoot str
 	return nil
 }
 
-func updateCommitMessage(message string) string {
-	// Replace [roll] with [superproject] to differentiate commit message.
-	const RollPrefix = "[roll] "
-	// Only substitute if [roll] is at beginning of message.
-	if strings.Index(message, RollPrefix) == 0 {
-		return strings.Replace(message, RollPrefix, "[superproject] ", 1)
-	}
-	return message
-}
-
 func updateSuperprojectSubmodules(g *gitutil.Git, diff Diff, superprojectRoot string) error {
 	if err := deleteSubmodules(g, diff.DeletedSubmodules); err != nil {
 		return err
@@ -262,11 +248,7 @@ func updateSuperprojectSubmodules(g *gitutil.Git, diff Diff, superprojectRoot st
 	if err := addSubmodules(g, diff.NewSubmodules); err != nil {
 		return err
 	}
-	if err := updateSubmodules(g, diff.UpdatedSubmodules, superprojectRoot); err != nil {
-		return err
-	}
-
-	return nil
+	return updateSubmodules(g, diff.UpdatedSubmodules, superprojectRoot)
 }
 
 // Add project name to all submodules.
@@ -351,109 +333,47 @@ func getDiff(gitSubmodules, jiriSubmodules Submodules) (Diff, error) {
 	return diff.sort(), nil
 }
 
-func copyFile(srcPath, dstPath string) error {
-	sourceFileStat, err := os.Stat(srcPath)
-	if err != nil {
-		return err
-	}
-
-	if !sourceFileStat.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", srcPath)
-	}
-
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dstPath, data, 0644)
-}
-
-func copyCIPDEnsureToSuperproject(snapshotPaths map[string]string, destination string) error {
-	for _, srcPath := range snapshotPaths {
-		if srcPath == "" {
-			continue
-		}
-		dstPath := path.Join(destination, path.Base(srcPath))
-		if err := copyFile(srcPath, dstPath); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // UpdateSuperproject updates the submodules at superProjectRoot
 // to match the jiri project state
-func UpdateSuperproject(g *gitutil.Git, message string, jiriProjectsPath string, snapshotPaths map[string]string, outputJSONPath string, noCommit bool, superprojectRoot string) subcommands.ExitStatus {
-
+func UpdateSuperproject(jiriProjectsPath string, outputJSONPath string, superprojectRoot string) error {
+	g := gitutil.New(gitutil.RootDirOpt(superprojectRoot))
 	gitSubmodules, err := gitSubmodules(g, true)
 	if err != nil {
-		log.Printf("Error getting git submodules %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error getting git submodules %s", err)
 	}
 
 	jiriSubmodules, err := jiriProjectsToSubmodule(jiriProjectsPath)
 	if err != nil {
-		log.Printf("Error parsing jiri projects %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error parsing jiri projects %s", err)
 	}
 
 	if err := updateSubmodulesName(g, gitSubmodules, jiriSubmodules); err != nil {
-		log.Printf("Error adding project name to submodule config %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error adding project name to submodule config %s", err)
 	}
 
 	if err := updateSubmodulesIgnore(g, gitSubmodules, jiriSubmodules); err != nil {
-		log.Printf("Error adding ignore=diry to submodule config %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error adding ignore=diry to submodule config %s", err)
 	}
 
 	submoduleDiff, err := getDiff(gitSubmodules, jiriSubmodules)
 	if err != nil {
-		log.Printf("Error diffing submodules: %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error diffing submodules: %s", err)
 	}
 
 	fmt.Printf("Submodule Diff:\n%+v", submoduleDiff)
 	// Export submodule diff json to output json
 	submoduleDiffJSON, err := json.MarshalIndent(submoduleDiff, "", "  ")
 	if err != nil {
-		log.Printf("failed to marshal submodule diff to JSON: %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("failed to marshal submodule diff to JSON: %s", err)
 	}
 
 	if err := os.WriteFile(outputJSONPath, submoduleDiffJSON, 0644); err != nil {
-		log.Printf("Error writing submoduleDiffJSON to jsonoutput: %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error writing submoduleDiffJSON to jsonoutput: %s", err)
 	}
 
 	if err := updateSuperprojectSubmodules(g, submoduleDiff, superprojectRoot); err != nil {
-		log.Printf("Error updating superproject: %s", err)
-		return subcommands.ExitFailure
+		return fmt.Errorf("error updating superproject: %s", err)
 	}
 
-	// Skip add files and commit for noCommit Flag
-	// auto_roller api expects unstaged changes.
-	if !noCommit {
-		if err := g.AddAllFiles(); err != nil {
-			log.Printf("Error adding files to commit %s", err)
-			return subcommands.ExitFailure
-		}
-
-		// Make sure there are files to commit
-		// This prevents empty commits when, for example, only fuchsia.git is updated.
-		files, err := g.FilesWithUncommittedChanges()
-		if err != nil {
-			log.Printf("Error checking for uncommitted files %s", err)
-			return subcommands.ExitFailure
-		}
-
-		if len(files) != 0 {
-			if err := g.CommitWithMessage(updateCommitMessage(message)); err != nil {
-				log.Printf("Error committing to superproject %s", err)
-				return subcommands.ExitFailure
-			}
-
-		}
-	}
-	return subcommands.ExitSuccess
+	return nil
 }
