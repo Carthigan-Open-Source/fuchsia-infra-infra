@@ -99,13 +99,12 @@ type jiriProjectInfo struct {
 	Path string `json:"path"`
 
 	// Relative path w.r.t to root
-	RelativePath   string   `json:"relativePath"`
-	Remote         string   `json:"remote"`
-	Revision       string   `json:"revision"`
-	CurrentBranch  string   `json:"current_branch,omitempty"`
-	Branches       []string `json:"branches,omitempty"`
-	Manifest       string   `json:"manifest,omitempty"`
-	GitSubmoduleOf string   `json:"gitsubmoduleof,omitempty"`
+	RelativePath  string   `json:"relativePath"`
+	Remote        string   `json:"remote"`
+	Revision      string   `json:"revision"`
+	CurrentBranch string   `json:"current_branch,omitempty"`
+	Branches      []string `json:"branches,omitempty"`
+	Manifest      string   `json:"manifest,omitempty"`
 }
 
 func jiriProjectsToSubmodule(path string) (Submodules, error) {
@@ -123,13 +122,8 @@ func jiriProjectsToSubmodule(path string) (Submodules, error) {
 
 	var subModules = Submodules{}
 	for _, project := range jiriProjects {
-		// If the project name is empty that means it's a source-of-truth
-		// submodule that's not actually known to Jiri.
-		if project.Name == "" && project.GitSubmoduleOf != "" {
-			continue
-		}
 		// Drop "integration" and "fuchsia" (relative path "'") and not a submodule of fuchsia
-		if project.RelativePath == "." || project.RelativePath == "integration" || project.GitSubmoduleOf != "fuchsia" {
+		if project.RelativePath == "." || project.RelativePath == "integration" {
 			continue
 		}
 		subM := Submodule{
