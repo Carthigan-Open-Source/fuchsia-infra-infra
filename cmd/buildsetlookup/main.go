@@ -90,19 +90,19 @@ func main() {
 
 	id, err := parseBuilderID(builderID)
 	if err != nil {
-		log.Fatalf(err.Error())
+		log.Fatalf("%s", err.Error())
 	}
 
 	opts, err := authFlags.Options()
 	if err != nil {
-		log.Fatalf(err.Error())
+		log.Fatalf("%s", err.Error())
 	}
 
 	ctx := context.Background()
 	authenticator := auth.NewAuthenticator(ctx, auth.OptionalLogin, opts)
 	client, err := authenticator.Client()
 	if err != nil {
-		log.Fatalf(err.Error())
+		log.Fatalf("%s", err.Error())
 	}
 
 	buildsClient := buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
@@ -112,7 +112,7 @@ func main() {
 
 	buildID, err := getBuildIDForBuilderAndBuildSet(ctx, host, buildSet, id, int32(buildStatus), buildsClient)
 	if err != nil {
-		log.Fatalf(err.Error())
+		log.Fatalf("%s", err.Error())
 	}
 
 	var outputFile *os.File
@@ -121,7 +121,7 @@ func main() {
 	} else {
 		outputFile, err = os.Create(output)
 		if err != nil {
-			log.Fatalf(err.Error())
+			log.Fatalf("%s", err.Error())
 		}
 		defer outputFile.Close()
 	}
