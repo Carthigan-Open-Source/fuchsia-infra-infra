@@ -59,12 +59,33 @@ func (c *Client) LatestCommit(ctx context.Context, ref string) (string, error) {
 
 // Log returns a slice of commits of length `numCommits` starting from `committish`.
 func (c *Client) Log(ctx context.Context, committish string, numCommits int32) ([]*git.Commit, error) {
-	url := fmt.Sprintf("%s/%s/+/%s", c.host, c.project, committish)
 	req := &gitilespb.LogRequest{
 		Project:    c.project,
 		Committish: committish,
 		PageSize:   numCommits,
 	}
+	log, err := c.log(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if len(log) == 0 {
+		return nil, fmt.Errorf("empty log for %s", c.urlForLogRequest(req))
+	}
+	return log, nil
+}
+
+// Log returns a slice of commits between startCommit and endCommit, excluding
+// startCommit itself.
+func (c *Client) LogBetween(ctx context.Context, startCommit, endCommit string) ([]*git.Commit, error) {
+	req := &gitilespb.LogRequest{
+		Project:            c.project,
+		Committish:         endCommit,
+		ExcludeAncestorsOf: startCommit,
+	}
+	return c.log(ctx, req)
+}
+
+func (c *Client) log(ctx context.Context, req *gitilespb.LogRequest) ([]*git.Commit, error) {
 	var resp *gitilespb.LogResponse
 	if err := rpcutil.RequestWithRetries(ctx, func() error {
 		var err error
@@ -72,7 +93,7 @@ func (c *Client) Log(ctx context.Context, committish string, numCommits int32) (
 			if s, ok := status.FromError(err); ok && s.Code() == codes.NotFound {
 				return noSuchCommittishError{
 					remote:     fmt.Sprintf("%s/%s", c.host, c.project),
-					committish: committish,
+					committish: req.Committish,
 				}
 			}
 			return err
@@ -81,13 +102,19 @@ func (c *Client) Log(ctx context.Context, committish string, numCommits int32) (
 		// Insufficient Gitiles quota may be a transient error.
 		// 404s may result from transient Gerrit backend inconsistencies.
 	}, codes.ResourceExhausted, codes.NotFound); err != nil {
-		return nil, fmt.Errorf("failed to get log for %s: %w", url, err)
-	}
-
-	if len(resp.Log) == 0 {
-		return nil, fmt.Errorf("empty log for %s", url)
+		return nil, fmt.Errorf("failed to get log for %s: %w", c.urlForLogRequest(req), err)
 	}
 	return resp.Log, nil
+}
+
+func (c *Client) urlForLogRequest(req *gitilespb.LogRequest) string {
+	url := fmt.Sprintf("%s/%s/+/", c.host, c.project)
+	if req.ExcludeAncestorsOf != "" {
+		url += fmt.Sprintf("%s..%s", req.ExcludeAncestorsOf, req.Committish)
+	} else {
+		url += req.Committish
+	}
+	return url
 }
 
 // DownloadFile returns the contents of the file at `path` and `ref`.
