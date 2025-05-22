@@ -112,6 +112,8 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 		if err != nil {
 			return nil, err
 		}
+		// Switch from reverse-chronological order to chronological order.
+		slices.Reverse(log)
 		for i, commit := range log {
 			commits[commit.Id] = commit
 			commitRemotes[commit.Id] = repo.remote.String()

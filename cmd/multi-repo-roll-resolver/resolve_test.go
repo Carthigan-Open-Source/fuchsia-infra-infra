@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -285,6 +286,8 @@ func (g *fakeGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 				break
 			}
 		}
+		// Logs are in reverse chronological order.
+		slices.Reverse(log)
 		return log, nil
 	}
 	return nil, fmt.Errorf("no such remote %s", remote)
