@@ -8,6 +8,8 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+
+	mapset "github.com/deckarep/golang-set/v2"
 )
 
 // stronglyConnectedComponents implements Tarjan's algorithm to find "strongly
@@ -18,7 +20,7 @@ import (
 // In roller terms (where graph nodes are commits and edges are dependencies),
 // if a group of commits form a strongly connected component then all of those
 // commits must be rolled together in a single roll commit.
-func stronglyConnectedComponents[T cmp.Ordered](graph map[T]map[T]struct{}) [][]T {
+func stronglyConnectedComponents[T cmp.Ordered](graph map[T]mapset.Set[T]) [][]T {
 	var index int
 	var stack []T
 
@@ -37,7 +39,7 @@ func stronglyConnectedComponents[T cmp.Ordered](graph map[T]map[T]struct{}) [][]
 
 		stack = append(stack, node)
 
-		for child := range graph[node] {
+		for _, child := range mapset.Sorted(graph[node]) {
 			if _, ok := indices[child]; !ok {
 				strongConnect(child)
 				lowLinks[node] = min(lowLinks[node], lowLinks[child])

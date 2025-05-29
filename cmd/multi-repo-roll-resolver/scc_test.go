@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
@@ -17,41 +18,41 @@ func TestTarjan(t *testing.T) {
 
 	type testCase struct {
 		name  string
-		graph map[int]map[int]struct{}
+		graph map[int]mapset.Set[int]
 		want  [][]int
 	}
 
 	tests := []testCase{
 		{
 			name:  "empty graph",
-			graph: map[int]map[int]struct{}{},
+			graph: map[int]mapset.Set[int]{},
 			want:  [][]int{},
 		},
 		{
 			name: "single node graph",
-			graph: map[int]map[int]struct{}{
-				1: {},
+			graph: map[int]mapset.Set[int]{
+				1: mapset.NewSet[int](),
 			},
 			want: [][]int{{1}},
 		},
 		{
 			name: "simple directed cycle",
-			graph: map[int]map[int]struct{}{
-				1: {2: {}, 3: {}},
-				2: {3: {}},
-				3: {1: {}},
+			graph: map[int]mapset.Set[int]{
+				1: mapset.NewSet(2, 3),
+				2: mapset.NewSet(3),
+				3: mapset.NewSet(1),
 			},
 			want: [][]int{{1, 2, 3}},
 		},
 		{
 			name: "graph with multiple strongly connected components",
-			graph: map[int]map[int]struct{}{
-				1: {2: {}},
-				2: {3: {}},
-				3: {1: {}},
-				4: {5: {}, 1: {}},
-				5: {4: {}},
-				6: {5: {}},
+			graph: map[int]mapset.Set[int]{
+				1: mapset.NewSet(2),
+				2: mapset.NewSet(3),
+				3: mapset.NewSet(1),
+				4: mapset.NewSet(5, 1),
+				5: mapset.NewSet(4),
+				6: mapset.NewSet(5),
 			},
 			want: [][]int{
 				{1, 2, 3},
@@ -61,19 +62,19 @@ func TestTarjan(t *testing.T) {
 		},
 		{
 			name: "larger graph",
-			graph: map[int]map[int]struct{}{
-				1: {2: {}, 3: {}},
-				2: {4: {}},
-				3: {5: {}},
-				4: {3: {}},
-				5: {2: {}},
+			graph: map[int]mapset.Set[int]{
+				1: mapset.NewSet(2, 3),
+				2: mapset.NewSet(4),
+				3: mapset.NewSet(5),
+				4: mapset.NewSet(3),
+				5: mapset.NewSet(2),
 			},
 			want: [][]int{{2, 3, 4, 5}, {1}},
 		},
 		{
 			name: "graph with self-loop",
-			graph: map[int]map[int]struct{}{
-				1: {1: {}},
+			graph: map[int]mapset.Set[int]{
+				1: mapset.NewSet(1),
 			},
 			want: [][]int{{1}},
 		},
