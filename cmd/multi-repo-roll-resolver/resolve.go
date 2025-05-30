@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	mapset "github.com/deckarep/golang-set/v2"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
 )
@@ -24,12 +23,12 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 	// Mapping from each CL's change-id to change-ids of CLs that it depends on:
 	// 1. The previous CL in the same repository.
 	// 2. Any CLs listed in `Depends-on` commit message footers.
-	depsGraph := make(map[string]mapset.Set[string])
+	depsGraph := make(map[string]map[string]struct{})
 	addEdge := func(parent, child string) {
 		if depsGraph[parent] == nil {
-			depsGraph[parent] = mapset.NewSet[string]()
+			depsGraph[parent] = make(map[string]struct{})
 		}
-		depsGraph[parent].Add(child)
+		depsGraph[parent][child] = struct{}{}
 	}
 
 	// Predefine so it can be called recursively.
@@ -88,7 +87,7 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 
 			// Already traversed this edge, don't process it again to avoid an
 			// infinite loop.
-			if children, ok := depsGraph[parentRevision]; ok && children.Contains(cl.CurrentRevision) {
+			if _, ok := depsGraph[parentRevision][cl.CurrentRevision]; ok {
 				continue
 			}
 			addEdge(parentRevision, cl.CurrentRevision)
@@ -120,7 +119,7 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 			commitRemotes[commit.Id] = repo.remote.String()
 			commitIndices[commit.Id] = i
 			if i == 0 {
-				depsGraph[commit.Id] = mapset.NewSet[string]()
+				depsGraph[commit.Id] = nil
 			} else {
 				// Add an edge to the commit's parent.
 				addEdge(commit.Id, log[i-1].Id)

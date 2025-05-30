@@ -7,7 +7,6 @@ require (
 	cloud.google.com/go/logging v1.13.0
 	cloud.google.com/go/storage v1.51.0
 	github.com/bazelbuild/remote-apis-sdks v0.0.0-20250207195839-4efbcf8eb020
-	github.com/deckarep/golang-set/v2 v2.8.0
 	github.com/fsnotify/fsnotify v1.8.0
 	github.com/golang-collections/collections v0.0.0-20130729185459-604e922904d3
 	github.com/golang/glog v1.2.4

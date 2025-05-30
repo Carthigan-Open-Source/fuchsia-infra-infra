@@ -150,9 +150,6 @@ github.com/cncf/xds/go/xds/type/v3
 # github.com/danjacques/gofslock v0.0.0-20240212154529-d899e02bfe22
 ## explicit; go 1.14
 github.com/danjacques/gofslock/fslock
-# github.com/deckarep/golang-set/v2 v2.8.0
-## explicit; go 1.18
-github.com/deckarep/golang-set/v2
 # github.com/envoyproxy/go-control-plane/envoy v1.32.4
 ## explicit; go 1.22
 github.com/envoyproxy/go-control-plane/envoy/admin/v3
