@@ -39,21 +39,25 @@ func TestResolve(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		name    string
+		name string
+		// commits is a list of commits (in chronological order, oldest first)
+		// by repository remote.
 		commits map[string][]commit
 		repos   []repo
 		want    []map[string][]string
 	}{
 		{
-			name: "no commits",
+			name: "no-op",
 			commits: map[string][]commit{
-				remote("foo"): {},
+				remote("foo"): {
+					commit{hash: "old"},
+				},
 			},
 			repos: []repo{
 				{
 					remote: remoteURL("foo"),
 					oldRev: "old",
-					newRev: "abc",
+					newRev: "old",
 				},
 			},
 			want: nil,
@@ -62,6 +66,7 @@ func TestResolve(t *testing.T) {
 			name: "one repo, one commit",
 			commits: map[string][]commit{
 				remote("foo"): {
+					commit{hash: "old"},
 					commit{hash: "abc"},
 				},
 			},
@@ -80,6 +85,7 @@ func TestResolve(t *testing.T) {
 			name: "one repo, multiple commits",
 			commits: map[string][]commit{
 				remote("foo"): {
+					commit{hash: "old"},
 					commit{hash: "012"},
 					commit{hash: "123"},
 					commit{hash: "234"},
@@ -103,11 +109,13 @@ func TestResolve(t *testing.T) {
 			name: "two repos",
 			commits: map[string][]commit{
 				remote("bar"): {
+					commit{hash: "old1"},
 					commit{hash: "012"},
 					commit{hash: "123"},
 					commit{hash: "234"},
 				},
 				remote("foo"): {
+					commit{hash: "old2"},
 					commit{hash: "abc"},
 					commit{hash: "bcd"},
 					commit{hash: "cde"},
@@ -116,12 +124,12 @@ func TestResolve(t *testing.T) {
 			repos: []repo{
 				{
 					remote: remoteURL("bar"),
-					oldRev: "old",
+					oldRev: "old1",
 					newRev: "234",
 				},
 				{
 					remote: remoteURL("foo"),
-					oldRev: "old",
+					oldRev: "old2",
 					newRev: "cde",
 				},
 			},
@@ -135,14 +143,46 @@ func TestResolve(t *testing.T) {
 			},
 		},
 		{
+			name: "two repos, one dep already rolled",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012", deps: []string{"older2"}},
+				},
+				remote("foo"): {
+					commit{hash: "older2"},
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+				},
+			},
+			repos: []repo{
+				{
+					remote: remoteURL("bar"),
+					oldRev: "old1",
+					newRev: "012",
+				},
+				{
+					remote: remoteURL("foo"),
+					oldRev: "old2",
+					newRev: "abc",
+				},
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+				{remote("foo"): {"abc"}},
+			},
+		},
+		{
 			name: "circular deps",
 			commits: map[string][]commit{
 				remote("bar"): {
+					commit{hash: "old1"},
 					commit{hash: "012"},
 					commit{hash: "123", deps: []string{"bcd"}},
 					commit{hash: "234"},
 				},
 				remote("foo"): {
+					commit{hash: "old2"},
 					commit{hash: "abc"},
 					commit{hash: "bcd", deps: []string{"123"}},
 					commit{hash: "cde"},
@@ -151,12 +191,12 @@ func TestResolve(t *testing.T) {
 			repos: []repo{
 				{
 					remote: remoteURL("bar"),
-					oldRev: "old",
+					oldRev: "old1",
 					newRev: "234",
 				},
 				{
 					remote: remoteURL("foo"),
-					oldRev: "old",
+					oldRev: "old2",
 					newRev: "cde",
 				},
 			},
@@ -188,12 +228,14 @@ func TestResolve(t *testing.T) {
 			name: "crisscrossed circular deps",
 			commits: map[string][]commit{
 				remote("bar"): {
+					commit{hash: "old1"},
 					commit{hash: "012"},
 					commit{hash: "123", deps: []string{"cde"}},
 					commit{hash: "234"},
 					commit{hash: "345", deps: []string{"abc"}},
 				},
 				remote("foo"): {
+					commit{hash: "old2"},
 					commit{hash: "abc", deps: []string{"345"}},
 					commit{hash: "bcd"},
 					commit{hash: "cde", deps: []string{"123"}},
@@ -203,12 +245,12 @@ func TestResolve(t *testing.T) {
 			repos: []repo{
 				{
 					remote: remoteURL("bar"),
-					oldRev: "old",
+					oldRev: "old1",
 					newRev: "345",
 				},
 				{
 					remote: remoteURL("foo"),
-					oldRev: "old",
+					oldRev: "old2",
 					newRev: "def",
 				},
 			},
@@ -229,8 +271,6 @@ func TestResolve(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
 			gotCommits, err := resolve(
 				t.Context(),
 				tc.repos,
@@ -269,8 +309,24 @@ func (g *fakeGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 		if remote.String() != commitRemote {
 			continue
 		}
+
+		startIndex := slices.IndexFunc(commits, func(commit commit) bool {
+			return commit.hash == oldRev
+		})
+		if startIndex < 0 {
+			return nil, fmt.Errorf("oldRev %s does not exist", oldRev)
+		}
+
+		endIndex := slices.IndexFunc(commits, func(commit commit) bool {
+			return commit.hash == newRev
+		})
+		if endIndex < 0 {
+			return nil, fmt.Errorf("newRev %s does not exist", newRev)
+		}
+
 		var log []*git.Commit
-		for i, commit := range commits {
+		for i := startIndex + 1; i <= endIndex; i++ {
+			commit := commits[i]
 			entry := &git.Commit{
 				Id:      commit.hash,
 				Message: "do something\n\nFooter: foo",
@@ -282,9 +338,6 @@ func (g *fakeGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 				entry.Parents = append(entry.Parents, commits[i-1].hash)
 			}
 			log = append(log, entry)
-			if commit.hash == newRev {
-				break
-			}
 		}
 		// Logs are in reverse chronological order.
 		slices.Reverse(log)
@@ -330,7 +383,8 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 			}
 			res = append(res, &gerritpb.ChangeInfo{
 				CurrentRevision: rev,
-				Project:         "foo",
+				Project:         strings.TrimPrefix(u.Path, "/"),
+				Status:          gerritpb.ChangeStatus_MERGED,
 				Revisions: map[string]*gerritpb.RevisionInfo{
 					rev: {
 						Commit: &gerritpb.CommitInfo{

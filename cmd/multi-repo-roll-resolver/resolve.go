@@ -20,6 +20,11 @@ import (
 type outputFormat []map[string][]*git.Commit
 
 func resolve(ctx context.Context, repos []repo, branch string, gitilesClient gitilesClient, gerritClient gerritClient) (outputFormat, error) {
+	oldRevisions := make(map[string]string)
+	for _, repo := range repos {
+		oldRevisions[repo.remote.String()] = repo.oldRev
+	}
+
 	// Mapping from each CL's change-id to change-ids of CLs that it depends on:
 	// 1. The previous CL in the same repository.
 	// 2. Any CLs listed in `Depends-on` commit message footers.
@@ -90,12 +95,29 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 			if _, ok := depsGraph[parentRevision][cl.CurrentRevision]; ok {
 				continue
 			}
-			addEdge(parentRevision, cl.CurrentRevision)
 
 			remote, err := url.Parse(fmt.Sprintf("https://%s/%s", gitilesHost, cl.Project))
 			if err != nil {
 				panic("url parsing error")
 			}
+
+			if cl.Status == gerritpb.ChangeStatus_MERGED {
+				oldRev := oldRevisions[remote.String()]
+				log, err := gitilesClient.Log(ctx, remote, oldRev, cl.CurrentRevision)
+				if err != nil {
+					return err
+				}
+				// If the log is empty it means there are no commits between
+				// oldRev and the CL revision, i.e. the CL has already been
+				// rolled, so no need to account for it during dependency
+				// analysis.
+				if len(log) == 0 {
+					continue
+				}
+			}
+
+			addEdge(parentRevision, cl.CurrentRevision)
+
 			msg := cl.Revisions[cl.CurrentRevision].Commit.Message
 			if err := populateGraph(remote, cl.CurrentRevision, msg); err != nil {
 				return err
