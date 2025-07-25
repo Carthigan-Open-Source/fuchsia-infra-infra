@@ -112,7 +112,6 @@ func mainImpl(ctx context.Context) error {
 // parseFooter parses commit message footers case-insensitively. Only footers in
 // the last paragraph of the commit message are respected.
 func parseFooter(msg string, footer string) []string {
-	footer = strings.ToLower(footer)
 	var values []string
 
 	lines := strings.Split(strings.TrimSpace(msg), "\n")
@@ -123,7 +122,7 @@ func parseFooter(msg string, footer string) []string {
 		if strings.TrimSpace(line) == "" {
 			break
 		}
-		if strings.HasPrefix(strings.ToLower(line), footer+":") {
+		if strings.HasPrefix(line, footer+":") {
 			val := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
 			values = append(values, val)
 		}

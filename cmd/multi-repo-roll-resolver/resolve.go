@@ -39,7 +39,7 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 	// Predefine so it can be called recursively.
 	var populateGraph func(*url.URL, string, string) error
 	populateGraph = func(parentRemote *url.URL, parentRevision, parentCommitMsg string) error {
-		deps := parseFooter(parentCommitMsg, "Depends-on")
+		deps := append(parseFooter(parentCommitMsg, "Depends-on"), parseFooter(parentCommitMsg, "Depends-On")...)
 		for _, dep := range deps {
 			var changeID string
 			var gitilesHost string

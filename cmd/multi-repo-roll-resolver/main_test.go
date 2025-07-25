@@ -33,12 +33,6 @@ func TestParseFooter(t *testing.T) {
 			want:   []string{"value1", "value2"},
 		},
 		{
-			name:   "case insensitive footer key",
-			msg:    "[foo] A commit\n\nfooter: value",
-			footer: "FOOTER",
-			want:   []string{"value"},
-		},
-		{
 			name:   "no footer",
 			msg:    "[foo] A commit\n\nbody line 1",
 			footer: "Footer",
