@@ -44,17 +44,11 @@ func (c *markAsFixedRun) main(a subcommands.Application) error {
 		return err
 	}
 	issueState := issue.IssueState
+	issueState.Status = "FIXED"
 
 	request := issuetracker.ModifyIssueRequest{
 		AddMask: "status",
-		Add: issuetracker.IssueState{
-			ComponentID: issueState.ComponentID,
-			Type:        issueState.Type,
-			Status:      "FIXED",
-			Priority:    issueState.Priority,
-			Severity:    issueState.Severity,
-			AccessLimit: issueState.AccessLimit,
-		},
+		Add:     issueState,
 	}
 	updatedIssue, err := issueTrackerClient.ModifyIssue(request, c.issueID)
 	if err != nil {
