@@ -25,9 +25,9 @@ WITH
       (
         SELECT * FROM `luci-analysis.fuchsia.test_results`
         WHERE (
-          (STRING(JSON_QUERY(variant, '$.bucket')) LIKE '%ci'
-          OR STRING(JSON_QUERY(variant, '$.bucket')) LIKE '%try')
-          AND STRING(JSON_QUERY(variant, '$.bucket')) NOT LIKE '%release%'
+          (JSON_VALUE(variant, '$.bucket') LIKE '%ci'
+          OR JSON_VALUE(variant, '$.bucket') LIKE '%try')
+          AND JSON_VALUE(variant, '$.bucket') NOT LIKE '%release%'
         )
       )
     WHERE partition_time > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @data_window_days DAY)
