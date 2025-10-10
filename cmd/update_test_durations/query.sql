@@ -18,16 +18,17 @@ WITH
   resultdb AS (
     SELECT
       IF(
-        exported.id LIKE 'build-%', CAST(SUBSTR(exported.id, 7) AS INT64), NULL)
+        invocation.id LIKE 'build-%', CAST(SUBSTR(invocation.id, 7) AS INT64), NULL)
         AS buildid,
       *
     FROM
       (
-        SELECT * FROM `fuchsia-infra.resultdb.dev`
-        UNION ALL
-        SELECT * FROM `fuchsia-infra.resultdb.try`
-        UNION ALL
-        SELECT * FROM `fuchsia-infra.resultdb.ci`
+        SELECT * FROM `luci-analysis.fuchsia.test_results`
+        WHERE (
+          (STRING(JSON_QUERY(variant, '$.bucket')) LIKE '%ci'
+          OR STRING(JSON_QUERY(variant, '$.bucket')) LIKE '%try')
+          AND STRING(JSON_QUERY(variant, '$.bucket')) NOT LIKE '%release%'
+        )
       )
     WHERE partition_time > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @data_window_days DAY)
     -- Including only tests with `gn_label` set ensures that we ignore
@@ -44,13 +45,13 @@ WITH
     (
       SELECT
         r.test_id AS name,
-        CAST(duration * 1000 AS INT64) AS duration_ms,
+        CAST(duration_secs * 1000 AS INT64) AS duration_ms,
         b.builder.builder AS builder,
       FROM resultdb AS r
       JOIN buildbucket AS b ON r.buildid = b.id
       WHERE
         r.status = 'PASS'
-        AND r.duration > 0
+        AND r.duration_secs > 0
     )
   )
 SELECT
