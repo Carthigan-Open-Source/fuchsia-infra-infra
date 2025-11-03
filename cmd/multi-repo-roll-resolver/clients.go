@@ -32,7 +32,42 @@ func (g *realGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 		return nil, fmt.Errorf("failed to create gitiles client for %s: %w", remote.Host, err)
 	}
 
-	return client.LogBetween(ctx, oldRev, newRev)
+	commits, err := client.LogBetween(ctx, oldRev, newRev)
+	if err != nil || len(commits) <= 1 {
+		return commits, err
+	}
+
+	// If there is more than 1 commit in the log, we want to only include the direct
+	// chain from the oldRev to the newRev which we can follow by looking at the parents
+	// of each commit. Merge commits usually come from another branch so they shouldn't
+	// have a parent to child link to the oldRev, so we should be able to exclude them
+	// by only looking at the children of the oldRev.
+	parentToChild := make(map[string]string)
+	for _, commit := range commits {
+		for _, parent := range commit.Parents {
+			if childCommit, ok := parentToChild[parent]; ok {
+				return nil, fmt.Errorf("multiple commits (%s, %s) have the same parent %s", commit.Id, childCommit, parent)
+			}
+			parentToChild[parent] = commit.Id
+		}
+	}
+	currentCommit := oldRev
+	revisionsToInclude := map[string]struct{}{currentCommit: {}}
+	for currentCommit != newRev {
+		var ok bool
+		currentCommit, ok = parentToChild[currentCommit]
+		if !ok {
+			return nil, fmt.Errorf("%s is not a parent of any other commit in the log", currentCommit)
+		}
+		revisionsToInclude[currentCommit] = struct{}{}
+	}
+	excludingMergeCommits := []*git.Commit{}
+	for _, commit := range commits {
+		if _, ok := revisionsToInclude[commit.Id]; ok {
+			excludingMergeCommits = append(excludingMergeCommits, commit)
+		}
+	}
+	return excludingMergeCommits, err
 }
 
 type gerritClient interface {
