@@ -15,7 +15,6 @@ require (
 	github.com/google/subcommands v1.2.0
 	github.com/gorhill/cronexpr v0.0.0-20180427100037-88b0669f7d75
 	github.com/maruel/subcommands v1.1.1
-	github.com/pkg/errors v0.9.1
 	github.com/texttheater/golang-levenshtein v1.0.1
 	go.chromium.org/luci v0.0.0-20251201131218-b13ee7a16673
 	go.skia.org/infra v0.0.0-20251201161907-703d1ff42b4b

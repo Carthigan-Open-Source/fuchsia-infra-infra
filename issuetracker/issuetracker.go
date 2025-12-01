@@ -12,7 +12,6 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/pkg/errors"
 	"go.skia.org/infra/go/httputils"
 	"go.skia.org/infra/go/luciauth"
 	"go.skia.org/infra/go/util"
@@ -86,7 +85,7 @@ func (m *IssueTracker) AddIssue(issue Issue) (Issue, error) {
 
 	callback := func(resp []byte) error {
 		if err := json.Unmarshal(resp, &newIssueResponse); err != nil {
-			return errors.Wrap(err, "unable to unmarshal new issue response")
+			return fmt.Errorf("unable to unmarshal new issue response: %w", err)
 		}
 		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", newIssueResponse.IssueID)
 		log.Printf("Issue filed!\nIssue:\n%v\nReference: %s\n", newIssueResponse, issueURL)
@@ -105,7 +104,7 @@ func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueID int) (Iss
 
 	callback := func(resp []byte) error {
 		if err := json.Unmarshal(resp, &modifiedIssue); err != nil {
-			return errors.Wrap(err, "unable to unmarshal modify issue response")
+			return fmt.Errorf("unable to unmarshal modify issue response: %w", err)
 		}
 		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", modifiedIssue.IssueID)
 		log.Printf("Issue marked as fixed!\nIssue:\n%v\nReference: %s\n", modifiedIssue, issueURL)
@@ -123,7 +122,7 @@ func (m *IssueTracker) GetIssue(issueID int) (Issue, error) {
 
 	callback := func(resp []byte) error {
 		if err := json.Unmarshal(resp, &issue); err != nil {
-			return errors.Wrap(err, "unable to unmarshal get issue response")
+			return fmt.Errorf("unable to unmarshal get issue response: %w", err)
 		}
 		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", issue.IssueID)
 		log.Printf("Issue fetched!\nIssue:\n%v\nReference: %s\n", issue, issueURL)
@@ -136,7 +135,7 @@ func (m *IssueTracker) GetIssue(issueID int) (Issue, error) {
 func get(client *http.Client, dst string, callback func(r []byte) error) error {
 	resp, err := client.Get(dst)
 	if err != nil || resp == nil {
-		return errors.Wrap(err, "failed to retrieve IssueTracker response")
+		return fmt.Errorf("failed to retrieve IssueTracker response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d", http.StatusOK, resp.StatusCode)
@@ -145,11 +144,11 @@ func get(client *http.Client, dst string, callback func(r []byte) error) error {
 	defer util.Close(resp.Body)
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return errors.Wrap(err, "failed to read response body")
+		return fmt.Errorf("failed to read response body: %w", err)
 	}
 
 	if err := callback(body); err != nil {
-		return errors.Wrap(err, "failed to log IssueTracker get request")
+		return fmt.Errorf("failed to log IssueTracker get request: %w", err)
 	}
 
 	return nil
@@ -159,12 +158,12 @@ func post(client *http.Client, dst string, request any, callback func(r []byte) 
 	b := &bytes.Buffer{}
 	e := json.NewEncoder(b)
 	if err := e.Encode(request); err != nil {
-		return errors.Wrap(err, "failed to encode json for request")
+		return fmt.Errorf("failed to encode json for request: %w", err)
 	}
 
 	resp, err := client.Post(dst, "application/json", b)
 	if err != nil || resp == nil {
-		return errors.Wrap(err, "failed to retrieve IssueTracker response")
+		return fmt.Errorf("failed to retrieve IssueTracker response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d", http.StatusOK, resp.StatusCode)
@@ -173,11 +172,11 @@ func post(client *http.Client, dst string, request any, callback func(r []byte) 
 	defer util.Close(resp.Body)
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return errors.Wrap(err, "failed to read response body")
+		return fmt.Errorf("failed to read response body: %w", err)
 	}
 
 	if err := callback(body); err != nil {
-		return errors.Wrap(err, "failed to log IssueTracker post request")
+		return fmt.Errorf("failed to log IssueTracker post request: %w", err)
 	}
 
 	return nil
