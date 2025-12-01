@@ -12,15 +12,23 @@ import (
 	"os"
 
 	"github.com/maruel/subcommands"
+	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/auth/client/authcli"
+	"go.chromium.org/luci/hardcoded/chromeinfra"
+	"go.fuchsia.dev/infra/issuetracker"
 )
 
-func getApplication() *subcommands.DefaultApplication {
+func getApplication(authOpts auth.Options) *subcommands.DefaultApplication {
+	authOpts.Scopes = issuetracker.Scopes
 	return &subcommands.DefaultApplication{
-		Name:  "lkg",
-		Title: "Tool to query a variety of last-known-good entities.",
+		Name:  "issuetracker",
+		Title: "Tool to interact with the IssueTracker API.",
 		Commands: []*subcommands.Command{
-			cmdNewIssue(),
-			cmdMarkAsFixed(),
+			cmdNewIssue(authOpts),
+			cmdMarkAsFixed(authOpts),
+			authcli.SubcommandInfo(authOpts, "whoami", false),
+			authcli.SubcommandLogin(authOpts, "login", false),
+			authcli.SubcommandLogout(authOpts, "logout", false),
 			subcommands.CmdHelp,
 		},
 	}
@@ -28,6 +36,6 @@ func getApplication() *subcommands.DefaultApplication {
 
 func main() {
 	log.SetFlags(log.Lmicroseconds)
-	app := getApplication()
+	app := getApplication(chromeinfra.DefaultAuthOptions())
 	os.Exit(subcommands.Run(app, nil))
 }

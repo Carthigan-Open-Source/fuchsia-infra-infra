@@ -5,42 +5,50 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
 
 	"github.com/maruel/subcommands"
+	"go.chromium.org/luci/auth"
 	"go.fuchsia.dev/infra/issuetracker"
 )
 
-func cmdNewIssue() *subcommands.Command {
+func cmdNewIssue(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "new-issue -summary 'title' -description 'body' -component-id 1234",
 		ShortDesc: "File a new issue",
 		LongDesc:  "File a new issue",
 		CommandRun: func() subcommands.CommandRun {
 			c := &newIssueRun{}
-			c.setFlags()
+			c.setFlags(authOpts)
 			return c
 		},
 	}
 }
 
 type newIssueRun struct {
-	subcommands.CommandRunBase
+	commandRunBase
 	summary     string
 	description string
 	componentID int
 }
 
-func (c *newIssueRun) setFlags() {
+func (c *newIssueRun) setFlags(authOpts auth.Options) {
+	c.commandRunBase.SetFlags(authOpts)
 	c.Flags.StringVar(&c.summary, "summary", "", "title of the issue")
 	c.Flags.StringVar(&c.description, "description", "", "issue body text")
 	c.Flags.IntVar(&c.componentID, "component-id", 0, "component to file under")
 }
 
 func (c *newIssueRun) main(a subcommands.Application) error {
-	mr, err := issuetracker.NewIssueTrackerFromLUCIContext()
+	ctx := context.Background()
+	authOpts, err := c.authFlags.Options()
+	if err != nil {
+		return err
+	}
+	client, err := issuetracker.NewIssueTrackerClient(ctx, authOpts)
 	if err != nil {
 		return err
 	}
@@ -62,7 +70,7 @@ func (c *newIssueRun) main(a subcommands.Application) error {
 		},
 	}
 
-	resp, err := mr.AddIssue(req)
+	resp, err := client.AddIssue(req)
 	if err != nil {
 		return err
 	}

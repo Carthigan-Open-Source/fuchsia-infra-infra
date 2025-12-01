@@ -5,41 +5,49 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
 	"github.com/maruel/subcommands"
+	"go.chromium.org/luci/auth"
 	"go.fuchsia.dev/infra/issuetracker"
 )
 
-func cmdMarkAsFixed() *subcommands.Command {
+func cmdMarkAsFixed(authOpts auth.Options) *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "mark-as-fixed -issue-id 1234",
 		ShortDesc: "Mark an issue as fixed",
 		LongDesc:  "Mark an issue as fixed",
 		CommandRun: func() subcommands.CommandRun {
 			c := &markAsFixedRun{}
-			c.setFlags()
+			c.setFlags(authOpts)
 			return c
 		},
 	}
 }
 
 type markAsFixedRun struct {
-	subcommands.CommandRunBase
+	commandRunBase
 	issueID int
 }
 
-func (c *markAsFixedRun) setFlags() {
+func (c *markAsFixedRun) setFlags(authOpts auth.Options) {
+	c.commandRunBase.SetFlags(authOpts)
 	c.Flags.IntVar(&c.issueID, "issue-id", 0, "issue id")
 }
 
 func (c *markAsFixedRun) main(a subcommands.Application) error {
-	issueTrackerClient, err := issuetracker.NewIssueTrackerFromLUCIContext()
+	ctx := context.Background()
+	authOpts, err := c.authFlags.Options()
 	if err != nil {
 		return err
 	}
-	issue, err := issueTrackerClient.GetIssue(c.issueID)
+	client, err := issuetracker.NewIssueTrackerClient(ctx, authOpts)
+	if err != nil {
+		return err
+	}
+	issue, err := client.GetIssue(c.issueID)
 	if err != nil {
 		return err
 	}
@@ -50,7 +58,7 @@ func (c *markAsFixedRun) main(a subcommands.Application) error {
 		AddMask: "status",
 		Add:     issueState,
 	}
-	updatedIssue, err := issueTrackerClient.ModifyIssue(request, c.issueID)
+	updatedIssue, err := client.ModifyIssue(request, c.issueID)
 	if err != nil {
 		return err
 	}

@@ -6,20 +6,26 @@ package issuetracker
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 
-	"go.skia.org/infra/go/httputils"
-	"go.skia.org/infra/go/luciauth"
-	"go.skia.org/infra/go/util"
+	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/auth/scopes"
 )
 
 const (
 	issuesURL = "https://issuetracker.googleapis.com/v1/issues"
-	scope     = "https://www.googleapis.com/auth/buganizer"
+)
+
+var (
+	Scopes = []string{
+		scopes.Email,
+		"https://www.googleapis.com/auth/buganizer",
+	}
 )
 
 type IssueTracker struct {
@@ -60,21 +66,17 @@ type ModifyIssueRequest struct {
 	Add     IssueState `json:"add"`
 }
 
-// NewIssueTracker creates and returns an IssueTracker instance.
-func NewIssueTracker(client *http.Client) *IssueTracker {
-	return &IssueTracker{
-		client: client,
-		url:    issuesURL,
-	}
-}
-
-func NewIssueTrackerFromLUCIContext() (*IssueTracker, error) {
-	ts, err := luciauth.NewLUCIContextTokenSource(scope)
+// NewIssueTrackerClient creates and returns an IssueTracker instance.
+func NewIssueTrackerClient(ctx context.Context, authOpts auth.Options) (*IssueTracker, error) {
+	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, authOpts)
+	client, err := authenticator.Client()
 	if err != nil {
 		return nil, err
 	}
-	client := httputils.DefaultClientConfig().WithTokenSource(ts).With2xxOnly().Client()
-	return NewIssueTracker(client), nil
+	return &IssueTracker{
+		client: client,
+		url:    issuesURL,
+	}, nil
 }
 
 // AddIssue creates an issue with the passed in params using the API linked
@@ -133,18 +135,18 @@ func (m *IssueTracker) GetIssue(issueID int) (Issue, error) {
 }
 
 func get(client *http.Client, dst string, callback func(r []byte) error) error {
+	var body []byte
 	resp, err := client.Get(dst)
+	if err == nil {
+		defer resp.Body.Close()
+		body, err = io.ReadAll(resp.Body)
+	}
 	if err != nil || resp == nil {
 		return fmt.Errorf("failed to retrieve IssueTracker response: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d", http.StatusOK, resp.StatusCode)
-	}
 
-	defer util.Close(resp.Body)
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read response body: %w", err)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d. Response: \n%s", http.StatusOK, resp.StatusCode, body)
 	}
 
 	if err := callback(body); err != nil {
@@ -161,18 +163,18 @@ func post(client *http.Client, dst string, request any, callback func(r []byte) 
 		return fmt.Errorf("failed to encode json for request: %w", err)
 	}
 
+	var body []byte
 	resp, err := client.Post(dst, "application/json", b)
+	if err == nil {
+		defer resp.Body.Close()
+		body, err = io.ReadAll(resp.Body)
+	}
 	if err != nil || resp == nil {
 		return fmt.Errorf("failed to retrieve IssueTracker response: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d", http.StatusOK, resp.StatusCode)
-	}
 
-	defer util.Close(resp.Body)
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read response body: %w", err)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d. Response: \n%s", http.StatusOK, resp.StatusCode, body)
 	}
 
 	if err := callback(body); err != nil {
