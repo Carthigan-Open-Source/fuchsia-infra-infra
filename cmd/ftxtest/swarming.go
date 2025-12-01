@@ -17,12 +17,13 @@ import (
 
 	"go.chromium.org/luci/grpc/prpc"
 	swarmingv2 "go.chromium.org/luci/swarming/proto/api_v2"
+	swarminggrpc "go.chromium.org/luci/swarming/proto/api_v2/grpcpb"
 	ftxproto "go.fuchsia.dev/infra/cmd/ftxtest/proto"
 )
 
 type Swarming struct {
 	instance    string
-	tasksClient swarmingv2.TasksClient
+	tasksClient swarminggrpc.TasksClient
 	cas         *CAS
 }
 
@@ -38,7 +39,7 @@ func NewSwarming(httpClient *http.Client, instance string, cas *CAS) (*Swarming,
 	swarming := &Swarming{
 		instance: instance,
 		cas:      cas,
-		tasksClient: swarmingv2.NewTasksClient(&prpc.Client{
+		tasksClient: swarminggrpc.NewTasksClient(&prpc.Client{
 			C:    httpClient,
 			Host: fmt.Sprintf("%s.appspot.com", instance),
 		}),

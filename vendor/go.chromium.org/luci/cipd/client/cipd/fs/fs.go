@@ -20,7 +20,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -207,15 +206,15 @@ func (f *fsImpl) Root() string {
 func (f *fsImpl) CaseSensitive() (bool, error) {
 	f.once.Do(func() {
 		f.caseSens, f.caseSensErr = func() (sens bool, err error) {
-			tmp, err := ioutil.TempFile(f.root, ".test_case.*.tmp")
+			tmp, err := os.CreateTemp(f.root, ".test_case.*.tmp")
 			if err != nil {
-				return false, errors.Annotate(err, "creating a file to test case-sensitivity of %q", f.root).Err()
+				return false, errors.Fmt("creating a file to test case-sensitivity of %q: %w", f.root, err)
 			}
 			tmp.Close() // for Windows, it may act funny with open files
 
 			defer func() {
 				if rmErr := os.Remove(tmp.Name()); err == nil && rmErr != nil {
-					err = errors.Annotate(rmErr, "removing the file during case-sensitivity test of %q", f.root).Err()
+					err = errors.Fmt("removing the file during case-sensitivity test of %q: %w", f.root, rmErr)
 				}
 			}()
 
@@ -226,7 +225,7 @@ func (f *fsImpl) CaseSensitive() (bool, error) {
 			case os.IsNotExist(err):
 				return true, nil // case-sensitive
 			default:
-				return false, errors.Annotate(err, "stat'ing file when testing case-sensitivity of %q", f.root).Err()
+				return false, errors.Fmt("stat'ing file when testing case-sensitivity of %q: %w", f.root, err)
 			}
 		}()
 	})
@@ -244,7 +243,7 @@ func (f *fsImpl) CwdRelToAbs(p string) (string, error) {
 	}
 	rel = filepath.ToSlash(rel)
 	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", errors.Reason("path %q is outside of %q", p, f.root).Err()
+		return "", errors.Fmt("path %q is outside of %q", p, f.root)
 	}
 	return p, nil
 }
@@ -615,7 +614,7 @@ func (f *fsImpl) moveToTrash(ctx context.Context, path string) (string, error) {
 // Logs errors.
 func (f *fsImpl) cleanupTrashedFile(ctx context.Context, path string) error {
 	if filepath.Dir(path) != f.trash {
-		return errors.Reason("not in the trash: %q", path).Err()
+		return errors.Fmt("not in the trash: %q", path)
 	}
 	err := os.RemoveAll(path)
 	if err != nil {
@@ -664,7 +663,7 @@ func pseudoRand() string {
 	return digest[:12]
 }
 
-// TempDir is like ioutil.TempDir(dir, ""), but uses shorter path suffixes.
+// TempDir is like os.MkdirTemp(dir, ""), but uses shorter path suffixes.
 //
 // Path length is constraint resource of Windows.
 //
@@ -675,7 +674,7 @@ func pseudoRand() string {
 // Additionally, this allows you to pass mode (which will respect the process
 // umask). To get ioutils.TempDir behavior, pass 0700 for the mode.
 func TempDir(dir string, prefix string, mode os.FileMode) (name string, err error) {
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		try := filepath.Join(dir, prefix+pseudoRand())
 		err = os.Mkdir(try, mode)
 		if os.IsExist(err) {

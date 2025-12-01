@@ -149,9 +149,8 @@ func BuildFileCodecForPath(buildFilePath string) (codec BuildFileCodec, err erro
 		return
 	}
 
-	err = errors.Reason(
-		"bad extension for build proto file path: %q (expected one of: %s)",
-		buildFilePath, validCodecExtsStr).Err()
+	err = errors.Fmt("bad extension for build proto file path: %q (expected one of: %s)",
+		buildFilePath, validCodecExtsStr)
 	return
 }
 
@@ -167,15 +166,16 @@ func ReadBuildFile(buildFilePath string) (ret *bbpb.Build, err error) {
 		return nil, err
 	}
 	if !codec.IsNoop() {
-		file, err := os.Open(buildFilePath)
+		var file *os.File
+		file, err = os.Open(buildFilePath)
 		if err != nil {
-			return nil, errors.Annotate(err, "opening build file %q", buildFilePath).Err()
+			return nil, errors.Fmt("opening build file %q: %w", buildFilePath, err)
 		}
 		defer file.Close()
 
 		ret = &bbpb.Build{}
-		err = errors.Annotate(
-			codec.Dec(ret, file), "parsing build file %q", buildFilePath).Err()
+		err = errors.WrapIf(
+			codec.Dec(ret, file), "parsing build file %q", buildFilePath)
 	}
 	return
 }
@@ -192,13 +192,14 @@ func WriteBuildFile(buildFilePath string, build *bbpb.Build) (err error) {
 		return err
 	}
 	if !codec.IsNoop() {
-		file, err := os.Create(buildFilePath)
+		var file *os.File
+		file, err = os.Create(buildFilePath)
 		if err != nil {
-			return errors.Annotate(err, "opening build file %q", buildFilePath).Err()
+			return errors.Fmt("opening build file %q: %w", buildFilePath, err)
 		}
 		defer file.Close()
-		err = errors.Annotate(
-			codec.Enc(build, file), "writing build file %q", buildFilePath).Err()
+		err = errors.WrapIf(
+			codec.Enc(build, file), "writing build file %q", buildFilePath)
 	}
 	return
 }

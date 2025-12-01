@@ -29,6 +29,7 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+	"golang.org/x/term"
 
 	"go.chromium.org/luci/auth/loginsessionspb"
 	"go.chromium.org/luci/common/clock"
@@ -73,13 +74,17 @@ func (p *loginSessionTokenProvider) RequiresInteraction() bool {
 	return true
 }
 
-func (p *loginSessionTokenProvider) Lightweight() bool {
+func (p *loginSessionTokenProvider) RequiresWarmup() bool {
 	return false
 }
 
-func (p *loginSessionTokenProvider) Email() string {
+func (p *loginSessionTokenProvider) MemoryCacheOnly() bool {
+	return false
+}
+
+func (p *loginSessionTokenProvider) Email() (string, error) {
 	// We don't know the email before user logs in.
-	return UnknownEmail
+	return "", ErrUnknownEmail
 }
 
 func (p *loginSessionTokenProvider) CacheKey(ctx context.Context) (*CacheKey, error) {
@@ -89,11 +94,11 @@ func (p *loginSessionTokenProvider) CacheKey(ctx context.Context) (*CacheKey, er
 func (p *loginSessionTokenProvider) MintToken(ctx context.Context, base *Token) (*Token, error) {
 	// It is never correct to use this login method on bots.
 	if os.Getenv("SWARMING_HEADLESS") == "1" {
-		return nil, errors.Reason("interactive login flow is forbidden on bots").Err()
+		return nil, errors.New("interactive login flow is forbidden on bots")
 	}
 	// Check if stdout is really a terminal a real user can interact with.
-	if !terminal.IsTerminal(int(os.Stdout.Fd())) {
-		return nil, errors.Reason("interactive login flow requires the stdout to be attached to a terminal").Err()
+	if !term.IsTerminal(int(os.Stdout.Fd())) {
+		return nil, errors.New("interactive login flow requires the stdout to be attached to a terminal")
 	}
 
 	// The list of scopes is displayed on the consent page as well, but show it
@@ -132,15 +137,12 @@ func (p *loginSessionTokenProvider) MintToken(ctx context.Context, base *Token) 
 		ClientHostname:         hostname,
 	})
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to create the login session").Err()
+		return nil, errors.Fmt("failed to create the login session: %w", err)
 	}
 
-	useFancyUI, doneUI := EnableVirtualTerminal()
-	if !useFancyUI {
-		// TODO(crbug/chromium/1411203): Support mode without virtual terminal.
-		logging.Warningf(ctx, "Virtual terminal is not enabled.")
-	} else {
-		defer doneUI()
+	termCaps, doneTerm := terminal.Enable(os.Stdout)
+	if doneTerm != nil {
+		defer doneTerm()
 	}
 
 	fmt.Printf(
@@ -148,7 +150,7 @@ func (p *loginSessionTokenProvider) MintToken(ctx context.Context, base *Token) 
 		session.LoginFlowUrl,
 	)
 
-	animationCtrl := startAnimation(ctx)
+	animationCtrl := startAnimation(ctx, termCaps != nil && termCaps.SupportsCursor)
 	defer animationCtrl("", 0)
 	animationCtrl(session.ConfirmationCode, session.ConfirmationCodeRefresh.AsDuration())
 
@@ -170,7 +172,7 @@ func (p *loginSessionTokenProvider) MintToken(ctx context.Context, base *Token) 
 			LoginSessionPassword: sessionPassword,
 		})
 		if err != nil {
-			return nil, errors.Annotate(err, "failed to poll the login session").Err()
+			return nil, errors.Fmt("failed to poll the login session: %w", err)
 		}
 		// Send new confirmation code to the loop that renders it.
 		if confirmationCode != session.ConfirmationCode {
@@ -186,7 +188,7 @@ func (p *loginSessionTokenProvider) MintToken(ctx context.Context, base *Token) 
 		if session.OauthError != "" {
 			fmt.Printf("OAuth error: %s\n", session.OauthError)
 		}
-		return nil, errors.Reason("the login flow failed").Err()
+		return nil, errors.New("the login flow failed")
 	}
 
 	// We've got the authorization code and the redirect URL needed to complete
@@ -351,7 +353,7 @@ func smartAnimator() *smartTerminal {
 // Returns a function that can be used to control the animation. Passing it
 // a non-empty string would replace the confirmation code. Passing it an empty
 // string would stop the animation.
-func startAnimation(ctx context.Context) (ctrl func(string, time.Duration)) {
+func startAnimation(ctx context.Context, fancyUI bool) (ctrl func(string, time.Duration)) {
 	spinCh := make(chan codeAndExp)
 	done := false
 
@@ -360,9 +362,10 @@ func startAnimation(ctx context.Context) (ctrl func(string, time.Duration)) {
 
 	fmt.Printf("When asked, use this confirmation code (it refreshes with time):\n\n")
 	var a animator
-	a = dumbAnimator()
-	if !IsDumbTerminal() {
+	if fancyUI {
 		a = smartAnimator()
+	} else {
+		a = dumbAnimator()
 	}
 
 	prevCode := ""

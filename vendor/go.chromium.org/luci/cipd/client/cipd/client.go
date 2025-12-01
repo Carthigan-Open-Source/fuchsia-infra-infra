@@ -47,7 +47,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/http"
 	"net/url"
 	"os"
@@ -55,6 +54,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +73,10 @@ import (
 	"go.chromium.org/luci/grpc/prpc"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 
-	api "go.chromium.org/luci/cipd/api/cipd/v1"
+	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
+	casgrpcpb "go.chromium.org/luci/cipd/api/cipd/v1/caspb/grpcpb"
+	repopb "go.chromium.org/luci/cipd/api/cipd/v1/repopb"
+	repogrpcpb "go.chromium.org/luci/cipd/api/cipd/v1/repopb/grpcpb"
 	"go.chromium.org/luci/cipd/client/cipd/configpb"
 	"go.chromium.org/luci/cipd/client/cipd/deployer"
 	"go.chromium.org/luci/cipd/client/cipd/digests"
@@ -131,7 +134,7 @@ var (
 	// ClientPackage is a package with the CIPD client. Used during self-update.
 	ClientPackage = "infra/tools/cipd/${platform}"
 	// UserAgent is HTTP user agent string for CIPD client.
-	UserAgent = "cipd 2.7.1"
+	UserAgent = "cipd 2.7.10"
 )
 
 func init() {
@@ -449,8 +452,8 @@ type ClientOptions struct {
 	ProxyURL string
 
 	// Mocks used by tests.
-	casMock          api.StorageClient
-	repoMock         api.RepositoryClient
+	casMock          casgrpcpb.StorageClient
+	repoMock         repogrpcpb.RepositoryClient
 	storageMock      storage
 	mockedConfigFile string
 }
@@ -472,7 +475,7 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 	if opts.CacheDir == "" {
 		if v := env.Get(EnvCacheDir); v != "" {
 			if !filepath.IsAbs(v) {
-				return errors.Reason("bad %s %q: not an absolute path", EnvCacheDir, v).Tag(cipderr.BadArgument).Err()
+				return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: not an absolute path", EnvCacheDir, v))
 			}
 			opts.CacheDir = v
 		}
@@ -481,7 +484,7 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 		if v := env.Get(EnvMaxThreads); v != "" {
 			maxThreads, err := strconv.Atoi(v)
 			if err != nil {
-				return errors.Reason("bad %s %q: not an integer", EnvMaxThreads, v).Tag(cipderr.BadArgument).Err()
+				return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: not an integer", EnvMaxThreads, v))
 			}
 			opts.MaxThreads = maxThreads
 		}
@@ -490,7 +493,7 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 		if v := env.Get(EnvParallelDownloads); v != "" {
 			val, err := strconv.Atoi(v)
 			if err != nil {
-				return errors.Reason("bad %s %q: not an integer", EnvParallelDownloads, v).Tag(cipderr.BadArgument).Err()
+				return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: not an integer", EnvParallelDownloads, v))
 			}
 			// CIPD_PARALLEL_DOWNLOADS == 0 means "no parallel work at all", this is
 			// conveyed by negatives in opts.ParallelDownloads (because 0 was already
@@ -510,7 +513,7 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 	if len(opts.AdmissionPlugin) == 0 {
 		if v := env.Get(EnvAdmissionPlugin); v != "" {
 			if err := json.Unmarshal([]byte(v), &opts.AdmissionPlugin); err != nil {
-				return errors.Reason("bad %s %q: not a valid JSON", EnvAdmissionPlugin, v).Tag(cipderr.BadArgument).Err()
+				return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: not a valid JSON", EnvAdmissionPlugin, v))
 			}
 		}
 	}
@@ -534,7 +537,7 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 	case pathFromEnv != "":
 		configPath = filepath.Clean(pathFromEnv)
 		if !filepath.IsAbs(configPath) {
-			return errors.Reason("bad %s %q: must be an absolute path", EnvConfigFile, pathFromEnv).Tag(cipderr.BadArgument).Err()
+			return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: must be an absolute path", EnvConfigFile, pathFromEnv))
 		}
 	default:
 		configPath = DefaultConfigFilePath()
@@ -548,7 +551,7 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 		cfg, err := loadConfigFile(configPath)
 		if err != nil {
 			if !os.IsNotExist(err) || !allowMissing {
-				return errors.Annotate(err, "loading CIPD config").Tag(cipderr.BadArgument).Err()
+				return cipderr.BadArgument.Apply(errors.Fmt("loading CIPD config: %w", err))
 			}
 			cfg = &configpb.ClientConfig{}
 		} else {
@@ -589,7 +592,7 @@ func loadConfigFile(path string) (*configpb.ClientConfig, error) {
 	}
 	cfg := &configpb.ClientConfig{}
 	if err := opts.Unmarshal(blob, cfg); err != nil {
-		return nil, errors.Annotate(err, "can't unmarshal text proto at %s", path).Err()
+		return nil, errors.Fmt("can't unmarshal text proto at %s: %w", path, err)
 	}
 
 	return cfg, nil
@@ -632,7 +635,7 @@ func NewClientFromEnv(ctx context.Context, opts ClientOptions) (Client, error) {
 		} else {
 			client, err := auth.NewAuthenticator(ctx, auth.OptionalLogin, chromeinfra.DefaultAuthOptions()).Client()
 			if err != nil {
-				return nil, errors.Annotate(err, "initializing auth client").Tag(cipderr.Auth).Err()
+				return nil, cipderr.Auth.Apply(errors.Fmt("initializing auth client: %w", err))
 			}
 			opts.AuthenticatedClient = client
 			opts.LoginInstructions = "run `cipd auth-login` to login or relogin"
@@ -675,14 +678,14 @@ func NewClient(opts ClientOptions) (Client, error) {
 
 	// Validate and normalize service URL.
 	if opts.ServiceURL == "" {
-		return nil, errors.Reason("ServiceURL is required").Tag(cipderr.BadArgument).Err()
+		return nil, cipderr.BadArgument.Apply(errors.New("ServiceURL is required"))
 	}
 	parsed, err := url.Parse(opts.ServiceURL)
 	if err != nil {
-		return nil, errors.Annotate(err, "not a valid URL %q", opts.ServiceURL).Tag(cipderr.BadArgument).Err()
+		return nil, cipderr.BadArgument.Apply(errors.Fmt("not a valid URL %q: %w", opts.ServiceURL, err))
 	}
 	if parsed.Path != "" && parsed.Path != "/" {
-		return nil, errors.Reason("expecting a root URL, not %q", opts.ServiceURL).Tag(cipderr.BadArgument).Err()
+		return nil, cipderr.BadArgument.Apply(errors.Fmt("expecting a root URL, not %q", opts.ServiceURL))
 	}
 	opts.ServiceURL = fmt.Sprintf("%s://%s", parsed.Scheme, parsed.Host)
 
@@ -692,14 +695,13 @@ func NewClient(opts ClientOptions) (Client, error) {
 	anonClient := opts.AnonymousClient
 	authClient := opts.AuthenticatedClient
 	prpcInsecure := parsed.Scheme == "http" // for testing with local dev server
-	proxyAddr := proxyclient.ProxyAddr{}
+	var proxyTransport *proxyclient.ProxyTransport
 	if opts.ProxyURL != "" {
-		var proxyTransport http.RoundTripper
-		proxyTransport, proxyAddr, err = proxyclient.NewProxyTransport(opts.ProxyURL)
+		proxyTransport, err = proxyclient.NewProxyTransport(opts.ProxyURL)
 		if err != nil {
-			return nil, errors.Annotate(err, "bad %s %q", EnvCIPDProxyURL, opts.ProxyURL).Tag(cipderr.BadArgument).Err()
+			return nil, cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: %w", EnvCIPDProxyURL, opts.ProxyURL, err))
 		}
-		anonClient = &http.Client{Transport: proxyTransport}
+		anonClient = &http.Client{Transport: proxyTransport.RoundTripper}
 		authClient = anonClient
 		prpcInsecure = true // no TLS when talking to the proxy
 		opts.LoginInstructions = "check the CIPD proxy configuration"
@@ -724,11 +726,11 @@ func NewClient(opts ClientOptions) (Client, error) {
 
 	cas := opts.casMock
 	if cas == nil {
-		cas = api.NewStorageClient(prpcC)
+		cas = casgrpcpb.NewStorageClient(prpcC)
 	}
 	repo := opts.repoMock
 	if repo == nil {
-		repo = api.NewRepositoryClient(prpcC)
+		repo = repogrpcpb.NewRepositoryClient(prpcC)
 	}
 	s := opts.storageMock
 	if s == nil {
@@ -743,7 +745,7 @@ func NewClient(opts ClientOptions) (Client, error) {
 	if len(opts.AdmissionPlugin) != 0 {
 		ctx := opts.PluginsContext
 		if ctx == nil {
-			return nil, errors.Reason("a plugins context is required when using plugins").Err()
+			return nil, errors.New("a plugins context is required when using plugins")
 		}
 		if initPluginHost != nil {
 			pluginHost = initPluginHost(ctx)
@@ -754,7 +756,7 @@ func NewClient(opts ClientOptions) (Client, error) {
 				Repository: repo,
 			})
 			if err != nil {
-				return nil, errors.Annotate(err, "initializing the plugin host").Err()
+				return nil, errors.Fmt("initializing the plugin host: %w", err)
 			}
 		} else {
 			logging.Warningf(ctx, "CIPD plugins are disabled, but an admission plugin is requested")
@@ -762,19 +764,19 @@ func NewClient(opts ClientOptions) (Client, error) {
 	}
 
 	client := &clientImpl{
-		ClientOptions: opts,
-		cas:           cas,
-		repo:          repo,
-		storage:       s,
-		deployer:      deployer.New(opts.Root),
-		proxyAddr:     proxyAddr,
-		pluginHost:    pluginHost,
+		ClientOptions:  opts,
+		cas:            cas,
+		repo:           repo,
+		storage:        s,
+		deployer:       deployer.New(opts.Root),
+		proxyTransport: proxyTransport,
+		pluginHost:     pluginHost,
 	}
 
 	if len(opts.AdmissionPlugin) != 0 && client.pluginHost != nil {
 		client.pluginAdmission, err = client.pluginHost.NewAdmissionPlugin(opts.AdmissionPlugin)
 		if err != nil {
-			return nil, errors.Annotate(err, "initializing the admission plugin").Err()
+			return nil, errors.Fmt("initializing the admission plugin: %w", err)
 		}
 	}
 
@@ -825,8 +827,8 @@ type clientImpl struct {
 	ClientOptions
 
 	// pRPC API clients.
-	cas  api.StorageClient
-	repo api.RepositoryClient
+	cas  casgrpcpb.StorageClient
+	repo repogrpcpb.RepositoryClient
 
 	// batchLock protects guts of by BeginBatch/EndBatch implementation.
 	batchLock    sync.Mutex
@@ -837,8 +839,8 @@ type clientImpl struct {
 	storage storage
 	// deployer knows how to install packages to local file system. Thread safe.
 	deployer deployer.Deployer
-	// proxyAddr is the resolved address of the CIPD proxy, if any.
-	proxyAddr proxyclient.ProxyAddr
+	// proxyTransport is used to communicate with the CIPD proxy, if any.
+	proxyTransport *proxyclient.ProxyTransport
 
 	// tagCache is a file-system based cache of resolved tags.
 	tagCache     *internal.TagCache
@@ -931,20 +933,20 @@ func (c *clientImpl) instanceCache(ctx context.Context) (*internal.InstanceCache
 			// Create the root tmp directory in the site root guts.
 			tmpDir, err := c.deployer.FS().EnsureDirectory(ctx, filepath.Join(c.Root, fs.SiteServiceDir, "tmp"))
 			if err != nil {
-				return nil, errors.Annotate(err, "creating site root temp dir").Tag(cipderr.IO).Err()
+				return nil, cipderr.IO.Apply(errors.Fmt("creating site root temp dir: %w", err))
 			}
 			// An inside it create a unique directory for the new InstanceCache.
 			// Multiple temp caches must not reuse the same directory or they'll
 			// interfere with one another when deleting instances or cleaning them up
 			// when closing.
-			if cacheDir, err = ioutil.TempDir(tmpDir, "dl_"); err != nil {
-				return nil, errors.Annotate(err, "creating temp instance cache dir").Tag(cipderr.IO).Err()
+			if cacheDir, err = os.MkdirTemp(tmpDir, "dl_"); err != nil {
+				return nil, cipderr.IO.Apply(errors.Fmt("creating temp instance cache dir: %w", err))
 			}
 		} else {
 			// When not using a site root, just create the directory in /tmp.
 			var err error
-			if cacheDir, err = ioutil.TempDir("", "cipd_dl_"); err != nil {
-				return nil, errors.Annotate(err, "creating temp instance cache dir").Tag(cipderr.IO).Err()
+			if cacheDir, err = os.MkdirTemp("", "cipd_dl_"); err != nil {
+				return nil, cipderr.IO.Apply(errors.Fmt("creating temp instance cache dir: %w", err))
 			}
 		}
 	}
@@ -980,6 +982,11 @@ func (c *clientImpl) Close(ctx context.Context) {
 	}
 	if c.pluginHost != nil {
 		c.pluginHost.Close(ctx)
+	}
+	if c.proxyTransport != nil {
+		if err := c.proxyTransport.Close(); err != nil {
+			logging.Warningf(ctx, "Error closing the proxy transport: %s", err)
+		}
 	}
 }
 
@@ -1029,7 +1036,7 @@ func (c *clientImpl) FetchACL(ctx context.Context, prefix string) (acls []Packag
 		return nil, err
 	}
 
-	resp, err := c.repo.GetInheritedPrefixMetadata(ctx, &api.PrefixRequest{
+	resp, err := c.repo.GetInheritedPrefixMetadata(ctx, &repopb.PrefixRequest{
 		Prefix: prefix,
 	}, expectedCodes)
 	if err != nil {
@@ -1051,7 +1058,7 @@ func (c *clientImpl) ModifyACL(ctx context.Context, prefix string, changes []Pac
 	}
 
 	// Fetch existing metadata, if any.
-	meta, err := c.repo.GetPrefixMetadata(ctx, &api.PrefixRequest{
+	meta, err := c.repo.GetPrefixMetadata(ctx, &repopb.PrefixRequest{
 		Prefix: prefix,
 	}, expectedCodes)
 	if code := status.Code(err); code != codes.OK && code != codes.NotFound {
@@ -1060,7 +1067,7 @@ func (c *clientImpl) ModifyACL(ctx context.Context, prefix string, changes []Pac
 
 	// Construct new empty metadata for codes.NotFound.
 	if meta == nil {
-		meta = &api.PrefixMetadata{Prefix: prefix}
+		meta = &repopb.PrefixMetadata{Prefix: prefix}
 	}
 
 	// Apply mutations.
@@ -1084,7 +1091,7 @@ func (c *clientImpl) FetchRoles(ctx context.Context, prefix string) (roles []str
 		return nil, err
 	}
 
-	resp, err := c.repo.GetRolesInPrefix(ctx, &api.PrefixRequest{
+	resp, err := c.repo.GetRolesInPrefix(ctx, &repopb.PrefixRequest{
 		Prefix: prefix,
 	}, expectedCodes)
 	if err != nil {
@@ -1113,8 +1120,8 @@ func (c *clientImpl) FetchRolesOnBehalfOf(ctx context.Context, prefix string, id
 		return nil, err
 	}
 
-	resp, err := c.repo.GetRolesInPrefixOnBehalfOf(ctx, &api.PrefixRequestOnBehalfOf{
-		PrefixRequest: &api.PrefixRequest{Prefix: prefix},
+	resp, err := c.repo.GetRolesInPrefixOnBehalfOf(ctx, &repopb.PrefixRequestOnBehalfOf{
+		PrefixRequest: &repopb.PrefixRequest{Prefix: prefix},
 		Identity:      string(id),
 	}, expectedCodes)
 	if err != nil {
@@ -1139,7 +1146,7 @@ func (c *clientImpl) ListPackages(ctx context.Context, prefix string, recursive,
 		return nil, err
 	}
 
-	resp, err := c.repo.ListPrefix(ctx, &api.ListPrefixRequest{
+	resp, err := c.repo.ListPrefix(ctx, &repopb.ListPrefixRequest{
 		Prefix:        prefix,
 		Recursive:     recursive,
 		IncludeHidden: includeHidden,
@@ -1200,7 +1207,7 @@ func (c *clientImpl) ResolveVersion(ctx context.Context, packageName, version st
 	}
 
 	// Either resolving a ref, or a tag cache miss? Hit the backend.
-	resp, err := c.repo.ResolveVersion(ctx, &api.ResolveVersionRequest{
+	resp, err := c.repo.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
 		Package: packageName,
 		Version: version,
 	}, expectedCodes)
@@ -1260,10 +1267,9 @@ func (c *clientImpl) ensureClientVersionInfo(ctx context.Context, fs fs.FileSyst
 // MaybeUpdateClient function.
 func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 	targetVersion, clientExe string, digests *digests.ClientDigestsFile) (common.Pin, error) {
-
 	// currentHashMatches calculates the existing client binary hash and compares
 	// it to 'obj'.
-	currentHashMatches := func(obj *api.ObjectRef) (yep bool, err error) {
+	currentHashMatches := func(obj *caspb.ObjectRef) (yep bool, err error) {
 		hash, err := common.NewHash(obj.HashAlgo)
 		if err != nil {
 			return false, err
@@ -1302,7 +1308,7 @@ func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 	}
 
 	// rememberClientRef populates the extracted refs cache.
-	rememberClientRef := func(pin common.Pin, ref *api.ObjectRef) {
+	rememberClientRef := func(pin common.Pin, ref *caspb.ObjectRef) {
 		if cache := c.getTagCache(); cache != nil {
 			cache.AddExtractedObjectRef(ctx, pin, clientFileName, ref)
 			c.doBatchAwareOp(ctx, batchAwareOpSaveTagCache)
@@ -1314,7 +1320,7 @@ func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 	// miss is fine, we'll reach to the backend to get the hash. A warm cache
 	// allows skipping RPCs to the backend on a "happy path", when the client is
 	// already up-to-date.
-	var clientRef *api.ObjectRef
+	var clientRef *caspb.ObjectRef
 	if cache := c.getTagCache(); cache != nil {
 		if clientRef, err = cache.ResolveExtractedObjectRef(ctx, pin, clientFileName); err != nil {
 			return common.Pin{}, err
@@ -1342,13 +1348,14 @@ func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 		plat := platform.CurrentPlatform()
 		switch pinnedRef := digests.ClientRef(plat); {
 		case pinnedRef == nil:
-			return common.Pin{}, errors.Reason("there's no supported hash for %q in CIPD *.digests file", plat).Tag(cipderr.InvalidVersion).Err()
+			return common.Pin{}, cipderr.InvalidVersion.Apply(errors.Fmt("there's no supported hash for %q in CIPD *.digests file", plat))
 		case !digests.Contains(plat, clientRef):
-			return common.Pin{}, errors.Reason(
-				"the CIPD client hash reported by the backend (%s) is not in *.digests file, "+
+			return common.Pin{},
+
+				cipderr.Stale.Apply(errors.Fmt("the CIPD client hash reported by the backend (%s) is not in *.digests file, "+
 					"if you changed CIPD client version recently most likely the *.digests "+
 					"file is just stale and needs to be regenerated via 'cipd selfupdate-roll ...'",
-				clientRef.HexDigest).Tag(cipderr.Stale).Err()
+					clientRef.HexDigest))
 		default:
 			clientRef = pinnedRef // pick the best supported hash algo from *.digests
 		}
@@ -1392,7 +1399,7 @@ func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 		clientRef.HexDigest)
 	if err != nil {
 		// Either a download error or hash mismatch.
-		return common.Pin{}, errors.Annotate(err, "when updating the CIPD client to %q", targetVersion).Err()
+		return common.Pin{}, errors.Fmt("when updating the CIPD client to %q: %w", targetVersion, err)
 	}
 
 	// The new fetched binary is valid.
@@ -1418,9 +1425,9 @@ func (c *clientImpl) RegisterInstance(ctx context.Context, pin common.Pin, src p
 	}()
 
 	// attemptToRegister calls RegisterInstance RPC and logs the result.
-	attemptToRegister := func() (*api.UploadOperation, error) {
+	attemptToRegister := func() (*caspb.UploadOperation, error) {
 		logging.Infof(ctx, "Registering %s", pin)
-		resp, err := c.repo.RegisterInstance(ctx, &api.Instance{
+		resp, err := c.repo.RegisterInstance(ctx, &repopb.Instance{
 			Package:  pin.PackageName,
 			Instance: common.InstanceIDToObjectRef(pin.InstanceID),
 		}, expectedCodes)
@@ -1428,19 +1435,19 @@ func (c *clientImpl) RegisterInstance(ctx context.Context, pin common.Pin, src p
 			return nil, c.rpcErr(err, nil)
 		}
 		switch resp.Status {
-		case api.RegistrationStatus_REGISTERED:
+		case repopb.RegistrationStatus_REGISTERED:
 			logging.Infof(ctx, "Instance %s was successfully registered", pin)
 			return nil, nil
-		case api.RegistrationStatus_ALREADY_REGISTERED:
+		case repopb.RegistrationStatus_ALREADY_REGISTERED:
 			logging.Infof(
 				ctx, "Instance %s is already registered by %s on %s",
 				pin, resp.Instance.RegisteredBy,
 				resp.Instance.RegisteredTs.AsTime().Local())
 			return nil, nil
-		case api.RegistrationStatus_NOT_UPLOADED:
+		case repopb.RegistrationStatus_NOT_UPLOADED:
 			return resp.UploadOp, nil
 		default:
-			return nil, errors.Reason("unrecognized package registration status %s", resp.Status).Tag(cipderr.RPC).Err()
+			return nil, cipderr.RPC.Apply(errors.Fmt("unrecognized package registration status %s", resp.Status))
 		}
 	}
 
@@ -1466,7 +1473,7 @@ func (c *clientImpl) RegisterInstance(ctx context.Context, pin common.Pin, src p
 	// succeed.
 	switch uploadOp, err := attemptToRegister(); {
 	case uploadOp != nil:
-		return errors.Reason("package file is uploaded, but servers asks us to upload it again").Tag(cipderr.RPC).Err()
+		return cipderr.RPC.Apply(errors.New("package file is uploaded, but servers asks us to upload it again"))
 	default:
 		return err
 	}
@@ -1482,11 +1489,12 @@ func (c *clientImpl) finalizeUpload(ctx context.Context, opID string, timeout ti
 	for {
 		select {
 		case <-ctx.Done():
-			return errors.Reason("timeout while waiting for CIPD service to finalize the upload").Tag(transient.Tag, cipderr.Timeout).Err()
+			return transient.Tag.Apply(cipderr.Timeout.Apply(
+				errors.Fmt("timeout while waiting for CIPD service to finalize the upload")))
 		default:
 		}
 
-		op, err := c.cas.FinishUpload(ctx, &api.FinishUploadRequest{
+		op, err := c.cas.FinishUpload(ctx, &caspb.FinishUploadRequest{
 			UploadOperationId: opID,
 		})
 		switch {
@@ -1494,18 +1502,19 @@ func (c *clientImpl) finalizeUpload(ctx context.Context, opID string, timeout ti
 			continue // this may be short RPC deadline, try again
 		case err != nil:
 			return c.rpcErr(err, nil)
-		case op.Status == api.UploadStatus_PUBLISHED:
+		case op.Status == caspb.UploadStatus_PUBLISHED:
 			return nil // verified!
-		case op.Status == api.UploadStatus_ERRORED:
-			return errors.Reason("%s", op.ErrorMessage).Tag(cipderr.CAS).Err() // fatal verification error
-		case op.Status == api.UploadStatus_UPLOADING || op.Status == api.UploadStatus_VERIFYING:
+		case op.Status == caspb.UploadStatus_ERRORED:
+			return cipderr.CAS.Apply(errors. // fatal verification error
+								Fmt("%s", op.ErrorMessage))
+		case op.Status == caspb.UploadStatus_UPLOADING || op.Status == caspb.UploadStatus_VERIFYING:
 			logging.Infof(ctx, "Verifying...")
 			clock.Sleep(clock.Tag(ctx, "cipd-sleeping"), sleep)
 			if sleep < 10*time.Second {
 				sleep += 500 * time.Millisecond
 			}
 		default:
-			return errors.Reason("unrecognized upload operation status %s", op.Status).Tag(cipderr.RPC).Err()
+			return cipderr.RPC.Apply(errors.Fmt("unrecognized upload operation status %s", op.Status))
 		}
 	}
 }
@@ -1525,7 +1534,7 @@ func (c *clientImpl) DescribeInstance(ctx context.Context, pin common.Pin, opts 
 		opts = &DescribeInstanceOpts{}
 	}
 
-	resp, err := c.repo.DescribeInstance(ctx, &api.DescribeInstanceRequest{
+	resp, err := c.repo.DescribeInstance(ctx, &repopb.DescribeInstanceRequest{
 		Package:          pin.PackageName,
 		Instance:         common.InstanceIDToObjectRef(pin.InstanceID),
 		DescribeRefs:     opts.DescribeRefs,
@@ -1551,7 +1560,7 @@ func (c *clientImpl) DescribeClient(ctx context.Context, pin common.Pin) (desc *
 		return nil, err
 	}
 
-	resp, err := c.repo.DescribeClient(ctx, &api.DescribeClientRequest{
+	resp, err := c.repo.DescribeClient(ctx, &repopb.DescribeClientRequest{
 		Package:  pin.PackageName,
 		Instance: common.InstanceIDToObjectRef(pin.InstanceID),
 	}, expectedCodes)
@@ -1583,7 +1592,7 @@ func (c *clientImpl) SetRefWhenReady(ctx context.Context, ref string, pin common
 	logging.Infof(ctx, "Setting ref of %s: %q => %q", pin.PackageName, ref, pin.InstanceID)
 
 	err = c.retryUntilReady(ctx, SetRefTimeout, func(ctx context.Context) error {
-		_, err := c.repo.CreateRef(ctx, &api.Ref{
+		_, err := c.repo.CreateRef(ctx, &repopb.Ref{
 			Name:     ref,
 			Package:  pin.PackageName,
 			Instance: common.InstanceIDToObjectRef(pin.InstanceID),
@@ -1614,7 +1623,7 @@ func (c *clientImpl) AttachTagsWhenReady(ctx context.Context, pin common.Pin, ta
 		return nil
 	}
 
-	apiTags := make([]*api.Tag, len(tags))
+	apiTags := make([]*repopb.Tag, len(tags))
 	for i, t := range tags {
 		var err error
 		if apiTags[i], err = common.ParseInstanceTag(t); err != nil {
@@ -1635,7 +1644,7 @@ func (c *clientImpl) AttachTagsWhenReady(ctx context.Context, pin common.Pin, ta
 	}
 
 	err = c.retryUntilReady(ctx, TagAttachTimeout, func(ctx context.Context) error {
-		_, err := c.repo.AttachTags(ctx, &api.AttachTagsRequest{
+		_, err := c.repo.AttachTags(ctx, &repopb.AttachTagsRequest{
 			Package:  pin.PackageName,
 			Instance: common.InstanceIDToObjectRef(pin.InstanceID),
 			Tags:     apiTags,
@@ -1670,18 +1679,18 @@ func (c *clientImpl) AttachMetadataWhenReady(ctx context.Context, pin common.Pin
 		return nil
 	}
 
-	apiMD := make([]*api.InstanceMetadata, len(md))
+	apiMD := make([]*repopb.InstanceMetadata, len(md))
 	for i, m := range md {
 		if err := common.ValidateInstanceMetadataKey(m.Key); err != nil {
 			return err
 		}
 		if err := common.ValidateInstanceMetadataLen(len(m.Value)); err != nil {
-			return errors.Annotate(err, "bad metadata %q", m.Key).Err()
+			return errors.Fmt("bad metadata %q: %w", m.Key, err)
 		}
 		if err := common.ValidateContentType(m.ContentType); err != nil {
-			return errors.Annotate(err, "bad metadata %q", m.Key).Err()
+			return errors.Fmt("bad metadata %q: %w", m.Key, err)
 		}
-		apiMD[i] = &api.InstanceMetadata{
+		apiMD[i] = &repopb.InstanceMetadata{
 			Key:         m.Key,
 			Value:       m.Value,
 			ContentType: m.ContentType,
@@ -1701,7 +1710,7 @@ func (c *clientImpl) AttachMetadataWhenReady(ctx context.Context, pin common.Pin
 	}
 
 	err = c.retryUntilReady(ctx, MetadataAttachTimeout, func(ctx context.Context) error {
-		_, err := c.repo.AttachMetadata(ctx, &api.AttachMetadataRequest{
+		_, err := c.repo.AttachMetadata(ctx, &repopb.AttachMetadataRequest{
 			Package:  pin.PackageName,
 			Instance: common.InstanceIDToObjectRef(pin.InstanceID),
 			Metadata: apiMD,
@@ -1734,7 +1743,7 @@ func (c *clientImpl) retryUntilReady(ctx context.Context, timeout time.Duration,
 	for {
 		select {
 		case <-ctx.Done():
-			return errors.Reason("timeout while waiting for the instance to become ready").Tag(cipderr.Timeout).Err()
+			return cipderr.Timeout.Apply(errors.New("timeout while waiting for the instance to become ready"))
 		default:
 		}
 
@@ -1766,7 +1775,7 @@ func (c *clientImpl) SearchInstances(ctx context.Context, packageName string, ta
 		return nil, errors.New("at least one tag is required")
 	}
 
-	apiTags := make([]*api.Tag, len(tags))
+	apiTags := make([]*repopb.Tag, len(tags))
 	for i, t := range tags {
 		var err error
 		if apiTags[i], err = common.ParseInstanceTag(t); err != nil {
@@ -1774,7 +1783,7 @@ func (c *clientImpl) SearchInstances(ctx context.Context, packageName string, ta
 		}
 	}
 
-	resp, err := c.repo.SearchInstances(ctx, &api.SearchInstancesRequest{
+	resp, err := c.repo.SearchInstances(ctx, &repopb.SearchInstancesRequest{
 		Package:  packageName,
 		Tags:     apiTags,
 		PageSize: 1000, // TODO(vadimsh): Support pagination on the c.
@@ -1806,7 +1815,7 @@ func (c *clientImpl) ListInstances(ctx context.Context, packageName string) (enu
 
 	return &instanceEnumeratorImpl{
 		fetch: func(ctx context.Context, limit int, cursor string) ([]InstanceInfo, string, error) {
-			resp, err := c.repo.ListInstances(ctx, &api.ListInstancesRequest{
+			resp, err := c.repo.ListInstances(ctx, &repopb.ListInstancesRequest{
 				Package:   packageName,
 				PageSize:  int32(limit),
 				PageToken: cursor,
@@ -1836,7 +1845,7 @@ func (c *clientImpl) FetchPackageRefs(ctx context.Context, packageName string) (
 		return nil, err
 	}
 
-	resp, err := c.repo.ListRefs(ctx, &api.ListRefsRequest{
+	resp, err := c.repo.ListRefs(ctx, &repopb.ListRefsRequest{
 		Package: packageName,
 	}, expectedCodes)
 	if err != nil {
@@ -1952,7 +1961,7 @@ func (c *clientImpl) remoteFetchInstance(ctx context.Context, pin common.Pin, ou
 	objRef := common.InstanceIDToObjectRef(pin.InstanceID)
 
 	logging.Infof(ctx, "Resolving fetch URL for %s", pin)
-	resp, err := c.repo.GetInstanceURL(ctx, &api.GetInstanceURLRequest{
+	resp, err := c.repo.GetInstanceURL(ctx, &repopb.GetInstanceURLRequest{
 		Package:  pin.PackageName,
 		Instance: objRef,
 	}, expectedCodes)
@@ -1967,7 +1976,7 @@ func (c *clientImpl) remoteFetchInstance(ctx context.Context, pin common.Pin, ou
 
 	// Make sure we fetched what we've asked for.
 	if digest := common.HexDigest(hash); objRef.HexDigest != digest {
-		err = errors.Reason("package hash mismatch: expecting %q, got %q", objRef.HexDigest, digest).Tag(cipderr.HashMismatch).Err()
+		err = cipderr.HashMismatch.Apply(errors.Fmt("package hash mismatch: expecting %q, got %q", objRef.HexDigest, digest))
 	}
 	return
 }
@@ -2028,7 +2037,7 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 		}
 		logging.Errorf(ctx, "Failed to %s %s%s: %s", a.action, a.pin.PackageName, subdir, err)
 
-		err = errors.Annotate(err, "failed to %s %s%s", a.action, a.pin.PackageName, subdir).Err()
+		err = errors.Fmt("failed to %s %s%s: %w", a.action, a.pin.PackageName, subdir, err)
 		cipderr.AttachDetails(&err, cipderr.Details{
 			Package: a.pin.PackageName,
 			Version: a.pin.InstanceID,
@@ -2167,10 +2176,10 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 			admErr := c.pluginAdmission.CheckAdmission(state.pin).Wait(checkCtx)
 			if admErr != nil {
 				if status, ok := status.FromError(admErr); ok && status.Code() == codes.FailedPrecondition {
-					deployErr = errors.Reason("not admitted: %s", status.Message()).Tag(cipderr.NotAdmitted).Err()
+					deployErr = cipderr.NotAdmitted.Apply(errors.Fmt("not admitted: %s", status.Message()))
 					logging.Errorf(checkCtx, "Not admitted: %s", status.Message())
 				} else {
-					deployErr = errors.Annotate(admErr, "admission check failed unexpectedly").Err()
+					deployErr = errors.Fmt("admission check failed unexpectedly: %w", admErr)
 					logging.Errorf(checkCtx, "Admission check failed unexpectedly: %s", admErr)
 				}
 			} else {
@@ -2322,7 +2331,7 @@ func (c *clientImpl) makeRepairChecker(ctx context.Context, OverrideInstallMode 
 ////////////////////////////////////////////////////////////////////////////////
 // pRPC error handling.
 
-// gRPC errors that may be returned by api.RepositoryClient that we recognize
+// gRPC errors that may be returned by repopb.RepositoryClient that we recognize
 // and handle ourselves. They will not be logged by the pRPC library.
 var expectedCodes = prpc.ExpectedCode(
 	codes.Aborted,
@@ -2369,9 +2378,15 @@ func (c *clientImpl) rpcErr(err error, specialCodes map[codes.Code]cipderr.Code)
 		tag = special
 	}
 
-	if tag == cipderr.Auth && c.LoginInstructions != "" {
-		return errors.Reason("%s, %s", status.Message(), c.LoginInstructions).Tag(tag).Err()
+	if tag == cipderr.Auth && c.LoginInstructions != "" && !isBackendProblem(status) {
+		return tag.Apply(errors.Fmt("%s, %s", status.Message(), c.LoginInstructions))
 	}
 
-	return errors.New(status.Message(), tag)
+	return tag.Apply(errors.New(status.Message()))
+}
+
+// isBackendProblem is true if the client can't solve the problem.
+func isBackendProblem(s *status.Status) bool {
+	// TODO: Use structured error details.
+	return s.Code() == codes.PermissionDenied && strings.Contains(s.Message(), "check billing project configuration")
 }

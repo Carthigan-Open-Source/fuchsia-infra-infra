@@ -24,7 +24,7 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 
-	api "go.chromium.org/luci/cipd/api/cipd/v1"
+	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
 	"go.chromium.org/luci/cipd/client/cipd/fs"
 	"go.chromium.org/luci/cipd/client/cipd/internal/messages"
 	"go.chromium.org/luci/cipd/common"
@@ -149,12 +149,12 @@ func (c *TagCache) ResolveTag(ctx context.Context, pkg, tag string) (pin common.
 // cache.
 //
 // Returns error if the cache can't be read.
-func (c *TagCache) ResolveExtractedObjectRef(ctx context.Context, pin common.Pin, fileName string) (*api.ObjectRef, error) {
+func (c *TagCache) ResolveExtractedObjectRef(ctx context.Context, pin common.Pin, fileName string) (*caspb.ObjectRef, error) {
 	if err := common.ValidatePin(pin, common.AnyHash); err != nil {
 		return nil, err
 	}
 
-	ignoreBrokenObjectRef := func(iid string) *api.ObjectRef {
+	ignoreBrokenObjectRef := func(iid string) *caspb.ObjectRef {
 		if err := common.ValidateInstanceID(iid, common.AnyHash); err != nil {
 			logging.Errorf(ctx, "Stored object_ref %q for %q in %s is invalid, ignoring it: %s", iid, fileName, pin, err)
 			return nil
@@ -221,7 +221,7 @@ func (c *TagCache) AddTag(ctx context.Context, pin common.Pin, tag string) error
 // digest).
 //
 // Call 'Save' later to persist these changes to the cache file on disk.
-func (c *TagCache) AddExtractedObjectRef(ctx context.Context, pin common.Pin, fileName string, ref *api.ObjectRef) error {
+func (c *TagCache) AddExtractedObjectRef(ctx context.Context, pin common.Pin, fileName string, ref *caspb.ObjectRef) error {
 	if err := common.ValidatePin(pin, common.AnyHash); err != nil {
 		return err
 	}
@@ -341,7 +341,7 @@ func (c *TagCache) Save(ctx context.Context) error {
 func (c *TagCache) loadFromDisk(ctx context.Context, allServices bool) (*messages.TagCache, error) {
 	path, err := c.fs.RootRelToAbs(tagCacheFilename)
 	if err != nil {
-		return nil, errors.Annotate(err, "bad tag cache path").Tag(cipderr.BadArgument).Err()
+		return nil, cipderr.BadArgument.Apply(errors.Fmt("bad tag cache path: %w", err))
 	}
 
 	blob, err := os.ReadFile(path)
@@ -349,10 +349,12 @@ func (c *TagCache) loadFromDisk(ctx context.Context, allServices bool) (*message
 	case os.IsNotExist(err):
 		return &messages.TagCache{}, nil
 	case err != nil:
-		return nil, errors.Annotate(err, "reading tag cache").Tag(cipderr.IO).Err()
+		return nil, cipderr.IO.Apply(errors.
+
+			// Just ignore the corrupted cache file.
+			Fmt("reading tag cache: %w", err))
 	}
 
-	// Just ignore the corrupted cache file.
 	cache := messages.TagCache{}
 	if err := UnmarshalWithSHA256(blob, &cache); err != nil {
 		logging.Warningf(ctx, "Can't deserialize tag cache: %s", err)
@@ -380,16 +382,16 @@ func (c *TagCache) loadFromDisk(ctx context.Context, allServices bool) (*message
 func (c *TagCache) dumpToDisk(ctx context.Context, msg *messages.TagCache) error {
 	path, err := c.fs.RootRelToAbs(tagCacheFilename)
 	if err != nil {
-		return errors.Annotate(err, "bad tag cache path").Tag(cipderr.BadArgument).Err()
+		return cipderr.BadArgument.Apply(errors.Fmt("bad tag cache path: %w", err))
 	}
 
 	blob, err := MarshalWithSHA256(msg)
 	if err != nil {
-		return errors.Annotate(err, "serializing tag cache").Tag(cipderr.BadArgument).Err()
+		return cipderr.BadArgument.Apply(errors.Fmt("serializing tag cache: %w", err))
 	}
 
 	if err := fs.EnsureFile(ctx, c.fs, path, bytes.NewReader(blob)); err != nil {
-		return errors.Annotate(err, "writing tag cache").Tag(cipderr.IO).Err()
+		return cipderr.IO.Apply(errors.Fmt("writing tag cache: %w", err))
 	}
 
 	return nil

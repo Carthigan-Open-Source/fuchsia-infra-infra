@@ -22,6 +22,7 @@ import (
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
@@ -68,7 +69,7 @@ type culpritCmd struct {
 
 	buildIDs      []int64
 	bqClient      *bigquery.Client
-	bbClient      buildbucketpb.BuildsClient
+	bbClient      buildbucketgrpcpb.BuildsClient
 	rdbClient     resultpb.ResultDBClient
 	gitilesClient *gitiles.Client
 	gerritClient  *gerritMultiClient
@@ -139,7 +140,7 @@ func (c *culpritCmd) initClients(ctx context.Context) error {
 		return err
 	}
 
-	c.bbClient = buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
+	c.bbClient = buildbucketgrpcpb.NewBuildsClient(&prpc.Client{
 		C:    authClient,
 		Host: "cr-buildbucket.appspot.com",
 	})

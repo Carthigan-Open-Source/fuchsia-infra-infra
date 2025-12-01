@@ -16,6 +16,7 @@ import (
 	"github.com/texttheater/golang-levenshtein/levenshtein"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/grpc/prpc"
 	"go.chromium.org/luci/luciexe/exe"
 	"google.golang.org/genproto/protobuf/field_mask"
@@ -194,7 +195,7 @@ func (c *checkTryRun) main() error {
 	}
 
 	// Fetch the last -search-range completed builds of -builder.
-	buildsClient := buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
+	buildsClient := buildbucketgrpcpb.NewBuildsClient(&prpc.Client{
 		C:    authClient,
 		Host: c.bbHost,
 	})

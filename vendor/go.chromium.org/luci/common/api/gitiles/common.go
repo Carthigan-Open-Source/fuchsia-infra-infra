@@ -23,16 +23,12 @@ import (
 	"go.chromium.org/luci/common/errors"
 )
 
-// OAuthScope is the OAuth 2.0 scope that must be included when acquiring an
-// access token for Gitiles RPCs.
-const OAuthScope = "https://www.googleapis.com/auth/gerritcodereview"
-
 var hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])*.googlesource.com$`)
 
 // ValidateRepoHost validates gitiles host.
 func ValidateRepoHost(host string) error {
 	if !hostnameRe.MatchString(host) {
-		return errors.Reason("hostname %s is not a valid Gitiles host", host).Err()
+		return errors.Fmt("hostname %s is not a valid Gitiles host", host)
 	}
 	return nil
 }
@@ -49,7 +45,7 @@ func ParseRepoURL(repoURL string) (host, project string, err error) {
 	u, err = url.Parse(repoURL)
 	switch {
 	case err != nil:
-		err = errors.Annotate(err, "invalid URL").Err()
+		err = errors.Fmt("invalid URL: %w", err)
 	case u.Scheme != "https":
 		err = errors.New("only https scheme is supported")
 	case !strings.HasSuffix(u.Host, ".googlesource.com"):

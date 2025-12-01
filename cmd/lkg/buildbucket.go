@@ -12,13 +12,14 @@ import (
 	"github.com/golang-collections/collections/set"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/grpc/prpc"
 	"google.golang.org/genproto/protobuf/field_mask"
 )
 
 // buildbucketClientWrapper provides utilities for interacting with Buildbucket.
 type buildbucketClientWrapper struct {
-	client buildbucketpb.BuildsClient
+	client buildbucketgrpcpb.BuildsClient
 }
 
 // newBuildbucketClient returns an authenticated buildbucketClientWrapper.
@@ -27,7 +28,7 @@ func newBuildbucketClient(ctx context.Context, authOpts auth.Options, host strin
 	if err != nil {
 		return nil, err
 	}
-	client := buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
+	client := buildbucketgrpcpb.NewBuildsClient(&prpc.Client{
 		C:    authClient,
 		Host: host,
 	})

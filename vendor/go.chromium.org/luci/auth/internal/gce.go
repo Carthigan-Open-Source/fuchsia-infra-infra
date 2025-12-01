@@ -28,6 +28,7 @@ import (
 	"cloud.google.com/go/compute/metadata"
 	"golang.org/x/oauth2"
 
+	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
@@ -91,7 +92,7 @@ func retryParams() retry.Iterator {
 }
 
 // attemptInit attempts to initialize GCE token provider.
-func attemptInit(ctx context.Context, account string, attachScopes bool, scopes []string, audience string) (TokenProvider, error) {
+func attemptInit(ctx context.Context, account string, attachScopes bool, tokenScopes []string, audience string) (TokenProvider, error) {
 	// This mutex is used to avoid hitting GKE metadata server concurrently if
 	// we have a stampede of goroutines. It doesn't actually protect any shared
 	// state in the current process.
@@ -137,8 +138,8 @@ func attemptInit(ctx context.Context, account string, attachScopes bool, scopes 
 			return nil, transient.Tag.Apply(err)
 		}
 		availableSet := stringset.NewFromSlice(availableScopes...)
-		if !availableSet.Has("https://www.googleapis.com/auth/cloud-platform") {
-			for _, requested := range scopes {
+		if !availableSet.Has(scopes.CloudPlatform) {
+			for _, requested := range tokenScopes {
 				if !availableSet.Has(requested) {
 					logging.Warningf(ctx, "GCE service account %q doesn't have required scope %q (all scopes: %q)", account, requested, availableScopes)
 					return nil, ErrInsufficientAccess
@@ -150,12 +151,12 @@ func attemptInit(ctx context.Context, account string, attachScopes bool, scopes 
 	return &gceTokenProvider{
 		account:      account,
 		email:        email,
-		scopes:       scopes,
+		scopes:       tokenScopes,
 		audience:     audience,
 		attachScopes: attachScopes,
 		cacheKey: CacheKey{
 			Key:    fmt.Sprintf("gce/%s", account),
-			Scopes: scopes,
+			Scopes: tokenScopes,
 		},
 	}, nil
 }
@@ -164,12 +165,16 @@ func (p *gceTokenProvider) RequiresInteraction() bool {
 	return false
 }
 
-func (p *gceTokenProvider) Lightweight() bool {
+func (p *gceTokenProvider) RequiresWarmup() bool {
+	return false
+}
+
+func (p *gceTokenProvider) MemoryCacheOnly() bool {
 	return true
 }
 
-func (p *gceTokenProvider) Email() string {
-	return p.email
+func (p *gceTokenProvider) Email() (string, error) {
+	return p.email, nil
 }
 
 func (p *gceTokenProvider) CacheKey(ctx context.Context) (*CacheKey, error) {
@@ -197,12 +202,12 @@ func (p gceTokenProvider) mintIDToken(ctx context.Context) (*Token, error) {
 	urlSuffix := fmt.Sprintf("instance/service-accounts/%s/identity?%s", p.account, v.Encode())
 	token, err := metadataClient.GetWithContext(ctx, urlSuffix)
 	if err != nil {
-		return nil, errors.Annotate(err, "auth/gce: metadata server call failed").Tag(transient.Tag).Err()
+		return nil, transient.Tag.Apply(errors.Fmt("auth/gce: metadata server call failed: %w", err))
 	}
 
 	claims, err := ParseIDTokenClaims(token)
 	if err != nil {
-		return nil, errors.Annotate(err, "auth/gce: metadata server returned invalid ID token").Err()
+		return nil, errors.Fmt("auth/gce: metadata server returned invalid ID token: %w", err)
 	}
 
 	return &Token{
@@ -212,7 +217,7 @@ func (p gceTokenProvider) mintIDToken(ctx context.Context) (*Token, error) {
 			Expiry:      time.Unix(claims.Exp, 0),
 		},
 		IDToken: token,
-		Email:   p.Email(),
+		Email:   p.email,
 	}, nil
 }
 
@@ -233,7 +238,7 @@ func (p *gceTokenProvider) mintAccessToken(ctx context.Context) (*Token, error) 
 
 	tokenJSON, err := metadataClient.GetWithContext(ctx, tokenURI)
 	if err != nil {
-		return nil, errors.Annotate(err, "auth/gce: metadata server call failed").Tag(transient.Tag).Err()
+		return nil, transient.Tag.Apply(errors.Fmt("auth/gce: metadata server call failed: %w", err))
 	}
 
 	var res struct {
@@ -243,9 +248,9 @@ func (p *gceTokenProvider) mintAccessToken(ctx context.Context) (*Token, error) 
 	}
 	switch err = json.NewDecoder(strings.NewReader(tokenJSON)).Decode(&res); {
 	case err != nil:
-		return nil, errors.Annotate(err, "auth/gce: invalid token JSON from metadata").Tag(transient.Tag).Err()
+		return nil, transient.Tag.Apply(errors.Fmt("auth/gce: invalid token JSON from metadata: %w", err))
 	case res.ExpiresInSec == 0 || res.AccessToken == "":
-		return nil, errors.Reason("auth/gce: incomplete token received from metadata").Tag(transient.Tag).Err()
+		return nil, transient.Tag.Apply(errors.New("auth/gce: incomplete token received from metadata"))
 	}
 
 	tok := oauth2.Token{
@@ -261,7 +266,7 @@ func (p *gceTokenProvider) mintAccessToken(ctx context.Context) (*Token, error) 
 			"oauth2.google.serviceAccount": p.account,
 		}),
 		IDToken: NoIDToken,
-		Email:   p.Email(),
+		Email:   p.email,
 	}, nil
 }
 

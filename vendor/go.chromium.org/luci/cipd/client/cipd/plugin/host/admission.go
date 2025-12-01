@@ -39,7 +39,7 @@ import (
 )
 
 // ErrAborted is returned by CheckAdmission promise when the plugin terminates.
-var ErrAborted = errors.Reason("the admission plugin is terminating").Err()
+var ErrAborted = errors.New("the admission plugin is terminating")
 
 // AdmissionPlugin launches and communicates with an admission plugin.
 //
@@ -238,7 +238,7 @@ func (p *AdmissionPlugin) makeAdmission(pin common.Pin) (*protocol.Admission, er
 	// to derive an ID.
 	blob, err := proto.Marshal(admission)
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to serialize Admission").Err()
+		return nil, errors.Fmt("failed to serialize Admission: %w", err)
 	}
 
 	// Mix in the salt to randomize admission IDs across CIPD client processes.
@@ -286,9 +286,9 @@ func (p *AdmissionPlugin) launchPlugin() {
 		case <-p.closing:
 			// Already closing, p.err is not nil and will be handled below.
 		case <-proc.Done():
-			err = errors.Annotate(proc.Err(), "the admission plugin terminated before making ListAdmissions RPC").Err()
+			err = errors.WrapIf(proc.Err(), "the admission plugin terminated before making ListAdmissions RPC")
 		case <-ctx.Done():
-			err = errors.Annotate(ctx.Err(), "while waiting for ListAdmissions RPC").Err()
+			err = errors.WrapIf(ctx.Err(), "while waiting for ListAdmissions RPC")
 		}
 	}
 
@@ -356,7 +356,7 @@ func (p *AdmissionPlugin) onDisconnected() {
 			if p.proc.Err() != ErrTerminated {
 				logging.Warningf(p.ctx, "The admission plugin has crashed: %s", p.proc.Err())
 			}
-			err = errors.Annotate(p.proc.Err(), "the admission plugin terminated").Err()
+			err = errors.WrapIf(p.proc.Err(), "the admission plugin terminated")
 		}
 	}
 

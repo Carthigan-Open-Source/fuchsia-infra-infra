@@ -18,6 +18,7 @@ package internal
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"sync"
@@ -32,7 +33,7 @@ import (
 )
 
 // expiryRandInterval is used by TokenExpiresInRnd.
-const expiryRandInterval = 30 * time.Second
+const expiryRandInterval = 5 * time.Second
 
 const (
 	// NoEmail indicates an OAuth2 token is not associated with an email.
@@ -71,6 +72,19 @@ var (
 	// ErrBadCredentials is returned by MintToken or RefreshToken if provided
 	// offline credentials (like service account key) are invalid.
 	ErrBadCredentials = errors.New("invalid or unavailable service account credentials")
+
+	// ErrNoEmail is returned by Email() if the cached credentials are not
+	// associated with some particular email at all. This may happen, for example,
+	// when using a refresh token that doesn't have 'userinfo.email' scope.
+	ErrNoEmail = errors.New("the token is not associated with an email")
+
+	// ErrUnknownEmail means the provider can't tell the email in advance and
+	// it should be obtained via MintToken or RefreshToken call.
+	ErrUnknownEmail = errors.New("an associates email is not known yet")
+
+	// ErrUnimplementedEmail means the provider can't detect the email at all and
+	// the caller should try the generic token info endpoint RPC to get it.
+	ErrUnimplementedEmail = errors.New("the provider doesn't implement email fetching")
 )
 
 // Token is an oauth2.Token with an email and ID token that correspond to it.
@@ -82,34 +96,47 @@ var (
 type Token struct {
 	oauth2.Token
 
-	IDToken string // an ID token derived directly from the access token or NoIDToken
-	Email   string // an email or NoEmail or empty string (aka UnknownEmail)
+	IDToken  string                     // an ID token derived directly from the access token or NoIDToken
+	Email    string                     // an email or NoEmail or empty string (aka UnknownEmail)
+	Metadata map[string]json.RawMessage // arbitrary metadata associated with the refresh token
 }
 
 // TokenProvider knows how to mint new tokens or refresh existing ones.
 type TokenProvider interface {
-	// RequiresInteraction is true if provider may start user interaction
-	// in MintToken.
+	// RequiresInteraction is true if the provider may start a blocking user
+	// interaction in its MintToken implementation.
 	RequiresInteraction() bool
 
-	// Lightweight is true if MintToken is very cheap to call.
+	// RequiresWarmup is true if MintToken should be called right when
+	// constructing the authenticator (and not lazily when an authentication token
+	// is needed for the first time).
 	//
-	// In this case the token is not being cached on disk (only in memory), since
-	// it's easy to get a new one each time the process starts.
+	// If there's a cached token already, has no effect (the cached token is
+	// used until it expires). If RequiresInteraction is true, has no effect
+	// (warming up such a token will require user interactions, this situation
+	// will result in ErrLoginRequired error).
 	//
-	// By avoiding the disk cache, we reduce the chance of a leak.
-	Lightweight() bool
+	// This is useful for token providers that can't certainly tell if they are
+	// configured correctly before they are actually used to mint a token.
+	//
+	// If RequiresWarmup is true and token provider's MintToken is failing,
+	// the error will surface during the initialization (e.g. when constructing
+	// the per-RPC credentials), not when the token is used (e.g. when making
+	// the first RPC that tries to use the per-RPC credentials).
+	RequiresWarmup() bool
+
+	// MemoryCacheOnly is true if the token should be stored only in the memory
+	// cache (not in the disk cache).
+	//
+	// This is usually set for non-interactive providers with cheap MintToken
+	// implementation.
+	MemoryCacheOnly() bool
 
 	// Email is email associated with tokens produced by the provider, if known.
 	//
-	// May return UnknownEmail, which means the provider doesn't know the email
-	// in advance and RefreshToken must be used to get the token and the email.
-	// This happens, for example, for interactive providers before user has
-	// logged in.
-	//
-	// It can also be NoEmail which means the email is not available, even if
-	// caller is using RefreshToken.
-	Email() string
+	// Recognized errors are ErrNoEmail, ErrUnknownEmail, ErrUnimplementedEmail.
+	// Any other error is propagated up the stack.
+	Email() (string, error)
 
 	// CacheKey identifies a slot in the token cache to store the token in.
 	//
@@ -164,6 +191,8 @@ type CacheKey struct {
 	//  * iam/<account> when using IAM actor mode.
 	//  * luci_ts/<account>/<host>/<realm> when using Token Server actor mode.
 	//  * luci_ctx/<digest> when using LUCIContextMethod.
+	//  * credhelper/<protocol>/<config digest> when using CredentialHelperMethod.
+	//  * adc when using GoogleADCMethod.
 	Key string `json:"key"`
 
 	// Scopes is the list of requested OAuth scopes or an ID token audience.
@@ -234,7 +263,7 @@ func TokenExpiresIn(ctx context.Context, t *Token, lifetime time.Duration) bool 
 //   - The token expires before now+lifetime.
 //   - The token expiration time is between (now+lifetime, now+lifetime+rnd),
 //     where rnd is a uniformly distributed random number between 0 and
-//     expiryRandInterval sec (which is set to 30 sec).
+//     expiryRandInterval sec (which is set to 5 sec).
 //
 // This is useful for processes that use multiple service account keys at
 // around the same time. Without randomization, access tokens for such keys

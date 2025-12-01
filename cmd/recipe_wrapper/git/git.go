@@ -11,9 +11,8 @@ import (
 	"os"
 
 	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/auth/scopes"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
-	gerritapi "go.chromium.org/luci/common/api/gerrit"
-	gitilesapi "go.chromium.org/luci/common/api/gitiles"
 	"go.chromium.org/luci/common/logging"
 	"go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
@@ -35,7 +34,7 @@ const (
 
 // resolveRef returns a resolved sha1 from a ref e.g. refs/heads/main.
 func resolveRef(ctx context.Context, host, project, ref string) (string, error) {
-	authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gitilesapi.OAuthScope}}).Client()
+	authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{scopes.Gerrit}}).Client()
 	if err != nil {
 		return "", fmt.Errorf("could not initialize auth client: %w", err)
 	}
@@ -61,7 +60,7 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 		return buildInput.GitilesCommit.Ref, nil
 	}
 	if len(buildInput.GerritChanges) > 0 {
-		authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{gerritapi.OAuthScope}}).Client()
+		authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{scopes.Gerrit}}).Client()
 		if err != nil {
 			return "", fmt.Errorf("could not initialize auth client: %w", err)
 		}

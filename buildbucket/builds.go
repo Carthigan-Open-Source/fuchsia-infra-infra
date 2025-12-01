@@ -9,7 +9,7 @@ import (
 	"fmt"
 
 	"go.chromium.org/luci/auth"
-	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/grpc/prpc"
 )
 
@@ -17,14 +17,14 @@ import (
 const DefaultHost = "cr-buildbucket.appspot.com"
 
 // NewBuildsClient returns a new BuildsClient.
-func NewBuildsClient(ctx context.Context, host string, opts auth.Options) (buildbucketpb.BuildsClient, error) {
+func NewBuildsClient(ctx context.Context, host string, opts auth.Options) (buildbucketgrpcpb.BuildsClient, error) {
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, opts)
 	httpClient, err := authenticator.Client()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get authenticated http client: %w", err)
 	}
 
-	return buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
+	return buildbucketgrpcpb.NewBuildsClient(&prpc.Client{
 		C:    httpClient,
 		Host: host,
 	}), nil

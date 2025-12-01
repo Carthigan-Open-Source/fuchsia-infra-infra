@@ -55,12 +55,16 @@ func (p *iamTokenProvider) RequiresInteraction() bool {
 	return false
 }
 
-func (p *iamTokenProvider) Lightweight() bool {
+func (p *iamTokenProvider) RequiresWarmup() bool {
 	return false
 }
 
-func (p *iamTokenProvider) Email() string {
-	return p.actAs
+func (p *iamTokenProvider) MemoryCacheOnly() bool {
+	return false
+}
+
+func (p *iamTokenProvider) Email() (string, error) {
+	return p.actAs, nil
 }
 
 func (p *iamTokenProvider) CacheKey(ctx context.Context) (*CacheKey, error) {
@@ -85,7 +89,7 @@ func (p *iamTokenProvider) MintToken(ctx context.Context, base *Token) (*Token, 
 		if err == nil {
 			claims, err := ParseIDTokenClaims(tok)
 			if err != nil {
-				return nil, errors.Annotate(err, "IAM service returned bad ID token").Err()
+				return nil, errors.Fmt("IAM service returned bad ID token: %w", err)
 			}
 			return &Token{
 				Token: oauth2.Token{
@@ -94,7 +98,7 @@ func (p *iamTokenProvider) MintToken(ctx context.Context, base *Token) (*Token, 
 					Expiry:      time.Unix(claims.Exp, 0),
 				},
 				IDToken: tok,
-				Email:   p.Email(),
+				Email:   p.actAs,
 			}, nil
 		}
 	} else {
@@ -104,7 +108,7 @@ func (p *iamTokenProvider) MintToken(ctx context.Context, base *Token) (*Token, 
 			return &Token{
 				Token:   *tok,
 				IDToken: NoIDToken,
-				Email:   p.Email(),
+				Email:   p.actAs,
 			}, nil
 		}
 	}

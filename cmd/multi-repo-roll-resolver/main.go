@@ -18,8 +18,7 @@ import (
 
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
-	"go.chromium.org/luci/common/api/gerrit"
-	gitilesapi "go.chromium.org/luci/common/api/gitiles"
+	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 )
 
@@ -42,9 +41,8 @@ func parseArgs() (flags, []string) {
 
 	authOpts := chromeinfra.DefaultAuthOptions()
 	authOpts.Scopes = []string{
-		auth.OAuthScopeEmail,
-		gitilesapi.OAuthScope,
-		gerrit.OAuthScope,
+		scopes.Email,
+		scopes.Gerrit,
 	}
 	f.authFlags.Register(flag.CommandLine, authOpts)
 

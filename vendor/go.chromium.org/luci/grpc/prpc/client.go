@@ -34,6 +34,7 @@ import (
 	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -93,13 +94,30 @@ var (
 	ErrNoStreamingSupport = status.Error(codes.Unimplemented, "prpc: no streaming support")
 )
 
+// clientFactoryCtxKey is used for the context.Context key.
+var clientFactoryCtxKey = "prpc client factory"
+
 // Client can make pRPC calls.
 //
 // Changing fields after the first Call(...) is undefined behavior.
 type Client struct {
-	C       *http.Client // if nil, uses http.DefaultClient
-	Host    string       // host and optionally a port number of the target server
-	Options *Options     // if nil, DefaultOptions() are used
+	// Host is a hostname (i.e. without "http://" or "https://") and optionally
+	// a port number of the target server.
+	//
+	// Required.
+	Host string
+
+	// C is an http.Client to use for making HTTP requests.
+	//
+	// If nil, some default client will be used (usually http.DefaultClient, but
+	// it can be changed by installing a custom client provider into the per-RPC
+	// context via SetDefaultHTTPClient).
+	C *http.Client
+
+	// Options allow to fine-tune behavior of the client.
+	//
+	// if nil, DefaultOptions() are used.
+	Options *Options
 
 	// ErrBodySize is the number of bytes to truncate error messages from HTTP
 	// responses to.
@@ -160,6 +178,16 @@ type Client struct {
 }
 
 var _ grpc.ClientConnInterface = (*Client)(nil)
+
+// prpcAuthInfo implements credentials.AuthInfo.
+type prpcAuthInfo struct {
+	credentials.CommonAuthInfo
+}
+
+// AuthType implements credentials.AuthInfo.
+func (prpcAuthInfo) AuthType() string {
+	return "prpc"
+}
 
 // Invoke performs a unary RPC and returns after the response is received
 // into reply.
@@ -252,6 +280,7 @@ func (c *Client) responseCodec(f Format) (protoCodec, error) {
 // Following gRPC options are supported:
 //   - grpc.Header
 //   - grpc.Trailer
+//   - grpc.PerRPCCredentials
 //   - grpc.StaticMethod
 //
 // Propagates outgoing gRPC metadata provided via metadata.NewOutgoingContext.
@@ -494,14 +523,37 @@ func (c *Client) attemptCall(ctx context.Context, options *Options, req *http.Re
 		req.Header.Del(HeaderTimeout)
 	}
 
-	client := c.C
-	if client == nil {
-		client = http.DefaultClient
+	// Grab fresh per-RPC credentials. Make sure not to override req.Header, since
+	// original headers may be needed if the call is retried.
+	if options.PerRPCCredentials != nil {
+		mdctx := credentials.NewContextWithRequestInfo(ctx, credentials.RequestInfo{
+			Method: fmt.Sprintf("/%s/%s", options.serviceName, options.methodName),
+			AuthInfo: prpcAuthInfo{
+				CommonAuthInfo: credentials.CommonAuthInfo{
+					// Note: this is not true when using "insecure: true" pRPC mode, but
+					// fixing this will break random local tests. "insecure: true" is used
+					// only locally in tests, this should be fine.
+					SecurityLevel: credentials.PrivacyAndIntegrity,
+				},
+			},
+		})
+		md, err := options.PerRPCCredentials.GetRequestMetadata(mdctx, req.URL.String())
+		if err != nil {
+			return "", status.Errorf(codeForErr(err), "prpc: getting per-RPC credentials: %s", err)
+		}
+		if len(md) != 0 {
+			orig := req.Header
+			req.Header = req.Header.Clone()
+			defer func() { req.Header = orig }()
+			for k, v := range md {
+				req.Header.Set(k, v)
+			}
+		}
 	}
 
 	// Send the request.
 	req.Body, _ = req.GetBody()
-	res, err := client.Do(req.WithContext(ctx))
+	res, err := c.httpClient(ctx).Do(req.WithContext(ctx))
 	if err == nil {
 		defer func() {
 			// Drain the body before closing it to enable HTTP connection reuse. This
@@ -543,6 +595,17 @@ func (c *Client) attemptCall(ctx context.Context, options *Options, req *http.Re
 	err = c.readStatus(res, buf, options.respCodec)
 
 	return res.Header.Get("Content-Type"), err
+}
+
+// httpClient returns an http.Client to use for a single RPC call attempt.
+func (c *Client) httpClient(ctx context.Context) *http.Client {
+	if c.C != nil {
+		return c.C
+	}
+	if f := ctx.Value(&clientFactoryCtxKey); f != nil {
+		return f.(func(context.Context) *http.Client)(ctx)
+	}
+	return http.DefaultClient
 }
 
 // maxResponseSize is a maximum length of the uncompressed response to read.
@@ -737,9 +800,9 @@ func recognizeHTMLErr(htmlText string) string {
 //
 // Returns gRPC errors.
 func parseStatusDetails(values []string, respCodec protoCodec) ([]*anypb.Any, error) {
-	ret := make([]*anypb.Any, len(values))
+	ret := make([]*anypb.Any, 0, len(values))
 	var buf []byte
-	for i, v := range values {
+	for v := range iterHeaderValues(values) {
 		sz := base64.StdEncoding.DecodedLen(len(v))
 		if cap(buf) < sz {
 			buf = make([]byte, sz)
@@ -754,7 +817,7 @@ func parseStatusDetails(values []string, respCodec protoCodec) ([]*anypb.Any, er
 		if err := respCodec.Decode(buf[:n], msg); err != nil {
 			return nil, status.Errorf(codes.Internal, "prpc: failed to unmarshal the status details header: %s", err)
 		}
-		ret[i] = msg
+		ret = append(ret, msg)
 	}
 
 	return ret, nil
@@ -828,7 +891,21 @@ func (c *Client) prepareRequest(options *Options, md metadata.MD, requestMessage
 		Header:        headers,
 		ContentLength: int64(len(body)),
 		GetBody: func() (io.ReadCloser, error) {
+			if len(body) == 0 {
+				return nil, nil
+			}
 			return io.NopCloser(bytes.NewReader(body)), nil
 		},
 	}, nil
+}
+
+// SetDefaultHTTPClient allows to modify what http.Client is used by pRPC
+// clients by default (i.e. when they have nil as Client.C).
+//
+// This kicks in only if the returned context (or its derivative) is used as
+// an RPC context. This is primarily used in a server environment where the
+// server installs a default HTTP client that has monitoring and tracing
+// instrumentation.
+func SetDefaultHTTPClient(ctx context.Context, factory func(context.Context) *http.Client) context.Context {
+	return context.WithValue(ctx, &clientFactoryCtxKey, factory)
 }

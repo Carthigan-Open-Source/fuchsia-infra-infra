@@ -18,6 +18,7 @@ import (
 
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/grpc/prpc"
 
 	"go.chromium.org/luci/auth/client/authcli"
@@ -58,7 +59,7 @@ func parseBuilderID(builderID string) (*buildbucketpb.BuilderID, error) {
 	}, nil
 }
 
-func getBuildIDForBuilderAndBuildSet(ctx context.Context, host, buildSetID string, builderID *buildbucketpb.BuilderID, buildStatus int32, buildsClient buildbucketpb.BuildsClient) (int64, error) {
+func getBuildIDForBuilderAndBuildSet(ctx context.Context, host, buildSetID string, builderID *buildbucketpb.BuilderID, buildStatus int32, buildsClient buildbucketgrpcpb.BuildsClient) (int64, error) {
 	res, err := buildsClient.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
 		Predicate: &buildbucketpb.BuildPredicate{
 			Builder: builderID,
@@ -105,7 +106,7 @@ func main() {
 		log.Fatalf("%s", err.Error())
 	}
 
-	buildsClient := buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
+	buildsClient := buildbucketgrpcpb.NewBuildsClient(&prpc.Client{
 		C:    client,
 		Host: host,
 	})

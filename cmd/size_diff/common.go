@@ -16,6 +16,7 @@ import (
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	"go.chromium.org/luci/common/proto/structmask"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
@@ -82,7 +83,7 @@ func (c *commonFlags) Parse() error {
 
 // searchForBuild gets the CI build with gitiles commit matching the base
 // commit.
-func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient, builder *buildbucketpb.BuilderID, gitilesRemote, baseCommit string, outputProps []string) (*buildbucketpb.Build, error) {
+func searchForBuild(ctx context.Context, buildsClient buildbucketgrpcpb.BuildsClient, builder *buildbucketpb.BuilderID, gitilesRemote, baseCommit string, outputProps []string) (*buildbucketpb.Build, error) {
 	fullBuilderName := fmt.Sprintf("%s/%s/%s", builder.Project, builder.Bucket, builder.Builder)
 	resp, err := buildsClient.SearchBuilds(ctx, &buildbucketpb.SearchBuildsRequest{
 		Predicate: &buildbucketpb.BuildPredicate{
@@ -112,7 +113,7 @@ func searchForBuild(ctx context.Context, buildsClient buildbucketpb.BuildsClient
 
 // waitForBuildCompletion waits for the given build to complete, as CI could be
 // on the cusp of completion.
-func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketpb.BuildsClient, buildID int64, bbHost string, outputProps []string) (*buildbucketpb.Build, error) {
+func waitForBuildCompletion(ctx context.Context, buildsClient buildbucketgrpcpb.BuildsClient, buildID int64, bbHost string, outputProps []string) (*buildbucketpb.Build, error) {
 	buildLink := fmt.Sprintf("https://%s/build/%d", bbHost, buildID)
 	retryPolicy := transient.Only(func() retry.Iterator {
 		return &retry.ExponentialBackoff{
@@ -160,7 +161,7 @@ func getBuild(ctx context.Context, c commonFlags, outputProps []string) (*buildb
 		return nil, fmt.Errorf("failed to initialize auth client: %w", err)
 	}
 
-	buildsClient := buildbucketpb.NewBuildsPRPCClient(&prpc.Client{
+	buildsClient := buildbucketgrpcpb.NewBuildsClient(&prpc.Client{
 		C:    authClient,
 		Host: c.bbHost,
 	})

@@ -12,15 +12,15 @@ import (
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
-	"go.chromium.org/luci/common/api/gitiles"
+	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
 )
 
 func getApplication(defaultAuthOpts auth.Options) *subcommands.DefaultApplication {
 	defaultAuthOpts.Scopes = []string{
-		auth.OAuthScopeEmail,
+		scopes.Email,
+		scopes.Gerrit,
 		bigquery.Scope,
-		gitiles.OAuthScope,
 	}
 	return &subcommands.DefaultApplication{
 		Name:  "autogardener",

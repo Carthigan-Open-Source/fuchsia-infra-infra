@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
@@ -44,13 +45,13 @@ func New(ctx context.Context, addr string, instance string, opts auth.Options, r
 	var dialParams client.DialParams
 	useLocal, err := isLocalAddr(addr)
 	if err != nil {
-		return nil, errors.Annotate(err, "invalid addr").Err()
+		return nil, errors.Fmt("invalid addr: %w", err)
 	}
 	if useLocal {
 		// Connect to local fake CAS server.
 		// See also go.chromium.org/luci/tools/cmd/fakecas
 		if instance != "" {
-			return nil, errors.Reason("do not specify instance with local address").Err()
+			return nil, errors.New("do not specify instance with local address")
 		}
 		instance = "instance"
 		dialParams = client.DialParams{
@@ -72,16 +73,16 @@ func New(ctx context.Context, addr string, instance string, opts auth.Options, r
 
 	grpcOpts, _, err := client.OptsFromParams(ctx, dialParams)
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to get grpc opts").Err()
+		return nil, errors.Fmt("failed to get grpc opts: %w", err)
 	}
 	conn, err := grpc.NewClient(dialParams.Service, grpcOpts...)
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to dial RBE").Err()
+		return nil, errors.Fmt("failed to dial RBE: %w", err)
 	}
 
 	cl, err := cas.NewClientWithConfig(ctx, conn, instance, DefaultConfig())
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to create client").Err()
+		return nil, errors.Fmt("failed to create client: %w", err)
 	}
 	return cl, nil
 }
@@ -93,17 +94,17 @@ func DefaultConfig() cas.ClientConfig {
 
 	// The default 1 min timeout seems slow for some kinds of uploads, see also
 	// Options().
-	cfg.ByteStreamWrite.Timeout = 2 * time.Minute
+	cfg.ByteStreamWrite.Timeout = 5 * time.Minute
 
 	// Do not read file less than 10MiB twice.
 	cfg.SmallFileThreshold = 10 * 1024 * 1024
 
 	// BUG(crbug.com/349853790) - encountered timeouts when uploading,
 	// so speculatively adjusting this.
-	cfg.BatchUpdateBlobs.Timeout = time.Minute * 2
+	cfg.BatchUpdateBlobs.Timeout = 5 * time.Minute
 
 	// On some builders with low network bandwidth, increase the number of retries and delay time.
-	cfg.RetryPolicy = retry.ExponentialBackoff(225*time.Millisecond, 60*time.Second, retry.Attempts(12))
+	cfg.RetryPolicy = retry.ExponentialBackoff(225*time.Millisecond, 30*time.Second, retry.Attempts(50))
 
 	return cfg
 }
@@ -117,10 +118,11 @@ func perRPCCreds(ctx context.Context, instance string, opts auth.Options, readOn
 		role = "cas-read-write"
 	}
 
-	// Construct auth.Options.
+	// Impersonate a service account via the LUCI Token Server to be able to rely
+	// on LUCI realm ACLs for control of who can touch the CAS.
 	opts.ActAsServiceAccount = fmt.Sprintf("%s@%s.iam.gserviceaccount.com", role, project)
 	opts.ActViaLUCIRealm = fmt.Sprintf("@internal:%s/%s", project, role)
-	opts.Scopes = []string{"https://www.googleapis.com/auth/cloud-platform"}
+	opts.Scopes = scopes.CloudScopeSet()
 
 	if strings.HasSuffix(project, "-dev") || strings.HasSuffix(project, "-staging") {
 		// use dev token server for dev/staging projects.
@@ -129,7 +131,7 @@ func perRPCCreds(ctx context.Context, instance string, opts auth.Options, readOn
 
 	creds, err := auth.NewAuthenticator(ctx, auth.SilentLogin, opts).PerRPCCredentials()
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to get PerRPCCredentials").Err()
+		return nil, errors.Fmt("failed to get PerRPCCredentials: %w", err)
 	}
 	return creds, nil
 }
@@ -140,7 +142,7 @@ func perRPCCreds(ctx context.Context, instance string, opts auth.Options, readOn
 func NewLegacy(ctx context.Context, addr string, instance string, opts auth.Options, readOnly bool) (*client.Client, error) {
 	useLocal, err := isLocalAddr(addr)
 	if err != nil {
-		return nil, errors.Annotate(err, "invalid addr").Err()
+		return nil, errors.Fmt("invalid addr: %w", err)
 	}
 	if useLocal {
 		// Connect to local fake CAS server.
@@ -154,7 +156,7 @@ func NewLegacy(ctx context.Context, addr string, instance string, opts auth.Opti
 		}
 		cl, err := client.NewClient(ctx, "instance", dialParams)
 		if err != nil {
-			return nil, errors.Annotate(err, "failed to create client").Err()
+			return nil, errors.Fmt("failed to create client: %w", err)
 		}
 		return cl, nil
 	}
@@ -172,7 +174,7 @@ func NewLegacy(ctx context.Context, addr string, instance string, opts auth.Opti
 	cl, err := client.NewClient(ctx, instance, dialParams, Options()...)
 	if err != nil {
 		logging.Errorf(ctx, "failed to create casclient: %+v", err)
-		return nil, errors.Annotate(err, "failed to create client").Err()
+		return nil, errors.Fmt("failed to create client: %w", err)
 	}
 	return cl, nil
 }
@@ -192,13 +194,13 @@ func Options() []client.Opt {
 
 	// BUG(crbug.com/349853790) - encountered timeouts when uploading,
 	// so speculatively adjusting this.
-	rpcTimeouts["BatchUpdateBlobs"] = time.Minute * 2
+	rpcTimeouts["BatchUpdateBlobs"] = 5 * time.Minute
 
 	// Extend the timeout for write operations beyond the default, as writes can
 	// sometimes be quite slow. This timeout only applies to writing a single
 	// file chunk, so there isn't a risk of setting a timeout that's to low for
 	// large files.
-	rpcTimeouts["Write"] = 2 * time.Minute
+	rpcTimeouts["Write"] = 5 * time.Minute
 
 	// There's suspicion GetCapabilities sometimes takes longer than default
 	// 5 sec because it is the first call ever (and it needs to open the
@@ -234,12 +236,12 @@ func ContextWithMetadata(ctx context.Context, toolName string) (context.Context,
 		ToolName: toolName,
 	})
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to attach metadata").Err()
+		return nil, errors.Fmt("failed to attach metadata: %w", err)
 	}
 
 	m, err := contextmd.ExtractMetadata(ctx)
 	if err != nil {
-		return nil, errors.Annotate(err, "failed to extract metadata").Err()
+		return nil, errors.Fmt("failed to extract metadata: %w", err)
 	}
 
 	logging.Infof(ctx, "context metadata: %#+v", *m)

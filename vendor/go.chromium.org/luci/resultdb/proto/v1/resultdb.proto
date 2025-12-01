@@ -24,9 +24,14 @@ import "go.chromium.org/luci/resultdb/proto/v1/common.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/instruction.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/invocation.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/predicate.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/root_invocation.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/test_aggregation.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/test_exoneration.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/test_result.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/test_variant.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/test_verdict.proto";
 import "go.chromium.org/luci/resultdb/proto/v1/test_metadata.proto";
+import "go.chromium.org/luci/resultdb/proto/v1/work_unit.proto";
 
 option go_package = "go.chromium.org/luci/resultdb/proto/v1;resultpb";
 option java_package = "com.google.luci.resultdb.v1";
@@ -37,6 +42,20 @@ option java_multiple_files = true;
 // Use of LUCI is subject to the Google [Terms of Service](https://policies.google.com/terms)
 // and [Privacy Policy](https://policies.google.com/privacy).
 service ResultDB {
+  // == Root invocations and work units ========================================
+  // Retrieves a root invocation.
+  rpc GetRootInvocation(GetRootInvocationRequest) returns (RootInvocation) {};
+
+  // Retrieves a work unit.
+  rpc GetWorkUnit(GetWorkUnitRequest) returns (WorkUnit) {};
+
+  // Retrieves a list of work units.
+  rpc BatchGetWorkUnits(BatchGetWorkUnitsRequest) returns (BatchGetWorkUnitsResponse) {};
+
+  // Retrieves a list of work units based on a predicate.
+  rpc QueryWorkUnits(QueryWorkUnitsRequest) returns (QueryWorkUnitsResponse) {};
+
+  // == Invocations ============================================================
   // Retrieves an invocation.
   rpc GetInvocation(GetInvocationRequest) returns (Invocation) {};
 
@@ -110,6 +129,8 @@ service ResultDB {
 
   // Retrieves test verdicts from an invocation, recursively.
   // Supports invocation inclusions.
+  // TODO(meiring): Update guidance usage to prefer QueryTestVerdicts
+  // for use cases where staleness is acceptable once we stablise that RPC.
   rpc QueryTestVariants(QueryTestVariantsRequest) returns (QueryTestVariantsResponse) {};
 
   // Retrieves test variants from a single invocation, matching the specified
@@ -129,6 +150,25 @@ service ResultDB {
   // If an error occurs while traversing a chain (e.g. circular dependency, permission, not found...),
   // the chain will stop and the rpc will return whatever it has found so far.
   rpc QueryInstruction(QueryInstructionRequest) returns (QueryInstructionResponse) {};
+
+  // UNSTABLE (until launched): This RPC is in development and API may change without notice.
+  //
+  // Retrieves test aggregations for a single root invocation.
+  //
+  // Unlike QueryTestResults and QueryTestVariants which are guaranteed to read all test results
+  // uploaded to Recorder service up to the time of query, this RPC only guarantees eventual
+  // consistency (i.e. there may be a lag). Once an invocation is finalized, data is
+  // guaranteed to be consistent.
+  rpc QueryTestAggregations(QueryTestAggregationsRequest) returns (QueryTestAggregationsResponse) {};
+
+  // UNSTABLE (until launched): This RPC is in development and API may change without notice.
+  // Retrieves test verdicts for a single root invocation.
+  //
+  // Unlike QueryTestResults and QueryTestVariants which are guaranteed to read all test results
+  // uploaded to Recorder service up to the time of query, this RPC only guarantees eventual
+  // consistency (i.e. there may be a lag). Once an invocation is finalized, data is
+  // guaranteed to be consistent.
+  rpc QueryTestVerdicts(QueryTestVerdictsRequest) returns (QueryTestVerdictsResponse) {};
 
   // == Artifacts =============================================================
 
@@ -154,15 +194,16 @@ service ResultDB {
   // Currently supports artifacts with content types: [text/plain,]
   rpc ListArtifactLines(ListArtifactLinesRequest) returns (ListArtifactLinesResponse) {};
 
-  // Retrieves the line ranges in the given failure that do not usually appear
-  // in logs from passes.
+  // Retrieves the line and byte ranges in a log artifact from a failing test
+  // result that do not appear in the same artifact from recent passing results.
+  //
+  // This RPC allows clients to either get the content of these lines directly
+  // or use the returned byte ranges to fetch only the relevant portions of
+  // the artifact.
   //
   // Lines are normalized before comparison to remove numbers, dates, tmp file
   // paths, etc.
-  //
-  // Due to missed normalizations, sampling error or other reasons, this may
-  // not eliminate all lines that appear in passes.
-  rpc QueryArtifactFailureOnlyLines(QueryArtifactFailureOnlyLinesRequest) returns (QueryArtifactFailureOnlyLinesResponse) {};
+  rpc CompareArtifactLines(CompareArtifactLinesRequest) returns (CompareArtifactLinesResponse) {};
 
   // == Log Search =============================================================
 
@@ -409,8 +450,9 @@ message GetArtifactRequest {
 
 // A request message for ListArtifacts RPC.
 message ListArtifactsRequest {
-  // Name of the parent, e.g. an invocation (see Invocation.name) or
-  // a test result (see TestResult.name).
+  // Name of the parent, e.g. a work unit (see WorkUnit.name),
+  // a test result (see TestResult.name), or a legacy invocation name
+  // (see Invocation.name).
   string parent = 1 [ (google.api.field_behavior) = REQUIRED ];
 
   // The maximum number of artifacts to return.
@@ -436,7 +478,7 @@ message ListArtifactsResponse {
   // A token, which can be sent as `page_token` to retrieve the next page.
   // If this field is omitted, there were no subsequent pages at the time of
   // request.
-  // If the invocation is not finalized, more results may appear later.
+  // If the work unit is not finalized, more results may appear later.
   string next_page_token = 2;
 }
 
@@ -465,6 +507,13 @@ message QueryArtifactsRequest {
   // When paginating, all other parameters provided to `QueryArtifacts` MUST
   // match the call that provided the page token.
   string page_token = 5;
+
+  // Fields to include in the response.
+  // If not set, the default mask is used where all fields are included.
+  //
+  // In particular, the fetch_url field can slow down the request or in some cases introduce
+  // quota errors, so it is encouraged to not read the fetch_url field unless necessary.
+  google.protobuf.FieldMask read_mask = 6;
 }
 
 // A response message for QueryArtifacts RPC.
@@ -506,56 +555,77 @@ message ListArtifactLinesResponse {
   // The log lines in the artifact.
   repeated ArtifactLine lines = 1;
 }
+// A request for the CompareArtifactLines RPC.
+message CompareArtifactLinesRequest {
+  // An enumeration of the different representations of the response.
+  enum View {
+    // The server will default to the RANGES_ONLY view.
+    VIEW_UNSPECIFIED = 0;
 
-// A request for the QueryArtifactFailureOnlyLines RPC.
-message QueryArtifactFailureOnlyLinesRequest {
-  // Retrieve log lines for this artifact.
-  // Invocation level artifacts are not yet supported.
+    // Includes only the line and byte ranges, without the line content.
+    // This is the most efficient view if you only need the locations
+    // of the failure-only lines.
+    RANGES_ONLY = 1;
+
+    // Includes the full content of the failure-only lines in addition to
+    // the line and byte ranges.
+    RANGES_WITH_CONTENT = 2;
+  }
+
+  // Required. The name of the artifact from a failing test result to be analyzed.
   // Format:
-  // - For test-result-level artifacts:
-  //   "invocations/{INVOCATION_ID}/tests/{URL_ESCAPED_TEST_ID}/results/{RESULT_ID}/artifacts/{ARTIFACT_ID}".
-  string parent = 1;
+  // "invocations/{INVOCATION_ID}/tests/{URL_ESCAPED_TEST_ID}/results/{RESULT_ID}/artifacts/{ARTIFACT_ID}".
+  string name = 1 [ (google.api.field_behavior) = REQUIRED ];
 
-  // If set to true, the content of the log lines will be returned in the
-  // response.  If left missing or false, only the line range indexes will
-  // be returned.
-  bool include_content = 2;
+  // Required. A list of names of passing test results to compare against.
+  // These should be for the same test_id and variant_hash as the failing result.
+  // The names are in the ResultDB test result name format, as returned by
+  // the TestHistory.QueryRecentPasses RPC.
+  repeated string passing_results = 2 [ (google.api.field_behavior) = REQUIRED ];
 
-  // The maximum number of line ranges to return.
-  //
+  // Optional. The view to control which fields are returned in the response.
+  View view = 3;
+
+  // Optional. The maximum number of failure-only ranges to return.
   // The service may return fewer than this value.
-  // If unspecified, at most 1000 line ranges will be returned.
+  // If unspecified, at most 1000 ranges will be returned.
   // The maximum value is 10,000; values above 10,000 will be coerced to 10,000.
   int32 page_size = 4;
 
-  // A page token, received from a previous `QueryArtifactFailureOnlyLines` call.
+  // Optional. A page token, received from a previous `CompareArtifactLines` call.
   // Provide this to retrieve the subsequent page.
-  //
-  // When paginating, all other parameters provided to `QueryArtifactFailureOnlyLines` MUST
+  // When paginating, all other parameters provided to `CompareArtifactLines` MUST
   // match the call that provided the page token.
   string page_token = 5;
 }
 
-// A response for the QueryArtifactFailureOnlyLines RPC.
-message QueryArtifactFailureOnlyLinesResponse {
-  // A representation of a range of lines in an artifact, where lines are
-  // represented by their index.  The first line is line 0.
-  message LineRange {
-    // The line index of the start of the line range.  The start is inclusive,
-    // i.e. the start line is included in the range.
-    int32 start = 1;
-    // The line index of the end of the line range.  The end is exclusive, i.e.
-    // the end line is not included in the range.
-    int32 end = 2;
+// A response for the CompareArtifactLines RPC.
+message CompareArtifactLinesResponse {
+  // Represents a contiguous range of lines and bytes in an artifact that
+  // are unique to the failing log.
+  message FailureOnlyRange {
+    // The zero-based index of the first line in this range, inclusive.
+    int32 start_line = 1;
+
+    // The zero-based index of the line after the last line in this
+    // range, exclusive.
+    int32 end_line = 2;
+
+    // The zero-based byte offset of the start of this range, inclusive.
+    int64 start_byte = 3;
+
+    // The zero-based byte offset of the end of this range, exclusive.
+    int64 end_byte = 4;
+
     // The content of the lines in the range.
-    // Only included if include_content in the request is set to true.
-    repeated string lines = 3;
+    // Only populated if the request's `view` was set to RANGES_WITH_CONTENT.
+    repeated string lines = 5;
   }
 
-  // Line ranges [start, end) in the requested artifact that do not typically
-  // appear versions of the artifact from passing test results.
-  // Line ranges are returned in sorted ascending order.
-  repeated LineRange failure_only_line_ranges = 1;
+  // Contiguous ranges in the requested artifact that do not appear in the
+  // corresponding artifacts from the provided passing test results.
+  // The ranges are sorted in ascending order by their starting position.
+  repeated FailureOnlyRange failure_only_ranges = 1;
 
   // A token, which can be sent as `page_token` to retrieve the next page.
   // If this field is omitted, there were no subsequent pages at the time of
@@ -564,13 +634,19 @@ message QueryArtifactFailureOnlyLinesResponse {
 }
 
 // A request message for QueryTestVariants RPC.
-// Next id: 9.
+// Next id: 12.
 message QueryTestVariantsRequest {
+
+  // The name of the root invocation to retrieve test variants from, see RootInvocation.name.
+  // Should be empty if invocations field is specified.
+  string parent = 11 [ (google.api.field_behavior) = REQUIRED ];
+
   // Retrieve test verdicts included in these invocations, directly or indirectly
   // (via Invocation.included_invocations).
   //
   // As of April 2024, a maximum of one invocation may be specified.
-  repeated string invocations = 2;
+  // DEPRECATED: Use parent instead.
+  repeated string invocations = 2 [ deprecated = true ];
 
   // A test variant must satisfy this predicate.
   TestVariantPredicate predicate = 6;
@@ -613,6 +689,50 @@ message QueryTestVariantsRequest {
   // * variant_hash
   // * status
   google.protobuf.FieldMask read_mask = 7;
+
+  // The ordering of test verdicts in the response.
+  //
+  // See https://google.aip.dev/132 for syntax.
+  //
+  // For performance reasons, only two sort orders are supported:
+  // - verdict status v1 ascending (order is UNEXPECTED, UNEXPECTEDLY_SKIPPED,
+  //   FLAKY, EXONERATED, EXPECTED).
+  //   This is the default. It can be explicitly requested by "status" or "status asc".
+  // - effective verdict status v2 ascending (by verdict status v2 including any status overrides,
+  //   order is FAILED, EXECUTION_ERRORED, PRECLUDED, FLAKY, EXONERATED, SKIPPED & PASSED).
+  //   It can be requested by "status_v2_effective" or "status_v2_effective asc"
+  //   where status_v2_effective is a virtual field representing the above sort order.
+  string order_by = 9;
+
+  // An AIP-160 style filter to select test variants to return.
+  //
+  // Filtering supports a subset of [AIP-160 filtering](https://google.aip.dev/160).
+  //
+  // All values are case-sensitive.
+  //
+  // A bare value is searched for in the column test_id. E.g. ninja.
+  //
+  // You can use AND, OR and NOT (case sensitive) logical operators, along
+  // with grouping. '-' is equivalent to NOT. Multiple bare values are
+  // considered to be AND separated.  E.g. These are equivalent:
+  // hello world
+  // and:
+  // hello AND world
+  //
+  // More examples:
+  // a OR b
+  // a AND NOT(b or -c)
+  //
+  // You can filter particular columns with '=', '!=' and ':' (has) operators.
+  // The right hand side of the operator must be a simple value. E.g:
+  // test_id:telemetry
+  // -variant.os:mac
+  //
+  // Supported columns to search on:
+  // - test_id
+  // - variant_hash
+  // - variant
+  string filter = 10;
 }
 
 // A response message for QueryTestVariants RPC.
@@ -683,8 +803,19 @@ message QueryRunTestVerdictsResponse {
 }
 
 // A request message for BatchGetTestVariants RPC.
+// Next ID: 5.
 message BatchGetTestVariantsRequest {
   message TestVariantIdentifier {
+    // Option 1: Structured test identifier.
+
+    // The structured test identifier. See the comment on
+    // TestResult.test_id_structured for full documentation.
+    //
+    // Either this should be specified, or both test_id and variant_hash below.
+    TestIdentifier test_id_structured = 3;
+
+    // Option 2: Flat test identifier and variant.
+
     // The unique identifier of the test in a LUCI project. See the comment on
     // TestResult.test_id for full documentation.
     string test_id = 1 [ (google.api.field_behavior) = REQUIRED ];
@@ -694,12 +825,16 @@ message BatchGetTestVariantsRequest {
     string variant_hash = 2 [ (google.api.field_behavior) = REQUIRED ];
   }
 
-  // Name of the invocation that the test variants are in.
-  string invocation = 1;
+  // Name of the root invocation that the test variants are in, see RootInvocation.name.
+  // Should be empty if invocation is specified.
+  string parent = 4 [ (google.api.field_behavior) = REQUIRED ];
 
-  // A list of test IDs and variant hashes, identifying the requested test
-  // variants. Size is limited to 500. Any request for more than 500 variants
-  // will return an error.
+  // Name of the invocation that the test variants are in.
+  // DEPRECATED: Use parent instead.
+  string invocation = 1 [ deprecated = true ];
+
+  // A list of test variants to query. Size is limited to 500.
+  // Any request for more than 500 variants will return an error.
   repeated TestVariantIdentifier test_variants = 2;
 
   // The maximum number of test results to be included in a test variant.
@@ -1115,8 +1250,12 @@ message ArtifactMatchingContent {
   // This is the creation time of the direct parent invocation.
   google.protobuf.Timestamp partition_time = 2;
 
-  // The test result status, only populated if it is a result level artifact .
-  TestStatus test_status = 3;
+  // The test result status, only populated if it is a result level artifact.
+  // Deprecated: Use test_status_v2 instead.
+  TestStatus test_status = 3 [ deprecated = true ];
+
+  // The test result status (v2), only populated if it is a result level artifact.
+  TestResult.Status test_status_v2 = 6;
 
   // Part of the artifact content that contains the first occurrence of the match.
   // The snippet is at most 10 KiB.
@@ -1158,4 +1297,114 @@ message IDMatcher {
     // The id should exactly equal to this string.
     string exact_equal = 2;
   }
+}
+
+// A request message for QueryTestAggregations RPC.
+// Next ID: 6.
+message QueryTestAggregationsRequest {
+  // The root invocation to retrieve aggregates for.
+  // Format: invocations/{INVOCATION_ID}.
+  // N.B. Specifying an invocation that is not an export root will yield an
+  // INVALID_ARGUMENT error.
+  string invocation = 1 [ (google.api.field_behavior) = REQUIRED ];
+
+  // The level of aggregate to return.
+  // All values except CASE are supported. For CASE-level aggregations,
+  // see QueryTestVerdicts instead.
+  AggregationLevel aggregation_level = 2;
+
+  // The test prefix for which to return aggregates.
+  //
+  // The test prefix must not be more precise than the requested aggregation_level.
+  // For example, if the requested aggregation_level is COARSE, you may not
+  // use a test_id_prefix with an aggregation_level of FINE.
+  //
+  // Example #1: To obtain coarse-level aggregates in a module:
+  // - set the requested aggregation_level to COARSE.
+  // - set the test_prefix_filter.aggregation_level to MODULE, and
+  // - test_prefix_filter.id to the Test ID prefix of that module.
+  //
+  // Example #2: To obtain the invocation-level aggregate:
+  // - set the requested aggregation_level to INVOCATION.
+  // - leave the test_prefix_filter unset, or set it to
+  //   test_id_prefix.aggregation_level to INVOCATION.
+  TestIdentifierPrefix test_prefix_filter = 3;
+
+  // The maximum number of items to return. The service may return fewer than
+  // this value.
+  // If unspecified, at most 1000 items will be returned.
+  // The maximum value is 10000; values above 10000 will be coerced to 10000.
+  int32 page_size = 4;
+
+  // A page token, received from a previous `QueryTestAggregations` call.
+  // Provide this to retrieve the subsequent page.
+  //
+  // When paginating, all other parameters provided to `QueryTestAggregationsRequest` must
+  // match the call that provided the page token.
+  string page_token = 5;
+}
+
+// A response message for QueryTestAggregations RPC.
+// Next ID: 3.
+message QueryTestAggregationsResponse {
+  // The test aggregations.
+  // Results are sorted by structured test identifier, lexicographically over the tuple
+  // (module_name, module_variant_hash, module_scheme, coarse_name, fine_name, case_name).
+  //
+  // Note: When querying invocations that are not yet finalized, aggregations
+  // may be incomplete.
+  repeated TestAggregation aggregations = 1;
+
+  // A token, which can be sent as `page_token` to retrieve the next page.
+  // If this field is omitted, there are no subsequent pages.
+  string next_page_token = 2;
+}
+
+// A request message for QueryTestVerdicts RPC.
+// Next ID: 5.
+message QueryTestVerdictsRequest {
+  // The root invocation to retrieve test verdicts for.
+  // Format: invocations/{INVOCATION_ID}.
+  // N.B. Specifying an invocation that is not an export root will yield an
+  // INVALID_ARGUMENT error.
+  string invocation = 1;
+
+  // The test prefix for which to return aggregates.
+  //
+  // The test prefix may have:
+  // - No fields set, to return all aggregates in the invocation.
+  // - Only module set, to return all aggregates within a module.
+  // - Module and coarse name set, to return aggregates with a coarse-level aggregation.
+  // - Module, coarse name and fine name set, to return aggregates within a fine-level aggregation.
+  //
+  // The test prefix should not be more precise than the requested aggregation_level.
+  // For example, if asking for a coarse-level aggregation, do not include a fine name in the
+  // test prefix filter.
+  TestIdentifierPrefix test_prefix_filter = 2;
+
+  // The maximum number of items to return. The service may return fewer than
+  // this value.
+  // If unspecified, at most 1000 items will be returned.
+  // The maximum value is 10000; values above 10000 will be coerced to 10000.
+  int32 page_size = 3;
+
+  // A page token, received from a previous `QueryTestVerdicts` call.
+  // Provide this to retrieve the subsequent page.
+  //
+  // When paginating, all other parameters provided to `QueryTestVerdictsRequest` must
+  // match the call that provided the page token.
+  string page_token = 4;
+}
+
+// A response message for QueryTestVerdicts RPC.
+// Next ID: 3.
+message QueryTestVerdictsResponse {
+  // The test verdicts.
+  // Results are sorted by structured test identifier, lexicographically over the tuple
+  // (module_name, module_scheme, module_variant_hash, coarse_name, fine_name, case_name).
+  repeated TestVerdict test_verdicts = 1;
+
+  // A token, which can be sent as `page_token` to retrieve the next page.
+  // If this field is omitted, there are no subsequent pages.
+  string next_page_token = 2;
 }

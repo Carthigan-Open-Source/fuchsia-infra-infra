@@ -19,6 +19,7 @@ import (
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/auth"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
+	buildbucketgrpcpb "go.chromium.org/luci/buildbucket/proto/grpcpb"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	cvpb "go.chromium.org/luci/cv/api/config/v2"
 	"go.fuchsia.dev/infra/buildbucket"
@@ -387,7 +388,7 @@ func (c *rptCmd) getAvailablePresubmitBuilders(lucicfg LUCIConfigurationFiles, g
 
 // getTriggeredBuildersForChange calls the buildbucket SearchBuilds RPC
 // and reports back all builders that have already triggered against the change.
-func (c *rptCmd) getTriggeredBuildsForChange(ctx context.Context, buildClient buildbucketpb.BuildsClient) ([]*buildbucketpb.Build, error) {
+func (c *rptCmd) getTriggeredBuildsForChange(ctx context.Context, buildClient buildbucketgrpcpb.BuildsClient) ([]*buildbucketpb.Build, error) {
 	// Pull all builds triggered against the CL.
 	resp, err := buildClient.SearchBuilds(
 		ctx,
@@ -455,7 +456,7 @@ func (c *rptCmd) getMissingBuilders(availablePresubmitBuilders []*buildbucketpb.
 
 // triggerMissingBuilders triggers the diff between all builders available
 // and the builders that have already been triggered for the change.
-func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbucketpb.BuildsClient, missingBuilders []*buildbucketpb.BuilderID) error {
+func (c *rptCmd) triggerMissingBuilders(ctx context.Context, buildClient buildbucketgrpcpb.BuildsClient, missingBuilders []*buildbucketpb.BuilderID) error {
 	// If we have no builders to trigger, return.
 	if len(missingBuilders) == 0 {
 		log.Println("No builders found to trigger.")

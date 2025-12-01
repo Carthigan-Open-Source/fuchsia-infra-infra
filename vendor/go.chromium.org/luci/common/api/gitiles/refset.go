@@ -114,7 +114,6 @@ func (w RefSet) Resolve(ctx context.Context, client gitiles.GitilesClient, proje
 	refTips = map[string]string{}
 	err = parallel.FanOutIn(func(work chan<- func() error) {
 		for prefix := range w.byPrefix {
-			prefix := prefix
 			work <- func() error {
 				resp, err := client.Refs(ctx, &gitiles.RefsRequest{Project: project, RefsPath: prefix})
 				if err != nil {
@@ -211,7 +210,7 @@ func (w *refSetPrefix) addLiteralRef(literalRef string) {
 }
 
 func validateRegexpRef(c *validation.Context, ref string) {
-	c.Enter(ref)
+	c.Enter("%s", ref)
 	defer c.Exit()
 	reStr := strings.TrimPrefix(ref, "regexp:")
 	if strings.HasPrefix(reStr, "^") || strings.HasSuffix(reStr, "$") {

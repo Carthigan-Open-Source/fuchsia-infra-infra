@@ -44,7 +44,7 @@ func subtractList(a, b *structpb.ListValue) (empty bool) {
 				if empty := subtractList(lhs.ListValue, rhs); !empty {
 					if leftover == nil {
 						leftover = make([]*structpb.Value, i, len(a.Values))
-						for j := 0; j < i; j++ {
+						for j := range i {
 							leftover[j] = null
 						}
 					}
@@ -57,7 +57,7 @@ func subtractList(a, b *structpb.ListValue) (empty bool) {
 				if empty := subtractStruct(lhs.StructValue, rhs); !empty {
 					if leftover == nil {
 						leftover = make([]*structpb.Value, i, len(a.Values))
-						for j := 0; j < i; j++ {
+						for j := range i {
 							leftover[j] = null
 						}
 					}
@@ -71,7 +71,6 @@ func subtractList(a, b *structpb.ListValue) (empty bool) {
 				leftover = append(leftover, null)
 			}
 		}
-
 	}
 
 	a.Values = leftover
@@ -115,7 +114,7 @@ func handleInputLogging(ctx context.Context, ns string, buf []byte, unknown unkn
 	}
 	leftoverJSON, err := protojson.MarshalOptions{}.MarshalAppend(buf[:0], leftovers)
 	if err != nil {
-		return false, errors.Annotate(err, "impossible - could not marshal leftover").Err()
+		return false, errors.Fmt("impossible - could not marshal leftover: %w", err)
 	}
 
 	logging.Logf(ctx, level, "Unknown fields while parsing property namespace %q: %s", ns, leftoverJSON)

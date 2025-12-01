@@ -95,10 +95,13 @@ import (
 	"time"
 
 	"github.com/maruel/subcommands"
+	"google.golang.org/protobuf/encoding/prototext"
 
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/authctx"
+	"go.chromium.org/luci/auth/credhelperpb"
 	"go.chromium.org/luci/auth/internal"
+	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/common/cli"
 	"go.chromium.org/luci/common/gcloud/googleoauth"
 	"go.chromium.org/luci/common/logging"
@@ -128,6 +131,21 @@ type CommandParams struct {
 	//
 	// This is primarily used by `luci-auth` executable.
 	UseIDTokenFlags bool
+
+	// UseCredentialHelperFlags specifies whether to register flags related to
+	// external credential helpers.
+	UseCredentialHelperFlags bool
+
+	// UseADCFlags specifies whether to register flags related to Application
+	// Default Credentials.
+	UseADCFlags bool
+
+	// UseSecretsDirFlags specifies whether to register a flag for
+	// the secrets dir.
+	//
+	// Only use this if you have a strong case for users setting a
+	// different secrets dir.
+	UseSecretsDirFlags bool
 }
 
 // Flags defines command line flags related to authentication.
@@ -137,19 +155,29 @@ type Flags struct {
 
 	hasScopeFlags bool   // true if registered -scopes (and related) flags
 	scopes        string // value of -scopes
-	scopesIAM     bool   // value of -scopes-iam
+	scopesCloud   bool   // value of -scopes-cloud
 	scopesContext bool   // value of -scopes-context
+	scopesGerrit  bool   // value of -scopes-gerrit
 
 	hasIDTokenFlags bool   // true if registered -use-id-token flag
 	useIDToken      bool   // value of -use-id-token
 	audience        string // value of -audience
+
+	hasCredHelperFlags bool   // true if registered -credential-helper flag
+	credHelper         string // value of -credential-helper
+
+	hasADCFlags bool                 // true if registered -application-default-credentials
+	adcPolicy   auth.GoogleADCPolicy // value of -application-default-credentials
+
+	hasSecretsDirFlags bool   // true if registered -secrets-dir
+	secretsDir         string // value of -secrets-dir
 }
 
 // Register adds auth related flags to a FlagSet.
 func (fl *Flags) Register(f *flag.FlagSet, defaults auth.Options) {
 	fl.defaults = defaults
 	if len(fl.defaults.Scopes) == 0 {
-		fl.defaults.Scopes = append([]string(nil), scopesDefault...)
+		fl.defaults.Scopes = scopes.DefaultScopeSet()
 	}
 	f.StringVar(&fl.serviceAccountJSON, "service-account-json", fl.defaults.ServiceAccountJSONPath,
 		fmt.Sprintf("Path to JSON file with service account credentials to use. Or specify %q to use GCE's default service account.", auth.GCEServiceAccount))
@@ -160,10 +188,14 @@ func (fl *Flags) registerScopesFlags(f *flag.FlagSet) {
 	fl.hasScopeFlags = true
 	f.StringVar(&fl.scopes, "scopes", strings.Join(fl.defaults.Scopes, " "),
 		"Space-separated list of OAuth 2.0 scopes to use.")
-	f.BoolVar(&fl.scopesIAM, "scopes-iam", false,
-		"When set, use scopes needed to impersonate accounts via Cloud IAM. Overrides -scopes when present.")
+	f.BoolVar(&fl.scopesCloud, "scopes-cloud", false,
+		"When set, use scopes needed to call Google Cloud APIs. Overrides -scopes when present.")
+	f.BoolVar(&fl.scopesCloud, "scopes-iam", false,
+		"Alias for -scopes-cloud, for backward compatibility.")
 	f.BoolVar(&fl.scopesContext, "scopes-context", false,
 		"When set, use scopes needed to run `context` subcommand. Overrides -scopes when present.")
+	f.BoolVar(&fl.scopesGerrit, "scopes-gerrit", false,
+		"When set, use scopes needed to call Gerrit and Gitiles APIs. Overrides -scopes when present.")
 }
 
 // RegisterIDTokenFlags adds flags related to ID tokens.
@@ -175,29 +207,89 @@ func (fl *Flags) RegisterIDTokenFlags(f *flag.FlagSet) {
 		"An audience to put into ID tokens. Ignored when not using ID tokens.")
 }
 
+// RegisterCredentialHelperFlags adds flags related to credential helpers.
+func (fl *Flags) RegisterCredentialHelperFlags(f *flag.FlagSet) {
+	fl.hasCredHelperFlags = true
+	f.StringVar(&fl.credHelper, "credential-helper", "",
+		"A specification of an external credential helper to use for minting authentication tokens. Experimental.")
+}
+
+// RegisterADCFlags adds flags related to Application Default Credentials.
+func (fl *Flags) RegisterADCFlags(f *flag.FlagSet) {
+	fl.hasADCFlags = true
+	f.StringVar((*string)(&fl.adcPolicy), "application-default-credentials", string(auth.GoogleADCNever),
+		fmt.Sprintf("When to use Application Default Credentials instead of LUCI user authentication: %q, %q or %q.",
+			auth.GoogleADCAlways, auth.GoogleADCNever, auth.GoogleADCAllow),
+	)
+}
+
+// RegisterSecretsDirFlags adds a flag for specifying the secrets directory.
+//
+// Only use this if you have a strong case for users setting a
+// different secrets dir.
+func (fl *Flags) RegisterSecretsDirFlags(f *flag.FlagSet) {
+	fl.hasSecretsDirFlags = true
+	f.StringVar(&fl.secretsDir, "secrets-dir", fl.defaults.SecretsDir,
+		"Path to directory with secrets for LUCI-specific auth methods. (Do not try to use this directory directly; the format is not stable.)")
+}
+
 // Options returns auth.Options populated based on parsed command line flags.
 func (fl *Flags) Options() (auth.Options, error) {
 	opts := fl.defaults
 	opts.ServiceAccountJSONPath = fl.serviceAccountJSON
 
 	if fl.hasScopeFlags {
-		if fl.scopesIAM && fl.scopesContext {
-			return auth.Options{}, fmt.Errorf("-scopes-iam and -scopes-context can't be used together")
+		sets := 0
+		if fl.scopesCloud {
+			sets++
+			opts.Scopes = scopes.CloudScopeSet()
 		}
-		switch {
-		case fl.scopesIAM:
-			opts.Scopes = append([]string(nil), scopesIAM...)
-		case fl.scopesContext:
-			opts.Scopes = append([]string(nil), scopesContext...)
-		default:
+		if fl.scopesContext {
+			sets++
+			opts.Scopes = scopes.ContextScopeSet()
+		}
+		if fl.scopesGerrit {
+			sets++
+			opts.Scopes = scopes.GerritScopeSet()
+		}
+		if sets > 1 {
+			return auth.Options{}, fmt.Errorf("got multiple conflicting -scopes-* flag, at most one is allowed")
+		}
+		if sets == 0 {
 			opts.Scopes = strings.Split(fl.scopes, " ")
+			sort.Strings(opts.Scopes)
 		}
-		sort.Strings(opts.Scopes)
 	}
 
 	if fl.hasIDTokenFlags {
 		opts.UseIDTokens = fl.useIDToken
 		opts.Audience = fl.audience
+	}
+
+	if fl.hasCredHelperFlags && fl.credHelper != "" {
+		var cfg credhelperpb.Config
+		if err := prototext.Unmarshal([]byte(fl.credHelper), &cfg); err != nil {
+			return auth.Options{}, fmt.Errorf("bad -credential-helper value %q: %w", fl.credHelper, err)
+		}
+		if err := auth.CheckCredentialHelperConfig(&cfg); err != nil {
+			return auth.Options{}, fmt.Errorf("bad -credential-helper value %q: %w", fl.credHelper, err)
+		}
+		opts.CredentialHelper = &cfg
+	}
+
+	if fl.hasADCFlags && fl.adcPolicy != "" {
+		switch fl.adcPolicy {
+		case auth.GoogleADCNever, auth.GoogleADCAlways, auth.GoogleADCAllow:
+		default:
+			return auth.Options{}, fmt.Errorf(
+				"bad -application-default-credentials value %q: allowed values are %q, %q or %q",
+				fl.adcPolicy, auth.GoogleADCNever, auth.GoogleADCAlways, auth.GoogleADCAllow)
+		}
+		opts.GoogleADCPolicy = fl.adcPolicy
+	}
+
+	if fl.hasSecretsDirFlags {
+		opts.SecretsDir = fl.secretsDir
 	}
 
 	return opts, nil
@@ -211,25 +303,6 @@ const (
 	ExitCodeInternalError
 	ExitCodeBadLogin
 )
-
-// List of scopes requested by `luci-auth login` by default.
-var scopesDefault = []string{
-	auth.OAuthScopeEmail,
-}
-
-// List of scopes needed to impersonate accounts via Cloud IAM.
-var scopesIAM = []string{
-	auth.OAuthScopeIAM,
-}
-
-// List of scopes needed to run `luci-auth context`. It correlates with a list
-// of requested features in authctx.Context{...} construction in contextRun.
-var scopesContext = []string{
-	"https://www.googleapis.com/auth/cloud-platform",
-	"https://www.googleapis.com/auth/firebase",
-	"https://www.googleapis.com/auth/gerritcodereview",
-	"https://www.googleapis.com/auth/userinfo.email",
-}
 
 type commandRunBase struct {
 	subcommands.CommandRunBase
@@ -255,55 +328,22 @@ func (c *commandRunBase) registerBaseFlags(params CommandParams) {
 	if c.params.UseIDTokenFlags {
 		c.flags.RegisterIDTokenFlags(&c.Flags)
 	}
+	if c.params.UseCredentialHelperFlags {
+		c.flags.RegisterCredentialHelperFlags(&c.Flags)
+	}
+	if c.params.UseADCFlags {
+		c.flags.RegisterADCFlags(&c.Flags)
+	}
+	if c.params.UseSecretsDirFlags {
+		c.flags.RegisterSecretsDirFlags(&c.Flags)
+	}
 }
 
 // askToLogin emits to stderr an instruction to login.
-func (c *commandRunBase) askToLogin(opts auth.Options, forContext bool) {
-	var loginFlags []string
-
-	if forContext {
-		switch {
-		case opts.ActAsServiceAccount != "" && opts.ActViaLUCIRealm != "":
-			// When acting via LUCI the default `luci-auth login` is sufficient to
-			// get necessary tokens, since we need only userinfo.email scope.
-		case opts.ActAsServiceAccount != "":
-			// When acting via IAM need an IAM-scoped token.
-			loginFlags = []string{"-scopes-iam"}
-		default:
-			// When not acting, need all scopes used by `luci-auth context`.
-			loginFlags = []string{"-scopes-context"}
-		}
-	} else {
-		// Ask for custom scopes only if they were actually requested. Use our
-		// neat aliases when possible.
-		switch {
-		case isSameScopes(opts.Scopes, scopesIAM):
-			loginFlags = []string{"-scopes-iam"}
-		case isSameScopes(opts.Scopes, scopesContext):
-			loginFlags = []string{"-scopes-context"}
-		case !isSameScopes(opts.Scopes, c.flags.defaults.Scopes):
-			loginFlags = []string{"-scopes", fmt.Sprintf("%q", strings.Join(opts.Scopes, " "))}
-		}
-	}
-
+func (c *commandRunBase) askToLogin(opts auth.Options) {
 	fmt.Fprintf(os.Stderr, "Not logged in.\n\nLogin by running:\n")
-	fmt.Fprintf(os.Stderr, "   $ luci-auth login")
-	if len(loginFlags) != 0 {
-		fmt.Fprintf(os.Stderr, " %s", strings.Join(loginFlags, " "))
-	}
+	fmt.Fprintf(os.Stderr, "   $ %s", opts.LoginCommandHint())
 	fmt.Fprintf(os.Stderr, "\n")
-}
-
-func isSameScopes(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -556,7 +596,7 @@ func SubcommandTokenWithParams(params CommandParams) *subcommands.Command {
 					"The 'luci' format is {\"token\": \"...\", expiry: <unix_ts>}.\n"+
 					"The 'reclient' format is similar, but uses the textual Unix date format for the expiry.\n"+
 					"The 'bazel' format is defined in Bazel's credential helper design:\n"+
-					"https://github.com/bazelbuild/proposals/blob/main/designs/2022-06-07-bazel-credential-helpers.md")
+					"https://github.com/EngFlow/credential-helper-spec/blob/main/spec.md")
 			return c
 		},
 	}
@@ -589,7 +629,7 @@ func (c *tokenRun) Run(a subcommands.Application, args []string, env subcommands
 	token, err := authenticator.GetAccessToken(c.lifetime)
 	if err != nil {
 		if err == auth.ErrLoginRequired {
-			c.askToLogin(opts, false)
+			c.askToLogin(opts)
 		} else {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -630,8 +670,9 @@ func (c *tokenRun) Run(a subcommands.Application, args []string, env subcommands
 			}{token.AccessToken, token.Expiry.UTC().Format(time.UnixDate)}
 		case "bazel":
 			data = struct {
-				Headers map[string]string `json:"headers"`
-			}{map[string]string{"Authorization": "Bearer " + token.AccessToken}}
+				Headers map[string][]string `json:"headers"`
+				Expires string              `json:"expires"`
+			}{map[string][]string{"Authorization": []string{"Bearer " + token.AccessToken}}, token.Expiry.UTC().Format(time.RFC3339)}
 		}
 		if err = json.NewEncoder(out).Encode(data); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -660,7 +701,7 @@ func SubcommandContext(opts auth.Options, name string) *subcommands.Command {
 // SubcommandContextWithParams returns subcommand.Command that can be used to
 // setup new LUCI authentication context for a process tree.
 func SubcommandContextWithParams(params CommandParams) *subcommands.Command {
-	params.AuthOptions.Scopes = append([]string(nil), scopesContext...)
+	params.AuthOptions.Scopes = scopes.ContextScopeSet()
 	return &subcommands.Command{
 		Advanced:  params.Advanced,
 		UsageLine: fmt.Sprintf("%s [flags] [--] <bin> [args]", params.Name),
@@ -738,7 +779,7 @@ func (c *contextRun) Run(a subcommands.Application, args []string, env subcomman
 	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, opts)
 	if err = authenticator.CheckLoginRequired(); err != nil {
 		if err == auth.ErrLoginRequired {
-			c.askToLogin(opts, true)
+			c.askToLogin(opts)
 		} else {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -747,7 +788,7 @@ func (c *contextRun) Run(a subcommands.Application, args []string, env subcomman
 
 	// Now that there exists a cached token for requested options, we can launch
 	// an auth context with all bells and whistles. If you enable or disable
-	// a feature here, make sure to adjust scopesContext as well.
+	// a feature here, make sure to adjust scopes.ContextScopeSet() as well.
 	authCtx := authctx.Context{
 		ID:                  "luci-auth",
 		Options:             opts,

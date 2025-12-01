@@ -132,8 +132,6 @@ func (r *Resolver) ResolveAllPlatforms(ctx context.Context, file *ensure.File) (
 	// Note: errors are reported through 'results'.
 	parallel.FanOutIn(func(tasks chan<- func() error) {
 		for idx, plat := range file.VerifyPlatforms {
-			idx := idx
-			plat := plat
 			tasks <- func() error {
 				ret, err := r.Resolve(ctx, file, plat.Expander())
 				results[idx] = resolvedOrErr{ret, err}
@@ -153,10 +151,10 @@ func (r *Resolver) ResolveAllPlatforms(ctx context.Context, file *ensure.File) (
 		}
 		if me, ok := err.(errors.MultiError); ok {
 			for _, err := range me {
-				merr = append(merr, errors.Annotate(err, "when resolving %s", plat).Err())
+				merr = append(merr, errors.WrapIf(err, "when resolving %s", plat))
 			}
 		} else {
-			merr = append(merr, errors.Annotate(err, "when resolving %s", plat).Err())
+			merr = append(merr, errors.WrapIf(err, "when resolving %s", plat))
 		}
 	}
 	if len(merr) != 0 {

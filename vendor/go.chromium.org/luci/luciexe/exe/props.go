@@ -61,7 +61,7 @@ func ParseProperties(props *structpb.Struct, outputs map[string]any) error {
 
 		var jsonBuf bytes.Buffer
 		if err := (&jsonpb.Marshaler{}).Marshal(&jsonBuf, val); err != nil {
-			ret.Assign(idx, errors.Annotate(err, "marshaling %q", field).Err())
+			ret.Assign(idx, errors.Fmt("marshaling %q: %w", field, err))
 			continue
 		}
 
@@ -73,7 +73,7 @@ func ParseProperties(props *structpb.Struct, outputs map[string]any) error {
 			err = json.NewDecoder(&jsonBuf).Decode(x)
 		}
 
-		ret.Assign(idx, errors.Annotate(err, "unmarshalling %q", field).Err())
+		ret.Assign(idx, errors.WrapIf(err, "unmarshalling %q", field))
 	}
 
 	return ret.Get()
@@ -148,13 +148,13 @@ func WriteProperties(props *structpb.Struct, inputs map[string]any) error {
 		}
 
 		if err != nil {
-			ret.Assign(idx, errors.Annotate(err, "marshaling %q", field).Err())
+			ret.Assign(idx, errors.Fmt("marshaling %q: %w", field, err))
 			continue
 		}
 
-		ret.Assign(idx, errors.Annotate(
+		ret.Assign(idx, errors.WrapIf(
 			jsonpb.Unmarshal(&buf, fieldVal), "unmarshalling %q", field,
-		).Err())
+		))
 	}
 
 	return ret.Get()

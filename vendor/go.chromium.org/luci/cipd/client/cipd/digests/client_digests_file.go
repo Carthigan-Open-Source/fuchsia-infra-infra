@@ -28,7 +28,7 @@ import (
 	"go.chromium.org/luci/common/errors"
 	"go.chromium.org/luci/common/iotools"
 
-	api "go.chromium.org/luci/cipd/api/cipd/v1"
+	caspb "go.chromium.org/luci/cipd/api/cipd/v1/caspb"
 	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/cipd/common/cipderr"
 )
@@ -68,20 +68,20 @@ type ClientDigestsFile struct {
 
 type clientDigestEntry struct {
 	plat string
-	ref  *api.ObjectRef
+	ref  *caspb.ObjectRef
 }
 
 // AddClientRef appends the client's digest given as ObjectRef.
 //
 // Returns an error (platform, hash algo) combination has already been added or
 // the hash is unrecognized.
-func (d *ClientDigestsFile) AddClientRef(plat string, ref *api.ObjectRef) error {
+func (d *ClientDigestsFile) AddClientRef(plat string, ref *caspb.ObjectRef) error {
 	if err := common.ValidateObjectRef(ref, common.KnownHash); err != nil {
 		return err
 	}
 	for _, e := range d.entries {
 		if e.plat == plat && e.ref.HashAlgo == ref.HashAlgo {
-			return errors.Reason("%s hash for %s has already been added", ref.HashAlgo, plat).Tag(cipderr.BadArgument).Err()
+			return cipderr.BadArgument.Apply(errors.Fmt("%s hash for %s has already been added", ref.HashAlgo, plat))
 		}
 	}
 	d.entries = append(d.entries, clientDigestEntry{plat, ref})
@@ -92,7 +92,7 @@ func (d *ClientDigestsFile) AddClientRef(plat string, ref *api.ObjectRef) error 
 //
 // Returns the best hash (higher algo number) or nil if there are no digests
 // for this platform at all.
-func (d *ClientDigestsFile) ClientRef(plat string) (ref *api.ObjectRef) {
+func (d *ClientDigestsFile) ClientRef(plat string) (ref *caspb.ObjectRef) {
 	for _, e := range d.entries {
 		if e.plat == plat && (ref == nil || e.ref.HashAlgo > ref.HashAlgo) {
 			ref = e.ref
@@ -104,7 +104,7 @@ func (d *ClientDigestsFile) ClientRef(plat string) (ref *api.ObjectRef) {
 // Contains returns true if the given ref is among refs for the given platform.
 //
 // Compares 'ref' to all hashes corresponding to 'plat', not only the best one.
-func (d *ClientDigestsFile) Contains(plat string, ref *api.ObjectRef) bool {
+func (d *ClientDigestsFile) Contains(plat string, ref *caspb.ObjectRef) bool {
 	for _, e := range d.entries {
 		if e.plat == plat && proto.Equal(ref, e.ref) {
 			return true
@@ -174,7 +174,7 @@ func (d *ClientDigestsFile) Serialize(w io.Writer, version, versionFile string) 
 		return nil
 	})
 	if err != nil {
-		return errors.Annotate(err, "failed to write client digests file").Tag(cipderr.IO).Err()
+		return cipderr.IO.Apply(errors.Fmt("failed to write client digests file: %w", err))
 	}
 	return nil
 }
@@ -189,7 +189,7 @@ func ParseClientDigestsFile(r io.Reader) (*ClientDigestsFile, error) {
 	lineNo := 0
 	makeError := func(fmtStr string, args ...any) error {
 		args = append([]any{lineNo}, args...)
-		return errors.Reason("failed to parse client digests file (line %d): "+fmtStr, args...).Tag(cipderr.BadArgument).Err()
+		return cipderr.BadArgument.Apply(errors.Fmt("failed to parse client digests file (line %d): "+fmtStr, args...))
 	}
 
 	scanner := bufio.NewScanner(r)
@@ -206,12 +206,12 @@ func ParseClientDigestsFile(r io.Reader) (*ClientDigestsFile, error) {
 			return nil, makeError("each line must have format \"<platform> <algo> <digest>\"")
 		}
 
-		algoIdx := api.HashAlgo_value[strings.ToUpper(tokens[1])]
+		algoIdx := caspb.HashAlgo_value[strings.ToUpper(tokens[1])]
 		if algoIdx == 0 {
 			continue // skip unknown algorithms
 		}
-		ref := &api.ObjectRef{
-			HashAlgo:  api.HashAlgo(algoIdx),
+		ref := &caspb.ObjectRef{
+			HashAlgo:  caspb.HashAlgo(algoIdx),
 			HexDigest: tokens[2],
 		}
 		if err := common.ValidateObjectRef(ref, common.KnownHash); err != nil {
@@ -224,7 +224,7 @@ func ParseClientDigestsFile(r io.Reader) (*ClientDigestsFile, error) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, errors.Annotate(err, "failed to read client digests file").Tag(cipderr.IO).Err()
+		return nil, cipderr.IO.Apply(errors.Fmt("failed to read client digests file: %w", err))
 	}
 	return res, nil
 }

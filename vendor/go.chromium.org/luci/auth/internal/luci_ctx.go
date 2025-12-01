@@ -77,13 +77,12 @@ func NewLUCIContextTokenProvider(ctx context.Context, scopes []string, audience 
 	// ProcTokenCache variable in proc_cache.go.
 	//
 	// It is possible (though very unusual), for a single process to use multiple
-	// local auth servers (e.g. if it enters a subcontext with another "local_auth"
-	// value).
+	// local auth servers (e.g. if it enters a subcontext with another
+	// "local_auth" value).
 	//
 	// For these reasons we use a digest of localAuth parameters as a cache key.
 	// It is used only in the process-local cache, the token never ends up in
-	// the disk cache, as indicated by Lightweight() returning true (tokens from
-	// such providers aren't cached on disk by Authenticator).
+	// the disk cache, as indicated by MemoryCacheOnly() returning true.
 	blob, err := json.Marshal(localAuth)
 	if err != nil {
 		return nil, err
@@ -107,12 +106,19 @@ func (p *luciContextTokenProvider) RequiresInteraction() bool {
 	return false
 }
 
-func (p *luciContextTokenProvider) Lightweight() bool {
+func (p *luciContextTokenProvider) RequiresWarmup() bool {
+	return false
+}
+
+func (p *luciContextTokenProvider) MemoryCacheOnly() bool {
 	return true
 }
 
-func (p *luciContextTokenProvider) Email() string {
-	return p.email
+func (p *luciContextTokenProvider) Email() (string, error) {
+	if p.email == NoEmail {
+		return "", ErrNoEmail
+	}
+	return p.email, nil
 }
 
 func (p *luciContextTokenProvider) CacheKey(ctx context.Context) (*CacheKey, error) {
@@ -148,7 +154,7 @@ func (p *luciContextTokenProvider) mintOAuthToken(ctx context.Context) (*Token, 
 			TokenType:   "Bearer",
 		},
 		IDToken: NoIDToken,
-		Email:   p.Email(),
+		Email:   p.email,
 	}, nil
 }
 
@@ -174,7 +180,7 @@ func (p *luciContextTokenProvider) mintIDToken(ctx context.Context) (*Token, err
 			TokenType:   "Bearer",
 		},
 		IDToken: response.IDToken,
-		Email:   p.Email(),
+		Email:   p.email,
 	}, nil
 }
 

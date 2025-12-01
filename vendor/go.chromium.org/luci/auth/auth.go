@@ -33,6 +33,8 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -42,12 +44,16 @@ import (
 
 	"cloud.google.com/go/compute/metadata"
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 	"google.golang.org/grpc/credentials"
 
+	"go.chromium.org/luci/auth/credhelperpb"
 	"go.chromium.org/luci/auth/internal"
+	"go.chromium.org/luci/auth/scopes"
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
+	"go.chromium.org/luci/common/gcloud/googleoauth"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/retry"
 	"go.chromium.org/luci/common/retry/transient"
@@ -68,7 +74,7 @@ var (
 	// ErrNoEmail is returned by GetEmail() if the cached credentials are not
 	// associated with some particular email. This may happen, for example, when
 	// using a refresh token that doesn't have 'userinfo.email' scope.
-	ErrNoEmail = errors.New("the token is not associated with an email")
+	ErrNoEmail = internal.ErrNoEmail
 
 	// ErrBadOptions is returned by Login() or Transport() if Options passed
 	// to authenticator indicate incompatible features. This likely indicates
@@ -89,13 +95,6 @@ var (
 	// false (i.e. the caller wants access tokens), but the authentication method
 	// doesn't actually support access tokens.
 	ErrNoAccessToken = errors.New("access tokens are not supported in this configuration")
-)
-
-// Some known Google API OAuth scopes.
-const (
-	OAuthScopeEmail  = "https://www.googleapis.com/auth/userinfo.email"
-	OAuthScopeIAM    = "https://www.googleapis.com/auth/iam"
-	OAuthScopeReAuth = "https://www.googleapis.com/auth/accounts.reauth"
 )
 
 const (
@@ -169,6 +168,56 @@ const (
 	// See auth/integration/localauth package for the implementation of the server
 	// side of the protocol.
 	LUCIContextMethod Method = "LUCIContextMethod"
+
+	// CredentialHelperMethod indicates to use an external credential helper
+	// binary to mint access token.
+	//
+	// It can do whatever it wants to get them, it is completely up to this
+	// binary's implementation.
+	//
+	// See Options.CredentialHelper for details.
+	CredentialHelperMethod Method = "CredentialHelperMethod"
+
+	// GoogleADCMethod indicates to use gcloud's Application Default Credentials.
+	//
+	// See https://cloud.google.com/docs/authentication/application-default-credentials.
+	//
+	// This is a non-interactive method: if ADC are missing, a error will be
+	// returned and the user would need to set them up (in particular, perhaps by
+	// running `gcloud auth application-default login`). `luci-auth login` and
+	// similar is not involved in this process at all.
+	//
+	// Supports only OAuth2 tokens. Scopes are respected only when possible (e.g.
+	// when using service account keys).
+	GoogleADCMethod Method = "GoogleADCMethod"
+)
+
+// GoogleADCPolicy controls when to use GoogleADCMethod instead of
+// UserCredentialsMethod in case the authenticator was told to pick the best
+// available method.
+type GoogleADCPolicy string
+
+const (
+	// GoogleADCNever means to never use GoogleADCMethod, even if they are
+	// available.
+	//
+	// This is the default.
+	GoogleADCNever GoogleADCPolicy = "never"
+
+	// GoogleADCAlways means to always use GoogleADCMethod instead of
+	// UserCredentialsMethod.
+	//
+	// ADC must be configured. If there are no ADC, the authenticator will return
+	// an error asking to setup ADC.
+	GoogleADCAlways GoogleADCPolicy = "always"
+
+	// GoogleADCAllow means to use ADC if they are available, but fallback to
+	// UserCredentialsMethod if they are not.
+	//
+	// It means in a completely blank state the user will be asked to login
+	// using UserCredentialsMethod (because there are no ADC). But if the user
+	// already has ADC set up, they will be used.
+	GoogleADCAllow GoogleADCPolicy = "allow"
 )
 
 // LoginMode is used as enum in NewAuthenticator function.
@@ -216,6 +265,11 @@ const (
 	// it makes no sense to ignore invalid service account credentials when the
 	// caller is explicitly asking the authenticator to use them.
 	//
+	// Similarly when used with CredentialHelperMethod it is identical to
+	// SilentLogin as well. That way the credential helper is consulted as
+	// soon as possible, which checks it is correctly configured and it can
+	// produce valid tokens.
+	//
 	// Has the original meaning when used with GCEMetadataMethod: it instructs to
 	// skip authentication if the token returned by GCE metadata service doesn't
 	// have all requested scopes.
@@ -243,7 +297,7 @@ type Options struct {
 	// When setting to true, make sure to specify a correct Audience if the
 	// default one is not appropriate.
 	//
-	// When using UserCredentialsMethod implicitly appends OAuthScopeEmail to the
+	// When using UserCredentialsMethod implicitly appends userinfo.email to the
 	// list of OAuth scopes, since this scope is needed to get ID tokens in this
 	// mode.
 	//
@@ -254,7 +308,7 @@ type Options struct {
 	//
 	// Ignored when using ID tokens.
 	//
-	// Default: [OAuthScopeEmail].
+	// Default: scopes.DefaultScopeSet().
 	Scopes []string
 
 	// Audience is the audience to put into ID tokens.
@@ -283,17 +337,17 @@ type Options struct {
 	//
 	// If `ActViaLUCIRealm` is not set, the "acting" API is Google Cloud IAM.
 	// The Actor credentials will internally be used to generate access tokens
-	// with IAM scope (see `OAuthScopeIAM`). These tokens will then be used to
-	// call `generateAccessToken` Cloud IAM RPC to obtain the final tokens that
-	// belong to the service account `ActAsServiceAccount`. This requires the
-	// Actor to have "iam.serviceAccounts.getAccessToken" Cloud IAM permission,
-	// which is usually granted via "Service Account Token Creator" IAM role.
+	// with cloud-platform scope. These tokens will then be used to call
+	// generateAccessToken Cloud IAM RPC to obtain the final tokens that belong to
+	// the service account `ActAsServiceAccount`. This requires the Actor to have
+	// "iam.serviceAccounts.getAccessToken" Cloud IAM permission, which is usually
+	//  granted via "Service Account Token Creator" IAM role.
 	//
 	// If `ActViaLUCIRealm` is set, the "acting" API is the LUCI Token Server.
 	// The Actor credentials will internally be used to generate access tokens
-	// with just email scope (see `OAuthScopeEmail`). These tokens will then be
-	// used to call `MintServiceAccountToken` RPC. This requires the following
-	// LUCI permissions in the realm specified by `ActViaLUCIRealm`:
+	// with just email scope. These tokens will then be used to call
+	// `MintServiceAccountToken` RPC. This requires the following LUCI permissions
+	// in the realm specified by `ActViaLUCIRealm`:
 	//  1. The Actor needs "luci.serviceAccounts.mintToken" permission.
 	//  2. The target service account needs "luci.serviceAccounts.existInRealm"
 	//     permission.
@@ -423,6 +477,33 @@ type Options struct {
 	// Default is conservative false.
 	GCESupportsArbitraryScopes bool
 
+	// CredentialHelper defines configuration of an external credential helper
+	// binary that will be used to get access tokens.
+	//
+	// Used only with CredentialHelperMethod method. It is up to the credential
+	// helper implementation (and/or configuration) to decide how to produce
+	// the token and what kind of the token it is precisely (e.g. what OAuth
+	// scopes it has).
+	//
+	// All credential helpers are assumed to be non-interactive, i.e. if they are
+	// unable to get a token, they exit with an error instead of asking for user
+	// input. They are all invoked with an empty stdin and their stdout and stderr
+	// is buffered until they finish running.
+	//
+	// Only OAuth access tokens are supported currently. Tokens are not cached
+	// in the disk cache.
+	CredentialHelper *credhelperpb.Config
+
+	// GoogleADCPolicy controls when to use Google ADC if Method is
+	// AutoSelectMethod (which is the default).
+	//
+	// Default is GoogleADCNever for compatibility with existing tools.
+	//
+	// When using any other policy, for tools used by developers, there's a danger
+	// of creating a mess by using credentials sets up by native LUCI login flow
+	// and credentials setup via `gcloud auth application-default login`.
+	GoogleADCPolicy GoogleADCPolicy
+
 	// SecretsDir can be used to set the path to a directory where tokens
 	// are cached.
 	//
@@ -448,16 +529,14 @@ type Options struct {
 	// The default is 'luci-go'.
 	MonitorAs string
 
-	// MinTokenLifetime defines a minimally acceptable lifetime of access tokens
-	// generated internally by authenticating http.RoundTripper, TokenSource and
-	// PerRPCCredentials.
+	// MinTokenLifetime defines the remaining lifetime of a cached access token
+	// before it is refreshed.
 	//
-	// Not used when GetAccessToken is called directly (it accepts this parameter
-	// as an argument).
+	// This used internally by an authenticating http.RoundTripper, TokenSource
+	// and PerRPCCredentials. Not used when GetAccessToken is called directly (it
+	// accepts this parameter as an argument).
 	//
-	// The default is 2 min. There's rarely a need to change it and using smaller
-	// values may be dangerous (e.g. if the request gets stuck somewhere or the
-	// token is cached incorrectly it may expire before it is checked).
+	// The default is 10 sec.
 	MinTokenLifetime time.Duration
 
 	// testingCache is used in unit tests.
@@ -466,6 +545,8 @@ type Options struct {
 	testingBaseTokenProvider internal.TokenProvider
 	// testingIAMTokenProvider is used in unit tests.
 	testingIAMTokenProvider internal.TokenProvider
+	// testingTokenInfoEndpoint is used in unit tests.
+	testingTokenInfoEndpoint func(context.Context, googleoauth.TokenInfoParams) (*googleoauth.TokenInfo, error)
 }
 
 // PopulateDefaults populates empty fields of `opts` with default values.
@@ -475,7 +556,7 @@ type Options struct {
 func (opts *Options) PopulateDefaults() {
 	// Set the default scope, sort and dedup scopes.
 	if len(opts.Scopes) == 0 {
-		opts.Scopes = []string{OAuthScopeEmail} // also implies "openid"
+		opts.Scopes = scopes.DefaultScopeSet()
 	}
 	opts.Scopes = normalizeScopes(opts.Scopes)
 
@@ -490,7 +571,7 @@ func (opts *Options) PopulateDefaults() {
 		opts.Transport = http.DefaultTransport
 	}
 	if opts.MinTokenLifetime == 0 {
-		opts.MinTokenLifetime = 2 * time.Minute
+		opts.MinTokenLifetime = 10 * time.Second
 	}
 
 	// TODO(vadimsh): Check SecretsDir permissions. It should be 0700.
@@ -498,9 +579,57 @@ func (opts *Options) PopulateDefaults() {
 		var err error
 		opts.SecretsDir, err = filepath.Abs(opts.SecretsDir)
 		if err != nil {
-			panic(errors.Annotate(err, "failed to get abs path to token cache dir").Err())
+			panic(errors.Fmt("failed to get abs path to token cache dir: %w", err))
 		}
 	}
+}
+
+// LoginCommandHint is a helper that formats "luci-auth login ..." command line
+// needed to establish a token needed by the options.
+//
+// Intended to be used in error messages in response to ErrLoginRequired in
+// tools that rely on "luci-auth login" (i.e. they don't have their own login
+// subcommand).
+//
+// May be incorrect in case some more exotic fields of Options are tweaked
+// (in particular when using custom OAuth client ID). Use at your own risk.
+//
+// Do not parse this back.
+func (opts *Options) LoginCommandHint() string {
+	var scopesToAsk []string
+	switch {
+	case opts.ActAsServiceAccount != "" && opts.ActViaLUCIRealm != "":
+		// When acting via LUCI, the default `luci-auth login` is sufficient to
+		// get necessary tokens, since we need only userinfo.email scope.
+		scopesToAsk = scopes.DefaultScopeSet()
+	case opts.ActAsServiceAccount != "":
+		// When acting via IAM need a cloud-scoped token.
+		scopesToAsk = scopes.CloudScopeSet()
+	default:
+		// When not acting, need all requested scopes.
+		scopesToAsk = opts.Scopes
+	}
+
+	sameScopeSets := func(a, b []string) bool {
+		return slices.Equal(
+			slices.Sorted(slices.Values(a)),
+			slices.Sorted(slices.Values(b)),
+		)
+	}
+
+	cmd := []string{"luci-auth", "login"}
+	switch {
+	case sameScopeSets(scopesToAsk, scopes.CloudScopeSet()):
+		cmd = append(cmd, "-scopes-cloud")
+	case sameScopeSets(scopesToAsk, scopes.ContextScopeSet()):
+		cmd = append(cmd, "-scopes-context")
+	case sameScopeSets(scopesToAsk, scopes.GerritScopeSet()):
+		cmd = append(cmd, "-scopes-gerrit")
+	case !sameScopeSets(scopesToAsk, scopes.DefaultScopeSet()):
+		cmd = append(cmd, "-scopes", fmt.Sprintf("%q", strings.Join(scopesToAsk, " ")))
+	}
+
+	return strings.Join(cmd, " ")
 }
 
 // SelectBestMethod returns a most appropriate authentication method for the
@@ -509,8 +638,10 @@ func (opts *Options) PopulateDefaults() {
 // Invoked by Authenticator if AutoSelectMethod is passed as Method in Options.
 // It picks the first applicable method in this order:
 //   - ServiceAccountMethod (if the service account private key is configured).
+//   - CredentialHelperMethod (if have credential helper configured).
 //   - LUCIContextMethod (if running inside LUCI_CONTEXT with an auth server).
 //   - GCEMetadataMethod (if running on GCE and GCEAllowAsDefault is true).
+//   - GoogleADCMethod (per GoogleADCPolicy in options).
 //   - UserCredentialsMethod (if no other method applies).
 //
 // Beware: it may do relatively heavy calls on first usage (to detect GCE
@@ -522,6 +653,12 @@ func SelectBestMethod(ctx context.Context, opts Options) Method {
 			return GCEMetadataMethod
 		}
 		return ServiceAccountMethod
+	}
+
+	// Asked to use a credential helper. If it is missing, we'll crash a bit later
+	// when actually invoking it.
+	if opts.CredentialHelper != nil {
+		return CredentialHelperMethod
 	}
 
 	// Have a local auth server and an account we are allowed to pick by default.
@@ -536,6 +673,18 @@ func SelectBestMethod(ctx context.Context, opts Options) Method {
 		return GCEMetadataMethod
 	}
 
+	// Asked to always use ADC.
+	if opts.GoogleADCPolicy == GoogleADCAlways {
+		return GoogleADCMethod
+	}
+
+	// Asked to use ADC if it is available.
+	if opts.GoogleADCPolicy == GoogleADCAllow {
+		if _, err := google.FindDefaultCredentials(ctx); err == nil {
+			return GoogleADCMethod
+		}
+	}
+
 	return UserCredentialsMethod
 }
 
@@ -547,13 +696,16 @@ func SelectBestMethod(ctx context.Context, opts Options) Method {
 type Authenticator struct {
 	// Immutable members.
 	loginMode LoginMode
-	opts      *Options
 	transport http.RoundTripper
 	ctx       context.Context
 
 	// Mutable members.
 	lock sync.RWMutex
 	err  error
+
+	// opts is mutated to resolve [AutoSelectMethod] in
+	// [Authenticator.ensureInitialized].
+	opts *Options
 
 	// baseToken is a token (and its provider and cache) whose possession is
 	// sufficient to get the final access token used for authentication of user
@@ -563,9 +715,9 @@ type Authenticator struct {
 	// cache or can be generated on the fly.
 	//
 	// In actor mode, the base token has scopes necessary for the corresponding
-	// acting API to work (e.g. IAM scope when using Cloud's generateAccessToken).
-	// The base token is also always using whatever auth method was specified by
-	// Options.Method.
+	// acting API to work (e.g. cloud-platform scope when using Cloud's
+	// generateAccessToken). The base token is also always using whatever auth
+	// method was specified by Options.Method.
 	//
 	// In non-actor mode, baseToken coincides with authToken: both point to the
 	// exact same struct.
@@ -678,10 +830,15 @@ func (a *Authenticator) PerRPCCredentials() (credentials.PerRPCCredentials, erro
 	}
 }
 
-// GetAccessToken returns a valid token with the specified minimum lifetime.
+// GetAccessToken returns an authentication token.
 //
 // Returns either an access token or an ID token based on UseIDTokens
 // authenticator option.
+//
+// The given lifetime is the preferred minimal lifetime the returned token
+// should have. If the currently cached token expires sooner, it will be
+// proactively refreshed. Depending on the token provider used, this may not
+// actually result in a new token though.
 //
 // Does not interact with the user. May return ErrLoginRequired.
 func (a *Authenticator) GetAccessToken(lifetime time.Duration) (*oauth2.Token, error) {
@@ -713,12 +870,25 @@ func (a *Authenticator) GetAccessToken(lifetime time.Duration) (*oauth2.Token, e
 			if err == ErrLoginRequired {
 				return nil, err
 			}
-			return nil, errors.Annotate(err, "failed to refresh auth token").Err()
+			return nil, errors.Fmt("failed to refresh auth token: %w", err)
 		}
-		// Note: no randomization here. It is a sanity check that verifies
-		// refreshToken did its job.
+		// Verify we've got a token that haven't expired yet. We should never ever
+		// return expired tokens, they are useless.
+		if internal.TokenExpiresIn(a.ctx, tok, 0) {
+			return nil, errors.New("failed to refresh auth token: got an expired token after the refresh")
+		}
+		// Some external token providers implement caches themselves and, depending
+		// on how this cache functions, they may return the same token with its
+		// expiry unchanged instead of minting a new token. Log a warning when this
+		// happens, but carry on. Most likely such token is still usable until it
+		// truly expires. Note that such token will be attempted to be refreshed
+		// EVERY time it is used, resulting in excessive calls to the token
+		// provider. This can be fixed by some kind of rate limiting if it becomes
+		// a problem.
 		if internal.TokenExpiresIn(a.ctx, tok, lifetime) {
-			return nil, errors.Reason("failed to refresh auth token: still stale even after refresh").Err()
+			logging.Warningf(a.ctx,
+				"The token provider didn't refresh the token (it still expires in %s), trying to use it anyway",
+				tok.Expiry.Round(0).Sub(clock.Now(a.ctx)))
 		}
 	}
 
@@ -740,6 +910,42 @@ func (a *Authenticator) GetAccessToken(lifetime time.Duration) (*oauth2.Token, e
 	}
 
 	return &tok.Token, nil
+}
+
+// UnpackTokenMetadata unpacks keyed metadata from the token.
+//
+// The value is unpacked from JSON into the val parameter, which
+// should be a pointer.
+func (a *Authenticator) UnpackTokenMetadata(key string, val any) error {
+	tok, err := a.currentToken()
+	if err != nil {
+		return errors.Fmt("unpack token metadata: %w", err)
+	}
+	enc, ok := tok.Metadata[key]
+	if !ok {
+		return errors.Fmt("unpack token metadata: no value for key %v", key)
+	}
+	if err := json.Unmarshal(enc, val); err != nil {
+		return errors.Fmt("unpack metadata: %w", err)
+	}
+	return nil
+}
+
+// PackTokenMetadata packs keyed metadata into the token.
+//
+// The value is packed as JSON.
+func (a *Authenticator) PackTokenMetadata(ctx context.Context, key string, val any) error {
+	_, err := a.currentToken()
+	if err != nil {
+		return errors.Fmt("pack token metadata: %w", err)
+	}
+	a.lock.Lock()
+	err = a.authToken.packMetadata(ctx, key, val)
+	a.lock.Unlock()
+	if err != nil {
+		return errors.Fmt("pack token metadata: %w", err)
+	}
+	return nil
 }
 
 // GetEmail returns an email associated with the credentials.
@@ -771,35 +977,85 @@ func (a *Authenticator) GetEmail() (string, error) {
 	// There's no token cached yet (and thus email is not known). First try to ask
 	// the provider for email only. Most providers can return it without doing any
 	// RPCs or heavy calls. If this is not supported, resort to a heavier code
-	// paths that actually refreshes the token and grabs its email along the way.
+	// paths that actually refreshes the token and grabs its email along the way
+	// or calls the token info endpoint.
 	a.lock.RLock()
-	email := a.authToken.provider.Email()
+	email, err := a.authToken.provider.Email()
 	a.lock.RUnlock()
-	switch {
-	case email == internal.NoEmail:
-		return "", ErrNoEmail
-	case email != "":
-		return email, nil
-	}
 
-	// The provider doesn't know the email. We need a forceful token refresh to
-	// grab it (or discover it is NoEmail). This is relatively rare. It happens
-	// only when using UserAuth TokenProvider and there's no cached token at all
-	// or it is in old format that don't have email field.
-	//
-	// Pass -1 as lifetime to force trigger the refresh right now.
-	tok, err = a.refreshToken(tok, -1)
 	switch {
-	case err == ErrLoginRequired:
-		return "", err
-	case err != nil:
-		return "", errors.Annotate(err, "failed to refresh auth token").Err()
-	case tok.Email == internal.NoEmail:
+	case err == nil:
+		return email, nil
+
+	case errors.Is(err, internal.ErrNoEmail):
 		return "", ErrNoEmail
-	case tok.Email == internal.UnknownEmail: // this must not happen, but let's be cautious
-		return "", errors.Reason("internal error when fetching the email, see logs").Err()
+
+	case errors.Is(err, internal.ErrUnknownEmail):
+		// The provider doesn't know the email in advance, but it can get it as
+		// as side effect of refreshing the token. We need a forceful token refresh
+		// to grab it (or discover it is NoEmail). Pass -1 as lifetime to force
+		// trigger the refresh right now.
+		tok, err = a.refreshToken(tok, -1)
+		switch {
+		case errors.Is(err, ErrLoginRequired):
+			return "", err
+		case err != nil:
+			return "", errors.Fmt("failed to refresh auth token: %w", err)
+		case tok.Email == internal.NoEmail:
+			return "", ErrNoEmail
+		case tok.Email == internal.UnknownEmail: // this must not happen, but let's be cautious
+			return "", errors.New("internal error when fetching the email, see logs")
+		default:
+			return tok.Email, nil
+		}
+
+	case errors.Is(err, internal.ErrUnimplementedEmail):
+		// The provider has no idea about emails at all. If this is an access token,
+		// we can ask the token info endpoint to potentially get it.
+		if a.opts.UseIDTokens {
+			return "", ErrNoEmail
+		}
+
+		// Need a fresh token for that. The one returned by a.currentToken() above
+		// is potentially stale (since a.currentToken() doesn't refresh it).
+		tok, err := a.GetAccessToken(10 * time.Second)
+		if err != nil {
+			return "", err
+		}
+
+		// Call the RPC.
+		tokenInfoEndpoint := googleoauth.GetTokenInfo
+		if a.opts.testingTokenInfoEndpoint != nil {
+			tokenInfoEndpoint = a.opts.testingTokenInfoEndpoint
+		}
+		info, err := tokenInfoEndpoint(a.ctx, googleoauth.TokenInfoParams{
+			AccessToken: tok.AccessToken,
+		})
+		switch {
+		case err != nil:
+			return "", errors.Fmt("failed to call token info endpoint: %w", err)
+		case info.Email == "":
+			return "", ErrNoEmail
+		case !info.EmailVerified:
+			return "", errors.Fmt("the email %s in the token is not verified", info.Email)
+		}
+
+		// Cache the outcome.
+		a.lock.Lock()
+		if a.authToken.token != nil && // haven't logged out yet
+			a.authToken.token.AccessToken == tok.AccessToken && // haven't relogined in yet
+			a.authToken.token.Email != info.Email { // haven't cached it yet
+			a.authToken.token.Email = info.Email
+			if err := a.authToken.putToCache(a.ctx); err != nil {
+				logging.Warningf(a.ctx, "Failed to write token to cache: %s", err)
+			}
+		}
+		a.lock.Unlock()
+
+		return info.Email, nil
+
 	default:
-		return tok.Email, nil
+		return "", err
 	}
 }
 
@@ -827,6 +1083,9 @@ func (a *Authenticator) CheckLoginRequired() error {
 	if err := a.ensureInitialized(); err != nil {
 		return err
 	}
+	if err := a.warmupTokens(); err != nil {
+		return err
+	}
 
 	// No cached base token and the token provider requires interaction with the
 	// user: need to login. Only non-interactive token providers are allowed to
@@ -845,8 +1104,8 @@ func (a *Authenticator) CheckLoginRequired() error {
 // credentials, if any.
 //
 // When used with non-interactive token providers (e.g. based on service
-// accounts), just clears the cached access token, so next the next
-// authenticated call gets a fresh one.
+// accounts) proactively mints a new access token (thus checking the
+// authenticator is configured correctly).
 func (a *Authenticator) Login() error {
 	a.lock.Lock()
 	defer a.lock.Unlock()
@@ -856,13 +1115,9 @@ func (a *Authenticator) Login() error {
 		return err
 	}
 
-	// Remove any cached tokens to trigger full relogin.
+	// Remove any cached tokens to trigger a full relogin.
 	if err := a.purgeCredentialsCacheLocked(); err != nil {
 		return err
-	}
-
-	if !a.baseToken.provider.RequiresInteraction() {
-		return nil // can mint the token on the fly, no need for login
 	}
 
 	// Create an initial base token. This may require interaction with a user. Do
@@ -987,7 +1242,7 @@ func (a *Authenticator) checkInitialized() (bool, error) {
 	return false, nil
 }
 
-// ensureInitialized instantiates TokenProvider and reads token from cache.
+// ensureInitialized instantiates TokenProvider and reads cached tokens, if any.
 //
 // It is supposed to be called under the lock.
 func (a *Authenticator) ensureInitialized() error {
@@ -1008,33 +1263,51 @@ func (a *Authenticator) ensureInitialized() error {
 		a.opts.Method = SelectBestMethod(a.ctx, *a.opts)
 	}
 
+	// Validate options now that we picked the method.
+	switch a.opts.Method {
+	case CredentialHelperMethod:
+		switch {
+		case a.opts.CredentialHelper == nil:
+			a.err = errors.New("missing CredentialHelper config")
+		case a.opts.UseIDTokens:
+			a.err = errors.New("ID tokens are currently not supported when using external credential helpers")
+		}
+	case GoogleADCMethod:
+		if a.opts.UseIDTokens {
+			a.err = errors.New("ID tokens are not supported when using Application Default Credentials")
+		}
+	}
+	if a.err != nil {
+		return a.err
+	}
+
 	// In Actor mode, switch the base token to have scopes required to call
 	// the API used to generate target auth tokens. In non-actor mode, the base
 	// token is also the target auth token, so scope it to whatever scopes were
 	// requested via Options.
-	var scopes []string
+	var tokenScopes []string
 	var useIDTokens bool
 	switch a.actingMode() {
 	case actingModeNone:
-		scopes = a.opts.Scopes
+		tokenScopes = a.opts.Scopes
 		useIDTokens = a.opts.UseIDTokens
 		// To get ID tokens when using end-user credentials we need userinfo scope.
 		if useIDTokens && a.opts.Method == UserCredentialsMethod {
-			if !slices.Contains(scopes, OAuthScopeEmail) {
-				scopes = normalizeScopes(append(scopes, OAuthScopeEmail))
+			if !slices.Contains(tokenScopes, scopes.Email) {
+				tokenScopes = normalizeScopes(append(tokenScopes, scopes.Email))
 			}
 		}
 	case actingModeIAM:
-		scopes = []string{OAuthScopeIAM}
+		tokenScopes = scopes.CloudScopeSet()
 		useIDTokens = false // IAM uses OAuth tokens
 	case actingModeLUCI:
-		scopes = []string{OAuthScopeEmail}
+		tokenScopes = scopes.DefaultScopeSet()
 		useIDTokens = false // LUCI currently uses OAuth tokens
 	default:
 		panic("impossible")
 	}
 	a.baseToken = &tokenWithProvider{}
-	a.baseToken.provider, a.err = makeBaseTokenProvider(a.ctx, a.opts, scopes, useIDTokens)
+	a.baseToken.provider, a.err = makeBaseTokenProvider(a.ctx, a.opts, tokenScopes, useIDTokens)
 	if a.err != nil {
 		return a.err // note: this can be ErrInsufficientAccess
 	}
@@ -1059,15 +1332,13 @@ func (a *Authenticator) ensureInitialized() error {
 	}
 
 	// Initialize the token cache. Use the disk cache only if SecretsDir is given
-	// and any of the providers is not "lightweight" (so it makes sense to
-	// actually hit the disk, rather then call the provider each time new token is
-	// needed).
+	// and there's a provider that is OK with using a disk cache.
 	if a.opts.testingCache != nil {
 		a.baseToken.cache = a.opts.testingCache
 		a.authToken.cache = a.opts.testingCache
 	} else {
 		cache := internal.ProcTokenCache
-		if !a.baseToken.provider.Lightweight() || !a.authToken.provider.Lightweight() {
+		if !a.baseToken.provider.MemoryCacheOnly() || !a.authToken.provider.MemoryCacheOnly() {
 			if a.opts.SecretsDir != "" {
 				cache = &internal.DiskTokenCache{
 					Context:    a.ctx,
@@ -1077,44 +1348,59 @@ func (a *Authenticator) ensureInitialized() error {
 				logging.Warningf(a.ctx, "Disabling auth disk token cache. Not configured.")
 			}
 		}
-		// Use the disk cache only for non-lightweight providers to avoid
-		// unnecessarily leaks of tokens to the disk.
-		if a.baseToken.provider.Lightweight() {
+		if a.baseToken.provider.MemoryCacheOnly() {
 			a.baseToken.cache = internal.ProcTokenCache
 		} else {
 			a.baseToken.cache = cache
 		}
-		if a.authToken.provider.Lightweight() {
+		if a.authToken.provider.MemoryCacheOnly() {
 			a.authToken.cache = internal.ProcTokenCache
 		} else {
 			a.authToken.cache = cache
 		}
 	}
 
-	// Interactive providers need to know whether there's a cached token (to ask
-	// to run interactive login if there's none). Non-interactive providers do not
-	// care about state of the cache that much (they know how to update it
-	// themselves). So examine the cache here only when using interactive
-	// provider. Non interactive providers will do it lazily on a first
-	// refreshToken(...) call.
-	if a.baseToken.provider.RequiresInteraction() {
-		// Broken token cache is not a fatal error. So just log it and forget, a new
-		// token will be minted in Login.
-		if err := a.baseToken.fetchFromCache(a.ctx); err != nil {
+	return nil
+}
+
+// warmupTokens loads tokens from the cache or mints them if the provider has
+// RequiresWarmup() set to true and RequiresInteraction() set to false.
+func (a *Authenticator) warmupTokens() error {
+	// Fetch any existing tokens from the cache.
+	if err := a.baseToken.fetchFromCache(a.ctx); err != nil {
+		logging.Warningf(a.ctx, "Failed to read auth token from cache: %s", err)
+	}
+	if a.authToken != a.baseToken {
+		if err := a.authToken.fetchFromCache(a.ctx); err != nil {
 			logging.Warningf(a.ctx, "Failed to read auth token from cache: %s", err)
 		}
 	}
 
-	// Note: a.authToken.provider is either equal to a.baseToken.provider (if not
-	// using actor mode), or (when using actor mode) it doesn't require
-	// interaction (because all "acting" providers are non-interactive). So don't
-	// bother fetching 'authToken' from the cache. It will be fetched lazily on
-	// the first use.
+	// Mint the base token if necessary. Note that warming up derived tokens
+	// is not supported currently, they will be minted on first actual use. Only
+	// warmup `a.baseToken`.
+	if a.baseToken.token == nil &&
+		!a.baseToken.provider.RequiresInteraction() &&
+		a.baseToken.provider.RequiresWarmup() {
+		logging.Debugf(a.ctx, "Minting the initial token")
+		var err error
+		a.baseToken.token, err = a.baseToken.provider.MintToken(a.ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := a.baseToken.putToCache(a.ctx); err != nil {
+			logging.Warningf(a.ctx, "Failed to write token to cache: %s", err)
+		}
+	}
 
 	return nil
 }
 
 // doLoginIfRequired optionally performs an interactive login.
+//
+// It makes sure the authenticator is fully initialized, with tokens loaded
+// from the cache (or minted if absent in the cache and the token provider has
+// RequiresWarmup() set to true).
 //
 // This is the main place where LoginMode handling is performed. Used by various
 // factories (Transport, PerRPCCredentials, TokenSource, ...).
@@ -1130,11 +1416,20 @@ func (a *Authenticator) ensureInitialized() error {
 //	(false, nil) to disable authentication (for OptionalLogin mode).
 //	(false, err) on errors.
 func (a *Authenticator) doLoginIfRequired(requiresAuth bool) (useAuth bool, err error) {
-	err = a.CheckLoginRequired() // also initializes guts for effectiveLoginMode()
+	// CheckLoginRequired initializes guts of the authenticator, constructs the
+	// token provider, fetches tokens from the cache or proactively mints them
+	// through the token provider (if it has RequiresWarmup() set to true).
+	err = a.CheckLoginRequired()
+
+	// Upgrade OptionalLogin to SilentLogin depending on what token provider is
+	// used (some are always expected to produce tokens) and what credential
+	// propagation mechanism is used (some can't be used without a token, this
+	// is conveyed by `requireAuth` argument).
 	effectiveMode := a.effectiveLoginMode()
 	if requiresAuth && effectiveMode == OptionalLogin {
 		effectiveMode = SilentLogin
 	}
+
 	switch {
 	case err == nil:
 		return true, nil // have a valid cached base token
@@ -1147,11 +1442,15 @@ func (a *Authenticator) doLoginIfRequired(requiresAuth bool) (useAuth bool, err 
 	case effectiveMode == OptionalLogin:
 		return false, nil // we can skip auth in OptionalLogin if we have no token
 	case effectiveMode != InteractiveLogin:
-		return false, errors.Reason("invalid mode argument: %s", effectiveMode).Err()
+		return false, errors.Fmt("invalid mode argument: %s", effectiveMode)
 	}
+
+	// Ask the user to do the login flow. As already checked, we are in
+	// InteractiveLogin mode, so blocking on the user is acceptable.
 	if err := a.Login(); err != nil {
 		return false, err
 	}
+
 	return true, nil
 }
 
@@ -1159,7 +1458,8 @@ func (a *Authenticator) doLoginIfRequired(requiresAuth bool) (useAuth bool, err 
 // token provider is being used.
 //
 // See comments for OptionalLogin for more info. The gist of it: we treat
-// OptionalLogin as SilentLogin when using a service account private key.
+// OptionalLogin as SilentLogin when using a service account private key or
+// an external credential helper.
 func (a *Authenticator) effectiveLoginMode() (lm LoginMode) {
 	// a.opts.Method is modified under a lock, need to grab the lock to avoid a
 	// race. Note that a.loginMode is immutable and can be read outside the
@@ -1168,7 +1468,7 @@ func (a *Authenticator) effectiveLoginMode() (lm LoginMode) {
 	lm = a.loginMode
 	if lm == OptionalLogin {
 		a.lock.RLock()
-		if a.opts.Method == ServiceAccountMethod {
+		if a.opts.Method == ServiceAccountMethod || a.opts.Method == CredentialHelperMethod {
 			lm = SilentLogin
 		}
 		a.lock.RUnlock()
@@ -1176,12 +1476,14 @@ func (a *Authenticator) effectiveLoginMode() (lm LoginMode) {
 	return
 }
 
-// currentToken returns last known authentication token (or nil).
+// currentToken returns the last known authentication token (or nil).
 //
-// If the token is not loaded yet, will attempt to load it from the on-disk
-// cache. Returns nil if it's not there.
+// It may be expired already.
 //
-// It lock a.lock inside. It MUST NOT be called when a.lock is held. It will
+// If the token is not known yet, will attempt to reload it from the cache.
+// Returns nil if it's still absent.
+//
+// It acquires a.lock inside. It MUST NOT be called when a.lock is held. It will
 // lazily call 'ensureInitialized' if necessary, returning its error.
 func (a *Authenticator) currentToken() (tok *internal.Token, err error) {
 	a.lock.RLock()
@@ -1190,32 +1492,30 @@ func (a *Authenticator) currentToken() (tok *internal.Token, err error) {
 		tok = a.authToken.token
 	}
 	a.lock.RUnlock()
-	if err != nil {
-		return
-	}
 
-	if !initialized || tok == nil {
+	switch {
+	case err != nil:
+		return nil, err
+	case tok != nil:
+		return tok, nil
+	case !initialized:
 		a.lock.Lock()
 		defer a.lock.Unlock()
-
-		if !initialized {
-			if err = a.ensureInitialized(); err != nil {
-				return
-			}
-			tok = a.authToken.token
+		if err = a.ensureInitialized(); err != nil {
+			return nil, err
 		}
-
-		if tok == nil {
-			// Reading the token from cache is best effort. A broken cache is treated
-			// like a cache miss.
-			if cacheErr := a.authToken.fetchFromCache(a.ctx); cacheErr != nil {
-				logging.Warningf(a.ctx, "Failed to read auth token from cache: %s", cacheErr)
-			}
-			tok = a.authToken.token
+		if err = a.warmupTokens(); err != nil {
+			return nil, err
 		}
+		return a.authToken.token, nil
+	default:
+		a.lock.Lock()
+		defer a.lock.Unlock()
+		if cacheErr := a.authToken.fetchFromCache(a.ctx); cacheErr != nil {
+			logging.Warningf(a.ctx, "Failed to read auth token from cache: %s", cacheErr)
+		}
+		return a.authToken.token, nil
 	}
-
-	return
 }
 
 // refreshToken compares current auth token to 'prev' and launches token refresh
@@ -1235,12 +1535,14 @@ func (a *Authenticator) refreshToken(prev *internal.Token, lifetime time.Duratio
 		refreshCb: func(ctx context.Context, prev *internal.Token) (*internal.Token, error) {
 			// In Actor mode, need to make sure we have a sufficiently fresh base
 			// token first, since it's needed to call "acting" API to get a new auth
-			// token for the target service account. 1 min should be more than enough
-			// to make an RPC.
+			// token for the target service account. Hopefully 10 sec is enough
+			// to make an RPC. Increasing this value risks hitting edge cases related
+			// to token providers that cache tokens internally (see GetAccessToken
+			// implementation).
 			var base *internal.Token
 			if a.actingMode() != actingModeNone {
 				var err error
-				if base, err = a.getBaseTokenLocked(ctx, time.Minute); err != nil {
+				if base, err = a.getBaseTokenLocked(ctx, 10*time.Second); err != nil {
 					return nil, err
 				}
 			}
@@ -1358,10 +1660,11 @@ func (t *tokenWithProvider) compareAndRefresh(ctx context.Context, params compar
 	}
 
 	// To give a context to "Minting a new token" messages and similar below.
-	ctx = logging.SetFields(ctx, logging.Fields{
-		"key":    cacheKey.Key,
-		"scopes": strings.Join(cacheKey.Scopes, " "),
-	})
+	fields := logging.Fields{"key": cacheKey.Key}
+	if len(cacheKey.Scopes) != 0 {
+		fields["scopes"] = strings.Join(cacheKey.Scopes, " ")
+	}
+	ctx = logging.SetFields(ctx, fields)
 
 	// Check that the token still need a refresh and do it (under the lock).
 	tok, cacheIt, err := func() (*internal.Token, bool, error) {
@@ -1454,6 +1757,12 @@ func (t *tokenWithProvider) renewToken(ctx context.Context, prev, base *internal
 		logging.Warningf(ctx, "Failed to refresh the token: %s", err)
 		return nil, err
 	}
+
+	// Carry over the email that was cached in the previous version of the token.
+	if tok.Email == internal.UnknownEmail {
+		tok.Email = prev.Email
+	}
+
 	return tok, nil
 }
 
@@ -1487,7 +1796,32 @@ func (t *tokenWithProvider) refreshTokenWithRetries(ctx context.Context, prev, b
 		tok, err = t.provider.RefreshToken(ctx, prev, base)
 		return err
 	}, retry.LogCallback(ctx, "token-refresh"))
+	if tok != nil {
+		tok.Metadata = prev.Metadata
+	}
 	return
+}
+
+func (t *tokenWithProvider) packMetadata(ctx context.Context, key string, val any) error {
+	if t.token == nil {
+		return errors.New("pack metadata: missing token")
+	}
+	if t.token.Metadata == nil {
+		t.token.Metadata = make(map[string]json.RawMessage)
+	}
+	enc, err := json.Marshal(val)
+	if err != nil {
+		return errors.Fmt("pack metadata: %w", err)
+	}
+	t.token.Metadata[key] = json.RawMessage(enc)
+	ckey, err := t.provider.CacheKey(ctx)
+	if err != nil {
+		return errors.Fmt("pack metadata: %w", err)
+	}
+	if err := t.cache.PutToken(ckey, t.token); err != nil {
+		return errors.Fmt("pack metadata: %w", err)
+	}
+	return nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1554,13 +1888,13 @@ func makeBaseTokenProvider(ctx context.Context, opts *Options, scopes []string, 
 	switch opts.Method {
 	case UserCredentialsMethod:
 		if opts.ClientID == "" || opts.ClientSecret == "" {
-			return nil, errors.Reason("OAuth client is not configured, can't use interactive login").Err()
+			return nil, errors.New("OAuth client is not configured, can't use interactive login")
 		}
 		if internal.NewLoginSessionTokenProvider == nil {
-			return nil, errors.Reason("support for interactive login flow is not compiled into this binary").Err()
+			return nil, errors.New("support for interactive login flow is not compiled into this binary")
 		}
 		if opts.LoginSessionsHost == "" {
-			return nil, errors.Reason("no login session host configured").Err()
+			return nil, errors.New("no login session host configured")
 		}
 		// Note: LoginSessionTokenProvider supports ID tokens
 		// and OAuth access tokens at the same time.
@@ -1596,8 +1930,12 @@ func makeBaseTokenProvider(ctx context.Context, opts *Options, scopes []string, 
 			scopes,
 			audience,
 			opts.Transport)
+	case CredentialHelperMethod:
+		return newCredHelperTokenProvider(opts.CredentialHelper)
+	case GoogleADCMethod:
+		return internal.NewGoogleADCTokenProvider(ctx, scopes)
 	default:
-		return nil, errors.Reason("unrecognized authentication method: %s", opts.Method).Err()
+		return nil, errors.Fmt("unrecognized authentication method: %s", opts.Method)
 	}
 }
 
