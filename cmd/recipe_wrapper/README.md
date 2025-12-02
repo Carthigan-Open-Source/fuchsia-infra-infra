@@ -29,7 +29,7 @@ can be tested in CQ, and properties don't need to be kept backwards compatible
 with old versions of code on release branches.
 
 However, some properties cannot be versioned because they're needed by
-recipe_wrapper to resolve the integration repository and revision to checkout.
+recipe_wrapper to resolve the integration repository and revision to check out.
 See the "Properties" section for a full listing.
 
 ### Recipe version resolution
@@ -85,21 +85,21 @@ Example: "fuchsia.googlesource.com"
 Some builders are triggered by commits in Git-on-Borg repositories that are
 not on one of the Fuchsia-owned Git-on-Borg hosts. Only Fuchsia-owned hosts
 have integration repositories, so for these builds it's not valid to try to
-checkout the integration repository that's on the same host and ref as the
+check out the integration repository that's on the same host and ref as the
 triggering commit.
 
 To avoid that, a builder that's triggered by a non-Fuchsia-owned repo can
-set `recipes_host_override` to hostname of the Fuchsia-owned Git-on-Borg
-instance that holds the desired integration repository. If `recipes_host_override`
-is set, we use the `refs/heads/main` ref for checkout because there's no
-guarantee for non-Fuchsia-owned repositories that the triggering ref will
-correspond to a ref of the integration repository.
+set `recipes_host_override` to the hostname of the Fuchsia-owned Git-on-Borg
+instance that holds the desired integration repository. If
+`recipes_host_override` is set, we use the `refs/heads/main` ref for the
+checkout because there's no guarantee for non-Fuchsia-owned repositories that
+the triggering ref will correspond to a ref of the integration repository.
 
 ### `recipes_integration_project_override`
 
 Example: "alternate-integration"
 
-Some builders may checkout an alternate, integration-like Git-on-Borg project
+Some builders may check out an alternate, integration-like Git-on-Borg project
 which nevertheless contains valid recipe versioning and property files. This
 property overrides the default "integration" project with the given project for
 resolution of said files.
@@ -149,5 +149,5 @@ led job's isolated input. This work is handled by
 commands. For example:
 
 ```sh
-led get-build -real-build 8841535313446777120 | ./scripts/led-edit-recipe-wrapper.py | led launch
+led get-build 8841535313446777120 | ./scripts/led-edit-recipe-wrapper.py | led launch
 ```

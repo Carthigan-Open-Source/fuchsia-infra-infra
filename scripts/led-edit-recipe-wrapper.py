@@ -8,7 +8,7 @@
 To launch a led job using your local modifications to recipe_wrapper, run this
 from the root of the infra/infra repo:
 
-    led get-build -real-build ... | ./scripts/led-edit-recipe-wrapper.py | led launch
+    led get-build ... | ./scripts/led-edit-recipe-wrapper.py | led launch
 """
 
 import json
