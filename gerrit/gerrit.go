@@ -45,6 +45,7 @@ var extraTransientRPCCodes = []codes.Code{
 // Client provides utilities for interacting with a Gerrit project.
 type Client struct {
 	client  gerritpb.GerritClient
+	host    string
 	project string
 }
 
@@ -54,7 +55,7 @@ func NewClient(host, project string, httpClient *http.Client) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize gerrit client: %w", err)
 	}
-	return &Client{client: client, project: project}, nil
+	return &Client{client: client, host: host, project: project}, nil
 }
 
 // GetChange gets info for a Gerrit change.
@@ -68,7 +69,11 @@ func (c *Client) GetChange(ctx context.Context, changeNum int64, opts ...gerritp
 		})
 		return err
 	}, extraTransientRPCCodes...); err != nil {
-		return nil, fmt.Errorf("failed to get change: %w", err)
+		changeURL := fmt.Sprintf("https://%s/c/%s/+/%d", c.host, c.project, changeNum)
+		if status, ok := rpcutil.StatusFromError(err); ok && status.Code() == codes.NotFound {
+			return nil, fmt.Errorf("change does not exist, or cannot be accessed: %s", changeURL)
+		}
+		return nil, fmt.Errorf("failed to get change %s: %w", changeURL, err)
 	}
 	return resp, nil
 }
