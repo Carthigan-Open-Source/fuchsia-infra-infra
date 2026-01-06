@@ -99,9 +99,8 @@ func (c *Client) log(ctx context.Context, req *gitilespb.LogRequest) ([]*git.Com
 			return err
 		}
 		return nil
-		// Insufficient Gitiles quota may be a transient error.
 		// 404s may result from transient Gerrit backend inconsistencies.
-	}, codes.ResourceExhausted, codes.NotFound); err != nil {
+	}, codes.NotFound); err != nil {
 		return nil, fmt.Errorf("failed to get log for %s: %w", c.urlForLogRequest(req), err)
 	}
 	return resp.Log, nil

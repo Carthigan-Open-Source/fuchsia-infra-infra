@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,13 +63,12 @@ func isRetryable(err error, extraTransientCodes []codes.Code) bool {
 		codes.DataLoss,
 		codes.DeadlineExceeded,
 		codes.Internal,
+		codes.ResourceExhausted,
 		codes.Unavailable,
 	)
 	if status, ok := StatusFromError(err); ok {
-		for _, c := range transientCodes {
-			if status.Code() == c {
-				return true
-			}
+		if slices.Contains(transientCodes, status.Code()) {
+			return true
 		}
 		if status.Code() == codes.Unknown {
 			// The grpc library converts all unknown errors to its Error type,
