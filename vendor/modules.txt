@@ -364,7 +364,7 @@ github.com/xo/terminfo
 # github.com/zeebo/xxh3 v1.0.2
 ## explicit; go 1.17
 github.com/zeebo/xxh3
-# go.chromium.org/luci v0.0.0-20251201131218-b13ee7a16673
+# go.chromium.org/luci v0.0.0-20251231025532-cd686df4119b
 ## explicit; go 1.24.0
 go.chromium.org/luci/auth
 go.chromium.org/luci/auth/authctx

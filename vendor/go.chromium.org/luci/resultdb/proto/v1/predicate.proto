@@ -92,9 +92,12 @@ message VariantPredicate {
 }
 
 // Represents a function Artifact -> bool.
-// Next id: 6;
+// Next id: 9
 message ArtifactPredicate {
   // A set of Invocation's outgoing edge types.
+  //
+  // DEPRECATED: Use the ArtifactKind instead which is compatible with root
+  // invocations.
   message EdgeTypeSet {
     // The edges represented by Invocation.included_invocations field.
     bool included_invocations = 1;
@@ -110,7 +113,32 @@ message ArtifactPredicate {
   // - to retrieve only test-result-level artifacts, use {test_results: true}.
   //
   // By default, follows all edges.
-  EdgeTypeSet follow_edges = 1;  // defaults to All.
+  //
+  // DEPRECATED: Use the artifact_kind instead which is compatible with root
+  // invocations.
+  EdgeTypeSet follow_edges = 1 [ deprecated = true ];  // defaults to All.
+
+   // Filters artifacts based on the kind they belong to.
+   // Next id: 3
+  enum ArtifactKind {
+    // Artifacts from all data kinds including work units and test results are
+    // returned.
+    // Default value.
+    ARTIFACT_KIND_UNSPECIFIED = 0;
+
+    // Only work unit artifacts are returned.
+    WORK_UNIT = 1;
+  }
+
+  // Specifies which kind of artifacts are returned.
+  ArtifactKind artifact_kind = 7;
+
+  // The resource names of the work units to filter the response to.
+  // See WorkUnit.name. The work units must be from the same root invocation as
+  // the parent field.
+  //
+  // If set, only artifacts from the specified work units are returned.
+  repeated string work_units = 8;
 
   // If an Artifact belongs to a TestResult, then the test result must satisfy
   // this predicate.
@@ -152,4 +180,63 @@ message WorkUnitPredicate {
   // When specified, the result will be a list of work units ordered
   // from closest parent to furthest parent.
   string ancestors_of = 1;
+}
+
+// Represents a function TestAggregation -> bool.
+message TestAggregationPredicate {
+  // The level of aggregate to return.
+  // All values except CASE are supported. For CASE-level aggregations,
+  // use QueryTestVerdicts instead.
+  // Required.
+  AggregationLevel aggregation_level = 1;
+
+  // The test prefix for which to return aggregates.
+  //
+  // The test prefix must not be more precise than the requested aggregation_level.
+  // For example, if the requested aggregation_level is COARSE, you may not
+  // use a test_id_prefix with an aggregation_level of FINE.
+  //
+  // Example #1: To obtain coarse-level aggregates in a module:
+  // - set the requested aggregation_level to COARSE.
+  // - set the test_prefix_filter.aggregation_level to MODULE, and
+  // - test_prefix_filter.id to the Test ID prefix of that module.
+  //
+  // Example #2: To obtain the invocation-level aggregate:
+  // - set the requested aggregation_level to INVOCATION.
+  // - leave the test_prefix_filter unset, or set it to
+  //   test_id_prefix.aggregation_level to INVOCATION.
+  TestIdentifierPrefix test_prefix_filter = 2;
+
+  // Limits results to only those test aggregations that *contain* a test result
+  // matching this filter.
+  //
+  // The filter is an AIP-160 filter string (see https://google.aip.dev/160 for syntax),
+  // with the following fields available:
+  // - test_id (string) - the flat-form test ID
+  // - test_id_structured.module_name (string) - the structured form test ID
+  // - test_id_structured.module_scheme (string)
+  // - test_id_structured.module_variant (filters behave as if this field is a map<string, string>)
+  // - test_id_structured.module_variant_hash (string)
+  // - test_id_structured.coarse_name (string)
+  // - test_id_structured.fine_name (string)
+  // - test_id_structured.case_name (string)
+  // - test_metadata.name (string)
+  // - tags (repeated (key string, value string))
+  // - test_metadata.location.repo (string)
+  // - test_metadata.location.file_name (string)
+  // - status (enum luci.resultdb.v1.TestResult.Status) - the status_v2 of the test result
+  // - duration (google.protobuf.Duration)
+  //
+  // While this filter generally offers a superset of functionality of the `test_prefix_filter`
+  // field, clients will generally prefer to use `test_prefix_filter` if it is
+  // sufficient as its use has less sharp edges (e.g. no need to escape test ID
+  // components when injecting them into filter strings, filtering on a variant is exact
+  // and not simply checking for presence of a subset of key/value pairs).
+  //
+  // N.B. Setting this to a filter that will always evaluate to true yields
+  // different results to leaving this filter unset, in that the former filters to
+  // only aggregations with test results and the latter returns any test aggregation.
+  // Aggregations without test results can occur for module and invocation-level
+  // aggregations.
+  string contains_test_result_filter = 3;
 }
