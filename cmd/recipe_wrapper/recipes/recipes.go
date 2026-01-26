@@ -23,6 +23,7 @@ import (
 	"go.chromium.org/luci/client/casclient"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/hardcoded/chromeinfra"
+	"go.chromium.org/luci/luciexe/exe"
 	apipb "go.chromium.org/luci/swarming/proto/api_v2"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -40,6 +41,13 @@ const (
 	// value will be a jsonpb representation of a CASReference pointing to the
 	// uploaded recipe bundle in CAS.
 	ledCASRecipeBundleProp = "led_cas_recipe_bundle"
+
+	// `led edit` sets these properties on bootstrapped builds for the
+	// bootstrapper (in this case recipe_wrapper) to apply the property edits
+	// itself.
+	// https://source.chromium.org/chromium/infra/infra_superproject/+/main:infra/go/src/go.chromium.org/luci/led/job/edit_buildbucket.go;l=425-426;drc=834a0298b7d9e6339a1728918d56ba9f8fa10276
+	ledEditedPropertiesProp  = "led_edited_properties"
+	ledRemovedPropertiesProp = "led_removed_properties"
 
 	// Recipe manifest filename relative to root of an integration checkout.
 	recipesManifest = "infra/recipes"
@@ -129,12 +137,37 @@ func SetUp(ctx context.Context, recipesDir string) (Checkout, *buildbucketpb.Bui
 // the builder's properties from integration.git and merging them with the input
 // properties.
 func resolveBuildProperties(ctx context.Context, integrationDir string, build *buildbucketpb.Build) error {
-	versionedProperties, err := versionedProperties(ctx, integrationDir, build.Builder)
+	versionedProps, err := versionedProperties(ctx, integrationDir, build.Builder)
 	if err != nil {
 		return fmt.Errorf("failed to read builder properties from integration repo: %w", err)
 	}
 
-	originalProperties := build.Input.Properties
+	versionedRecipe := versionedProps.Fields[recipeProperty]
+
+	var ledEditProps structpb.Struct
+	if err := props.Proto(build, ledEditedPropertiesProp, &ledEditProps); err != nil {
+		return err
+	}
+	var ledRemoveProps []string
+	if err := exe.ParseProperties(build.Input.Properties, map[string]any{
+		ledRemovedPropertiesProp: &ledRemoveProps,
+	}); err != nil {
+		return fmt.Errorf("failed to read %s property: %w", ledRemovedPropertiesProp, err)
+	}
+	// Delete the led property edit specifications after reading them since the
+	// recipe doesn't need them, they're specifically intended for the
+	// bootstrapper.
+	delete(build.Input.Properties.Fields, ledEditedPropertiesProp)
+	delete(build.Input.Properties.Fields, ledRemovedPropertiesProp)
+
+	originalProps := proto.CloneOf(build.Input.Properties)
+
+	// Replace the input properties with the resolved versioned properties.
+	// Then merge the original input properties (primarily request properties)
+	// into the versioned properties, with the original input properties taking
+	// precedence to allow for manual overrides.
+	build.Input.Properties = versionedProps
+	maps.Copy(build.Input.Properties.Fields, originalProps.Fields)
 
 	// The versioned "recipe" property should take precedence over the "recipe"
 	// property from the build input. This makes it possible to:
@@ -145,17 +178,17 @@ func resolveBuildProperties(ctx context.Context, integrationDir string, build *b
 	// will no longer behave correctly, but this isn't the end of the world
 	// because recipe swaps should be very rare and only affect a small number
 	// of release branch builds.
-	if versionedRecipe, ok := versionedProperties.Fields[recipeProperty]; ok {
-		originalProperties.Fields[recipeProperty] = versionedRecipe
+	if versionedRecipe != nil {
+		build.Input.Properties.Fields[recipeProperty] = versionedRecipe
 	}
 
-	// Replace the input properties with the resolved versioned properties.
-	build.Input.Properties = versionedProperties
+	// Modifications to properties made by `led edit` should take precedence
+	// over all other sources of properties.
+	maps.Copy(build.Input.Properties.Fields, ledEditProps.Fields)
+	for _, prop := range ledRemoveProps {
+		delete(build.Input.Properties.Fields, prop)
+	}
 
-	// Merge the original input properties (primarily request properties) into
-	// the versioned properties, with the original input properties taking
-	// precedence to allow for manual overrides.
-	maps.Copy(build.Input.Properties.Fields, originalProperties.Fields)
 	return nil
 }
 

@@ -95,6 +95,29 @@ func TestResolveBuildProperties(t *testing.T) {
 				"list_prop": []any{"foo"},
 			},
 		},
+		{
+			name: "prioritizes led edits",
+			inputProperties: map[string]any{
+				ledEditedPropertiesProp: map[string]any{
+					"added":  "x",
+					"edited": "y",
+					// Even the "recipe" property value from the led edits
+					// should be prioritized.
+					recipeProperty: "recipe_name",
+				},
+				ledRemovedPropertiesProp: []any{"deleted"},
+			},
+			versionedProperties: map[string]any{
+				"deleted":      "deleted_value",
+				"edited":       "edited_value_value",
+				recipeProperty: "old_recipe",
+			},
+			expectProperties: map[string]any{
+				"added":        "x",
+				"edited":       "y",
+				recipeProperty: "recipe_name",
+			},
+		},
 	}
 
 	for _, test := range tests {
