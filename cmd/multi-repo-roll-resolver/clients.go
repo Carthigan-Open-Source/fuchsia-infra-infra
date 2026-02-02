@@ -54,11 +54,11 @@ func (g *realGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 	currentCommit := oldRev
 	revisionsToInclude := map[string]struct{}{currentCommit: {}}
 	for currentCommit != newRev {
-		var ok bool
-		currentCommit, ok = parentToChild[currentCommit]
+		child, ok := parentToChild[currentCommit]
 		if !ok {
 			return nil, fmt.Errorf("%s is not a parent of any other commit in the log", currentCommit)
 		}
+		currentCommit = child
 		revisionsToInclude[currentCommit] = struct{}{}
 	}
 	excludingMergeCommits := []*git.Commit{}

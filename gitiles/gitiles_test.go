@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/golang/mock/gomock"
+	"go.chromium.org/luci/common/proto"
 	"go.chromium.org/luci/common/proto/git"
 	gitilespb "go.chromium.org/luci/common/proto/gitiles"
 	"go.chromium.org/luci/common/proto/gitiles/mock_gitiles"
@@ -40,7 +41,7 @@ func TestLatestCommit(t *testing.T) {
 		resp := gitilespb.LogResponse{
 			Log: []*git.Commit{{Id: "foobar"}},
 		}
-		mockGitilesClient.EXPECT().Log(gomock.Any(), &req).Return(&resp, nil)
+		mockGitilesClient.EXPECT().Log(gomock.Any(), proto.MatcherEqual(&req)).Return(&resp, nil)
 		mockGitilesClientWrapper := Client{
 			client:  mockGitilesClient,
 			project: test.project,
@@ -90,13 +91,13 @@ func TestLog(t *testing.T) {
 		resp := gitilespb.LogResponse{
 			Log: test.expected,
 		}
-		mockGitilesClient.EXPECT().Log(gomock.Any(), &req).Return(&resp, nil)
+		mockGitilesClient.EXPECT().Log(gomock.Any(), proto.MatcherEqual(&req)).Return(&resp, nil)
 		mockGitilesClientWrapper := Client{
 			client:  mockGitilesClient,
 			project: test.project,
 		}
 		ctx := context.Background()
-		log, err := mockGitilesClientWrapper.Log(ctx, test.expected[0].Id, int32(len(test.expected)))
+		log, err := mockGitilesClientWrapper.Log(ctx, test.expected[0].Id, len(test.expected))
 		if err != nil {
 			t.Fatal(err)
 		}

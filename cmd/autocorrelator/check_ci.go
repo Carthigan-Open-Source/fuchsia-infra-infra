@@ -177,7 +177,7 @@ func (c *checkCIRun) main() error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize gitiles client for %s/%s: %w", gitilesHost, gitilesProject, err)
 	}
-	log, err := gitilesClient.Log(ctx, c.baseCommit, int32(c.searchRange*20))
+	log, err := gitilesClient.Log(ctx, c.baseCommit, c.searchRange*20)
 	if err != nil {
 		return fmt.Errorf("failed to fetch git log for %s: %w", c.baseCommit, err)
 	}
