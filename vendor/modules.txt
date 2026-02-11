@@ -42,6 +42,11 @@ cloud.google.com/go/bigquery/internal
 cloud.google.com/go/bigquery/internal/query
 cloud.google.com/go/bigquery/storage/apiv1
 cloud.google.com/go/bigquery/storage/apiv1/storagepb
+# cloud.google.com/go/compute v1.49.1
+## explicit; go 1.24.0
+cloud.google.com/go/compute/apiv1
+cloud.google.com/go/compute/apiv1/computepb
+cloud.google.com/go/compute/internal
 # cloud.google.com/go/compute/metadata v0.9.0
 ## explicit; go 1.24.0
 cloud.google.com/go/compute/metadata
@@ -672,6 +677,7 @@ google.golang.org/api/transport/grpc
 google.golang.org/api/transport/http
 # google.golang.org/genproto v0.0.0-20251124214823-79d6a2a48846
 ## explicit; go 1.24.0
+google.golang.org/genproto/googleapis/cloud/extendedops
 google.golang.org/genproto/googleapis/logging/type
 google.golang.org/genproto/googleapis/longrunning
 google.golang.org/genproto/googleapis/type/calendarperiod
