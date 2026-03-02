@@ -362,6 +362,26 @@ message ModuleIdentifier {
   string module_variant_hash = 4;
 }
 
+// FlatTestIdentifier is a flattened form of TestIdentifier.
+//
+// This style of test identifier was common before structured test identifiers
+// were introduced. Often the fields in this message are directly embedded in a
+// resource (e.g. test result) but can be convenient to package them as a message
+// for queries that accept either structured or flat test identifiers.
+message FlatTestIdentifier {
+  // The unique identifier of the test in a LUCI project. See the comment on
+  // TestResult.test_id for full documentation.
+  string test_id = 1;
+
+  // Reserved for variant in future.
+  reserved 2;
+  reserved "variant";
+
+  // Hash of the variant. See the comment on TestResult.variant_hash for full
+  // documentation.
+  string variant_hash = 3;
+}
+
 // GitilesCommit specifies the position of the gitiles commit an invocation
 // ran against, in a repository's commit log. More specifically, a ref's commit
 // log.
@@ -563,6 +583,19 @@ enum WorkUnitView {
   WORK_UNIT_VIEW_FULL = 2;
 }
 
+// TestVerdictView represents the set of test verdict fields to be retrieved.
+// See https://google.aip.dev/157.
+enum TestVerdictView {
+  // The default value / unset value.
+  TEST_VERDICT_VIEW_UNSPECIFIED = 0;
+
+  // Only the test identifier and status* fields are returned.
+  TEST_VERDICT_VIEW_BASIC = 1;
+
+  // Include all fields.
+  TEST_VERDICT_VIEW_FULL = 2;
+}
+
 // Represents the process definition of a root invocation.
 message RootInvocationDefinition {
   // The system name that namespaces the process definition name.
@@ -596,7 +629,7 @@ message RootInvocationDefinition {
     map<string, string> def = 1;
   }
 
-  // A key-value map of properties the scheduler uses to differentiate between
+  // A key-value map of properties used to differentiate between
   // definitions with the same name and system. For example 'cluster_id' and
   // 'run_target' for ATP.
   //
@@ -613,7 +646,8 @@ message RootInvocationDefinition {
   string properties_hash = 4;
 }
 
-// Represents a set of artifacts produced from source code.
+// Represents a set of artifacts produced from source code, e.g.
+// a built software binary and associated content.
 message BuildDescriptor {
   oneof definition {
     AndroidBuildDescriptor android_build = 1;

@@ -81,6 +81,41 @@ func (mr *MockisIDMatcher_MatcherMockRecorder) isIDMatcher_Matcher() *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "isIDMatcher_Matcher", reflect.TypeOf((*MockisIDMatcher_Matcher)(nil).isIDMatcher_Matcher))
 }
 
+// MockisBatchGetTestVerdictsRequest_NominatedTest_Test is a mock of isBatchGetTestVerdictsRequest_NominatedTest_Test interface.
+type MockisBatchGetTestVerdictsRequest_NominatedTest_Test struct {
+	ctrl     *gomock.Controller
+	recorder *MockisBatchGetTestVerdictsRequest_NominatedTest_TestMockRecorder
+}
+
+// MockisBatchGetTestVerdictsRequest_NominatedTest_TestMockRecorder is the mock recorder for MockisBatchGetTestVerdictsRequest_NominatedTest_Test.
+type MockisBatchGetTestVerdictsRequest_NominatedTest_TestMockRecorder struct {
+	mock *MockisBatchGetTestVerdictsRequest_NominatedTest_Test
+}
+
+// NewMockisBatchGetTestVerdictsRequest_NominatedTest_Test creates a new mock instance.
+func NewMockisBatchGetTestVerdictsRequest_NominatedTest_Test(ctrl *gomock.Controller) *MockisBatchGetTestVerdictsRequest_NominatedTest_Test {
+	mock := &MockisBatchGetTestVerdictsRequest_NominatedTest_Test{ctrl: ctrl}
+	mock.recorder = &MockisBatchGetTestVerdictsRequest_NominatedTest_TestMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockisBatchGetTestVerdictsRequest_NominatedTest_Test) EXPECT() *MockisBatchGetTestVerdictsRequest_NominatedTest_TestMockRecorder {
+	return m.recorder
+}
+
+// isBatchGetTestVerdictsRequest_NominatedTest_Test mocks base method.
+func (m *MockisBatchGetTestVerdictsRequest_NominatedTest_Test) isBatchGetTestVerdictsRequest_NominatedTest_Test() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "isBatchGetTestVerdictsRequest_NominatedTest_Test")
+}
+
+// isBatchGetTestVerdictsRequest_NominatedTest_Test indicates an expected call of isBatchGetTestVerdictsRequest_NominatedTest_Test.
+func (mr *MockisBatchGetTestVerdictsRequest_NominatedTest_TestMockRecorder) isBatchGetTestVerdictsRequest_NominatedTest_Test() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "isBatchGetTestVerdictsRequest_NominatedTest_Test", reflect.TypeOf((*MockisBatchGetTestVerdictsRequest_NominatedTest_Test)(nil).isBatchGetTestVerdictsRequest_NominatedTest_Test))
+}
+
 // MockResultDBClient is a mock of ResultDBClient interface.
 type MockResultDBClient struct {
 	ctrl     *gomock.Controller
@@ -122,6 +157,26 @@ func (mr *MockResultDBClientMockRecorder) BatchGetTestVariants(ctx, in interface
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]interface{}{ctx, in}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchGetTestVariants", reflect.TypeOf((*MockResultDBClient)(nil).BatchGetTestVariants), varargs...)
+}
+
+// BatchGetTestVerdicts mocks base method.
+func (m *MockResultDBClient) BatchGetTestVerdicts(ctx context.Context, in *BatchGetTestVerdictsRequest, opts ...grpc.CallOption) (*BatchGetTestVerdictsResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "BatchGetTestVerdicts", varargs...)
+	ret0, _ := ret[0].(*BatchGetTestVerdictsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BatchGetTestVerdicts indicates an expected call of BatchGetTestVerdicts.
+func (mr *MockResultDBClientMockRecorder) BatchGetTestVerdicts(ctx, in interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchGetTestVerdicts", reflect.TypeOf((*MockResultDBClient)(nil).BatchGetTestVerdicts), varargs...)
 }
 
 // BatchGetWorkUnits mocks base method.
@@ -760,6 +815,21 @@ func (m *MockResultDBServer) BatchGetTestVariants(arg0 context.Context, arg1 *Ba
 func (mr *MockResultDBServerMockRecorder) BatchGetTestVariants(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchGetTestVariants", reflect.TypeOf((*MockResultDBServer)(nil).BatchGetTestVariants), arg0, arg1)
+}
+
+// BatchGetTestVerdicts mocks base method.
+func (m *MockResultDBServer) BatchGetTestVerdicts(arg0 context.Context, arg1 *BatchGetTestVerdictsRequest) (*BatchGetTestVerdictsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BatchGetTestVerdicts", arg0, arg1)
+	ret0, _ := ret[0].(*BatchGetTestVerdictsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BatchGetTestVerdicts indicates an expected call of BatchGetTestVerdicts.
+func (mr *MockResultDBServerMockRecorder) BatchGetTestVerdicts(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchGetTestVerdicts", reflect.TypeOf((*MockResultDBServer)(nil).BatchGetTestVerdicts), arg0, arg1)
 }
 
 // BatchGetWorkUnits mocks base method.

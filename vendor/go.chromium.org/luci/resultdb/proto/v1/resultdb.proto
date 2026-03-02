@@ -57,14 +57,6 @@ service ResultDB {
   // Retrieves a list of work units based on a predicate.
   rpc QueryWorkUnits(QueryWorkUnitsRequest) returns (QueryWorkUnitsResponse) {};
 
-  // == Invocations ============================================================
-  // Retrieves an invocation.
-  rpc GetInvocation(GetInvocationRequest) returns (Invocation) {};
-
-  // Retrieve names of all root invocations for a given invocation.
-  rpc QueryRootInvocationNames(QueryRootInvocationNamesRequest)
-      returns (QueryRootInvocationNamesResponse) {};
-
   // == Test results ===========================================================
 
   // Retrieves a test result.
@@ -101,47 +93,11 @@ service ResultDB {
   rpc QueryTestExonerations(QueryTestExonerationsRequest)
       returns (QueryTestExonerationsResponse) {};
 
-  // Retrieves the test result statistics of an invocation.
-  // Currently supports total number of test results belong to the invocation,
-  // directly and indirectly.
-  rpc QueryTestResultStatistics(QueryTestResultStatisticsRequest)
-      returns (QueryTestResultStatisticsResponse) {};
-
   // Calculate new test variants by running the difference between the tests
   // run in the given invocation against the submitted test history for the
   // source.
   rpc QueryNewTestVariants(QueryNewTestVariantsRequest)
       returns (QueryNewTestVariantsResponse) {};
-
-  // Retrieves test verdicts for a test run. A test run comprises only
-  // the test results from a single invocation and not its included
-  // invocations.
-  //
-  // Useful to incrementally ingest test results for an export root as its
-  // individual constituent invocations finalize, in conjunction with
-  // the invocations-ready-for-export pub/sub.
-  //
-  // Compared to the ListTestResults RPC, this RPC ensures all results
-  // for a test variant are returned together, which is useful when
-  // ingesting results into analyses that treat retried test results
-  // in a given test run differently to the first retry.
-  //
-  // To use, the caller must have `resultdb.testResults.list` permission
-  // on the queried invocation.
-  rpc QueryRunTestVerdicts(QueryRunTestVerdictsRequest)
-      returns (QueryRunTestVerdictsResponse) {};
-
-  // Retrieves test verdicts from an invocation, recursively.
-  // Supports invocation inclusions.
-  // TODO(meiring): Update guidance usage to prefer QueryTestVerdicts
-  // for use cases where staleness is acceptable once we stablise that RPC.
-  rpc QueryTestVariants(QueryTestVariantsRequest)
-      returns (QueryTestVariantsResponse) {};
-
-  // Retrieves test variants from a single invocation, matching the specified
-  // test IDs and hashes.
-  rpc BatchGetTestVariants(BatchGetTestVariantsRequest)
-      returns (BatchGetTestVariantsResponse) {};
 
   // Retrieves test metadata from a LUCI project, matching the predicate.
   rpc QueryTestMetadata(QueryTestMetadataRequest)
@@ -161,27 +117,17 @@ service ResultDB {
   rpc QueryInstruction(QueryInstructionRequest)
       returns (QueryInstructionResponse) {};
 
-  // UNSTABLE (until launched): This RPC is in development and API may change
-  // without notice.
-  //
   // Retrieves test aggregations for a single root invocation.
-  //
-  // Unlike QueryTestResults and QueryTestVariants which are guaranteed to read
-  // all test results uploaded to Recorder service up to the time of query, this
-  // RPC only guarantees eventual consistency (i.e. there may be a lag). Once an
-  // invocation is finalized, data is guaranteed to be consistent.
   rpc QueryTestAggregations(QueryTestAggregationsRequest)
       returns (QueryTestAggregationsResponse) {};
 
-  // UNSTABLE (until launched): This RPC is in development and API may change
-  // without notice. Retrieves test verdicts for a single root invocation.
-  //
-  // Unlike QueryTestResults and QueryTestVariants which are guaranteed to read
-  // all test results uploaded to Recorder service up to the time of query, this
-  // RPC only guarantees eventual consistency (i.e. there may be a lag). Once an
-  // invocation is finalized, data is guaranteed to be consistent.
+  // Retrieves test verdicts for a single root invocation.
   rpc QueryTestVerdicts(QueryTestVerdictsRequest)
       returns (QueryTestVerdictsResponse) {};
+
+  // Retrieves specified test verdicts from a given root invocation.
+  rpc BatchGetTestVerdicts(BatchGetTestVerdictsRequest)
+      returns (BatchGetTestVerdictsResponse) {};
 
   // == Artifacts =============================================================
 
@@ -248,6 +194,49 @@ service ResultDB {
   // variant_union_hash and artifact_id.
   rpc QueryInvocationVariantArtifacts(QueryInvocationVariantArtifactsRequest)
       returns (QueryInvocationVariantArtifactsResponse) {}
+
+  // == Invocations ============================================================
+  // Retrieves an invocation.
+  //
+  // DEPRECATED: Use root invocations/work units, and GetRootInvocation/GetWorkUnit
+  // instead.
+  rpc GetInvocation(GetInvocationRequest) returns (Invocation) {};
+
+  // Retrieve names of all legacy invocation roots for a given invocation.
+  //
+  // DEPRECATED: Use root invocations. Then the root invocation of any
+  // work unit will always be known.
+  rpc QueryRootInvocationNames(QueryRootInvocationNamesRequest)
+      returns (QueryRootInvocationNamesResponse) {};
+
+  // Retrieves test verdicts for a test run. A test run comprises only
+  // the test results from a single invocation and not its included
+  // invocations.
+  //
+  // DEPRECATED: Use root invocations and the test results pub/sub instead.
+  rpc QueryRunTestVerdicts(QueryRunTestVerdictsRequest)
+      returns (QueryRunTestVerdictsResponse) {};
+
+  // Retrieves test verdicts from an invocation, recursively.
+  // Supports invocation inclusions.
+  //
+  // DEPRECATED: Use root invocations and QueryTestVerdicts instead.
+  rpc QueryTestVariants(QueryTestVariantsRequest)
+      returns (QueryTestVariantsResponse) {};
+
+  // Retrieves test variants from a single invocation, matching the specified
+  // test IDs and hashes.
+  // DEPRECATED: Use root invocations and BatchGetTestVerdicts instead.
+  rpc BatchGetTestVariants(BatchGetTestVariantsRequest)
+      returns (BatchGetTestVariantsResponse) {};
+
+  // Retrieves the test result statistics of an invocation.
+  // Currently supports total number of test results belong to the invocation,
+  // directly and indirectly.
+  //
+  // DEPRECATED: Use QueryTestAggregations instead.
+  rpc QueryTestResultStatistics(QueryTestResultStatisticsRequest)
+      returns (QueryTestResultStatisticsResponse) {};
 }
 
 // A request message for GetInvocation RPC.
@@ -612,13 +601,23 @@ message CompareArtifactLinesRequest {
   // Required. The name of the artifact from a failing test result to be
   // analyzed. Format:
   // "invocations/{INVOCATION_ID}/tests/{URL_ESCAPED_TEST_ID}/results/{RESULT_ID}/artifacts/{ARTIFACT_ID}".
+  //
+  // Note that this is typically used for a failing test artifact, but
+  // this is not a requirement, any artifact can be used here.  The
+  // failing vs comparison names are used to improve the readability
+  // of the documentation only.
   string name = 1 [(google.api.field_behavior) = REQUIRED];
 
-  // Required. A list of names of passing test results to compare against.
+  // Required exactly one of `passing_results` or`artifacts` must be specified (not both).
+  // A list of names of passing test results to compare against.
   // These should be for the same test_id and variant_hash as the failing
   // result. The names are in the ResultDB test result name format, as returned
   // by the TestHistory.QueryRecentPasses RPC.
-  repeated string passing_results = 2 [(google.api.field_behavior) = REQUIRED];
+  repeated string passing_results = 2;
+
+  // Required exactly one of `passing_results` or`artifacts` must be specified (not both).
+  // A list of artifact names to compare against.
+  repeated string artifacts = 6;
 
   // Optional. The view to control which fields are returned in the response.
   View view = 3;
@@ -660,8 +659,8 @@ message CompareArtifactLinesResponse {
   }
 
   // Contiguous ranges in the requested artifact that do not appear in the
-  // corresponding artifacts from the provided passing test results.
-  // The ranges are sorted in ascending order by their starting position.
+  // corresponding artifacts from the provided passing test results or comparison
+  // artifacts. The ranges are sorted in ascending order by their starting position.
   repeated FailureOnlyRange failure_only_ranges = 1;
 
   // A token, which can be sent as `page_token` to retrieve the next page.
@@ -669,13 +668,17 @@ message CompareArtifactLinesResponse {
   // request.
   string next_page_token = 2;
 
-  // The names of the actual artifacts from passing results that were used
-  // for the comparison.  There may be fewer than passing_results from the
-  // request if the caller did not have permission to some results, or some
-  // results did not contain a corresponding artifact.
-  // Note that if there are no names in this field then no comparison was
-  // performed.
-  repeated string used_passing_artifacts = 3;
+  // DEPRECATED: Use `artifacts` instead.  This field is now empty, but left
+  //present temporarily for code compatibility.
+  repeated string used_passing_artifacts = 3 [deprecated = true];
+
+  // The names of the artifacts that were used for the comparison (either from
+  // passing results or from the artifacts field).
+  // There may be fewer than the artifacts/passing_results from the request if
+  // the caller did not have permission to some artifacts, or some results did
+  // not contain a corresponding artifact.
+  // Note that if this field is empty then no comparison was performed.
+  repeated string artifacts = 4;
 }
 
 // A request message for QueryTestVariants RPC.
@@ -738,17 +741,10 @@ message QueryTestVariantsRequest {
   //
   // See https://google.aip.dev/132 for syntax.
   //
-  // For performance reasons, only two sort orders are supported:
-  // - verdict status v1 ascending (order is UNEXPECTED, UNEXPECTEDLY_SKIPPED,
-  //   FLAKY, EXONERATED, EXPECTED).
-  //   This is the default. It can be explicitly requested by "status" or
-  //   "status asc".
-  // - effective verdict status v2 ascending (by verdict status v2 including any
-  // status overrides,
-  //   order is FAILED, EXECUTION_ERRORED, PRECLUDED, FLAKY, EXONERATED, SKIPPED
-  //   & PASSED). It can be requested by "status_v2_effective" or
-  //   "status_v2_effective asc" where status_v2_effective is a virtual field
-  //   representing the above sort order.
+  // The only supported sort order is "status_v2_effective", which is also the
+  // default. It sorts by verdict status v2 including any status overrides,
+  // ordering results by FAILED, EXECUTION_ERRORED, PRECLUDED, FLAKY, EXONERATED,
+  // (SKIPPED & PASSED).
   string order_by = 9;
 
   // An AIP-160 style filter to select test variants to return.
@@ -913,6 +909,61 @@ message BatchGetTestVariantsResponse {
   // different sources tested in an invocation, so deduplicating them here
   // reduces response size.
   map<string, Sources> sources = 2;
+}
+
+// A request message for BatchGetTestVerdicts RPC.
+//
+// This RPC retrieves verdicts corresponding to a specified list
+// of tests.
+message BatchGetTestVerdictsRequest {
+  // Name of the root invocation that the test variants are in, see
+  // RootInvocation.name.
+  string parent = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // NominatedTest represents a test to query the verdict for.
+  // Either test_id_structured or test_id_flat should be specified.
+  message NominatedTest {
+    oneof test {
+      // Option 1: Structured test identifier.
+      //
+      // See the comment on TestResult.test_id_structured for full documentation.
+      TestIdentifier test_id_structured = 1;
+
+      // Option 2: Flat test identifier.
+      FlatTestIdentifier test_id_flat = 2;
+    }
+  }
+
+  // A list of tests to query.
+  //
+  // Size is limited to 500 for TEST_VERDICT_VIEW_BASIC and 50 for
+  // TEST_VERDICT_VIEW_FULL. Any request for more than this number of tests
+  // will return an error.
+  //
+  // This list may contain duplicates. (If so, the response will contain
+  // duplicates.)
+  repeated NominatedTest tests = 2;
+
+  // The set of test verdict fields to return.
+  // The default is TEST_VERDICT_VIEW_BASIC.
+  TestVerdictView view = 3;
+}
+
+// A response message for BatchGetTestVerdicts RPC.
+message BatchGetTestVerdictsResponse {
+  // Test verdicts matching the requests.
+  //
+  // Verdicts in this list correspond 1:1 with those in the request,
+  // i.e. test_variants[i] in the request will correspond to test_verdicts[i]
+  // in the response.
+  //
+  // In the event that no results exist for one of the tests requested, an
+  // empty TestVerdict will be returned in its place with only the test information
+  // specified in the request and the status STATUS_UNSPECIFIED.
+  //
+  // Each verdict has its test results and exonerations truncated to a total
+  // size of 2 MB or 500 test results, whichever is less.
+  repeated TestVerdict test_verdicts = 1;
 }
 
 // A request message for QueryTestMetadata RPC.
@@ -1387,17 +1438,21 @@ message QueryTestAggregationsRequest {
   // - `id.level, id.id` (default)
   // - `id.level, ui_priority desc, id.id`
   //
-  // Where `id.id` sorts by the lexicographical order of the test identifier prefix,
-  // i.e. (module_name, module_scheme, module_variant, coarse_name, fine_name).
+  // Where
+  // - `id.id` sorts by the lexicographical order of the test identifier prefix,
+  //   i.e. (module_name, module_scheme, module_variant, coarse_name, fine_name).
+  // - `ui_priority` is an opaque priority heuristic designed for LUCI UI use only and
+  //   is subject to change.
   //
   // For queries that filter to one level of aggregations, the `id.level` is
   // implicit and can be omitted.
   string order_by = 3;
 
   // The maximum number of items to return. The service may return fewer than
-  // this value.
-  // If unspecified, at most 1000 items will be returned.
-  // The maximum value is 10000; values above 10000 will be coerced to 10000.
+  // this value (including zero items), even if not at the end of the collection.
+  //
+  // If unspecified, at most 1_000 items will be returned.
+  // The maximum value is 10_000; values above 10_000 will be coerced to 10_000.
   int32 page_size = 4;
 
   // A page token, received from a previous `QueryTestAggregations` call.
@@ -1427,34 +1482,50 @@ message QueryTestAggregationsResponse {
 }
 
 // A request message for QueryTestVerdicts RPC.
-// Next ID: 5.
+// Next ID: 7.
 message QueryTestVerdictsRequest {
-  // The root invocation to retrieve test verdicts for.
-  // Format: invocations/{INVOCATION_ID}.
-  // N.B. Specifying an invocation that is not an export root will yield an
-  // INVALID_ARGUMENT error.
-  string invocation = 1;
+  // The name of the root invocation to retrieve test variants from, see RootInvocation.name.
+  string parent = 1 [ (google.api.field_behavior) = REQUIRED ];
 
-  // The test prefix for which to return aggregates.
-  //
-  // The test prefix may have:
-  // - No fields set, to return all aggregates in the invocation.
-  // - Only module set, to return all aggregates within a module.
-  // - Module and coarse name set, to return aggregates with a coarse-level
-  // aggregation.
-  // - Module, coarse name and fine name set, to return aggregates within a
-  // fine-level aggregation.
-  //
-  // The test prefix should not be more precise than the requested
-  // aggregation_level. For example, if asking for a coarse-level aggregation,
-  // do not include a fine name in the test prefix filter.
-  TestIdentifierPrefix test_prefix_filter = 2;
+  // The predicate to filter test verdicts.
+  TestVerdictPredicate predicate = 2;
 
-  // The maximum number of items to return. The service may return fewer than
-  // this value.
-  // If unspecified, at most 1000 items will be returned.
-  // The maximum value is 10000; values above 10000 will be coerced to 10000.
-  int32 page_size = 3;
+  // The order to sort test verdicts by.
+  //
+  // Refer to https://google.aip.dev/132#ordering for syntax.
+  //
+  // The sort orders that can be requested are:
+  // - `test_id_structured` (test ID order)
+  // - `ui_priority, test_id_structured` (UI priority, then test ID order)
+  // - `ui_priority` (UI priority, then arbitrary system-preferred order)
+  //
+  // Where:
+  // - `test_id_structured` sorts by the lexicographical order of the test
+  //   identifier, i.e. (module_name, module_scheme, module_variant,
+  //   coarse_name, fine_name), and
+  // - `ui_priority` is an opaque priority heuristic designed for LUCI UI use
+  //   and is subject to change.
+  //
+  // If you do not require a particular ordering, it is best to leave this
+  // field unspecified. Results will be returned in the natural order of the
+  // underlying table, which is faster (usually substantially) than any
+  // specified order.
+  string order_by = 3;
+
+  // The set of test verdict fields to return.
+  // The default is TEST_VERDICT_VIEW_BASIC.
+  TestVerdictView view = 7;
+
+  // For result limit, if support added in future. Currently the implementation
+  // applies a standard limit of 500 results or 2 MiB per verdict, whichever is less.
+  reserved 4; reserved "result_limit";
+
+  // The maximum number of verdicts to return. The service may return fewer than
+  // this value (including zero verdicts), even if not at the end of the collection.
+  //
+  // If unspecified, at most 1_000 verdicts will be returned.
+  // The maximum value is 10_000; values above 10_000 will be coerced to 10_000.
+  int32 page_size = 5;
 
   // A page token, received from a previous `QueryTestVerdicts` call.
   // Provide this to retrieve the subsequent page.
@@ -1462,7 +1533,7 @@ message QueryTestVerdictsRequest {
   // When paginating, all other parameters provided to
   // `QueryTestVerdictsRequest` must match the call that provided the page
   // token.
-  string page_token = 4;
+  string page_token = 6;
 }
 
 // A response message for QueryTestVerdicts RPC.
