@@ -13,6 +13,10 @@ cipd ensure -log-level warning -root "${tempdir}" -ensure-file - <<EOF
 EOF
 go="${tempdir}/bin/go"
 
+echo "Extracting Go version from go.mod..."
+original_go_version=$(grep -E "^go " go.mod | awk '{print $2}')
+echo "Found Go version: $original_go_version in go.mod"
+
 # Only automatically update luci-go (and any of its transitive dependencies).
 # It's important to stay on an up-to-date version of luci-go to maintain
 # compatibility with LUCI services.
@@ -22,6 +26,13 @@ go="${tempdir}/bin/go"
 "$go" get go.chromium.org/luci
 "$go" mod tidy
 "$go" mod vendor
+
+# Revert any updates to the go version in go.mod. This script should not update
+# the go version, even if the new version of luci-go requires it, because the Go
+# version available in infra may be older than the version that luci-go
+# requires. This may result in presubmit failures on the generated CL.
+echo "Resetting Go version to $original_go_version"
+"$go" mod edit -go="$original_go_version"
 
 # The run_script.py recipe sets this environment variable to allow scripts to
 # set their own commit messages.
