@@ -1,6 +1,6 @@
 module go.fuchsia.dev/infra
 
-go 1.24.2
+go 1.26.1
 
 require (
 	cloud.google.com/go/bigquery v1.72.0
@@ -18,7 +18,7 @@ require (
 	github.com/gorhill/cronexpr v0.0.0-20180427100037-88b0669f7d75
 	github.com/maruel/subcommands v1.1.1
 	github.com/texttheater/golang-levenshtein v1.0.1
-	go.chromium.org/luci v0.0.0-20260227234715-dd6fa2d4d8f1
+	go.chromium.org/luci v0.0.0-20260401144702-26d65f1f7431
 	golang.org/x/exp v0.0.0-20251125195548-87e1e737ad39
 	golang.org/x/sync v0.18.0
 	google.golang.org/api v0.256.0
