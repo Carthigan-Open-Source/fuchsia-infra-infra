@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"cloud.google.com/go/bigquery"
+	"go.chromium.org/luci/auth"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
 )
 
 const (
@@ -26,11 +28,17 @@ var queryTemplate string
 
 // queryLatestTestDurations runs a BigQuery query to obtain recent test duration
 // data.
-func queryLatestTestDurations(ctx context.Context, luciProject string, dataWindowDays int) ([]test, error) {
+func queryLatestTestDurations(ctx context.Context, luciProject string, dataWindowDays int, authOpts auth.Options) ([]test, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
-	client, err := bigquery.NewClient(ctx, cloudProject)
+	authenticator := auth.NewAuthenticator(ctx, auth.OptionalLogin, authOpts)
+	tokenSource, err := authenticator.TokenSource()
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := bigquery.NewClient(ctx, cloudProject, option.WithTokenSource(tokenSource))
 	if err != nil {
 		return nil, err
 	}

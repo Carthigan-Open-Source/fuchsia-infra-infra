@@ -155,7 +155,7 @@ func (c *runCmd) main(ctx context.Context) error {
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	rows, err := queryLatestTestDurations(fetchCtx, c.luciProject, c.dataWindowDays)
+	rows, err := queryLatestTestDurations(fetchCtx, c.luciProject, c.dataWindowDays, c.parsedAuthOpts)
 	if err != nil {
 		return err
 	}
