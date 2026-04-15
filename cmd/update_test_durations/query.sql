@@ -21,15 +21,7 @@ WITH
         invocation.id LIKE 'build-%', CAST(SUBSTR(invocation.id, 7) AS INT64), NULL)
         AS buildid,
       *
-    FROM
-      (
-        SELECT * FROM `luci-analysis.fuchsia.test_results`
-        WHERE (
-          (JSON_VALUE(variant, '$.bucket') LIKE '%ci'
-          OR JSON_VALUE(variant, '$.bucket') LIKE '%try')
-          AND JSON_VALUE(variant, '$.bucket') NOT LIKE '%release%'
-        )
-      )
+    FROM `luci-analysis.fuchsia.test_results`
     WHERE partition_time > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @data_window_days DAY)
     -- Including only tests with `gn_label` set ensures that we ignore
     -- tefmocheck tests as well as test cases, whose durations we don't care
@@ -40,6 +32,8 @@ WITH
     SELECT *
     FROM `cr-buildbucket.fuchsia.builds`
     WHERE builder.project = @project
+      AND (builder.bucket LIKE '%ci' OR builder.bucket LIKE '%try')
+      AND builder.bucket NOT LIKE '%release%'
   ),
   test_durations AS (
     (
