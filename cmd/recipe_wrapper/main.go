@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -33,9 +34,14 @@ type environment struct {
 	buildProto *buildbucketpb.Build
 }
 
+type maybeInfraError interface {
+	error
+	IsInfraFailure() bool
+}
+
 // outputBuildSummary outputs error details to the current build's
 // summary_markdown in case of failure.
-func outputBuildSummary(ctx context.Context, buildErr error) error {
+func outputBuildSummary(ctx context.Context, build *buildbucketpb.Build, buildErr error) error {
 	bootstrap, err := bootstrap.Get()
 	if err != nil {
 		return err
@@ -49,19 +55,23 @@ func outputBuildSummary(ctx context.Context, buildErr error) error {
 		return err
 	}
 	defer stream.Close()
-	build := &buildbucketpb.Build{}
-	build.SummaryMarkdown = buildErr.Error()
+	outBuild := &buildbucketpb.Build{
+		Id: build.Id,
+	}
+	outBuild.SummaryMarkdown = buildErr.Error()
 	// Check if the returned error declares whether or not it's an infra
 	// failure. If it doesn't declare one way or the other, we'll assume that it
 	// is an infra failure.
-	var maybeInfraErr interface{ IsInfraFailure() bool }
-	if errors.As(buildErr, &maybeInfraErr) && !maybeInfraErr.IsInfraFailure() {
-		build.Status = buildbucketpb.Status_FAILURE
+	if maybeInfraErr, ok := errors.AsType[maybeInfraError](buildErr); ok && !maybeInfraErr.IsInfraFailure() {
+		outBuild.Status = buildbucketpb.Status_FAILURE
 	} else {
-		build.Status = buildbucketpb.Status_INFRA_FAILURE
+		outBuild.Status = buildbucketpb.Status_INFRA_FAILURE
+	}
+	outBuild.Output = &buildbucketpb.Build_Output{
+		Status: outBuild.Status,
 	}
 
-	outputData, err := proto.Marshal(build)
+	outputData, err := proto.Marshal(outBuild)
 	if err != nil {
 		return fmt.Errorf("failed to marshal output build.proto: %w", err)
 	}
@@ -81,9 +91,18 @@ func initEnvironment(ctx context.Context) (*environment, func(), error) {
 		return nil, nil, err
 	}
 
-	exe, build, err := recipes.SetUp(ctx, recipesDir)
+	data, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		if outputErr := outputBuildSummary(ctx, err); outputErr != nil {
+		return nil, nil, fmt.Errorf("failed to read build.proto from stdin: %w", err)
+	}
+	build := &buildbucketpb.Build{}
+	if err := proto.Unmarshal(data, build); err != nil {
+		return nil, nil, fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
+	}
+
+	exe, err := recipes.SetUp(ctx, build, recipesDir)
+	if err != nil {
+		if outputErr := outputBuildSummary(ctx, build, err); outputErr != nil {
 			logging.Errorf(ctx, "Failed to output build summary after recipe setup failed: %s", outputErr)
 		}
 		return nil, nil, err

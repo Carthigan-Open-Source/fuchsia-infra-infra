@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -92,35 +91,27 @@ func (r *Repo) LuciexeCommand() ([]string, error) {
 // downloads that version of the recipes. It returns a `RecipesExe` that can be
 // used to run the recipes (whether they were downloaded from CAS or from Git)
 // as a luciexe, along with the deserialized build.proto.
-func SetUp(ctx context.Context, recipesDir string) (Checkout, *buildbucketpb.Build, error) {
-	data, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read build.proto from stdin: %w", err)
-	}
-	build := &buildbucketpb.Build{}
-	if err := proto.Unmarshal(data, build); err != nil {
-		return nil, nil, fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
-	}
+func SetUp(ctx context.Context, build *buildbucketpb.Build, recipesDir string) (Checkout, error) {
 	if err := git.EnsureGitilesCommit(ctx, build); err != nil {
-		return nil, nil, fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
+		return nil, fmt.Errorf("failed to ensure that build has a gitiles commit: %w", err)
 	}
 	integrationDir, err := git.CheckoutIntegration(ctx, build)
 	defer os.RemoveAll(integrationDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := resolveBuildProperties(ctx, integrationDir, build); err != nil {
-		return nil, nil, fmt.Errorf("failed to resolve the build properties: %w", err)
+		return nil, fmt.Errorf("failed to resolve the build properties: %w", err)
 	}
 	b, err := json.MarshalIndent(build.Input.Properties, "", "  ")
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to marshal build input properties: %w", err)
+		return nil, fmt.Errorf("failed to marshal build input properties: %w", err)
 	}
 	// TODO(fxbug.dev/83858): Stop setting this env var once once we no longer
 	// need to support running recipes from release branches where python3
 	// wasn't the default.
 	if err := os.Setenv("RECIPES_USE_PY3", "true"); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// TODO(fxbug.dev/72956): Emit the build properties to a separate output log
 	// once it's possible for recipe_wrapper to emit build.proto to the same
@@ -128,9 +119,9 @@ func SetUp(ctx context.Context, recipesDir string) (Checkout, *buildbucketpb.Bui
 	logging.Infof(ctx, "Resolved input properties: %s", string(b))
 	exe, err := downloadRecipes(ctx, build, integrationDir, recipesDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return exe, build, nil
+	return exe, nil
 }
 
 // resolveBuildProperties resolves the build input properties to use by reading

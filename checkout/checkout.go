@@ -31,21 +31,47 @@ func Checkout(ctx context.Context, input *buildbucketpb.Build_Input, repoURL url
 		return err
 	}
 
-	var stderrBuf strings.Builder
-	stderrWriter := io.MultiWriter(os.Stderr, &stderrBuf)
+	var outputBuf strings.Builder
+	outputWriter := io.MultiWriter(os.Stderr, &outputBuf)
 	// Write everything to stderr. luciexe expects the stdout of the
-	// recipe_bootstrap tool to be a proto.
-	executor := execution.NewExecutor(os.Stderr, stderrWriter, dir)
+	// recipe_wrapper tool to be a proto.
+	executor := execution.NewExecutor(outputWriter, outputWriter, dir)
 	if err := strat.Checkout(ctx, executor); err != nil {
-		// When git fails it usually emits a "fatal" log in the last line of
-		// stderr. Make a best effort at parsing out that line and including it in
-		// the error message.
-		lines := strings.Split(strings.TrimSpace(stderrBuf.String()), "\n")
-		lastLine := lines[len(lines)-1]
-		if strings.HasPrefix(lastLine, gitFatalLogPrefix) {
-			return fmt.Errorf("%s. Original error: %w", strings.TrimPrefix(lastLine, gitFatalLogPrefix), err)
-		}
-		return err
+		return parseGitError(err, outputBuf.String())
 	}
 	return nil
+}
+
+type mergeConflictError struct {
+	error
+}
+
+func (e mergeConflictError) IsInfraFailure() bool {
+	return false
+}
+
+func parseGitError(err error, stderr string) error {
+	if strings.Contains(stderr, "CONFLICT") {
+		var conflictLines []string
+		for line := range strings.SplitSeq(stderr, "\n") {
+			if strings.Contains(line, "CONFLICT") {
+				conflictLines = append(conflictLines, line)
+			}
+		}
+		if len(conflictLines) > 0 {
+			return mergeConflictError{error: fmt.Errorf("merge conflict during rebase:\n\n```\n%s\n```\n\nOriginal error: %w", strings.Join(conflictLines, "\n"), err)}
+		}
+	}
+
+	// When git fails it usually emits a "fatal" log in the last line of stderr.
+	// Make a best effort at parsing out that line and including it in the error
+	// message.
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	if len(lines) > 0 {
+		lastLine := lines[len(lines)-1]
+		if after, ok := strings.CutPrefix(lastLine, gitFatalLogPrefix); ok {
+			return fmt.Errorf("%s. Original error: %w", after, err)
+		}
+	}
+	return err
 }
