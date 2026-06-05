@@ -52,9 +52,11 @@ func (c *createBlankDiskRun) main(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("unable to fetch VM metadata: %w", err)
 	}
-	diskName := fmt.Sprintf("temp-disk-%s", vmDetails.InstanceName)
-	err = createBlankDisk(ctx, vmDetails.ProjectID, vmDetails.Zone, diskName, 400)
+	diskName, err := getDiskName(vmDetails.Zone, vmDetails.InstanceName)
 	if err != nil {
+		return fmt.Errorf("unable to get disk name: %w", err)
+	}
+	if err := createBlankDisk(ctx, *vmDetails, 400, diskName); err != nil {
 		return fmt.Errorf("failed to create a blank disk: %w", err)
 	}
 	return nil

@@ -21,6 +21,9 @@ func getApplication() *subcommands.DefaultApplication {
 		Name:  "gce_shared_cache",
 		Title: "Client for performing GCE operations for zone level caching",
 		Commands: []*subcommands.Command{
+			cmdPrepareForCleanBuild(),
+			cmdCleanup(),
+			cmdAttachDisk(),
 			cmdCreateBlankDisk(),
 			versioncli.CmdVersion(version),
 			subcommands.CmdHelp,
