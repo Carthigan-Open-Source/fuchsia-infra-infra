@@ -48,24 +48,25 @@ func (c *cleanupRun) Run(a subcommands.Application, args []string, env subcomman
 }
 
 func (c *cleanupRun) main(ctx context.Context) error {
-	if err := runUnmountBinary(ctx); err != nil {
+	if err := unmountCache(ctx); err != nil {
 		logging.Errorf(ctx, "Failed to unmount the disk: %v.", err)
 	}
 	vmDetails, err := getVMDetails(ctx)
 	if err != nil {
 		return fmt.Errorf("unable to fetch VM metadata: %w", err)
 	}
-	diskName, err := getDiskName(vmDetails.Zone, vmDetails.InstanceName)
+	diskName, err := getCurrentDiskName()
 	if err != nil {
 		return fmt.Errorf("unable to get disk name: %w", err)
 	}
+
 	if err = detachDisk(ctx, *vmDetails, diskName); err != nil {
 		return fmt.Errorf("unable to detach the disk: %w", err)
 	}
 	if err = deleteDisk(ctx, *vmDetails, diskName); err != nil {
 		return fmt.Errorf("unable to delete the disk: %w", err)
 	}
-	logging.Infof(ctx, "Disk %s cleaned up successfully.", diskName)
 
+	logging.Infof(ctx, "Disk %s cleaned up successfully.", diskName)
 	return nil
 }

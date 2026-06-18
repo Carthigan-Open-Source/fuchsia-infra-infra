@@ -6,11 +6,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base32"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
 	"cloud.google.com/go/compute/metadata"
 	"go.chromium.org/luci/common/logging"
+	"google.golang.org/api/iterator"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -105,29 +109,48 @@ func getRealProjectID(ctx context.Context) (string, error) {
 	return projectID, nil
 }
 
-// getDiskName returns the disk name for the given zone and instance name.
-func getDiskName(zone, instanceName string) (string, error) {
+// getNewDiskName generates a unique disk name and writes it to a file.
+func getNewDiskName(zone, instanceName string) (string, error) {
 	_, after, found := strings.Cut(instanceName, zone+"-")
 	if !found {
 		return "", fmt.Errorf("zone %s not found in instance name %s", zone, instanceName)
 	}
-	return fmt.Sprintf("temp-disk-%s", after), nil
+	diskName := fmt.Sprintf("cache-disk-%s-%d", after, time.Now().Unix())
+	if err := os.WriteFile("gce_disk_manager_disk_name.txt", []byte(diskName), 0644); err != nil {
+		return "", fmt.Errorf("failed to save disk name: %w", err)
+	}
+	return diskName, nil
+}
+
+// getCurrentDiskName reads the disk name from the file.
+func getCurrentDiskName() (string, error) {
+	data, err := os.ReadFile("gce_disk_manager_disk_name.txt")
+	if err != nil {
+		return "", fmt.Errorf("failed to read disk name file: %w", err)
+	}
+	return strings.TrimSpace(string(data)), nil
 }
 
 // createBlankDisk creates a blank zonal disk with the given disk name.
-func createBlankDisk(ctx context.Context, vmDetails VMDetails, sizeGb int64, diskName string) error {
+func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string, sizeGb int64) (string, error) {
 	disksClient, err := compute.NewDisksRESTClient(ctx)
 	if err != nil {
-		return fmt.Errorf("NewDisksRESTClient: %w", err)
+		return "", fmt.Errorf("unable to create a new disks rest client: %w", err)
 	}
 	defer disksClient.Close()
 
+	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/pd-ssd", vmDetails.ProjectID, vmDetails.Zone)
+	baseCheckoutTime := strconv.FormatInt(time.Now().Unix(), 10)
+
 	// Define a blank disk (no sourceImage or sourceSnapshot)
 	disk := &computepb.Disk{
-		Name:   proto.String(diskName),
-		Zone:   proto.String(vmDetails.Zone),
-		Type:   proto.String(fmt.Sprintf("zones/%s/diskTypes/pd-balanced", vmDetails.Zone)),
-		SizeGb: proto.Int64(sizeGb),
+		Name:   &diskName,
+		Zone:   &vmDetails.Zone,
+		Type:   &diskTypeURI,
+		SizeGb: &sizeGb,
+		Labels: map[string]string{
+			"base_checkout_time": baseCheckoutTime,
+		},
 	}
 	req := &computepb.InsertDiskRequest{
 		Project:      vmDetails.ProjectID,
@@ -137,14 +160,14 @@ func createBlankDisk(ctx context.Context, vmDetails VMDetails, sizeGb int64, dis
 
 	op, err := disksClient.Insert(ctx, req)
 	if err != nil {
-		return fmt.Errorf("unable to create a blank disk: %w", err)
+		return "", fmt.Errorf("unable to create a blank disk: %w", err)
 	}
 	if err = op.Wait(ctx); err != nil {
-		return fmt.Errorf("unable to wait for the operation: %w", err)
+		return "", fmt.Errorf("unable to wait for the operation: %w", err)
 	}
 
 	logging.Infof(ctx, "Blank disk %s created. Ready for file copy.", diskName)
-	return nil
+	return baseCheckoutTime, nil
 }
 
 // attachDisk attaches a disk to the VM and waits for the device to be available.
@@ -164,7 +187,7 @@ func attachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 func attachDiskToInstance(ctx context.Context, vmDetails VMDetails, diskName string) error {
 	instancesClient, err := compute.NewInstancesRESTClient(ctx)
 	if err != nil {
-		return fmt.Errorf("NewInstancesRESTClient: %w", err)
+		return fmt.Errorf("unable to create a new instances rest client: %w", err)
 	}
 	defer instancesClient.Close()
 
@@ -227,7 +250,7 @@ func waitForDevice(ctx context.Context, devicePath string, timeout time.Duration
 func detachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error {
 	instancesClient, err := compute.NewInstancesRESTClient(ctx)
 	if err != nil {
-		return fmt.Errorf("NewInstancesRESTClient: %w", err)
+		return fmt.Errorf("unable to create a new instances rest client: %w", err)
 	}
 	defer instancesClient.Close()
 
@@ -256,7 +279,7 @@ func detachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 func deleteDisk(ctx context.Context, vmDetails VMDetails, diskName string) error {
 	disksClient, err := compute.NewDisksRESTClient(ctx)
 	if err != nil {
-		return fmt.Errorf("NewDisksRESTClient: %w", err)
+		return fmt.Errorf("unable to create a new disks rest client: %w", err)
 	}
 	defer disksClient.Close()
 
@@ -278,8 +301,32 @@ func deleteDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 	return nil
 }
 
-func runMountCacheBinary(ctx context.Context) error {
-	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--logtostderr")
+func createSnapshotBuilderLabel(builderName string) string {
+	return createHash(builderName)
+}
+
+func createSnapshotName(builderName string) string {
+	return "internal-" + createHash(builderName+strconv.FormatInt(time.Now().Unix(), 10))
+}
+
+func createHash(input string) string {
+	// 1. Compute SHA-256 (32 bytes)
+	hash := sha256.Sum256([]byte(input))
+
+	// 2. Create an encoder without padding
+	// base32.StdEncoding uses A-Z and 2-7
+	// WithPadding(base32.NoPadding) returns a new Encoding object
+	encoder := base32.StdEncoding.WithPadding(base32.NoPadding)
+
+	// 3. Encode the hash
+	base32Hash := encoder.EncodeToString(hash[:])
+
+	// 4. Convert the encoded string to lowercase
+	return strings.ToLower(base32Hash)
+}
+
+func mountCleanCache(ctx context.Context, diskName string) error {
+	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--disk_name", diskName, "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("failed to run shared_cache binary successfully: %w\n%s", err, out)
@@ -288,7 +335,17 @@ func runMountCacheBinary(ctx context.Context) error {
 	return nil
 }
 
-func runUnmountBinary(ctx context.Context) error {
+func mountExistingCacheEntry(ctx context.Context, diskName string) error {
+	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--existing", "--disk_name", diskName, "--logtostderr")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("failed to run shared_cache binary successfully: %w\n%s", err, out)
+	}
+	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
+	return nil
+}
+
+func unmountCache(ctx context.Context) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--unmount", "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -296,4 +353,155 @@ func runUnmountBinary(ctx context.Context) error {
 	}
 	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
 	return nil
+}
+
+// createSnapshotFromDisk captures a disk's state into a zonal Instant Snapshot.
+func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, builderName string) error {
+	instantSnapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("NewInstantSnapshotsRESTClient: %w", err)
+	}
+	defer instantSnapshotsClient.Close()
+
+	disksClient, err := compute.NewDisksRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("NewDisksRESTClient: %w", err)
+	}
+	defer disksClient.Close()
+
+	disk, err := disksClient.Get(ctx, &computepb.GetDiskRequest{
+		Project: vmDetails.ProjectID,
+		Zone:    vmDetails.Zone,
+		Disk:    diskName,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to get disk %s: %w", diskName, err)
+	}
+	baseCheckoutTime := disk.GetLabels()["base_checkout_time"]
+	if baseCheckoutTime == "" {
+		baseCheckoutTime = strconv.FormatInt(time.Now().Unix(), 10)
+	}
+
+	snapshotName := createSnapshotName(builderName)
+	snapshotDesc := fmt.Sprintf("shared GCE cache instant snapshot for builder %s", builderName)
+	sourceDiskURI := fmt.Sprintf("projects/%s/zones/%s/disks/%s", vmDetails.ProjectID, vmDetails.Zone, diskName)
+	req := &computepb.InsertInstantSnapshotRequest{
+		Project: vmDetails.ProjectID,
+		Zone:    vmDetails.Zone,
+		InstantSnapshotResource: &computepb.InstantSnapshot{
+			Name:        &snapshotName,
+			Description: &snapshotDesc,
+			SourceDisk:  &sourceDiskURI,
+			Labels: map[string]string{
+				"builder":            createSnapshotBuilderLabel(builderName),
+				"base_checkout_time": baseCheckoutTime,
+			},
+		},
+	}
+	logging.Infof(ctx, "Creating instant snapshot %s from disk %s...", snapshotName, diskName)
+	op, err := instantSnapshotsClient.Insert(ctx, req)
+	if err != nil {
+		return fmt.Errorf("unable to create instant snapshot: %w", err)
+	}
+	if err = op.Wait(ctx); err != nil {
+		return fmt.Errorf("unable to wait for instant snapshot creation: %w", err)
+	}
+	logging.Infof(ctx, "Instant Snapshot %s successfully created", snapshotName)
+	return nil
+}
+
+// createDiskFromSnapshot provisions a new zonal disk prepopulated with data from an Instant Snapshot.
+func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, snapshotName, baseCheckoutTime string, diskSizeGb int64) error {
+	disksClient, err := compute.NewDisksRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("NewDisksRESTClient: %w", err)
+	}
+	defer disksClient.Close()
+	// Instant Snapshots are zonal resources (unlike standard snapshots which are global)
+	sourceSnapshotURI := fmt.Sprintf("projects/%s/zones/%s/instantSnapshots/%s", vmDetails.ProjectID, vmDetails.Zone, snapshotName)
+	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/pd-ssd", vmDetails.ProjectID, vmDetails.Zone)
+	req := &computepb.InsertDiskRequest{
+		Project: vmDetails.ProjectID,
+		Zone:    vmDetails.Zone,
+		DiskResource: &computepb.Disk{
+			Name:                  &diskName,
+			Type:                  &diskTypeURI,
+			SizeGb:                &diskSizeGb,
+			SourceInstantSnapshot: &sourceSnapshotURI,
+			Labels: map[string]string{
+				"base_checkout_time": baseCheckoutTime,
+			},
+		},
+	}
+	logging.Infof(ctx, "Provisioning disk %s from instant snapshot %s...", diskName, snapshotName)
+	op, err := disksClient.Insert(ctx, req)
+	if err != nil {
+		return fmt.Errorf("unable to insert disk: %w", err)
+	}
+	if err = op.Wait(ctx); err != nil {
+		return fmt.Errorf("unable to wait for disk provisioning: %w", err)
+	}
+	logging.Infof(ctx, "Disk %s successfully created instantly with zero lazy hydration penalty", diskName)
+	return nil
+}
+
+// getLatestInstantSnapshot fetches the newest instant snapshot for the given builder.
+func getLatestInstantSnapshot(ctx context.Context, vmDetails VMDetails, builderName string) (string, string, error) {
+	client, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("NewInstantSnapshotsRESTClient: %w", err)
+	}
+	defer client.Close()
+	// 1. Filter by the label we attached when we created it
+	filter := fmt.Sprintf("labels.builder=\"%s\"", createSnapshotBuilderLabel(builderName))
+
+	req := &computepb.ListInstantSnapshotsRequest{
+		Project: vmDetails.ProjectID,
+		Zone:    vmDetails.Zone,
+		Filter:  &filter,
+	}
+	it := client.List(ctx, req)
+
+	var latestName string
+	var latestTime time.Time
+	var latestBaseTime string
+
+	for {
+		resp, err := it.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("unable to list instant snapshots: %w", err)
+		}
+
+		// InstantSnapshots.CreationTimestamp is a RFC3339 string
+		parsedTime, err := time.Parse(time.RFC3339, resp.GetCreationTimestamp())
+		if err != nil {
+			return "", "", fmt.Errorf("unable to parse instant snapshot creation time, forcing clean build: %w", err)
+		}
+		if parsedTime.After(latestTime) {
+			latestTime = parsedTime
+			latestName = resp.GetName()
+			latestBaseTime = resp.GetLabels()["base_checkout_time"]
+		}
+	}
+
+	if latestName == "" {
+		return "", "", fmt.Errorf("no instant snapshots found for builder %s", builderName)
+	}
+
+	if latestBaseTime != "" {
+		timeInt, err := strconv.ParseInt(latestBaseTime, 10, 64)
+		if err != nil {
+			return "", "", fmt.Errorf("latest snapshot %s has malformed base_checkout_time, forcing clean build", latestName)
+		}
+		if time.Since(time.Unix(timeInt, 0)) > 24*time.Hour {
+			return "", "", fmt.Errorf("latest snapshot %s has base_checkout_time older than 24 hours, forcing clean build", latestName)
+		}
+	} else {
+		return "", "", fmt.Errorf("latest snapshot %s is missing base_checkout_time, forcing clean build", latestName)
+	}
+
+	return latestName, latestBaseTime, nil
 }
