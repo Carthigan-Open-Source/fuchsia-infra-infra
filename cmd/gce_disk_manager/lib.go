@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -504,4 +505,150 @@ func getLatestInstantSnapshot(ctx context.Context, vmDetails VMDetails, builderN
 	}
 
 	return latestName, latestBaseTime, nil
+}
+
+// sortSnapshots sorts slice of InstantSnapshot by CreationTimestamp descending.
+func sortSnapshots(snaps []*computepb.InstantSnapshot) {
+	slices.SortFunc(snaps, func(a, b *computepb.InstantSnapshot) int {
+		// Reverse the arguments for descending order.
+		return compareTimestamps(b.GetCreationTimestamp(), a.GetCreationTimestamp())
+	})
+}
+
+// compareTimestamps compares two RFC3339 timestamps.
+// Returns > 0 if t1 is after t2, < 0 if t1 is before t2, 0 if equal.
+func compareTimestamps(t1, t2 string) int {
+	time1, _ := time.Parse(time.RFC3339, t1)
+	time2, _ := time.Parse(time.RFC3339, t2)
+	// The timestamps should always parse since they are validated in the cleanupZoneSnapshots function.
+	return time1.Compare(time2)
+}
+
+// extractDiskName extracts the disk name from a GCE disk URI.
+func extractDiskName(uri string) string {
+	parts := strings.Split(uri, "/")
+	return parts[len(parts)-1]
+}
+
+// extractZoneName extracts the zone name from a GCE zone URI or key.
+func extractZoneName(uri string) string {
+	parts := strings.Split(uri, "/")
+	return parts[len(parts)-1]
+}
+
+func cleanupProjectAggregated(ctx context.Context, project string, targetZones []string) error {
+	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to create instant snapshots client: %w", err)
+	}
+	defer snapshotsClient.Close()
+
+	filter := "labels.builder:*"
+	req := &computepb.AggregatedListInstantSnapshotsRequest{
+		Project: project,
+		Filter:  &filter,
+	}
+
+	it := snapshotsClient.AggregatedList(ctx, req)
+
+	for {
+		pair, err := it.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("failed to list aggregated instant snapshots: %w", err)
+		}
+
+		zoneName := extractZoneName(pair.Key)
+		if zoneName == "" {
+			continue
+		}
+
+		// Filter by target zones if provided
+		if len(targetZones) > 0 && !slices.Contains(targetZones, zoneName) {
+			continue
+		}
+
+		snapshots := pair.Value.InstantSnapshots
+		if len(snapshots) == 0 {
+			continue
+		}
+
+		logging.Infof(ctx, "Found %d snapshots in zone %s", len(snapshots), zoneName)
+		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots); err != nil {
+			logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zoneName, err)
+		}
+	}
+
+	return nil
+}
+
+func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot) error {
+	vmDetails := VMDetails{
+		ProjectID: project,
+		Zone:      zone,
+	}
+
+	// Group snapshots by builder, validating timestamps
+	snapshotsByBuilder := make(map[string][]*computepb.InstantSnapshot)
+	for _, resp := range snapshots {
+		builder := resp.GetLabels()["builder"]
+		if builder != "" {
+			// Validate timestamp
+			_, err := time.Parse(time.RFC3339, resp.GetCreationTimestamp())
+			if err != nil {
+				logging.Errorf(ctx, "Zone %s: Failed to parse creation timestamp %q for snapshot %s: %v. Skipping this snapshot.",
+					zone, resp.GetCreationTimestamp(), resp.GetName(), err)
+				continue
+			}
+			snapshotsByBuilder[builder] = append(snapshotsByBuilder[builder], resp)
+		}
+	}
+
+	// Identify old snapshots and their source disks
+	var disksToDelete []string
+	for builder, snaps := range snapshotsByBuilder {
+		if len(snaps) <= 1 {
+			continue
+		}
+
+		// Sort snapshots by creation timestamp descending.
+		sortSnapshots(snaps)
+
+		logging.Infof(ctx, "Zone %s: Builder %s has %d snapshots. Keeping latest: %s (%s)",
+			zone, builder, len(snaps), snaps[0].GetName(), snaps[0].GetCreationTimestamp())
+
+		// Older snapshots are from index 1 onwards.
+		for _, oldSnap := range snaps[1:] {
+			sourceDiskURI := oldSnap.GetSourceDisk()
+			if sourceDiskURI == "" {
+				logging.Warningf(ctx, "Snapshot %s has no source disk", oldSnap.GetName())
+				continue
+			}
+			diskName := extractDiskName(sourceDiskURI)
+			if diskName != "" {
+				logging.Infof(ctx, "Marking source disk %s (from snapshot %s, created %s) for deletion",
+					diskName, oldSnap.GetName(), oldSnap.GetCreationTimestamp())
+				disksToDelete = append(disksToDelete, diskName)
+			}
+		}
+	}
+
+	if len(disksToDelete) == 0 {
+		logging.Infof(ctx, "No old cache entries to delete in zone %s.", zone)
+		return nil
+	}
+
+	// Delete the source disks of old snapshots
+	for _, diskName := range disksToDelete {
+		logging.Infof(ctx, "Deleting disk %s in zone %s...", diskName, zone)
+		if err := deleteDisk(ctx, vmDetails, diskName); err != nil {
+			logging.Errorf(ctx, "Failed to delete disk %s: %v", diskName, err)
+		} else {
+			logging.Infof(ctx, "Successfully deleted disk %s", diskName)
+		}
+	}
+
+	return nil
 }
