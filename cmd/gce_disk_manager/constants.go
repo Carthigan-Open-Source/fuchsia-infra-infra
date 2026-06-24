@@ -4,4 +4,9 @@
 
 package main
 
-const DiskSizeGB = 1000
+const (
+	PersistentDiskSizeGB           = 1000
+	HyperdiskSizeGB                = 325
+	HyperdiskProvisionedIOPS       = 160000
+	HyperdiskProvisionedThroughput = 2400
+)

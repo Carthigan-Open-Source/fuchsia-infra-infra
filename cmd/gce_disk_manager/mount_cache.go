@@ -63,7 +63,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	}
 	latestSnapshotName, baseCheckoutTime, err := getLatestInstantSnapshot(ctx, *vmDetails, c.builderName)
 	if err == nil && latestSnapshotName != "" {
-		if err := createDiskFromSnapshot(ctx, *vmDetails, diskName, latestSnapshotName, baseCheckoutTime, DiskSizeGB); err != nil {
+		if err := createDiskFromSnapshot(ctx, *vmDetails, diskName, latestSnapshotName, baseCheckoutTime); err != nil {
 			return fmt.Errorf("failed to create disk from snapshot: %w", err)
 		}
 		if err := attachDisk(ctx, *vmDetails, diskName); err != nil {
@@ -77,7 +77,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	}
 
 	logging.Infof(ctx, "No instant snapshot found for builder %s, preparing for a clean build. (Details: %v)", c.builderName, err)
-	if _, err := createBlankDisk(ctx, *vmDetails, diskName, DiskSizeGB); err != nil {
+	if _, err := createBlankDisk(ctx, *vmDetails, diskName); err != nil {
 		return fmt.Errorf("failed to create a blank disk: %w", err)
 	}
 	if err := attachDisk(ctx, *vmDetails, diskName); err != nil {

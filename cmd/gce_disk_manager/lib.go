@@ -26,10 +26,16 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// VMDetails contains metadata about the GCE instance running the build.
 type VMDetails struct {
-	ProjectID    string
-	Zone         string
+	// ProjectID is the GCP Project ID where the VM resides.
+	ProjectID string
+	// Zone is the GCE Zone where the VM is running.
+	Zone string
+	// InstanceName is the hostname/name of the GCE instance.
 	InstanceName string
+	// MachineFamily is the detected GCE machine family (e.g., "n2", "c4").
+	MachineFamily string
 }
 
 // getVMDetails gets the VM details from the metadata server.
@@ -39,14 +45,20 @@ func getVMDetails(ctx context.Context) (*VMDetails, error) {
 	}
 	zone, err := metadata.ZoneWithContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get the zone: %w", err)
+		return nil, fmt.Errorf("get the zone: %w", err)
 	}
 	logging.Infof(ctx, "Zone is: %s.", zone)
 	instanceName, err := metadata.InstanceNameWithContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get the instance name: %w", err)
+		return nil, fmt.Errorf("get the instance name: %w", err)
 	}
 	logging.Infof(ctx, "Instance name is: %s.", instanceName)
+
+	machineFamily, err := getMachineFamily(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get machine family: %w", err)
+	}
+	logging.Infof(ctx, "Machine family is: %s.", machineFamily)
 
 	// In LUCI Swarming environments, the official Go SDKs are redirected to a
 	// local security proxy via the GCE_METADATA_HOST environment variable.
@@ -64,19 +76,18 @@ func getVMDetails(ctx context.Context) (*VMDetails, error) {
 	logging.Infof(ctx, "Real project ID: %s.", projectID)
 
 	return &VMDetails{
-		ProjectID:    projectID,
-		Zone:         zone,
-		InstanceName: instanceName,
+		ProjectID:     projectID,
+		Zone:          zone,
+		InstanceName:  instanceName,
+		MachineFamily: machineFamily,
 	}, nil
 }
 
-// getRealProjectID bypasses the LUCI local proxy and asks the actual GCE
-// metadata server for the GCP Project ID.
-func getRealProjectID(ctx context.Context) (string, error) {
-	// URL of the GCP metadata server (bypassing GCE_METADATA_HOST)
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://metadata.google.internal/computeMetadata/v1/project/project-id", nil)
+// getRealMetadata queries the actual GCE metadata server, bypassing the LUCI local proxy.
+func getRealMetadata(ctx context.Context, path string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://metadata.google.internal/computeMetadata/v1/"+path, nil)
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
+		return "", fmt.Errorf("create request: %w", err)
 	}
 
 	// This header is strictly required by Google Cloud
@@ -97,17 +108,75 @@ func getRealProjectID(ctx context.Context) (string, error) {
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("failed to read metadata body: %w", err)
+		return "", fmt.Errorf("read metadata body: %w", err)
 	}
 
-	// Clean up any trailing newlines or whitespace
-	projectID := strings.TrimSpace(string(bodyBytes))
+	return strings.TrimSpace(string(bodyBytes)), nil
+}
+
+// getRealProjectID bypasses the LUCI local proxy and asks the actual GCE
+// metadata server for the GCP Project ID.
+func getRealProjectID(ctx context.Context) (string, error) {
+	projectID, err := getRealMetadata(ctx, "project/project-id")
+	if err != nil {
+		return "", fmt.Errorf("fetch project ID: %w", err)
+	}
 
 	if projectID == "" || projectID == "none" {
 		return "", fmt.Errorf("metadata server returned invalid project ID: '%s'", projectID)
 	}
 
 	return projectID, nil
+}
+
+// getMachineFamily detects the machine family (e.g. "n2", "c4") from the metadata server.
+func getMachineFamily(ctx context.Context) (string, error) {
+	if !metadata.OnGCE() {
+		return "", fmt.Errorf("not running on Google Cloud Compute Engine")
+	}
+	// Bypass the LUCI local proxy as it may stub out machine-type.
+	machineType, err := getRealMetadata(ctx, "instance/machine-type")
+	if err != nil {
+		return "", fmt.Errorf("get machine type from metadata: %w", err)
+	}
+	// machineType is like "projects/123456789/machineTypes/n2-standard-8"
+	parts := strings.Split(machineType, "/")
+	machineTypeName := parts[len(parts)-1] // e.g. "n2-standard-8"
+
+	familyParts := strings.Split(machineTypeName, "-")
+	return familyParts[0], nil
+}
+
+// DiskConfig defines the provisioning parameters for the cache disk.
+type DiskConfig struct {
+	// Type is the GCE disk type (e.g., "pd-ssd", "hyperdisk-balanced").
+	Type string
+	// SizeGB is the size of the disk in Gigabytes.
+	SizeGB int64
+	// ProvisionedIOPS is the provisioned IOPS (only applicable for Hyperdisks).
+	ProvisionedIOPS int64
+	// ProvisionedThroughput is the provisioned throughput in MB/s (only applicable for Hyperdisks).
+	ProvisionedThroughput int64
+}
+
+// getDiskConfig returns the disk configuration based on the machine family.
+func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
+	switch vmDetails.MachineFamily {
+	case "c4":
+		return &DiskConfig{
+			Type:                  "hyperdisk-balanced",
+			SizeGB:                HyperdiskSizeGB,
+			ProvisionedIOPS:       HyperdiskProvisionedIOPS,
+			ProvisionedThroughput: HyperdiskProvisionedThroughput,
+		}, nil
+	case "n2":
+		return &DiskConfig{
+			Type:   "pd-ssd",
+			SizeGB: PersistentDiskSizeGB,
+		}, nil
+	default:
+		return nil, fmt.Errorf("unknown or unsupported machine family type: %q", vmDetails.MachineFamily)
+	}
 }
 
 // getNewDiskName generates a unique disk name and writes it to a file.
@@ -118,7 +187,7 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 	}
 	diskName := fmt.Sprintf("cache-disk-%s-%d", after, time.Now().Unix())
 	if err := os.WriteFile("gce_disk_manager_disk_name.txt", []byte(diskName), 0644); err != nil {
-		return "", fmt.Errorf("failed to save disk name: %w", err)
+		return "", fmt.Errorf("save disk name: %w", err)
 	}
 	return diskName, nil
 }
@@ -127,20 +196,25 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 func getCurrentDiskName() (string, error) {
 	data, err := os.ReadFile("gce_disk_manager_disk_name.txt")
 	if err != nil {
-		return "", fmt.Errorf("failed to read disk name file: %w", err)
+		return "", fmt.Errorf("read disk name file: %w", err)
 	}
 	return strings.TrimSpace(string(data)), nil
 }
 
 // createBlankDisk creates a blank zonal disk with the given disk name.
-func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string, sizeGb int64) (string, error) {
+func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string) (string, error) {
 	disksClient, err := compute.NewDisksRESTClient(ctx)
 	if err != nil {
 		return "", fmt.Errorf("unable to create a new disks rest client: %w", err)
 	}
 	defer disksClient.Close()
 
-	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/pd-ssd", vmDetails.ProjectID, vmDetails.Zone)
+	config, err := getDiskConfig(vmDetails)
+	if err != nil {
+		return "", fmt.Errorf("get disk config: %w", err)
+	}
+
+	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", vmDetails.ProjectID, vmDetails.Zone, config.Type)
 	baseCheckoutTime := strconv.FormatInt(time.Now().Unix(), 10)
 
 	// Define a blank disk (no sourceImage or sourceSnapshot)
@@ -148,11 +222,18 @@ func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string, 
 		Name:   &diskName,
 		Zone:   &vmDetails.Zone,
 		Type:   &diskTypeURI,
-		SizeGb: &sizeGb,
+		SizeGb: &config.SizeGB,
 		Labels: map[string]string{
 			"base_checkout_time": baseCheckoutTime,
 		},
 	}
+	if config.ProvisionedIOPS > 0 {
+		disk.ProvisionedIops = &config.ProvisionedIOPS
+	}
+	if config.ProvisionedThroughput > 0 {
+		disk.ProvisionedThroughput = &config.ProvisionedThroughput
+	}
+
 	req := &computepb.InsertDiskRequest{
 		Project:      vmDetails.ProjectID,
 		Zone:         vmDetails.Zone,
@@ -174,11 +255,11 @@ func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string, 
 // attachDisk attaches a disk to the VM and waits for the device to be available.
 func attachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error {
 	if err := attachDiskToInstance(ctx, vmDetails, diskName); err != nil {
-		return fmt.Errorf("failed to attach a disk: %w", err)
+		return fmt.Errorf("attach a disk: %w", err)
 	}
 	diskPath := fmt.Sprintf("/dev/disk/by-id/google-%s", diskName)
 	if err := waitForDevice(ctx, diskPath, 5*time.Minute); err != nil {
-		return fmt.Errorf("failed to wait for disk device to be attached to the VM: %w", err)
+		return fmt.Errorf("wait for disk device to be attached to the VM: %w", err)
 	}
 	logging.Infof(ctx, "Disk %s attached to instance %s at %s.", diskName, vmDetails.InstanceName, diskPath)
 	return nil
@@ -265,7 +346,7 @@ func detachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 
 	op, err := instancesClient.DetachDisk(ctx, req)
 	if err != nil {
-		return fmt.Errorf("failed to detach disk: %w", err)
+		return fmt.Errorf("detach disk: %w", err)
 	}
 
 	if err = op.Wait(ctx); err != nil {
@@ -292,7 +373,7 @@ func deleteDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 
 	deleteOp, err := disksClient.Delete(ctx, deleteReq)
 	if err != nil {
-		return fmt.Errorf("failed to delete disk: %w", err)
+		return fmt.Errorf("delete disk: %w", err)
 	}
 	if err = deleteOp.Wait(ctx); err != nil {
 		return fmt.Errorf("delete operation failed: %w", err)
@@ -330,7 +411,7 @@ func mountCleanCache(ctx context.Context, diskName string) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--disk_name", diskName, "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("failed to run shared_cache binary successfully: %w\n%s", err, out)
+		return fmt.Errorf("run shared_cache binary successfully: %w\n%s", err, out)
 	}
 	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
 	return nil
@@ -340,7 +421,7 @@ func mountExistingCacheEntry(ctx context.Context, diskName string) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--existing", "--disk_name", diskName, "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("failed to run shared_cache binary successfully: %w\n%s", err, out)
+		return fmt.Errorf("run shared_cache binary successfully: %w\n%s", err, out)
 	}
 	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
 	return nil
@@ -350,7 +431,7 @@ func unmountCache(ctx context.Context) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--unmount", "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("failed to unmount disk: %w\n%s", err, out)
+		return fmt.Errorf("unmount disk: %w\n%s", err, out)
 	}
 	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
 	return nil
@@ -376,7 +457,7 @@ func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, 
 		Disk:    diskName,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to get disk %s: %w", diskName, err)
+		return fmt.Errorf("get disk %s: %w", diskName, err)
 	}
 	baseCheckoutTime := disk.GetLabels()["base_checkout_time"]
 	if baseCheckoutTime == "" {
@@ -412,27 +493,42 @@ func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, 
 }
 
 // createDiskFromSnapshot provisions a new zonal disk prepopulated with data from an Instant Snapshot.
-func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, snapshotName, baseCheckoutTime string, diskSizeGb int64) error {
+func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, snapshotName, baseCheckoutTime string) error {
 	disksClient, err := compute.NewDisksRESTClient(ctx)
 	if err != nil {
 		return fmt.Errorf("NewDisksRESTClient: %w", err)
 	}
 	defer disksClient.Close()
+
+	config, err := getDiskConfig(vmDetails)
+	if err != nil {
+		return fmt.Errorf("get disk config: %w", err)
+	}
+
 	// Instant Snapshots are zonal resources (unlike standard snapshots which are global)
 	sourceSnapshotURI := fmt.Sprintf("projects/%s/zones/%s/instantSnapshots/%s", vmDetails.ProjectID, vmDetails.Zone, snapshotName)
-	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/pd-ssd", vmDetails.ProjectID, vmDetails.Zone)
-	req := &computepb.InsertDiskRequest{
-		Project: vmDetails.ProjectID,
-		Zone:    vmDetails.Zone,
-		DiskResource: &computepb.Disk{
-			Name:                  &diskName,
-			Type:                  &diskTypeURI,
-			SizeGb:                &diskSizeGb,
-			SourceInstantSnapshot: &sourceSnapshotURI,
-			Labels: map[string]string{
-				"base_checkout_time": baseCheckoutTime,
-			},
+	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", vmDetails.ProjectID, vmDetails.Zone, config.Type)
+
+	disk := &computepb.Disk{
+		Name:                  &diskName,
+		Type:                  &diskTypeURI,
+		SizeGb:                &config.SizeGB,
+		SourceInstantSnapshot: &sourceSnapshotURI,
+		Labels: map[string]string{
+			"base_checkout_time": baseCheckoutTime,
 		},
+	}
+	if config.ProvisionedIOPS > 0 {
+		disk.ProvisionedIops = &config.ProvisionedIOPS
+	}
+	if config.ProvisionedThroughput > 0 {
+		disk.ProvisionedThroughput = &config.ProvisionedThroughput
+	}
+
+	req := &computepb.InsertDiskRequest{
+		Project:      vmDetails.ProjectID,
+		Zone:         vmDetails.Zone,
+		DiskResource: disk,
 	}
 	logging.Infof(ctx, "Provisioning disk %s from instant snapshot %s...", diskName, snapshotName)
 	op, err := disksClient.Insert(ctx, req)
@@ -539,7 +635,7 @@ func extractZoneName(uri string) string {
 func cleanupProjectAggregated(ctx context.Context, project string, targetZones []string) error {
 	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to create instant snapshots client: %w", err)
+		return fmt.Errorf("create instant snapshots client: %w", err)
 	}
 	defer snapshotsClient.Close()
 
@@ -557,7 +653,7 @@ func cleanupProjectAggregated(ctx context.Context, project string, targetZones [
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("failed to list aggregated instant snapshots: %w", err)
+			return fmt.Errorf("list aggregated instant snapshots: %w", err)
 		}
 
 		zoneName := extractZoneName(pair.Key)
