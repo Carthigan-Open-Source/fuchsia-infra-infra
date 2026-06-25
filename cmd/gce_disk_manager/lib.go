@@ -632,14 +632,64 @@ func extractZoneName(uri string) string {
 	return parts[len(parts)-1]
 }
 
-func cleanupProjectAggregated(ctx context.Context, project string, targetZones []string) error {
+// cleanupProject cleans up old cache entries for a project, dispatching to zonal or aggregated cleanup.
+// It initializes a single API client and reuses it across all operations.
+func cleanupProject(ctx context.Context, project string, targetZones []string, builderFilter string) error {
 	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
-		return fmt.Errorf("create instant snapshots client: %w", err)
+		return fmt.Errorf("failed to create instant snapshots client: %w", err)
 	}
 	defer snapshotsClient.Close()
 
+	// If we have specific zones, we can loop over them and use zonal List (faster, less permissions).
+	// If we have no zones, we must use AggregatedList.
+	if len(targetZones) > 0 {
+		for _, zone := range targetZones {
+			if err := cleanupZone(ctx, snapshotsClient, project, zone, builderFilter); err != nil {
+				logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zone, err)
+			}
+		}
+		return nil
+	}
+
+	return cleanupProjectAggregated(ctx, snapshotsClient, project, builderFilter)
+}
+
+// cleanupZone cleans up old cache entries in a specific zone using the provided client.
+func cleanupZone(ctx context.Context, snapshotsClient *compute.InstantSnapshotsClient, project, zone string, builderFilter string) error {
 	filter := "labels.builder:*"
+	if builderFilter != "" {
+		filter = fmt.Sprintf("labels.builder = \"%s\"", createSnapshotBuilderLabel(builderFilter))
+	}
+
+	req := &computepb.ListInstantSnapshotsRequest{
+		Project: project,
+		Zone:    zone,
+		Filter:  &filter,
+	}
+
+	it := snapshotsClient.List(ctx, req)
+	var snapshots []*computepb.InstantSnapshot
+	for {
+		resp, err := it.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("failed to list instant snapshots: %w", err)
+		}
+		snapshots = append(snapshots, resp)
+	}
+
+	return cleanupZoneSnapshots(ctx, project, zone, snapshots, builderFilter)
+}
+
+// cleanupProjectAggregated cleans up old cache entries across all zones in a project using the provided client.
+func cleanupProjectAggregated(ctx context.Context, snapshotsClient *compute.InstantSnapshotsClient, project string, builderFilter string) error {
+	filter := "labels.builder:*"
+	if builderFilter != "" {
+		filter = fmt.Sprintf("labels.builder = \"%s\"", createSnapshotBuilderLabel(builderFilter))
+	}
 	req := &computepb.AggregatedListInstantSnapshotsRequest{
 		Project: project,
 		Filter:  &filter,
@@ -661,18 +711,13 @@ func cleanupProjectAggregated(ctx context.Context, project string, targetZones [
 			continue
 		}
 
-		// Filter by target zones if provided
-		if len(targetZones) > 0 && !slices.Contains(targetZones, zoneName) {
-			continue
-		}
-
 		snapshots := pair.Value.InstantSnapshots
 		if len(snapshots) == 0 {
 			continue
 		}
 
 		logging.Infof(ctx, "Found %d snapshots in zone %s", len(snapshots), zoneName)
-		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots); err != nil {
+		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots, builderFilter); err != nil {
 			logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zoneName, err)
 		}
 	}
@@ -680,7 +725,7 @@ func cleanupProjectAggregated(ctx context.Context, project string, targetZones [
 	return nil
 }
 
-func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot) error {
+func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, builderFilter string) error {
 	vmDetails := VMDetails{
 		ProjectID: project,
 		Zone:      zone,
@@ -688,9 +733,16 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 
 	// Group snapshots by builder, validating timestamps
 	snapshotsByBuilder := make(map[string][]*computepb.InstantSnapshot)
+	var expectedBuilderLabel string
+	if builderFilter != "" {
+		expectedBuilderLabel = createSnapshotBuilderLabel(builderFilter)
+	}
 	for _, resp := range snapshots {
 		builder := resp.GetLabels()["builder"]
 		if builder != "" {
+			if builderFilter != "" && builder != expectedBuilderLabel {
+				continue
+			}
 			// Validate timestamp
 			_, err := time.Parse(time.RFC3339, resp.GetCreationTimestamp())
 			if err != nil {

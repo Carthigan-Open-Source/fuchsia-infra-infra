@@ -16,11 +16,11 @@ import (
 
 func cmdDeleteOldCacheEntries() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "delete-old-cache-entries -projects <projects> -zones <zones> -log-level <log-level>",
+		UsageLine: "delete-old-cache-entries [-projects <projects>] [-zones <zones>] [-builder-name <builder-name>] -log-level <log-level>",
 		ShortDesc: "Delete old cache entries by deleting their source disks.",
 		LongDesc: "Delete old cache entries by deleting their source disks. Keeps only the latest snapshot for each builder per zone. " +
-			"Requires projects to be specified. Zones are optional. All zones are checked if no zones are specified. " +
-			"Snapshots without a builder label are ignored.",
+			"If projects is not specified, it defaults to the current project and zone detected from GCE metadata. " +
+			"If builder-name is specified, only snapshots for that builder are cleaned up.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &deleteOldCacheEntriesRun{}
 			c.Init()
@@ -31,15 +31,17 @@ func cmdDeleteOldCacheEntries() *subcommands.Command {
 
 type deleteOldCacheEntriesRun struct {
 	subcommands.CommandRunBase
-	logLevel logging.Level
-	projects string
-	zones    string
+	logLevel    logging.Level
+	projects    string
+	zones       string
+	builderName string
 }
 
 func (c *deleteOldCacheEntriesRun) Init() {
 	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
-	c.Flags.StringVar(&c.projects, "projects", "", "Comma-separated list of GCP Project IDs. Required.")
-	c.Flags.StringVar(&c.zones, "zones", "", "Comma-separated list of GCE Zones to check. Defaults to all zones.")
+	c.Flags.StringVar(&c.projects, "projects", "", "Comma-separated list of GCP Project IDs. Optional, defaults to current project.")
+	c.Flags.StringVar(&c.zones, "zones", "", "Comma-separated list of GCE Zones to check. Optional, defaults to current zone if projects is empty, or all zones if projects is specified.")
+	c.Flags.StringVar(&c.builderName, "builder-name", "", "Builder name to clean up cache entries for. Optional, cleans up all builders if empty.")
 }
 
 func (c *deleteOldCacheEntriesRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -55,33 +57,54 @@ func (c *deleteOldCacheEntriesRun) Run(a subcommands.Application, args []string,
 }
 
 func (c *deleteOldCacheEntriesRun) main(ctx context.Context) error {
-	if c.projects == "" {
-		return fmt.Errorf("-projects is required")
-	}
-
-	targetProjects := strings.Split(c.projects, ",")
-	for i, p := range targetProjects {
-		targetProjects[i] = strings.TrimSpace(p)
-	}
-
+	var targetProjects []string
 	var targetZones []string
+
+	if c.projects == "" {
+		vmDetails, err := getVMDetails(ctx)
+		if err != nil {
+			return fmt.Errorf("projects not specified and unable to fetch VM metadata: %w", err)
+		}
+		targetProjects = []string{vmDetails.ProjectID}
+		logging.Infof(ctx, "Defaulting to current project %s from metadata", vmDetails.ProjectID)
+		if c.zones == "" {
+			targetZones = []string{vmDetails.Zone}
+			logging.Infof(ctx, "Defaulting to current zone %s from metadata", vmDetails.Zone)
+		}
+	} else {
+		targetProjects = strings.Split(c.projects, ",")
+	}
 	if c.zones != "" {
 		targetZones = strings.Split(c.zones, ",")
-		for i, z := range targetZones {
-			targetZones[i] = strings.TrimSpace(z)
+	}
+
+	var filteredProjects []string
+	for _, p := range targetProjects {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			filteredProjects = append(filteredProjects, trimmed)
 		}
+	}
+	targetProjects = filteredProjects
+
+	var filteredZones []string
+	for _, z := range targetZones {
+		trimmed := strings.TrimSpace(z)
+		if trimmed != "" {
+			filteredZones = append(filteredZones, trimmed)
+		}
+	}
+	targetZones = filteredZones
+
+	if len(targetZones) > 0 {
 		logging.Infof(ctx, "Target zones: %v", targetZones)
 	} else {
 		logging.Infof(ctx, "No zones provided. Checking all zones.")
 	}
 
 	for _, project := range targetProjects {
-		if project == "" {
-			logging.Warningf(ctx, "Empty project ID detected in target projects. Skipping.")
-			continue
-		}
 		logging.Infof(ctx, "Cleaning up project: %s", project)
-		if err := cleanupProjectAggregated(ctx, project, targetZones); err != nil {
+		if err := cleanupProject(ctx, project, targetZones, c.builderName); err != nil {
 			logging.Errorf(ctx, "Failed to cleanup project %s: %v", project, err)
 		}
 	}
