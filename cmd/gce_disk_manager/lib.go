@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,13 +193,26 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 	return diskName, nil
 }
 
-// getCurrentDiskName reads the disk name from the file.
+// getCurrentDiskName dynamically discovers the name of the cache disk
+// attached to the current VM by inspecting the local /dev/disk/by-id/ directory.
+// This avoids needing the GCE 'compute.instances.get' IAM permission.
 func getCurrentDiskName() (string, error) {
-	data, err := os.ReadFile("gce_disk_manager_disk_name.txt")
+	files, err := os.ReadDir("/dev/disk/by-id")
 	if err != nil {
-		return "", fmt.Errorf("read disk name file: %w", err)
+		return "", fmt.Errorf("unable to read /dev/disk/by-id: %w", err)
 	}
-	return strings.TrimSpace(string(data)), nil
+
+	for _, file := range files {
+		name := file.Name()
+		if strings.HasPrefix(name, "google-cache-disk-") {
+			// Strip the "google-" prefix to get the actual GCE disk name
+			diskName := strings.TrimPrefix(name, "google-")
+			return diskName, nil
+		}
+	}
+
+	// If no cache disk is found in the local devices, return os.ErrNotExist
+	return "", os.ErrNotExist
 }
 
 // createBlankDisk creates a blank zonal disk with the given disk name.
@@ -282,6 +296,7 @@ func attachDiskToInstance(ctx context.Context, vmDetails VMDetails, diskName str
 		DeviceName: proto.String(diskName), // Name seen inside the OS (ex: /dev/disk/by-id/google-my-disk)
 		Mode:       proto.String(computepb.AttachedDisk_READ_WRITE.String()),
 		Type:       proto.String(computepb.AttachedDisk_PERSISTENT.String()),
+		AutoDelete: proto.Bool(true),
 	}
 	req := &computepb.AttachDiskInstanceRequest{
 		Project:              vmDetails.ProjectID,
@@ -411,9 +426,9 @@ func mountCleanCache(ctx context.Context, diskName string) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--disk_name", diskName, "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("run shared_cache binary successfully: %w\n%s", err, out)
+		return fmt.Errorf("run shared_cache binary successfully: %w\n%s", err, filterCmdOutput(out))
 	}
-	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
+	logCommandOutput(ctx, cmd.String(), out)
 	return nil
 }
 
@@ -421,9 +436,9 @@ func mountExistingCacheEntry(ctx context.Context, diskName string) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--mount", "--existing", "--disk_name", diskName, "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("run shared_cache binary successfully: %w\n%s", err, out)
+		return fmt.Errorf("run shared_cache binary successfully: %w\n%s", err, filterCmdOutput(out))
 	}
-	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
+	logCommandOutput(ctx, cmd.String(), out)
 	return nil
 }
 
@@ -431,10 +446,92 @@ func unmountCache(ctx context.Context) error {
 	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--unmount", "--logtostderr")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("unmount disk: %w\n%s", err, out)
+		return fmt.Errorf("unmount disk: %w\n%s", err, filterCmdOutput(out))
 	}
-	logging.Infof(ctx, "Output of %s command: %s.", cmd.String(), strings.ReplaceAll(string(out), "\n", " "))
+	logCommandOutput(ctx, cmd.String(), out)
 	return nil
+}
+
+// glogRegex matches standard glog/google3-log lines:
+// Lmmdd hh:mm:ss.uuuuuu threadid file.go:line] message
+// Submatch 1: filename (without .go)
+// Submatch 2: line number
+// Submatch 3: raw message
+var glogRegex = regexp.MustCompile(`^[IWEF]\d{4} \d{2}:\d{2}:\d{2}\.\d{6}\s+\d+\s+([^:]+)\.go:(\d+)] (.*)$`)
+
+// getCleanLogLines parses the raw output, filters out all log_spam.go boilerplate
+// and metadata, and returns a slice of clean, high-value log lines.
+func getCleanLogLines(out []byte) []string {
+	var cleanLines []string
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "" {
+		return nil
+	}
+
+	currentFile := "" // Keep track of the file that generated the last log block
+
+	for _, line := range strings.Split(trimmed, "\n") {
+		trimmedLine := strings.TrimSpace(line)
+		if trimmedLine == "" {
+			continue
+		}
+		matches := glogRegex.FindStringSubmatch(trimmedLine)
+		if len(matches) == 4 {
+			fileName := matches[1]
+			lineNum := matches[2]
+			message := matches[3]
+
+			currentFile = fileName // Update the state
+
+			// ONLY keep high-value logs from mount_disk or common
+			if fileName == "mount_disk" || fileName == "common" {
+				cleanLines = append(cleanLines, fmt.Sprintf("%s.go:%s] %s", fileName, lineNum, message))
+			}
+		} else {
+			// This line has no glog header.
+			// If we are currently inside a log_spam block, discard it as it is part of the multi-line spam.
+			// Otherwise, keep it as it might be raw output from a subcommand (like umount).
+			if currentFile != "log_spam" {
+				cleanLines = append(cleanLines, trimmedLine)
+			}
+		}
+	}
+	return cleanLines
+}
+
+// filterCmdOutput parses the output of a failed command, strips out all log_spam.go
+// boilerplate, and returns a clean, indented error string.
+func filterCmdOutput(out []byte) string {
+	lines := getCleanLogLines(out)
+	var indented []string
+	for _, l := range lines {
+		indented = append(indented, "  "+l)
+	}
+	return strings.Join(indented, "\n")
+}
+
+func logCommandOutput(ctx context.Context, cmdStr string, out []byte) {
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "" {
+		logging.Infof(ctx, "Command %s produced no output.", cmdStr)
+		return
+	}
+	lines := getCleanLogLines(out)
+	logging.Infof(ctx, "Output of %s command:", cmdStr)
+	for _, line := range lines {
+		logging.Infof(ctx, "  %s", line)
+	}
+	if len(lines) == 0 {
+		logging.Warningf(ctx, "No log messages from the mount_disk binary were found.")
+	}
+}
+
+// syncFileSystem flushes all dirty filesystem buffers to disk.
+func syncFileSystem(ctx context.Context) {
+	logging.Infof(ctx, "Flushing filesystem buffers to disk (sync)...")
+	if err := exec.Command("sync").Run(); err != nil {
+		logging.Warningf(ctx, "Failed to run 'sync' command: %v. Proceeding anyway.", err)
+	}
 }
 
 // createSnapshotFromDisk captures a disk's state into a zonal Instant Snapshot.

@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/common/logging"
@@ -57,6 +58,10 @@ func (c *cleanupRun) main(ctx context.Context) error {
 	}
 	diskName, err := getCurrentDiskName()
 	if err != nil {
+		if os.IsNotExist(err) {
+			logging.Infof(ctx, "No active cache disk attached to the VM. Nothing to clean up.")
+			return nil
+		}
 		return fmt.Errorf("unable to get disk name: %w", err)
 	}
 

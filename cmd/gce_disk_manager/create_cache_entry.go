@@ -62,6 +62,7 @@ func (c *createCacheEntryRun) main(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("unable to get current disk name: %w", err)
 	}
+	syncFileSystem(ctx)
 	if err := unmountCache(ctx); err != nil {
 		return fmt.Errorf("failed to unmount cache: %w", err)
 	}
