@@ -16,14 +16,16 @@ package internal
 
 import (
 	"bytes"
-	"container/heap"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand"
 	"os"
+	"slices"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -31,32 +33,22 @@ import (
 	"go.chromium.org/luci/common/clock"
 	"go.chromium.org/luci/common/data/stringset"
 	"go.chromium.org/luci/common/errors"
+	"go.chromium.org/luci/common/errors/errtag"
 	"go.chromium.org/luci/common/logging"
 
 	"go.chromium.org/luci/cipd/client/cipd/fs"
 	"go.chromium.org/luci/cipd/client/cipd/internal/messages"
 	"go.chromium.org/luci/cipd/client/cipd/pkg"
-	"go.chromium.org/luci/cipd/client/cipd/reader"
 	"go.chromium.org/luci/cipd/common"
 	"go.chromium.org/luci/cipd/common/cipderr"
 )
 
 const (
-	// instanceCacheMaxSize defines how many packages to keep in the cache.
-	//
-	// When this limit is reached, oldest touched packages are purged.
-	//
-	// NOTE: There's a bad failure mode if this is too small. Because the cache is
-	// LRU if a normal "ensure" scenario involves more than this number of
-	// instances, it's possible to have a situation where EVERY ensure operation
-	// causes rolling evictions through the cache. See crbug.com/1003774.
-	instanceCacheMaxSize = 10_000
-
-	// instanceCacheMaxAge defines when to purge a cached package that is not
-	// being used.
+	// DefaultInstanceCacheMaxAge defines when to purge a cached package that is
+	// not being used.
 	//
 	// Works in parallel with 'instanceCacheMaxSize' limit.
-	instanceCacheMaxAge = 48 * time.Hour
+	DefaultInstanceCacheMaxAge = 48 * time.Hour
 
 	// instanceCacheSyncInterval determines the frequency of synchronization of
 	// state.db with instance files in the cache dir.
@@ -69,33 +61,82 @@ const (
 // Fetcher knows how to populate a file in the cache given its pin.
 //
 // It must check the hash of the downloaded package matches the pin.
-type Fetcher func(ctx context.Context, pin common.Pin, f io.WriteSeeker) error
+type Fetcher func(ctx context.Context, service string, pin common.Pin, f io.WriteSeeker) error
 
-// InstanceRequest is passed to RequestInstances.
-type InstanceRequest struct {
-	Context context.Context    // carries the cancellation signal
-	Done    context.CancelFunc // called right before the result is enqueued
-	Pin     common.Pin         // identifies the instance to fetch
-	Open    bool               // true to return it as a pkg.Instance as opposed to pkg.Source
-	State   any                // passed to the InstanceResult as is
+// ErrNoFetcher is the error returned when an InstanceCache is configured with
+// a nil Fetcher but is missing data.
+var ErrNoFetcher = cipderr.OfflineClient.Apply(
+	errors.New("no fetcher configured"))
+
+// CorruptFileDeletionFailure indicates that we had a corrupt cache file,
+// attempted to delete it, but this deletion failed.
+//
+// This allows distinguishing 'corrupt file' (which was cleaned) vs 'corrupt
+// file' (which may still be on disk).
+//
+// This will be set on [InstanceResponse].Err if it occurred.
+var CorruptFileDeletionFailure = errtag.Make("failed to remove corrupt file", true)
+
+// PassiveWritePolicy describes how this InstanceCache can passively write to
+// disk. By default, reading from the instance cache is allowed to write
+// under certain circumstances.
+type PassiveWritePolicy int
+
+const (
+	// DisableGC causes the InstanceCache to never do garbage collection.
+	DisableGC PassiveWritePolicy = 1 << iota
+
+	// DisableCorruptDeletion causes the InstanceCache to never delete corrupted
+	// instance files.
+	DisableCorruptDeletion
+
+	// DisableStateWrite causes the InstanceCache to never write the state.db
+	// file (even after sync'ing state)
+	DisableStateWrite
+
+	// DisablePassiveWrites disables all passive writing capabilities of the
+	// InstanceCache.
+	DisablePassiveWrites = DisableGC | DisableCorruptDeletion | DisableStateWrite
+)
+
+func (p PassiveWritePolicy) has(item PassiveWritePolicy) bool {
+	return p&item == item
 }
 
-// InstanceResult is a result of a completed InstanceRequest.
-type InstanceResult struct {
-	Context  context.Context // copied from the InstanceRequest
-	Err      error           // non-nil if failed to obtain the instance
-	Source   pkg.Source      // set only if Open was false, must be closed by the caller
-	Instance pkg.Instance    // set only if Open was true, must be closed by the caller
-	State    any             // copied from the InstanceRequest
+func (p PassiveWritePolicy) String() string {
+	if p == 0 {
+		return ""
+	}
+
+	toks := make([]string, 0, 3)
+	if p.has(DisableGC) {
+		toks = append(toks, "no-gc")
+	}
+	if p.has(DisableCorruptDeletion) {
+		toks = append(toks, "no-corrupt-cleanup")
+	}
+	if p.has(DisableStateWrite) {
+		toks = append(toks, "no-state-write")
+	}
+	if leftover := p &^ DisablePassiveWrites; leftover != 0 {
+		toks = append(toks, fmt.Sprintf("UNKNOWN[%b]", leftover))
+	}
+	return strings.Join(toks, "|")
 }
 
-// InstanceCache is a file-system-based, thread-safe, LRU cache of instances.
+// GCOlderThanLaunch indicates that the InstanceCache should garbage
+// collect all instances which were older than the time that this InstanceCache
+// was Launch'd.
 //
-// It also knows how to populate the cache using the given Fetcher callback,
-// fetching multiple instances concurrently.
+// Typically this is used when the InstanceCache is the only one open for a
+// given FS, and thus this has the effect of removing all instances which are
+// not requested from this cache.
+const GCOlderThanLaunch time.Duration = -1
+
+// InstanceCache is a file-system-based cache of instances.
 //
-// Does not validate instance hashes; it is the responsibility of the supplied
-// Fetcher callback.
+// It optionally knows how to populate the cache using the given Fetcher
+// callback.
 type InstanceCache struct {
 	// FS is a root of the cache directory.
 	FS fs.FileSystem
@@ -110,34 +151,48 @@ type InstanceCache struct {
 	// Fetcher is used to fetch files into the cache on cache misses.
 	//
 	// It must check the hash of the downloaded package matches the pin.
+	//
+	// If this is `nil`, then any attempts to fetch missing instances will
+	// fail with an error wrapping [ErrNoFetcher] (accessing cached instances
+	// still works).
 	Fetcher Fetcher
 
-	// ParallelDownloads limits how many parallel fetches can happen at once.
+	// ExactGC causes the garbage collection to collect all instances which were
+	// not requested by this cache, and disables automatic collection as part of
+	// state synchronization (so: the caller setting ExactGC must explicitly call
+	// GC() when all done with this cache). This is internally modeled as setting
+	// the maxAge to zero.
+	ExactGC bool
+
+	// GCMaxAge causes the garbage collection to collect all instances which were
+	// not requested from this cache within this time period.
 	//
-	// The zero value means to do fetches in a blocking way in WaitInstance.
-	ParallelDownloads int
+	// If this is exactly zero, it defaults to [DefaultInstanceCacheMaxAge].
+	//
+	// If this is [GCOlderThanLaunch], the GC will remove all instances
+	// added before this cache was Launch'd.
+	GCMaxAge time.Duration
+
+	// GCLaunchTime, if set, will override the launch time for this
+	// InstanceCache.
+	//
+	// This will have the effect of only GC'ing instances before this timestamp
+	// (which may be substantially before the cache is actually launched).
+	GCLaunchTime time.Time
+
+	// PassiveWritePolicy adjusts how this InstanceCache is allowed to write
+	// passively to disk. If omitted, the InstanceCache assumes full ability to
+	// write passively.
+	PassiveWritePolicy PassiveWritePolicy
 
 	stateLock sync.Mutex // synchronizes access to the state file.
 
-	// true if Launch was called
-	launched bool
-
-	fetchPending int32
-	fetchReq     chan *InstanceRequest
-	fetchRes     chan *InstanceResult // non-nil only if ParallelDownloads > 0
-	fetchWG      sync.WaitGroup
-
-	// Fetch tokens implement a semaphore that gradually ramps up the download
-	// concurrency.
-	fetchTokensM    sync.Mutex
-	fetchTokensC    int
-	fetchTokensDone bool
-	fetchTokens     chan struct{}
-
-	// Defaults to instanceCacheMaxSize, mocked in tests.
-	maxSize int
-	// Defaults to instanceCacheMaxAge, mocked in tests.
-	maxAge time.Duration
+	// launchTime is the time at which OpenAsSource or Touch was first called;
+	// this is used to evaluate if instances are too old during garbage
+	// collection.
+	//
+	// If GCLaunchTime is set, this will be a copy of GCLaunchTime.
+	launchTime time.Time
 }
 
 // cacheFile is a downloaded instance file, implements pkg.Source.
@@ -170,96 +225,67 @@ func (f *cacheFile) Close(ctx context.Context, corrupt bool) error {
 			if err == nil {
 				err = err2
 			}
+			err = CorruptFileDeletionFailure.Apply(err)
 		}
 	}
 
 	return err
 }
 
-// Launch prepares the cache for fetching packages in background.
+// maybeLaunch prepares the cache for fetching packages in background.
 //
-// Must be called before RequestInstances.
-func (c *InstanceCache) Launch(ctx context.Context) {
-	if c.ParallelDownloads < 0 {
-		panic("ParallelDownloads must be non-negative")
+// called implicitly by RequestInstances.
+func (c *InstanceCache) maybeLaunch(ctx context.Context) {
+	if !c.launchTime.IsZero() {
+		return
 	}
-
-	if c.launched {
-		panic("Called InstanceCache.Launch more than once")
+	if c.GCLaunchTime.IsZero() {
+		c.launchTime = clock.Now(ctx)
+	} else {
+		c.launchTime = c.GCLaunchTime
 	}
-	c.launched = true
 
 	tmp := ""
 	if c.Tmp {
 		tmp = " temporary"
 	}
-	logging.Infof(ctx, "Using%s instance cache at %s", tmp, c.FS.Root())
-
-	// This is an effectively an unlimited buffer. At very least it should be
-	// large enough to hold all requests submitted by RequestInstances(...) before
-	// the first WaitInstance() call when ParallelDownloads == 0 and the channel
-	// is drained only in WaitInstance(). When ParallelDownloads > 0 the buffer
-	// size doesn't matter much.
-	c.fetchReq = make(chan *InstanceRequest, 1000000)
-
-	// If allowed to fetch in parallel, run the work pool that does the job.
-	if c.ParallelDownloads > 0 {
-		// The buffer size here controls how many packages are allowed to sit in the
-		// "downloaded, but not yet installed" queue before the pipeline starts
-		// blocking new downloads. Each such pending file takes some resources (at
-		// least an open file descriptor and some memory), so it's better to limit
-		// the buffer size by some reasonable number.
-		c.fetchRes = make(chan *InstanceResult, 50)
-
-		// Start with 1 allowed concurrent download. It will eventually ramp up to
-		// ParallelDownloads with each finished download, see grabConcurrencySlot.
-		// This is a heuristic to make sure we download the first package ASAP, so
-		// the installer has something to install while more packages are being
-		// downloaded.
-		c.fetchTokens = make(chan struct{}, c.ParallelDownloads)
-		c.fetchTokens <- struct{}{}
-		c.fetchTokensC = 1
-
-		c.fetchWG.Add(c.ParallelDownloads)
-		for i := 0; i < c.ParallelDownloads; i++ {
-			go func() {
-				defer c.fetchWG.Done()
-
-				handleOne := func() bool {
-					defer c.grabConcurrencySlot()()
-					req, ok := <-c.fetchReq
-					if !ok {
-						return false
-					}
-					c.fetchRes <- c.handleRequest(req)
-					return true
-				}
-
-				for handleOne() {
-					// Keep spinning until c.fetchReq is closed.
-				}
-			}()
-		}
+	policy := ""
+	if c.PassiveWritePolicy != 0 {
+		policy = fmt.Sprintf(" (%s)", c.PassiveWritePolicy.String())
 	}
+	logging.Infof(ctx, "Using%s%s instance cache at %s", tmp, policy, c.FS.Root())
 }
 
-// Close shuts down goroutines started in Launch and cleans up temp files.
+// `now` implements a gated version of clock.Now(ctx) which is resistant to
+// shifts in system clock time.
 //
-// The caller should ensure there's no pending fetches before making this call.
+// Normally `clock.Now()` (a.k.a. `time.Now`) would be resistant to such things
+// when comparing `time.Time` objects. However in the case of the
+// InstanceCache, we round-trip `time.Time` through `google.protobuf.Timestamp`
+// messages, which do not contain the secret monotonic clock bits, and thus are
+// vulnerable to e.g. `ntpd` adjusting the system clock.
+//
+// We want to preserve the property that all instances `touch`'d by this
+// InstanceCache (either by fetching them, or using them off the disk) have a
+// timestamp which is > c.launchTime. This is especially important when the GC
+// maxAge is zero (e.g. ExactGC).
+//
+// This will return `clock.Now(ctx)` except if this would be before
+// c.launchTime, in which case it will return c.launchTime + 1ns.
+func (c *InstanceCache) now(ctx context.Context) time.Time {
+	ret := clock.Now(ctx)
+	if ret.After(c.launchTime) {
+		return ret
+	}
+	return c.launchTime.Add(time.Nanosecond)
+}
+
+// Close cleans up temp files and does a garbage collection pass.
+//
+// Resets this InstanceCache to its initial state.
 func (c *InstanceCache) Close(ctx context.Context) {
-	if !c.launched {
-		// no-op if InstanceCache never launched.
+	if c.launchTime.IsZero() {
 		return
-	}
-
-	if c.HasPendingFetches() {
-		panic("closing an InstanceCache with some fetches still pending")
-	}
-
-	close(c.fetchReq)
-	if c.ParallelDownloads > 0 {
-		c.unblockAllConcurrencySlots()
-		c.fetchWG.Wait()
 	}
 
 	// Self-destruct if the cache was temporary.
@@ -267,138 +293,40 @@ func (c *InstanceCache) Close(ctx context.Context) {
 		if err := os.RemoveAll(c.FS.Root()); err != nil {
 			logging.Warningf(ctx, "Leaking temp directory %s: %s", c.FS.Root(), err)
 		}
-	}
-}
-
-// RequestInstances enqueues requests to fetch instances into the cache.
-//
-// The results can be waited upon using WaitInstance() method. Each enqueued
-// InstanceRequest will get an exactly one InstanceResponse (perhaps with an
-// error inside). The order of responses may not match the order of requests.
-func (c *InstanceCache) RequestInstances(ctx context.Context, reqs []*InstanceRequest) {
-	now := clock.Now(ctx)
-	c.withState(ctx, now, func(s *messages.InstanceCache) (save bool) {
-		for _, r := range reqs {
-			// Mark any existing instances as used so they
-			// won't be GCd.
-			if e, ok := s.Entries[r.Pin.InstanceID]; ok {
-				e.LastAccess = timestamppb.New(now)
-			}
-		}
-		return true
-	})
-
-	atomic.AddInt32(&c.fetchPending, int32(len(reqs)))
-	for _, r := range reqs {
-		c.fetchReq <- r
-	}
-}
-
-// HasPendingFetches is true if there's some uncompleted InstanceRequest whose
-// completion notification will (eventually) unblock WaitInstance.
-func (c *InstanceCache) HasPendingFetches() bool {
-	return atomic.LoadInt32(&c.fetchPending) > 0
-}
-
-// WaitInstance blocks until some InstanceRequest is available.
-func (c *InstanceCache) WaitInstance() (res *InstanceResult) {
-	if c.ParallelDownloads == 0 {
-		// No parallelism allowed, fetch inline.
-		res = c.handleRequest(<-c.fetchReq)
 	} else {
-		// Otherwise wait for the work pool to finish a request.
-		res = <-c.fetchRes
-	}
-	atomic.AddInt32(&c.fetchPending, -1)
-	return
-}
-
-// grabConcurrencySlot is called right before processing a fetch request.
-//
-// It implements the gradual ramp up of download parallelism. It blocks until
-// the request is allowed to run.
-func (c *InstanceCache) grabConcurrencySlot() (done func()) {
-	_, ok := <-c.fetchTokens
-	if !ok {
-		return func() {} // we are exiting
-	}
-
-	return func() {
-		c.fetchTokensM.Lock()
-		defer c.fetchTokensM.Unlock()
-		if c.fetchTokensDone {
-			return
-		}
-
-		// Return the token we grabbed.
-		c.fetchTokens <- struct{}{}
-
-		// If still ramping up, add one more token to increase the concurrency.
-		if c.fetchTokensC < c.ParallelDownloads {
-			c.fetchTokensC++
-			c.fetchTokens <- struct{}{}
-		}
-	}
-}
-
-// unblockAllConcurrencySlots is called when closing.
-func (c *InstanceCache) unblockAllConcurrencySlots() {
-	c.fetchTokensM.Lock()
-	defer c.fetchTokensM.Unlock()
-	c.fetchTokensDone = true
-	close(c.fetchTokens)
-}
-
-// handleRequest handles an *InstanceRequest producing an *InstanceResult.
-func (c *InstanceCache) handleRequest(req *InstanceRequest) *InstanceResult {
-	if req.Done != nil {
-		defer req.Done()
-	}
-
-	res := &InstanceResult{
-		Context: req.Context,
-		Err:     req.Context.Err(),
-		State:   req.State,
-	}
-	if res.Err != nil {
-		return res
-	}
-
-	ctx := req.Context
-	pin := req.Pin
-
-	switch src, err := c.openAsSource(ctx, pin); {
-	case err != nil:
-		res.Err = err
-	case !req.Open:
-		res.Source = src
-	default:
-		instance, err := reader.OpenInstance(ctx, src, reader.OpenInstanceOpts{
-			VerificationMode: reader.SkipHashVerification, // the fetcher did it already
-			InstanceID:       pin.InstanceID,
+		// Do a garbage collection pass.
+		c.withState(ctx, c.now(ctx), false, func(state *messages.InstanceCache) (save bool) {
+			c.gc(ctx, state)
+			return true
 		})
-		if err != nil {
-			src.Close(ctx, reader.IsCorruptionError(err))
-			res.Err = err
-		} else {
-			res.Instance = instance
-		}
 	}
 
-	return res
+	// Finally, reset state.
+	c.launchTime = time.Time{}
 }
 
-// openAsSource fetches the instance file and returns it as pkg.Source.
-func (c *InstanceCache) openAsSource(ctx context.Context, pin common.Pin) (pkg.Source, error) {
-	f, err := c.openOrFetch(ctx, pin)
+// OpenAsSource returns the instance file as a pkg.Source.
+//
+// If the on-disk cache does not contain this instance, it will be fetched with
+// Fetcher (and `fetched` will be true).
+//
+// This is fully synchronous - fetching (if needed) will happen inline with
+// this call.
+//
+// If you need to access multiple instances concurrently, see
+// [ManagedInstanceCache].
+func (c *InstanceCache) OpenAsSource(ctx context.Context, service string, pin common.Pin) (src pkg.Source, fetched bool, err error) {
+	c.maybeLaunch(ctx)
+
+	f, fetched, err := c.openOrFetch(ctx, service, pin)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	stat, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, cipderr.IO.Apply(errors.Fmt("checking size: %w", err))
+		return nil, false, cipderr.IO.Apply(errors.Fmt("checking size: %w", err))
 	}
 
 	return &cacheFile{
@@ -406,18 +334,39 @@ func (c *InstanceCache) openAsSource(ctx context.Context, pin common.Pin) (pkg.S
 		pin:   pin,
 		file:  f,
 		size:  stat.Size(),
-	}, nil
+	}, fetched, nil
+}
+
+// AllInstanceIDs returns all instance IDs currently present in the cache.
+//
+// If `forceSync` is true, this will recompute the actual cache state from the
+// instance files on disk.
+//
+// Only returns an error if `forceSync` was true and there was an issue reading
+// from the disk.
+func (c *InstanceCache) AllInstanceIDs(ctx context.Context, forceSync bool) ([]string, error) {
+	var ret []string
+	err := c.withState(ctx, c.now(ctx), forceSync, func(ic *messages.InstanceCache) (save bool) {
+		ret = make([]string, 0, len(ic.Entries))
+		ret = slices.AppendSeq(ret, maps.Keys(ic.Entries))
+		return false
+	})
+	if err != nil {
+		return nil, errors.Fmt("syncing instance state: %w", err)
+	}
+	slices.Sort(ret)
+	return ret, nil
 }
 
 // openOrFetch either opens an existing instance file or writes a new one.
-func (c *InstanceCache) openOrFetch(ctx context.Context, pin common.Pin) (*os.File, error) {
+func (c *InstanceCache) openOrFetch(ctx context.Context, service string, pin common.Pin) (*os.File, bool, error) {
 	if err := common.ValidatePin(pin, common.AnyHash); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	path, err := c.FS.RootRelToAbs(pin.InstanceID)
 	if err != nil {
-		return nil, cipderr.BadArgument.Apply(errors.Fmt("invalid instance ID %q", pin.InstanceID))
+		return nil, false, cipderr.BadArgument.Apply(errors.Fmt("invalid instance ID %q", pin.InstanceID))
 	}
 
 	attempt := 0
@@ -433,19 +382,23 @@ func (c *InstanceCache) openOrFetch(ctx context.Context, pin common.Pin) (*os.Fi
 			logging.Warningf(ctx, "Could not get %s from the cache: %s", pin, err)
 		default:
 			logging.Infof(ctx, "Cache hit for %s", pin)
-			c.touch(ctx, pin.InstanceID, false) // bump its last access time
-			return file, nil
+			c.Touch(ctx, pin.InstanceID) // Bump its last access time.
+			return file, false, nil
+		}
+
+		if c.Fetcher == nil {
+			return nil, false, errors.Fmt("missing %s: %w", pin, ErrNoFetcher)
 		}
 
 		// No such cached instance, download it.
 		err := c.FS.EnsureFile(ctx, path, func(f *os.File) error {
-			return c.Fetcher(ctx, pin, f)
+			return c.Fetcher(ctx, service, pin, f)
 		})
 		if err != nil {
 			if cipderr.ToCode(err) == cipderr.Unknown {
 				err = cipderr.IO.Apply(errors.Fmt("writing to instance cache: %w", err))
 			}
-			return nil, err
+			return nil, false, err
 		}
 
 		// Try to open it now. There's a (very) small chance that it has been
@@ -462,34 +415,43 @@ func (c *InstanceCache) openOrFetch(ctx context.Context, pin common.Pin) (*os.Fi
 			logging.Infof(ctx, "Pin %s is still not in the cache, retrying...", pin)
 		case os.IsNotExist(err) && attempt > 1:
 			logging.Errorf(ctx, "Pin %s is unexpectedly missing from the cache", pin)
-			return nil, cipderr.IO.Apply(errors.Fmt("pin %s is unexpectedly missing from the cache: %w", pin, err))
+			return nil, false, cipderr.IO.Apply(errors.Fmt("pin %s is unexpectedly missing from the cache: %w", pin, err))
 		case err != nil:
 			logging.Errorf(ctx, "Failed to open the instance %s: %s", pin, err)
-			return nil, cipderr.IO.Apply(errors.Fmt("opening the cached instance %s: %w", pin, err))
+			return nil, false, cipderr.IO.Apply(errors.Fmt("opening the cached instance %s: %w", pin, err))
 		default:
-			c.touch(ctx, pin.InstanceID, true) // mark it as accessed, run the GC
-			return file, nil
+			c.Touch(ctx, pin.InstanceID) // Mark it as accessed.
+			return file, true, nil
 		}
 	}
 }
 
-// touch updates the cache state file (best effort).
-func (c *InstanceCache) touch(ctx context.Context, instanceID string, gc bool) {
-	now := clock.Now(ctx)
-	c.withState(ctx, now, func(s *messages.InstanceCache) (save bool) {
-		// Update LastAccess time.
-		entry := s.Entries[instanceID]
-		if entry == nil {
-			entry = &messages.InstanceCache_Entry{}
-			if s.Entries == nil {
-				s.Entries = map[string]*messages.InstanceCache_Entry{}
+// Touch resets the LastAccess time of `instanceIDs` to `now`.
+//
+// This will touch instances regardless of the existence of the instanceID in
+// the cache. This can be used prior to [InstanceCache.OpenAsSource] to
+// speculatively reset the access time before checking to see if the instance
+// is actually present on disk.
+func (c *InstanceCache) Touch(ctx context.Context, instanceIDs ...string) {
+	if c.PassiveWritePolicy.has(DisableStateWrite) {
+		return
+	}
+
+	c.maybeLaunch(ctx)
+
+	now := c.now(ctx)
+	c.withState(ctx, now, false, func(s *messages.InstanceCache) (save bool) {
+		for _, iid := range instanceIDs {
+			// Update LastAccess time.
+			entry := s.Entries[iid]
+			if entry == nil {
+				entry = &messages.InstanceCache_Entry{}
+				if s.Entries == nil {
+					s.Entries = map[string]*messages.InstanceCache_Entry{}
+				}
+				s.Entries[iid] = entry
 			}
-			s.Entries[instanceID] = entry
-		}
-		entry.LastAccess = timestamppb.New(now)
-		// Optionally collect old entries.
-		if gc {
-			c.gc(ctx, s, now)
+			entry.LastAccess = timestamppb.New(now)
 		}
 		return true
 	})
@@ -497,6 +459,13 @@ func (c *InstanceCache) touch(ctx context.Context, instanceID string, gc bool) {
 
 // delete deletes an instance from the cache if it was there.
 func (c *InstanceCache) delete(ctx context.Context, pin common.Pin) error {
+	// If the cache is configured to skip corrupt cleanup, do so here.
+	//
+	// If the cache is temporary, then ignore this.
+	if !c.Tmp && c.PassiveWritePolicy.has(DisableCorruptDeletion) {
+		return nil
+	}
+
 	path, err := c.FS.RootRelToAbs(pin.InstanceID)
 	if err != nil {
 		return cipderr.BadArgument.Apply(errors.Fmt("invalid instance ID %q", pin.InstanceID))
@@ -506,7 +475,7 @@ func (c *InstanceCache) delete(ctx context.Context, pin common.Pin) error {
 		return cipderr.IO.Apply(errors.Fmt("deleting the cached instance file: %w", err))
 	}
 
-	c.withState(ctx, clock.Now(ctx), func(s *messages.InstanceCache) (save bool) {
+	c.withState(ctx, c.now(ctx), false, func(s *messages.InstanceCache) (save bool) {
 		if s.Entries[pin.InstanceID] == nil {
 			return false
 		}
@@ -517,86 +486,37 @@ func (c *InstanceCache) delete(ctx context.Context, pin common.Pin) error {
 	return nil
 }
 
-// GC opportunistically purges entries that haven't been touched for too long.
-func (c *InstanceCache) GC(ctx context.Context) {
-	now := clock.Now(ctx)
-	c.withState(ctx, now, func(s *messages.InstanceCache) (save bool) {
-		c.gc(ctx, s, now)
-		return true
-	})
-}
-
-type garbageCandidate struct {
-	instanceID     string
-	lastAccessTime time.Time
-}
-
-type garbageHeap []*garbageCandidate
-
-func (h garbageHeap) Len() int           { return len(h) }
-func (h garbageHeap) Less(i, j int) bool { return h[i].lastAccessTime.Before(h[j].lastAccessTime) }
-func (h garbageHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *garbageHeap) Push(x any) {
-	*h = append(*h, x.(*garbageCandidate))
-}
-func (h *garbageHeap) Pop() any {
-	old := *h
-	n := len(old)
-	x := old[n-1]
-	old[n-1] = nil // For GC.
-	*h = old[0 : n-1]
-	return x
-}
-
 // gc cleans up the old instances.
 //
-// There are two cleanup polices acting at the same time:
-//  1. Instances that haven't been touched for too long are removed.
-//  2. If the number of instances in the state is greater than maximum, oldest
-//     instances are removed.
-func (c *InstanceCache) gc(ctx context.Context, state *messages.InstanceCache, now time.Time) {
-	maxAge := c.maxAge
-	if maxAge == 0 {
-		maxAge = instanceCacheMaxAge
-	}
-	maxSize := c.maxSize
-	if maxSize == 0 {
-		maxSize = instanceCacheMaxSize
+// This relies purely on a policy which collects instances which haven't been
+// touched for too long.
+func (c *InstanceCache) gc(ctx context.Context, state *messages.InstanceCache) {
+	if c.PassiveWritePolicy.has(DisableGC) {
+		return
 	}
 
-	// Kick out entries older than some threshold first.
+	// Values less than 0, including GCOlderThanLaunch, become 0.
+	var maxAge time.Duration
+	if !c.ExactGC {
+		maxAge = max(cmp.Or(c.GCMaxAge, DefaultInstanceCacheMaxAge), 0)
+	}
+
+	if c.launchTime.IsZero() {
+		panic("cannot GC on never-launched cache.")
+	}
+
+	// Kick out entries older than the age threshold.
 	garbage := stringset.New(0)
 	for instanceID, e := range state.Entries {
-		age := now.Sub(e.LastAccess.AsTime())
-		if age > maxAge {
+		age := c.launchTime.Sub(e.LastAccess.AsTime())
+		if age >= maxAge {
 			garbage.Add(instanceID)
-			logging.Debugf(ctx, "Purging cached instance %q (age %s)", instanceID, age)
+			logging.Debugf(ctx, "Purging cached instance %q (age %s as of %s)",
+				instanceID, age, c.launchTime)
 		}
 	}
 
-	// If still have too many entries, kick out oldest. Ignore entries already
-	// designated as garbage.
-	moreGarbage := len(state.Entries) - garbage.Len() - maxSize
-	if moreGarbage > 0 {
-		logging.Debugf(ctx, "Still need to purge %d cached instance(s)", moreGarbage)
-		g := make(garbageHeap, 0, len(state.Entries)-garbage.Len())
-		for instanceID, e := range state.Entries {
-			if !garbage.Has(instanceID) {
-				g = append(g, &garbageCandidate{
-					instanceID:     instanceID,
-					lastAccessTime: e.LastAccess.AsTime(),
-				})
-			}
-		}
-		heap.Init(&g)
-		for range moreGarbage {
-			item := heap.Pop(&g).(*garbageCandidate)
-			garbage.Add(item.instanceID)
-			logging.Debugf(ctx, "Purging cached instance %q (age %s)", item.instanceID, now.Sub(item.lastAccessTime))
-		}
-	}
-
-	garbage.Iter(func(instanceID string) bool {
+	for instanceID := range garbage.Iter {
 		path, err := c.FS.RootRelToAbs(instanceID)
 		if err != nil {
 			panic(fmt.Sprintf("failed to convert path %q: %v", instanceID, err))
@@ -605,56 +525,67 @@ func (c *InstanceCache) gc(ctx context.Context, state *messages.InstanceCache, n
 		if c.FS.EnsureFileGone(ctx, path) == nil {
 			delete(state.Entries, instanceID)
 		}
-		return true
-	})
+	}
 
 	c.FS.CleanupTrash(ctx)
 }
 
 // readState loads cache state from the state file.
+//
 // If the file does not exist, corrupted or its state was not synchronized
 // with the instance files for a long time, synchronizes it.
-// Newly discovered files are considered last accessed at zero time.
+//
+// Newly discovered files are considered last accessed at `c.launchTime`.
+//
 // If synchronization fails, then the state is considered empty.
-func (c *InstanceCache) readState(ctx context.Context, state *messages.InstanceCache, now time.Time) {
-	statePath, err := c.FS.RootRelToAbs(instanceCacheStateFilename)
-	if err != nil {
-		panic(fmt.Sprintf("failed to convert path %q: %v", instanceCacheStateFilename, err))
-	}
+//
+// If forceSync is given, it will force a resync with the state on disc, and
+// any failure to sync will return an error.
+func (c *InstanceCache) readState(ctx context.Context, state *messages.InstanceCache, now time.Time, forceSync bool) error {
+	sync := forceSync
+	if !sync {
+		statePath, err := c.FS.RootRelToAbs(instanceCacheStateFilename)
+		if err != nil {
+			panic(fmt.Sprintf("failed to convert path %q: %v", instanceCacheStateFilename, err))
+		}
 
-	stateBytes, err := os.ReadFile(statePath)
-	sync := false
-	switch {
-	case os.IsNotExist(err):
-		sync = true
-
-	case err != nil:
-		logging.Warningf(ctx, "Could not read the instance cache state: %s", err)
-		sync = true
-
-	default:
-		if err := UnmarshalWithSHA256(stateBytes, state); err != nil {
-			if err == ErrUnknownSHA256 {
-				logging.Warningf(ctx, "Need to rebuild instance cache index file")
-			} else {
-				logging.Warningf(ctx, "Instance cache file is corrupted: %s", err)
-			}
-			*state = messages.InstanceCache{}
+		stateBytes, err := os.ReadFile(statePath)
+		switch {
+		case os.IsNotExist(err):
 			sync = true
-		} else {
-			cutOff := now.
-				Add(-instanceCacheSyncInterval).
-				Add(time.Duration(rand.Int63n(int64(5 * time.Minute))))
-			sync = state.LastSynced.AsTime().Before(cutOff)
+
+		case err != nil:
+			logging.Warningf(ctx, "Could not read the instance cache state: %s", err)
+			sync = true
+
+		default:
+			if err := UnmarshalWithSHA256(stateBytes, state); err != nil {
+				if err == ErrUnknownSHA256 {
+					logging.Warningf(ctx, "Need to rebuild instance cache index file")
+				} else {
+					logging.Warningf(ctx, "Instance cache file is corrupted: %s", err)
+				}
+				*state = messages.InstanceCache{}
+				sync = true
+			} else {
+				cutOff := now.
+					Add(-instanceCacheSyncInterval).
+					Add(time.Duration(rand.Int63n(int64(5 * time.Minute))))
+				sync = state.LastSynced.AsTime().Before(cutOff)
+			}
 		}
 	}
 
 	if sync {
 		if err := c.syncState(ctx, state, now); err != nil {
+			if forceSync {
+				return errors.Fmt("syncing instance cache: %w", err)
+			}
 			logging.Warningf(ctx, "Failed to sync instance cache: %s", err)
 		}
-		c.gc(ctx, state, now)
 	}
+
+	return nil
 }
 
 // syncState synchronizes the list of instances in the state file with instance
@@ -669,12 +600,14 @@ func (c *InstanceCache) syncState(ctx context.Context, state *messages.InstanceC
 		state.Entries = nil
 
 	case err != nil:
-		return err
+		return cipderr.IO.Apply(err)
 
 	default:
+		defer root.Close()
+
 		instanceIDs, err := root.Readdirnames(0)
 		if err != nil {
-			return err
+			return cipderr.IO.Apply(err)
 		}
 		existingIDs := stringset.New(len(instanceIDs))
 		for _, id := range instanceIDs {
@@ -688,7 +621,7 @@ func (c *InstanceCache) syncState(ctx context.Context, state *messages.InstanceC
 					state.Entries = map[string]*messages.InstanceCache_Entry{}
 				}
 				state.Entries[id] = &messages.InstanceCache_Entry{
-					LastAccess: timestamppb.New(now),
+					LastAccess: timestamppb.New(c.launchTime),
 				}
 			}
 		}
@@ -707,6 +640,10 @@ func (c *InstanceCache) syncState(ctx context.Context, state *messages.InstanceC
 
 // saveState persists the cache state.
 func (c *InstanceCache) saveState(ctx context.Context, state *messages.InstanceCache) error {
+	if c.PassiveWritePolicy.has(DisableStateWrite) {
+		return nil
+	}
+
 	stateBytes, err := MarshalWithSHA256(state)
 	if err != nil {
 		return err
@@ -722,14 +659,16 @@ func (c *InstanceCache) saveState(ctx context.Context, state *messages.InstanceC
 
 // withState loads cache state from the state file, calls f and saves it back.
 // See also readState.
-func (c *InstanceCache) withState(ctx context.Context, now time.Time, f func(*messages.InstanceCache) (save bool)) {
+//
+// Only returns an error if forceSync is true.
+func (c *InstanceCache) withState(ctx context.Context, now time.Time, forceSync bool, f func(*messages.InstanceCache) (save bool)) error {
 	if c.Tmp {
-		return // no need to keep state.db for temp caches
+		return nil // no need to keep state.db for temp caches
 	}
 
 	state := &messages.InstanceCache{}
 
-	start := clock.Now(ctx)
+	start := c.now(ctx)
 	defer func() {
 		totalTime := clock.Since(ctx, start)
 		if totalTime > 5*time.Second {
@@ -742,10 +681,13 @@ func (c *InstanceCache) withState(ctx context.Context, now time.Time, f func(*me
 	c.stateLock.Lock()
 	defer c.stateLock.Unlock()
 
-	c.readState(ctx, state, now)
+	if err := c.readState(ctx, state, now, forceSync); err != nil {
+		return err
+	}
 	if f(state) {
 		if err := c.saveState(ctx, state); err != nil {
 			logging.Warningf(ctx, "Could not save instance cache: %s", err)
 		}
 	}
+	return nil
 }

@@ -43,6 +43,7 @@ package cipd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -58,6 +59,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/prototext"
@@ -116,25 +118,31 @@ const (
 	//
 	// See ParallelDownloads client option.
 	DefaultParallelDownloads = 4
+
+	// instancesSubdir is the subdirectory in the cipd cache directory for
+	// the instance cache.
+	instancesSubdir = "instances"
 )
 
 // Environment variable definitions
 const (
 	EnvConfigFile          = "CIPD_CONFIG_FILE"
 	EnvCacheDir            = "CIPD_CACHE_DIR"
+	EnvReadOnlyCacheDir    = "CIPD_READ_ONLY_CACHE_DIR"
 	EnvHTTPUserAgentPrefix = "CIPD_HTTP_USER_AGENT_PREFIX"
 	EnvMaxThreads          = "CIPD_MAX_THREADS"
 	EnvParallelDownloads   = "CIPD_PARALLEL_DOWNLOADS"
 	EnvAdmissionPlugin     = "CIPD_ADMISSION_PLUGIN"
 	EnvCIPDServiceURL      = "CIPD_SERVICE_URL"
 	EnvCIPDProxyURL        = "CIPD_PROXY_URL"
+	EnvCIPDDisableNetwork  = "CIPD_DISABLE_NETWORK"
 )
 
 var (
 	// ClientPackage is a package with the CIPD client. Used during self-update.
 	ClientPackage = "infra/tools/cipd/${platform}"
 	// UserAgent is HTTP user agent string for CIPD client.
-	UserAgent = "cipd 2.7.12"
+	UserAgent = "cipd 2.8.1"
 )
 
 func init() {
@@ -362,6 +370,12 @@ type ClientOptions struct {
 	// root. If both Root and CacheDir are empty, tag cache is disabled.
 	CacheDir string
 
+	// ReadOnlyCacheDir is a directory for a read-only shared cache prepared with
+	// `cipd cache-prepare`.
+	//
+	// If set, tags, refs and instances are used from this cache before CacheDir.
+	ReadOnlyCacheDir string
+
 	// Versions is optional database of (pkg, version) => instance ID resolutions.
 	//
 	// If set, it will be used for all version resolutions done by the client.
@@ -451,11 +465,79 @@ type ClientOptions struct {
 	// a proxy over a Unix domain socket at the given path).
 	ProxyURL string
 
+	// If true, this disables ALL network communication for the client,
+	// overriding AnonymousClient, AuthenticatedClient and ProxyURL.
+	DisableNetwork bool
+
 	// Mocks used by tests.
 	casMock          casgrpcpb.StorageClient
 	repoMock         repogrpcpb.RepositoryClient
 	storageMock      storage
 	mockedConfigFile string
+}
+
+// Normalize validates and normalizes the ClientOptions.
+//
+// This is called implicitly by [NewClient].
+func (opts *ClientOptions) Normalize() error {
+	if opts.AnonymousClient == nil {
+		opts.AnonymousClient = http.DefaultClient
+	}
+	if opts.AuthenticatedClient == nil {
+		opts.AuthenticatedClient = opts.AnonymousClient
+	}
+	if opts.UserAgent == "" {
+		opts.UserAgent = UserAgent
+	}
+	if opts.MaxThreads <= 0 {
+		opts.MaxThreads = runtime.NumCPU()
+	}
+	if opts.ParallelDownloads == 0 {
+		opts.ParallelDownloads = DefaultParallelDownloads
+	}
+
+	// Ensure all of our paths are absolute.
+	toAbs := []struct {
+		name string
+		path *string
+	}{
+		{"Root", &opts.Root},
+		{"CacheDir", &opts.CacheDir},
+		{"ReadOnlyCacheDir", &opts.ReadOnlyCacheDir},
+	}
+	for _, entry := range toAbs {
+		if *entry.path != "" {
+			var err error
+			*entry.path, err = filepath.Abs(*entry.path)
+			if err != nil {
+				return cipderr.BadArgument.Apply(
+					errors.Fmt("Converting %s (%q) to absolute: %w", entry.name, *entry.path, err))
+			}
+		}
+	}
+
+	if opts.ReadOnlyCacheDir != "" && opts.ReadOnlyCacheDir == opts.CacheDir {
+		return cipderr.BadArgument.Apply(errors.Fmt("ReadOnlyCacheDir and CacheDir are the same: %q", opts.CacheDir))
+	}
+
+	// Validate and normalize service URL.
+	if opts.ServiceURL == "" {
+		return cipderr.BadArgument.Apply(errors.New("ServiceURL is required"))
+	}
+	parsed, err := url.Parse(opts.ServiceURL)
+	if err != nil {
+		return cipderr.BadArgument.Apply(errors.Fmt("not a valid URL %q: %w", opts.ServiceURL, err))
+	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return cipderr.BadArgument.Apply(errors.Fmt("expecting a root URL, not %q", opts.ServiceURL))
+	}
+	opts.ServiceURL = fmt.Sprintf("%s://%s", parsed.Scheme, parsed.Host)
+
+	if !opts.DisableNetwork && opts.ProxyURL != "" {
+		opts.LoginInstructions = "check the CIPD proxy configuration"
+	}
+
+	return nil
 }
 
 // LoadFromEnv loads supplied default values from an environment into opts.
@@ -478,6 +560,14 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 				return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: not an absolute path", EnvCacheDir, v))
 			}
 			opts.CacheDir = v
+		}
+	}
+	if opts.ReadOnlyCacheDir == "" {
+		if v := env.Get(EnvReadOnlyCacheDir); v != "" {
+			if !filepath.IsAbs(v) {
+				return cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: not an absolute path", EnvReadOnlyCacheDir, v))
+			}
+			opts.ReadOnlyCacheDir = v
 		}
 	}
 	if opts.MaxThreads == 0 {
@@ -503,6 +593,8 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 			} else {
 				opts.ParallelDownloads = val
 			}
+		} else {
+			opts.ParallelDownloads = DefaultParallelDownloads
 		}
 	}
 	if opts.UserAgent == "" {
@@ -524,6 +616,9 @@ func (opts *ClientOptions) LoadFromEnv(ctx context.Context) error {
 	}
 	if v := env.Get(EnvCIPDProxyURL); v != "" {
 		opts.ProxyURL = v
+	}
+	if v := env.Get(EnvCIPDDisableNetwork); v == "true" || v == "1" {
+		opts.DisableNetwork = true
 	}
 
 	// Load the config from CIPD_CONFIG_FILE if given, falling back to some
@@ -627,7 +722,7 @@ func NewClientFromEnv(ctx context.Context, opts ClientOptions) (Client, error) {
 	if err := opts.LoadFromEnv(ctx); err != nil {
 		return nil, err
 	}
-	if opts.AuthenticatedClient == nil {
+	if !opts.DisableNetwork && opts.AuthenticatedClient == nil {
 		// When using a proxy, the proxy does authenticated requests to the backend
 		// and the client just hits it anonymously (see ClientOptions.ProxyURL).
 		if opts.ProxyURL != "" {
@@ -663,31 +758,14 @@ func NewClientFromEnv(ctx context.Context, opts ClientOptions) (Client, error) {
 //
 // The client must be shutdown with Close when no longer needed.
 func NewClient(opts ClientOptions) (Client, error) {
-	if opts.AnonymousClient == nil {
-		opts.AnonymousClient = http.DefaultClient
-	}
-	if opts.AuthenticatedClient == nil {
-		opts.AuthenticatedClient = opts.AnonymousClient
-	}
-	if opts.UserAgent == "" {
-		opts.UserAgent = UserAgent
-	}
-	if opts.MaxThreads <= 0 {
-		opts.MaxThreads = runtime.NumCPU()
+	if err := opts.Normalize(); err != nil {
+		return nil, err
 	}
 
-	// Validate and normalize service URL.
-	if opts.ServiceURL == "" {
-		return nil, cipderr.BadArgument.Apply(errors.New("ServiceURL is required"))
-	}
 	parsed, err := url.Parse(opts.ServiceURL)
 	if err != nil {
-		return nil, cipderr.BadArgument.Apply(errors.Fmt("not a valid URL %q: %w", opts.ServiceURL, err))
+		panic(errors.Fmt("impossible: opts.ServiceURL (%q) invalid: %s", opts.ServiceURL, err))
 	}
-	if parsed.Path != "" && parsed.Path != "/" {
-		return nil, cipderr.BadArgument.Apply(errors.Fmt("expecting a root URL, not %q", opts.ServiceURL))
-	}
-	opts.ServiceURL = fmt.Sprintf("%s://%s", parsed.Scheme, parsed.Host)
 
 	// Setup an http.Client to talk to the proxy. We can't use the default one
 	// since it doesn't work over domain sockets. We also always want to connect
@@ -695,49 +773,63 @@ func NewClient(opts ClientOptions) (Client, error) {
 	anonClient := opts.AnonymousClient
 	authClient := opts.AuthenticatedClient
 	prpcInsecure := parsed.Scheme == "http" // for testing with local dev server
-	var proxyTransport *proxyclient.ProxyTransport
-	if opts.ProxyURL != "" {
-		proxyTransport, err = proxyclient.NewProxyTransport(opts.ProxyURL)
+	var proxyTransportClose func() error
+	if !opts.DisableNetwork && opts.ProxyURL != "" {
+		proxyTransport, err := proxyclient.NewProxyTransport(opts.ProxyURL)
 		if err != nil {
 			return nil, cipderr.BadArgument.Apply(errors.Fmt("bad %s %q: %w", EnvCIPDProxyURL, opts.ProxyURL, err))
 		}
 		anonClient = &http.Client{Transport: proxyTransport.RoundTripper}
 		authClient = anonClient
 		prpcInsecure = true // no TLS when talking to the proxy
-		opts.LoginInstructions = "check the CIPD proxy configuration"
+		proxyTransportClose = proxyTransport.Close
 	}
 
-	prpcC := &prpc.Client{
-		C:    authClient,
-		Host: parsed.Host,
-		Options: &prpc.Options{
-			UserAgent: opts.UserAgent,
-			Insecure:  prpcInsecure,
-			Retry: func() retry.Iterator {
-				return &retry.ExponentialBackoff{
-					Limited: retry.Limited{
-						Delay:   time.Second,
-						Retries: 10,
-					},
-				}
+	var mkConn func(service string) grpc.ClientConnInterface
+	if opts.DisableNetwork {
+		mkConn = func(service string) grpc.ClientConnInterface {
+			return devNullConn(service)
+		}
+	} else {
+		prpcC := &prpc.Client{
+			C:    authClient,
+			Host: parsed.Host,
+			Options: &prpc.Options{
+				UserAgent: opts.UserAgent,
+				Insecure:  prpcInsecure,
+				Retry: func() retry.Iterator {
+					return &retry.ExponentialBackoff{
+						Limited: retry.Limited{
+							Delay:   time.Second,
+							Retries: 10,
+						},
+					}
+				},
 			},
-		},
+		}
+		mkConn = func(service string) grpc.ClientConnInterface {
+			return prpcC
+		}
 	}
 
 	cas := opts.casMock
 	if cas == nil {
-		cas = casgrpcpb.NewStorageClient(prpcC)
+		cas = casgrpcpb.NewStorageClient(mkConn("cipd.Storage"))
 	}
 	repo := opts.repoMock
 	if repo == nil {
-		repo = repogrpcpb.NewRepositoryClient(prpcC)
+		repo = repogrpcpb.NewRepositoryClient(mkConn("cipd.Repository"))
 	}
 	s := opts.storageMock
 	if s == nil {
-		s = &storageImpl{
-			chunkSize: uploadChunkSize,
-			userAgent: opts.UserAgent,
-			client:    anonClient,
+		if opts.DisableNetwork {
+			s = storageDevNull{}
+		} else {
+			s = &storageImpl{
+				chunkSize: uploadChunkSize,
+				userAgent: opts.UserAgent,
+				client:    anonClient,
+			}
 		}
 	}
 
@@ -764,13 +856,40 @@ func NewClient(opts ClientOptions) (Client, error) {
 	}
 
 	client := &clientImpl{
-		ClientOptions:  opts,
-		cas:            cas,
-		repo:           repo,
-		storage:        s,
-		deployer:       deployer.New(opts.Root),
-		proxyTransport: proxyTransport,
-		pluginHost:     pluginHost,
+		ClientOptions:       opts,
+		cas:                 cas,
+		repo:                repo,
+		storage:             s,
+		deployer:            deployer.New(opts.Root),
+		proxyTransportClose: proxyTransportClose,
+		pluginHost:          pluginHost,
+		clientLaunchTime:    time.Now(),
+	}
+
+	// Initialize version cache.
+	if opts.CacheDir != "" || opts.Root != "" {
+		client.versionCache = &internal.VersionCache{
+			FS: fs.NewFileSystem(cmp.Or(
+				opts.CacheDir,
+				filepath.Join(opts.Root, fs.SiteServiceDir),
+			), ""),
+			SaveName: internal.UseLegacyVCName,
+			Refs:     internal.Passthrough,
+		}
+	}
+
+	if opts.ReadOnlyCacheDir != "" {
+		roCache := &internal.VersionCache{
+			FS:             fs.NewFileSystem(opts.ReadOnlyCacheDir, ""),
+			Tags:           internal.DisableWrite,
+			FileObjectRefs: internal.DisableWrite,
+			Refs:           internal.DisableWrite,
+		}
+		if client.versionCache != nil {
+			client.versionCache.ChainTo = roCache
+		} else {
+			client.versionCache = roCache
+		}
 	}
 
 	if len(opts.AdmissionPlugin) != 0 && client.pluginHost != nil {
@@ -839,12 +958,15 @@ type clientImpl struct {
 	storage storage
 	// deployer knows how to install packages to local file system. Thread safe.
 	deployer deployer.Deployer
-	// proxyTransport is used to communicate with the CIPD proxy, if any.
-	proxyTransport *proxyclient.ProxyTransport
+	// proxyTransportClose is used to close the CIPD proxy connection, if any.
+	proxyTransportClose func() error
 
-	// tagCache is a file-system based cache of resolved tags.
-	tagCache     *internal.TagCache
-	tagCacheInit sync.Once
+	// versionCache is a file-system based cache of resolved tags.
+	versionCache *internal.VersionCache
+
+	// clientLaunchTime is the time at which this client was created with
+	// [NewClient], and is used to set [internal.InstanceCache].GCLaunchTime.
+	clientLaunchTime time.Time
 
 	// Plugin system.
 	pluginHost      plugin.Host            // nil if disabled
@@ -854,21 +976,21 @@ type clientImpl struct {
 type batchAwareOp int
 
 const (
-	batchAwareOpSaveTagCache batchAwareOp = iota
+	batchAwareOpSaveVersionCache batchAwareOp = iota
 	batchAwareOpCleanupTrash
 	batchAwareOpClearAdmissionCache
 )
 
 // See https://golang.org/ref/spec#Method_expressions
 var batchAwareOps = map[batchAwareOp]func(*clientImpl, context.Context){
-	batchAwareOpSaveTagCache:        (*clientImpl).saveTagCache,
+	batchAwareOpSaveVersionCache:    (*clientImpl).saveVersionCache,
 	batchAwareOpCleanupTrash:        (*clientImpl).cleanupTrash,
 	batchAwareOpClearAdmissionCache: (*clientImpl).clearAdmissionCache,
 }
 
-func (c *clientImpl) saveTagCache(ctx context.Context) {
-	if c.tagCache != nil {
-		if err := c.tagCache.Save(ctx); err != nil {
+func (c *clientImpl) saveVersionCache(ctx context.Context) {
+	if c.versionCache != nil {
+		if err := c.versionCache.Flush(ctx); err != nil {
 			logging.Warningf(ctx, "Failed to save tag cache: %s", err)
 		}
 	}
@@ -887,89 +1009,88 @@ func (c *clientImpl) clearAdmissionCache(ctx context.Context) {
 	}
 }
 
-// getTagCache lazy-initializes tagCache and returns it.
-//
-// May return nil if tag cache is disabled.
-func (c *clientImpl) getTagCache() *internal.TagCache {
-	c.tagCacheInit.Do(func() {
-		var dir string
-		switch {
-		case c.CacheDir != "":
-			dir = c.CacheDir
-		case c.Root != "":
-			dir = filepath.Join(c.Root, fs.SiteServiceDir)
-		default:
-			return
-		}
-		parsed, err := url.Parse(c.ServiceURL)
-		if err != nil {
-			panic(err) // the URL has been validated in NewClient already
-		}
-		c.tagCache = internal.NewTagCache(fs.NewFileSystem(dir, ""), parsed.Host)
-	})
-	return c.tagCache
-}
-
-// instanceCache returns an instance cache to download packages into.
+// instanceCache returns a managed instance cache to download packages into.
 //
 // Returns a new object each time. Multiple InstanceCache objects may perhaps
-// share the same underlying cache directory if used concurrently (just like two
-// different CIPD processes share it).
+// share the same underlying cache directory if used concurrently (just like
+// two different CIPD processes share it).
 //
 // This is a heavy object that may spawn multiple goroutines inside. Must be
 // closed with Close() when done working with it.
-func (c *clientImpl) instanceCache(ctx context.Context) (*internal.InstanceCache, error) {
-	var cacheDir string
-	var tmp bool
+//
+// NOTE: This is intentionally not producing a single cache which lives for
+// the life of the client:
+//   - The ManagedInstanceCache RequestInstances/WaitInstance are 'paired'.
+//     Returning the same cache for multiple calls into the client (e.g.
+//     parallel EnsurePackages calls) would result in the two calls
+//     inadvertently seeing each other's requests/responses.
+//   - InstanceCaches with `Tmp = true` would race with each other if multiple
+//     goroutines asked them to fetch the same instance, because in temp mode,
+//     each instance file self-destructs on close.
+//
+// Both of these are fixable with effort, but on the balance it's not worth it;
+// 99.9% of cipd Client usages will call e.g. EnsurePackages once and discard
+// the client. The main reason to share an instance cache is to coordinate the
+// garbage collection processes so multiple processes don't stomp on each
+// other. We use `InstanceCache.GCLaunchTime = c.clientLaunchTime` as a
+// mitigation for this.
+func (c *clientImpl) instanceCache(ctx context.Context) (*internal.ManagedInstanceCache, error) {
+	caches := make([]*internal.InstanceCache, 0, 2)
+	if c.ReadOnlyCacheDir != "" {
+		caches = append(caches, &internal.InstanceCache{
+			FS:                 fs.NewFileSystem(filepath.Join(c.ReadOnlyCacheDir, instancesSubdir), ""),
+			PassiveWritePolicy: internal.DisablePassiveWrites,
+		})
+	}
 
 	if c.CacheDir != "" {
-		// This is a persistent global cache (not a temp one).
-		cacheDir = filepath.Join(c.CacheDir, "instances")
+		// This is a persistent global cache.
+		caches = append(caches, &internal.InstanceCache{
+			FS:           fs.NewFileSystem(filepath.Join(c.CacheDir, instancesSubdir), ""),
+			Fetcher:      c.remoteFetchInstance,
+			GCLaunchTime: c.clientLaunchTime,
+		})
 	} else {
 		// This is going to be a temporary cache that self-destructs.
-		tmp = true
 
+		// By default tmpDir is blank, which will make MkdirTemp use the system's
+		// /tmp as the root, and cipd_dl_XXXXXX as the temp dir template.
+		var tmpDir string
+		tmpPrefix := "cipd_dl_"
 		if c.Root != "" {
+			// But, if we have a root dir (e.g. `cipd xxx -root dir ...`), we can put
+			// the temp cache inside that. It's still important to pick a tempdir
+			// under this prefix so that multiple cipd processes all using the same
+			// root (for whatever reason) will not create overlapping temporary
+			// instance caches. If they did, they would interfere because temporary
+			// instance cache entries self-destruct on close, and the entire cache
+			// will be deleted when the cache closes.
+			var err error
 			// Create the root tmp directory in the site root guts.
-			tmpDir, err := c.deployer.FS().EnsureDirectory(ctx, filepath.Join(c.Root, fs.SiteServiceDir, "tmp"))
+			tmpDir, err = c.deployer.FS().EnsureDirectory(ctx, filepath.Join(c.Root, fs.SiteServiceDir, "tmp"))
 			if err != nil {
 				return nil, cipderr.IO.Apply(errors.Fmt("creating site root temp dir: %w", err))
 			}
-			// An inside it create a unique directory for the new InstanceCache.
-			// Multiple temp caches must not reuse the same directory or they'll
-			// interfere with one another when deleting instances or cleaning them up
-			// when closing.
-			if cacheDir, err = os.MkdirTemp(tmpDir, "dl_"); err != nil {
-				return nil, cipderr.IO.Apply(errors.Fmt("creating temp instance cache dir: %w", err))
-			}
-		} else {
-			// When not using a site root, just create the directory in /tmp.
-			var err error
-			if cacheDir, err = os.MkdirTemp("", "cipd_dl_"); err != nil {
-				return nil, cipderr.IO.Apply(errors.Fmt("creating temp instance cache dir: %w", err))
-			}
+			// We don't need the `cipd_` because this root directory is already
+			// clearly cipd related.
+			tmpPrefix = "dl_"
 		}
+		cacheDir, err := os.MkdirTemp(tmpDir, tmpPrefix)
+		if err != nil {
+			return nil, cipderr.IO.Apply(errors.Fmt("creating temp instance cache dir: %w", err))
+		}
+
+		caches = append(caches, &internal.InstanceCache{
+			FS:      fs.NewFileSystem(cacheDir, ""),
+			Fetcher: c.remoteFetchInstance,
+			Tmp:     true,
+		})
 	}
 
-	// Since 0 is used as "use defaults" indicator, we have to use negatives to
-	// represent "do not do anything in parallel at all" (by passing 0 to
-	// the InstanceCache).
-	parallelDownloads := c.ParallelDownloads
-	switch {
-	case parallelDownloads == 0:
-		parallelDownloads = DefaultParallelDownloads
-	case parallelDownloads < 0:
-		parallelDownloads = 0
-	}
-
-	cache := &internal.InstanceCache{
-		FS:                fs.NewFileSystem(cacheDir, ""),
-		Tmp:               tmp,
-		Fetcher:           c.remoteFetchInstance,
-		ParallelDownloads: parallelDownloads,
-	}
-	cache.Launch(ctx) // start background download goroutines
-	return cache, nil
+	return &internal.ManagedInstanceCache{
+		Caches:            caches,
+		ParallelDownloads: max(0, c.Options().ParallelDownloads),
+	}, nil
 }
 
 func (c *clientImpl) Options() ClientOptions {
@@ -983,8 +1104,8 @@ func (c *clientImpl) Close(ctx context.Context) {
 	if c.pluginHost != nil {
 		c.pluginHost.Close(ctx)
 	}
-	if c.proxyTransport != nil {
-		if err := c.proxyTransport.Close(); err != nil {
+	if c.proxyTransportClose != nil {
+		if err := c.proxyTransportClose(); err != nil {
 			logging.Warningf(ctx, "Error closing the proxy transport: %s", err)
 		}
 	}
@@ -1189,24 +1310,38 @@ func (c *clientImpl) ResolveVersion(ctx context.Context, packageName, version st
 		return c.Versions.ResolveVersion(packageName, version)
 	}
 
+	// cacheResolver will be nil, VersionCache.ResolveTag or
+	// VersionCache.ResolveRef.
+	//
+	// cacheAdder will be nil, VersionCache.AddTag or VersionCache.AddRef.
+	var cacheResolver func(ctx context.Context, serviceURL, pkg string, vers string) (common.Pin, error)
+	var cacheAdder func(ctx context.Context, serviceURL string, pin common.Pin, vers string) error
+
 	// Use a local cache when resolving tags to avoid round trips to the backend
 	// when calling same 'cipd ensure' command again and again.
-	var cache *internal.TagCache
 	if common.ValidateInstanceTag(version) == nil {
-		cache = c.getTagCache() // note: may be nil if the cache is disabled
+		if cache := c.versionCache; cache != nil {
+			cacheResolver = cache.ResolveTag
+			cacheAdder = cache.AddTag
+		}
+	} else if common.ValidatePackageRef(version) == nil {
+		if cache := c.versionCache; cache != nil {
+			cacheResolver = cache.ResolveRef
+			cacheAdder = cache.AddRef
+		}
 	}
-	if cache != nil {
-		cached, err := cache.ResolveTag(ctx, packageName, version)
+	if cacheResolver != nil {
+		cached, err := cacheResolver(ctx, c.ServiceURL, packageName, version)
 		if err != nil {
-			logging.Warningf(ctx, "Could not query tag cache: %s", err)
+			logging.Warningf(ctx, "Could not query version cache for %q@%q: %s", packageName, version, err)
 		}
 		if cached.InstanceID != "" {
-			logging.Debugf(ctx, "Tag cache hit for %s:%s - %s", packageName, version, cached.InstanceID)
+			logging.Debugf(ctx, "Version cache hit for %s@%s - %s", packageName, version, cached.InstanceID)
 			return cached, nil
 		}
 	}
 
-	// Either resolving a ref, or a tag cache miss? Hit the backend.
+	// Cache wasn't useful, try the backend.
 	resp, err := c.repo.ResolveVersion(ctx, &repopb.ResolveVersionRequest{
 		Package: packageName,
 		Version: version,
@@ -1222,12 +1357,11 @@ func (c *clientImpl) ResolveVersion(ctx context.Context, packageName, version st
 		InstanceID:  common.ObjectRefToInstanceID(resp.Instance),
 	}
 
-	// If was resolving a tag, store it in the cache.
-	if cache != nil {
-		if err := cache.AddTag(ctx, pin, version); err != nil {
-			logging.Warningf(ctx, "Could not add tag to the cache")
+	if cacheAdder != nil {
+		if err := cacheAdder(ctx, c.ServiceURL, pin, version); err != nil {
+			logging.Warningf(ctx, "Could not add version %q@%q - %s to the cache: %s", packageName, version, pin.InstanceID, err)
 		}
-		c.doBatchAwareOp(ctx, batchAwareOpSaveTagCache)
+		c.doBatchAwareOp(ctx, batchAwareOpSaveVersionCache)
 	}
 
 	return pin, nil
@@ -1309,9 +1443,9 @@ func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 
 	// rememberClientRef populates the extracted refs cache.
 	rememberClientRef := func(pin common.Pin, ref *caspb.ObjectRef) {
-		if cache := c.getTagCache(); cache != nil {
-			cache.AddExtractedObjectRef(ctx, pin, clientFileName, ref)
-			c.doBatchAwareOp(ctx, batchAwareOpSaveTagCache)
+		if cache := c.versionCache; cache != nil {
+			cache.AddExtractedObjectRef(ctx, c.ServiceURL, pin, clientFileName, ref)
+			c.doBatchAwareOp(ctx, batchAwareOpSaveVersionCache)
 		}
 	}
 
@@ -1321,8 +1455,8 @@ func (c *clientImpl) maybeUpdateClient(ctx context.Context, fs fs.FileSystem,
 	// allows skipping RPCs to the backend on a "happy path", when the client is
 	// already up-to-date.
 	var clientRef *caspb.ObjectRef
-	if cache := c.getTagCache(); cache != nil {
-		if clientRef, err = cache.ResolveExtractedObjectRef(ctx, pin, clientFileName); err != nil {
+	if cache := c.versionCache; cache != nil {
+		if clientRef, err = cache.ResolveExtractedObjectRef(ctx, c.ServiceURL, pin, clientFileName); err != nil {
 			return common.Pin{}, err
 		}
 	}
@@ -1882,7 +2016,7 @@ func (c *clientImpl) FetchInstance(ctx context.Context, pin common.Pin) (src pkg
 	defer cache.Close(ctx)
 
 	cache.RequestInstances(ctx, []*internal.InstanceRequest{
-		{Context: ctx, Pin: pin},
+		{Context: ctx, Pin: pin, ServiceURL: c.ServiceURL},
 	})
 	res := cache.WaitInstance()
 
@@ -1910,7 +2044,7 @@ func (c *clientImpl) FetchInstanceTo(ctx context.Context, pin common.Pin, output
 	// Deal with no-cache situation first, it is simple - just fetch the instance
 	// into the 'output'.
 	if c.CacheDir == "" {
-		return c.remoteFetchInstance(ctx, pin, output)
+		return c.remoteFetchInstance(ctx, c.ServiceURL, pin, output)
 	}
 
 	// If using the cache, always fetch into the cache first, and then copy data
@@ -1936,7 +2070,11 @@ func (c *clientImpl) FetchInstanceTo(ctx context.Context, pin common.Pin, output
 
 // remoteFetchInstance fetches the package file into 'output' and verifies its
 // hash along the way. Assumes 'pin' is already validated.
-func (c *clientImpl) remoteFetchInstance(ctx context.Context, pin common.Pin, output io.WriteSeeker) (err error) {
+func (c *clientImpl) remoteFetchInstance(ctx context.Context, serviceURL string, pin common.Pin, output io.WriteSeeker) (err error) {
+	if serviceURL != c.ServiceURL {
+		return errors.Fmt("invalid remoteFetchInstance: bad service url: %q != %q", serviceURL, c.ServiceURL)
+	}
+
 	startTS := clock.Now(ctx)
 	defer func() {
 		if err != nil {
@@ -2093,7 +2231,6 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 		checkDone context.CancelFunc // called once the admission check is done
 		unzipCtx  context.Context    // the installation activity context
 		unzipDone context.CancelFunc // called once the unzipping is done
-		pin       common.Pin         // the pin we are fetching
 		updates   []pinAction        // what to do with it when we get it
 		attempts  int                // incremented on a retry after detecting a corruption
 	}
@@ -2115,16 +2252,16 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 		}
 
 		reqs[i] = &internal.InstanceRequest{
-			Context: fetchCtx,
-			Done:    fetchDone,
-			Pin:     a.pin,
-			Open:    true, // want pkg.Instance, not just pkg.Source
+			Context:    fetchCtx,
+			Done:       fetchDone,
+			Pin:        a.pin,
+			ServiceURL: c.ServiceURL,
+			OpenAs:     internal.Instance,
 			State: pinActionsState{
 				checkCtx:  checkCtx,
 				checkDone: checkDone,
 				unzipCtx:  unzipCtx,
 				unzipDone: unzipDone,
-				pin:       a.pin,
 				updates:   a.updates,
 			},
 		}
@@ -2174,7 +2311,7 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 		// on a retry.
 		if checkCtx != nil {
 			logging.Infof(checkCtx, "Checking if the package is admitted for installation")
-			admErr := c.pluginAdmission.CheckAdmission(state.pin).Wait(checkCtx)
+			admErr := c.pluginAdmission.CheckAdmission(res.Pin).Wait(checkCtx)
 			if admErr != nil {
 				if status, ok := status.FromError(admErr); ok && status.Code() == codes.FailedPrecondition {
 					deployErr = cipderr.NotAdmitted.Apply(errors.Fmt("not admitted: %s", status.Message()))
@@ -2196,7 +2333,7 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 			case ActionInstall:
 				_, deployErr = c.deployer.DeployInstance(unzipCtx, a.subdir, res.Instance, realOpts.OverrideInstallMode, c.MaxThreads)
 			case ActionRepair:
-				deployErr = c.deployer.RepairDeployed(unzipCtx, a.subdir, state.pin, realOpts.OverrideInstallMode, c.MaxThreads, deployer.RepairParams{
+				deployErr = c.deployer.RepairDeployed(unzipCtx, a.subdir, res.Pin, realOpts.OverrideInstallMode, c.MaxThreads, deployer.RepairParams{
 					Instance:   res.Instance,
 					ToRedeploy: a.repairPlan.ToRedeploy,
 					ToRelink:   a.repairPlan.ToRelink,
@@ -2224,7 +2361,7 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 		//
 		// Do it no more than once.
 		if corruption && state.attempts < 1 {
-			logging.Errorf(unzipCtx, "Failed to unzip %s, will refetch: %s", state.pin.PackageName, deployErr)
+			logging.Errorf(unzipCtx, "Failed to unzip %s, will refetch: %s", res.Pin.PackageName, deployErr)
 			unzipDone()
 
 			refetchCtx, refetchDone := ui.NewActivity(ctx, activities, "refetch")
@@ -2236,14 +2373,14 @@ func (c *clientImpl) EnsurePackages(ctx context.Context, allPins common.PinSlice
 
 			cache.RequestInstances(ctx, []*internal.InstanceRequest{
 				{
-					Context: refetchCtx,
-					Done:    refetchDone,
-					Pin:     state.pin,
-					Open:    true,
+					Context:    refetchCtx,
+					Done:       refetchDone,
+					Pin:        res.Pin,
+					ServiceURL: c.ServiceURL,
+					OpenAs:     internal.Instance,
 					State: pinActionsState{
 						unzipCtx:  reunzipCtx,
 						unzipDone: reunzipDone,
-						pin:       state.pin,
 						updates:   state.updates[actionIdx:],
 						attempts:  state.attempts + 1,
 					},
