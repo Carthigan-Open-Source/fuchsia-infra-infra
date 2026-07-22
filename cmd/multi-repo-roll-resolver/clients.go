@@ -42,23 +42,26 @@ func (g *realGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 	// of each commit. Merge commits usually come from another branch so they shouldn't
 	// have a parent to child link to the oldRev, so we should be able to exclude them
 	// by only looking at the children of the oldRev.
-	parentToChild := make(map[string]string)
+	parentToChild := make(map[string][]string)
 	for _, commit := range commits {
 		for _, parent := range commit.Parents {
-			if childCommit, ok := parentToChild[parent]; ok {
-				return nil, fmt.Errorf("multiple commits (%s, %s) have the same parent %s", commit.Id, childCommit, parent)
+			if _, ok := parentToChild[parent]; !ok {
+				parentToChild[parent] = []string{}
 			}
-			parentToChild[parent] = commit.Id
+			parentToChild[parent] = append(parentToChild[parent], commit.Id)
 		}
 	}
 	currentCommit := oldRev
 	revisionsToInclude := map[string]struct{}{currentCommit: {}}
 	for currentCommit != newRev {
-		child, ok := parentToChild[currentCommit]
+		children, ok := parentToChild[currentCommit]
 		if !ok {
 			return nil, fmt.Errorf("%s is not a parent of any other commit in the log", currentCommit)
 		}
-		currentCommit = child
+		if len(children) > 1 {
+			return nil, fmt.Errorf("multiple commits (%s) have the same parent %s", children, currentCommit)
+		}
+		currentCommit = children[0]
 		revisionsToInclude[currentCommit] = struct{}{}
 	}
 	excludingMergeCommits := []*git.Commit{}
