@@ -186,7 +186,11 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 	if !found {
 		return "", fmt.Errorf("zone %s not found in instance name %s", zone, instanceName)
 	}
-	diskName := fmt.Sprintf("cache-disk-%s-%d", after, time.Now().Unix())
+	prefix := "public"
+	if strings.Contains(instanceName, "internal") {
+		prefix = "internal"
+	}
+	diskName := fmt.Sprintf("cache-disk-%s-%s-%d", prefix, after, time.Now().Unix())
 	if err := os.WriteFile("gce_disk_manager_disk_name.txt", []byte(diskName), 0644); err != nil {
 		return "", fmt.Errorf("save disk name: %w", err)
 	}
@@ -402,8 +406,12 @@ func createSnapshotBuilderLabel(builderName string) string {
 	return createHash(builderName)
 }
 
-func createSnapshotName(builderName string) string {
-	return "internal-" + createHash(builderName+strconv.FormatInt(time.Now().Unix(), 10))
+func createSnapshotName(instanceName, builderName string) string {
+	prefix := "public"
+	if strings.Contains(instanceName, "internal") {
+		prefix = "internal"
+	}
+	return prefix + "-" + createHash(builderName+strconv.FormatInt(time.Now().Unix(), 10))
 }
 
 func createHash(input string) string {
@@ -561,7 +569,7 @@ func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, 
 		baseCheckoutTime = strconv.FormatInt(time.Now().Unix(), 10)
 	}
 
-	snapshotName := createSnapshotName(builderName)
+	snapshotName := createSnapshotName(vmDetails.InstanceName, builderName)
 	snapshotDesc := fmt.Sprintf("shared GCE cache instant snapshot for builder %s", builderName)
 	sourceDiskURI := fmt.Sprintf("projects/%s/zones/%s/disks/%s", vmDetails.ProjectID, vmDetails.Zone, diskName)
 	req := &computepb.InsertInstantSnapshotRequest{

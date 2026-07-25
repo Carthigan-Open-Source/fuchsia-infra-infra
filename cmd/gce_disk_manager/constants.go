@@ -5,7 +5,7 @@
 package main
 
 const (
-	PersistentDiskSizeGB           = 1000
+	PersistentDiskSizeGB           = 2000
 	HyperdiskSizeGB                = 325
 	HyperdiskProvisionedIOPS       = 160000
 	HyperdiskProvisionedThroughput = 2400

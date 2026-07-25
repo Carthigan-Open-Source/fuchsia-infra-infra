@@ -63,20 +63,34 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	}
 	latestSnapshotName, baseCheckoutTime, err := getLatestInstantSnapshot(ctx, *vmDetails, c.builderName)
 	if err == nil && latestSnapshotName != "" {
-		if err := createDiskFromSnapshot(ctx, *vmDetails, diskName, latestSnapshotName, baseCheckoutTime); err != nil {
-			return fmt.Errorf("failed to create disk from snapshot: %w", err)
+		mountErr := func() error {
+			if err := createDiskFromSnapshot(ctx, *vmDetails, diskName, latestSnapshotName, baseCheckoutTime); err != nil {
+				return err
+			}
+			if err := attachDisk(ctx, *vmDetails, diskName); err != nil {
+				return err
+			}
+			if err := mountExistingCacheEntry(ctx, diskName); err != nil {
+				return err
+			}
+			return nil
+		}()
+		if mountErr == nil {
+			logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s.", diskName, latestSnapshotName)
+			return nil
 		}
-		if err := attachDisk(ctx, *vmDetails, diskName); err != nil {
-			return err
+		logging.Warningf(ctx, "Failed to mount existing cache entry from snapshot %s: %v. Cleaning up and falling back to clean build.", latestSnapshotName, mountErr)
+		if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
+			logging.Warningf(ctx, "Cleanup: detach disk %s: %v", diskName, err)
 		}
-		if err := mountExistingCacheEntry(ctx, diskName); err != nil {
-			return err
+		if err := deleteDisk(ctx, *vmDetails, diskName); err != nil {
+			logging.Warningf(ctx, "Cleanup: delete disk %s: %v", diskName, err)
 		}
-		logging.Infof(ctx, "Disk %s mounted successfully.", diskName)
-		return nil
+	} else if err != nil {
+		logging.Warningf(ctx, "Could not get latest instant snapshot for builder %s: %v", c.builderName, err)
 	}
 
-	logging.Infof(ctx, "No instant snapshot found for builder %s, preparing for a clean build. (Details: %v)", c.builderName, err)
+	logging.Infof(ctx, "Preparing for a clean build for builder %s.", c.builderName)
 	if _, err := createBlankDisk(ctx, *vmDetails, diskName); err != nil {
 		return fmt.Errorf("failed to create a blank disk: %w", err)
 	}
