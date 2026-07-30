@@ -25,6 +25,7 @@ func getApplication() *subcommands.DefaultApplication {
 			cmdCreateCacheEntry(),
 			cmdMountCache(),
 			cmdDeleteOldCacheEntries(),
+			cmdGetLatestSnapshotZone(),
 			versioncli.CmdVersion(version),
 			subcommands.CmdHelp,
 		},

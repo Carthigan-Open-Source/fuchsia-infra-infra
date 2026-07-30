@@ -60,11 +60,17 @@ func (c *deleteOldCacheEntriesRun) main(ctx context.Context) error {
 	var targetProjects []string
 	var targetZones []string
 
+	vmDetails, err := getVMDetails(ctx)
+	if err != nil {
+		return fmt.Errorf("unable to fetch VM metadata: %w", err)
+	}
+
+	if !isPostsubmit(ctx, vmDetails.InstanceName) {
+		logging.Warningf(ctx, "Skipping delete-old-cache-entries: VM instance %q is not a postsubmit (CI) machine", vmDetails.InstanceName)
+		return nil
+	}
+
 	if c.projects == "" {
-		vmDetails, err := getVMDetails(ctx)
-		if err != nil {
-			return fmt.Errorf("projects not specified and unable to fetch VM metadata: %w", err)
-		}
 		targetProjects = []string{vmDetails.ProjectID}
 		logging.Infof(ctx, "Defaulting to current project %s from metadata", vmDetails.ProjectID)
 		if c.zones == "" {

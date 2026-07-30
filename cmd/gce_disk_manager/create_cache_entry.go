@@ -58,6 +58,11 @@ func (c *createCacheEntryRun) main(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("unable to fetch VM metadata: %w", err)
 	}
+
+	if !isPostsubmit(ctx, vmDetails.InstanceName) {
+		logging.Warningf(ctx, "Skipping create-cache-entry: VM instance %q is not a postsubmit (CI) machine", vmDetails.InstanceName)
+		return nil
+	}
 	diskName, err := getCurrentDiskName()
 	if err != nil {
 		return fmt.Errorf("unable to get current disk name: %w", err)

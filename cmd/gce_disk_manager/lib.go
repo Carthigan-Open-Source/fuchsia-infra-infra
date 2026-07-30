@@ -84,6 +84,28 @@ func getVMDetails(ctx context.Context) (*VMDetails, error) {
 	}, nil
 }
 
+var (
+	ciRegex  = regexp.MustCompile(`(?i)-ci-`)
+	tryRegex = regexp.MustCompile(`(?i)-try-`)
+)
+
+// isPostsubmit returns true if the GCE VM instance name indicates a postsubmit (CI) machine.
+// Matches "-ci-" for postsubmit machines and "-try-" for presubmit machines.
+func isPostsubmit(ctx context.Context, instanceName string) bool {
+	if instanceName != "" {
+		if tryRegex.MatchString(instanceName) {
+			logging.Infof(ctx, "Instance name %q matches presubmit (try) pattern", instanceName)
+			return false
+		}
+		if ciRegex.MatchString(instanceName) {
+			logging.Infof(ctx, "Instance name %q matches postsubmit (CI) pattern", instanceName)
+			return true
+		}
+	}
+	logging.Infof(ctx, "Instance name %q does not match postsubmit (CI) pattern", instanceName)
+	return false
+}
+
 // getRealMetadata queries the actual GCE metadata server, bypassing the LUCI local proxy.
 func getRealMetadata(ctx context.Context, path string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", "http://metadata.google.internal/computeMetadata/v1/"+path, nil)
@@ -904,4 +926,96 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 	}
 
 	return nil
+}
+
+// getLatestSnapshotZone searches for the newest instant snapshot for the given
+// builderName across the specified zones. If targetZones is empty, it searches all zones.
+// Returns the zone of the newest snapshot based on a clean build that is less than 24 hours old,
+// otherwise returns an empty string.
+func getLatestSnapshotZone(ctx context.Context, project string, targetZones []string, builderName string) (string, error) {
+	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to create instant snapshots client: %w", err)
+	}
+	defer snapshotsClient.Close()
+
+	filter := fmt.Sprintf("labels.builder = \"%s\"", createSnapshotBuilderLabel(builderName))
+
+	var latestZone string
+	var latestTime time.Time
+
+	checkSnapshot := func(snap *computepb.InstantSnapshot, zoneName string) {
+		baseCheckoutTime := snap.GetLabels()["base_checkout_time"]
+		if baseCheckoutTime == "" {
+			logging.Warningf(ctx, "Snapshot %s in zone %s missing base_checkout_time label, skipping", snap.GetName(), zoneName)
+			return
+		}
+		timeInt, err := strconv.ParseInt(baseCheckoutTime, 10, 64)
+		if err != nil {
+			logging.Warningf(ctx, "Snapshot %s in zone %s has invalid base_checkout_time %q, skipping", snap.GetName(), zoneName, baseCheckoutTime)
+			return
+		}
+		if time.Since(time.Unix(timeInt, 0)) > 24*time.Hour {
+			logging.Infof(ctx, "Snapshot %s in zone %s base_checkout_time is older than 24 hours, skipping", snap.GetName(), zoneName)
+			return
+		}
+
+		parsedTime, err := time.Parse(time.RFC3339, snap.GetCreationTimestamp())
+		if err != nil {
+			logging.Warningf(ctx, "Snapshot %s in zone %s has invalid creation timestamp %q, skipping", snap.GetName(), zoneName, snap.GetCreationTimestamp())
+			return
+		}
+
+		if parsedTime.After(latestTime) {
+			logging.Infof(ctx, "Newer snapshot %s in zone %s (creation: %v) found (old latest: %v, zone: %s)", snap.GetName(), zoneName, parsedTime, latestTime, latestZone)
+			latestTime = parsedTime
+			latestZone = zoneName
+		}
+	}
+
+	if len(targetZones) > 0 {
+		for _, zone := range targetZones {
+			req := &computepb.ListInstantSnapshotsRequest{
+				Project: project,
+				Zone:    zone,
+				Filter:  &filter,
+			}
+			it := snapshotsClient.List(ctx, req)
+			for {
+				snap, err := it.Next()
+				if err == iterator.Done {
+					break
+				}
+				if err != nil {
+					logging.Warningf(ctx, "Failed to list instant snapshots in zone %s: %v", zone, err)
+					break
+				}
+				checkSnapshot(snap, zone)
+			}
+		}
+	} else {
+		req := &computepb.AggregatedListInstantSnapshotsRequest{
+			Project: project,
+			Filter:  &filter,
+		}
+		it := snapshotsClient.AggregatedList(ctx, req)
+		for {
+			pair, err := it.Next()
+			if err == iterator.Done {
+				break
+			}
+			if err != nil {
+				return "", fmt.Errorf("list aggregated instant snapshots: %w", err)
+			}
+			zoneName := extractZoneName(pair.Key)
+			if zoneName == "" {
+				continue
+			}
+			for _, snap := range pair.Value.InstantSnapshots {
+				checkSnapshot(snap, zoneName)
+			}
+		}
+	}
+
+	return latestZone, nil
 }
