@@ -13,12 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/logging"
 	"go.chromium.org/luci/common/logging/gologger"
 	"go.chromium.org/luci/logdog/client/butlerlib/bootstrap"
 	"go.chromium.org/luci/logdog/client/butlerlib/streamclient"
+	"go.chromium.org/luci/lucictx"
 	"go.chromium.org/luci/luciexe"
 	"google.golang.org/protobuf/proto"
 
@@ -188,17 +190,23 @@ func runRecipe(ctx context.Context, env *environment) error {
 	return nil
 }
 
-func joinErrs(errs []error) string {
-	var errStrs []string
-	for _, err := range errs {
-		errStrs = append(errStrs, err.Error())
-	}
-	return strings.Join(errStrs, ",")
-}
-
 func main() {
 	ctx := context.Background()
 	ctx = gologger.StdConfig.Use(ctx)
+
+	// Catch termination signals so recipe_wrapper stays alive during graceful
+	// shutdown of the build, until the recipe completes. This gives the recipe time to finish its graceful
+	// teardown before bbagent starts tearing down other resources like Logdog
+	// streams, which it does as soon as the root luciexe exits.
+	//
+	// We don't need to manually forward the signal to the child recipe process
+	// because bbagent delivers signals to the entire process group.
+	//
+	// We buffer 500ms of the grace period for ourself. This ensures the recipe
+	// subprocess will get killed 500ms before we are, guaranteeing a safe
+	// bottom-up process termination cascade.
+	ctx, shutdown := lucictx.TrackSoftDeadline(ctx, 500*time.Millisecond)
+	defer shutdown()
 
 	logging.Infof(ctx, "Initializing build environment step")
 	env, cleanup, err := initEnvironment(ctx)
