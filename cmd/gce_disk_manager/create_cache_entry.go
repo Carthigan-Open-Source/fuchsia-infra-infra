@@ -28,13 +28,18 @@ func cmdCreateCacheEntry() *subcommands.Command {
 
 type createCacheEntryRun struct {
 	subcommands.CommandRunBase
-	logLevel    logging.Level
-	builderName string
+	logLevel         logging.Level
+	builderName      string
+	snapshotsPerDisk int
 }
 
 func (c *createCacheEntryRun) Init() {
 	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
 	c.Flags.StringVar(&c.builderName, "builder-name", "", "Builder name to create cache entry for.")
+	// Default to 2 snapshots per source disk. GCE enforces a rate limit of 6 disk creations per snapshot
+	// per hour (RESOURCE_OPERATION_RATE_EXCEEDED). Creating 2 replicas doubles zonal throughput to 12 reads/hr
+	// to handle concurrent Tryjob bursts while adding zero incremental disk storage cost (blocks are shared).
+	c.Flags.IntVar(&c.snapshotsPerDisk, "snapshots-per-disk", 2, "Number of instant snapshots to create from the source disk.")
 }
 
 func (c *createCacheEntryRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -74,10 +79,10 @@ func (c *createCacheEntryRun) main(ctx context.Context) error {
 	if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
 		return fmt.Errorf("failed to detach disk: %w", err)
 	}
-	if err := createSnapshotFromDisk(ctx, *vmDetails, diskName, c.builderName); err != nil {
-		return fmt.Errorf("failed to create snapshot from disk: %w", err)
+	if err := createSnapshotsFromDisk(ctx, *vmDetails, diskName, c.builderName, c.snapshotsPerDisk); err != nil {
+		return fmt.Errorf("failed to create snapshots from disk: %w", err)
 	}
 
-	logging.Infof(ctx, "Successfully created cache snapshot from disk %s for builder %s", diskName, c.builderName)
+	logging.Infof(ctx, "Successfully created %d cache snapshot(s) from disk %s for builder %s", c.snapshotsPerDisk, diskName, c.builderName)
 	return nil
 }

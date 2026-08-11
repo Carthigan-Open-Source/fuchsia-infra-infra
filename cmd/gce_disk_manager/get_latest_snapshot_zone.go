@@ -80,7 +80,7 @@ func (c *getLatestSnapshotZoneRun) main(ctx context.Context, out io.Writer) erro
 		}
 	}
 
-	zone, err := getLatestSnapshotZone(ctx, project, targetZones, c.builderName)
+	zone, err := getLatestSnapshotZone(ctx, project, targetZones, c.builderName, TryCacheMaxAge)
 	if err != nil {
 		return err
 	}

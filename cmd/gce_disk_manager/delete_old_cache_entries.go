@@ -110,7 +110,7 @@ func (c *deleteOldCacheEntriesRun) main(ctx context.Context) error {
 
 	for _, project := range targetProjects {
 		logging.Infof(ctx, "Cleaning up project: %s", project)
-		if err := cleanupProject(ctx, project, targetZones, c.builderName); err != nil {
+		if err := deleteOldCacheEntries(ctx, project, targetZones, c.builderName); err != nil {
 			logging.Errorf(ctx, "Failed to cleanup project %s: %v", project, err)
 		}
 	}
