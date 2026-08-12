@@ -1001,7 +1001,9 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 		logging.Infof(ctx, "Zone %s: Cache key %s has %d snapshots. Keeping latest source disk: %s (newest snap: %s)",
 			zone, keyLabel, len(snaps), latestSourceDisk, snaps[0].GetName())
 
-		// Older snapshots from previous CI source disks are marked for deletion.
+		// Older snapshots from previous CI source disks are marked for deletion only if older than
+		// CleanupGracePeriod. This ensures we don't delete source disks for in-flight snapshot creations
+		// or snapshots that tryjobs are actively provisioning disks from.
 		for _, oldSnap := range snaps[1:] {
 			sourceDiskURI := oldSnap.GetSourceDisk()
 			if sourceDiskURI == "" {
@@ -1010,6 +1012,12 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 			}
 			diskName := extractDiskName(sourceDiskURI)
 			if diskName != "" && diskName != latestSourceDisk && !seenDisks[diskName] {
+				snapTime, err := time.Parse(time.RFC3339, oldSnap.GetCreationTimestamp())
+				if err == nil && time.Since(snapTime) < CleanupGracePeriod {
+					logging.Infof(ctx, "Skipping old source disk %s: snapshot %s is within %v grace period (age: %v)",
+						diskName, oldSnap.GetName(), CleanupGracePeriod, time.Since(snapTime).Round(time.Second))
+					continue
+				}
 				seenDisks[diskName] = true
 				logging.Infof(ctx, "Marking old source disk %s (from snapshot %s, created %s) for deletion",
 					diskName, oldSnap.GetName(), oldSnap.GetCreationTimestamp())
