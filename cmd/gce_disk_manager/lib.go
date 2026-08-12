@@ -577,9 +577,7 @@ func isRateLimitError(err error) bool {
 	}
 	errMsg := strings.ToLower(err.Error())
 	return strings.Contains(errMsg, "resource_operation_rate_exceeded") ||
-		strings.Contains(errMsg, "too frequent operations") ||
-		strings.Contains(errMsg, "rate limit") ||
-		strings.Contains(errMsg, "ratelimit")
+		strings.Contains(errMsg, "too frequent operations")
 }
 
 // createSnapshotFromDisk captures a disk's state into a single zonal Instant Snapshot.
@@ -624,6 +622,8 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 	sourceDiskURI := fmt.Sprintf("projects/%s/zones/%s/disks/%s", vmDetails.ProjectID, vmDetails.Zone, diskName)
 	snapshotDesc := fmt.Sprintf("shared GCE cache instant snapshot for %s", cacheKey)
 
+	createdCount := 0
+	var lastErr error
 	for i := 0; i < count; i++ {
 		if i > 0 {
 			logging.Infof(ctx, "Waiting 30 seconds before creating snapshot %d/%d to satisfy GCE snapshot creation rate limit...", i+1, count)
@@ -648,16 +648,55 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 				},
 			},
 		}
-		logging.Infof(ctx, "Creating instant snapshot %d/%d (%s) from disk %s...", i+1, count, snapshotName, diskName)
-		op, err := instantSnapshotsClient.Insert(ctx, req)
-		if err != nil {
-			return fmt.Errorf("unable to create instant snapshot %s: %w", snapshotName, err)
+
+		const maxAttempts = 4
+		snapshotCreated := false
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			if attempt > 1 {
+				backoff := calculateBackoff(attempt - 1)
+				logging.Warningf(ctx, "Previous attempt (%d/%d) to create snapshot %s hit rate limit (%v). Retrying in %v...",
+					attempt-1, maxAttempts, snapshotName, lastErr, backoff)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(backoff):
+				}
+			}
+
+			logging.Infof(ctx, "Creating instant snapshot %d/%d (%s) from disk %s (attempt %d/%d)...",
+				i+1, count, snapshotName, diskName, attempt, maxAttempts)
+			op, err := instantSnapshotsClient.Insert(ctx, req)
+			if err != nil {
+				lastErr = err
+				if isRateLimitError(err) {
+					continue
+				}
+				break
+			}
+			if err = op.Wait(ctx); err != nil {
+				lastErr = err
+				if isRateLimitError(err) {
+					continue
+				}
+				break
+			}
+			logging.Infof(ctx, "Instant Snapshot %d/%d (%s) successfully created", i+1, count, snapshotName)
+			snapshotCreated = true
+			createdCount++
+			break
 		}
-		if err = op.Wait(ctx); err != nil {
-			return fmt.Errorf("unable to wait for instant snapshot %s creation: %w", snapshotName, err)
+
+		if !snapshotCreated {
+			logging.Warningf(ctx, "Failed to create snapshot replica %d/%d (%s): %v. Attempting remaining replicas...",
+				i+1, count, snapshotName, lastErr)
+			continue
 		}
-		logging.Infof(ctx, "Instant Snapshot %d/%d (%s) successfully created", i+1, count, snapshotName)
 	}
+
+	if createdCount == 0 {
+		return fmt.Errorf("unable to create any instant snapshots from disk %s: %w", diskName, lastErr)
+	}
+
 	return nil
 }
 
@@ -706,8 +745,8 @@ func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 {
 			backoff := calculateBackoff(attempt - 1)
-			logging.Warningf(ctx, "Attempt %d/%d to insert disk %s from snapshot %s hit rate limit (%v). Retrying in %v...",
-				attempt, maxAttempts, diskName, snapshotName, lastErr, backoff)
+			logging.Warningf(ctx, "Previous attempt (%d/%d) to insert disk %s from snapshot %s hit rate limit (%v). Retrying in %v...",
+				attempt-1, maxAttempts, diskName, snapshotName, lastErr, backoff)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -1035,7 +1074,7 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 	for _, diskName := range disksToDelete {
 		logging.Infof(ctx, "Deleting disk %s in zone %s...", diskName, zone)
 		if err := deleteDisk(ctx, vmDetails, diskName); err != nil {
-			logging.Errorf(ctx, "Failed to delete disk %s: %v", diskName, err)
+			logging.Warningf(ctx, "Could not delete old source disk %s (may have already been deleted): %v", diskName, err)
 		} else {
 			logging.Infof(ctx, "Successfully deleted disk %s", diskName)
 		}
