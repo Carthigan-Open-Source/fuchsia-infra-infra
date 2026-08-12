@@ -428,16 +428,16 @@ func deleteDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 	return nil
 }
 
-func createSnapshotBuilderLabel(builderName string) string {
-	return createHash(builderName)
+func createSnapshotKeyLabel(key string) string {
+	return createHash(key)
 }
 
-func createSnapshotName(instanceName, builderName string, index int) string {
+func createSnapshotName(instanceName, cacheKey string, index int) string {
 	prefix := "public"
 	if strings.Contains(instanceName, "internal") {
 		prefix = "internal"
 	}
-	return prefix + "-" + createHash(fmt.Sprintf("%s-%d-%d", builderName, time.Now().Unix(), index))
+	return prefix + "-" + createHash(fmt.Sprintf("%s-%d-%d", cacheKey, time.Now().Unix(), index))
 }
 
 func createHash(input string) string {
@@ -583,15 +583,15 @@ func isRateLimitError(err error) bool {
 }
 
 // createSnapshotFromDisk captures a disk's state into a single zonal Instant Snapshot.
-func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, builderName string) error {
-	return createSnapshotsFromDisk(ctx, vmDetails, diskName, builderName, 1)
+func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, cacheKey string) error {
+	return createSnapshotsFromDisk(ctx, vmDetails, diskName, cacheKey, 1)
 }
 
 // createSnapshotsFromDisk captures a disk's state into count Instant Snapshots on the same source disk.
 // Creating multiple snapshot replicas (e.g. count=2) increases zonal read throughput to count * 6 reads/hr,
 // enabling parallel Tryjobs to load-balance across the snapshot pool without hitting GCE rate limits.
 // If count < 1, defaults defensively to 1 to ensure a cache snapshot is always saved.
-func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName, builderName string, count int) error {
+func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName, cacheKey string, count int) error {
 	if count < 1 {
 		count = 1
 	}
@@ -622,7 +622,7 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 	}
 
 	sourceDiskURI := fmt.Sprintf("projects/%s/zones/%s/disks/%s", vmDetails.ProjectID, vmDetails.Zone, diskName)
-	snapshotDesc := fmt.Sprintf("shared GCE cache instant snapshot for builder %s", builderName)
+	snapshotDesc := fmt.Sprintf("shared GCE cache instant snapshot for %s", cacheKey)
 
 	for i := 0; i < count; i++ {
 		if i > 0 {
@@ -634,7 +634,7 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 			}
 		}
 
-		snapshotName := createSnapshotName(vmDetails.InstanceName, builderName, i)
+		snapshotName := createSnapshotName(vmDetails.InstanceName, cacheKey, i)
 		req := &computepb.InsertInstantSnapshotRequest{
 			Project: vmDetails.ProjectID,
 			Zone:    vmDetails.Zone,
@@ -643,7 +643,7 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 				Description: &snapshotDesc,
 				SourceDisk:  &sourceDiskURI,
 				Labels: map[string]string{
-					"builder":            createSnapshotBuilderLabel(builderName),
+					"builder":            createSnapshotKeyLabel(cacheKey),
 					"base_checkout_time": baseCheckoutTime,
 				},
 			},
@@ -748,9 +748,9 @@ func getMaxCacheAge(ctx context.Context, instanceName string) time.Duration {
 	return TryCacheMaxAge
 }
 
-// formatBuilderFilter formats a GCE label filter string for builder Instant Snapshots.
-func formatBuilderFilter(builderName string) string {
-	return fmt.Sprintf(`labels.builder="%s"`, createSnapshotBuilderLabel(builderName))
+// formatCacheKeyFilter formats a GCE label filter string for Instant Snapshots matching the cache key.
+func formatCacheKeyFilter(cacheKey string) string {
+	return fmt.Sprintf(`labels.builder="%s"`, createSnapshotKeyLabel(cacheKey))
 }
 
 // isSnapshotValid validates that an instant snapshot has a valid base_checkout_time label
@@ -777,9 +777,9 @@ func isSnapshotValid(ctx context.Context, snap *computepb.InstantSnapshot, maxAg
 	return true
 }
 
-// getValidInstantSnapshots fetches all valid instant snapshots for the given builder in the VM's zone,
+// getValidInstantSnapshots fetches all valid instant snapshots for the given cache key in the VM's zone,
 // sorted by creation timestamp descending.
-func getValidInstantSnapshots(ctx context.Context, vmDetails VMDetails, builderName string) ([]*computepb.InstantSnapshot, error) {
+func getValidInstantSnapshots(ctx context.Context, vmDetails VMDetails, cacheKey string) ([]*computepb.InstantSnapshot, error) {
 	client, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("NewInstantSnapshotsRESTClient: %w", err)
@@ -787,7 +787,7 @@ func getValidInstantSnapshots(ctx context.Context, vmDetails VMDetails, builderN
 	defer client.Close()
 
 	maxCacheAge := getMaxCacheAge(ctx, vmDetails.InstanceName)
-	filter := formatBuilderFilter(builderName)
+	filter := formatCacheKeyFilter(cacheKey)
 	req := &computepb.ListInstantSnapshotsRequest{
 		Project: vmDetails.ProjectID,
 		Zone:    vmDetails.Zone,
@@ -813,16 +813,16 @@ func getValidInstantSnapshots(ctx context.Context, vmDetails VMDetails, builderN
 	}
 
 	if len(validSnapshots) == 0 {
-		return nil, fmt.Errorf("no valid instant snapshots found for builder %s in zone %s", builderName, vmDetails.Zone)
+		return nil, fmt.Errorf("no valid instant snapshots found for key %s in zone %s", cacheKey, vmDetails.Zone)
 	}
 
 	sortSnapshots(validSnapshots)
 	return validSnapshots, nil
 }
 
-// getLatestInstantSnapshot fetches the newest instant snapshot for the given builder.
-func getLatestInstantSnapshot(ctx context.Context, vmDetails VMDetails, builderName string) (string, string, error) {
-	snaps, err := getValidInstantSnapshots(ctx, vmDetails, builderName)
+// getLatestInstantSnapshot fetches the newest instant snapshot for the given cache key.
+func getLatestInstantSnapshot(ctx context.Context, vmDetails VMDetails, cacheKey string) (string, string, error) {
+	snaps, err := getValidInstantSnapshots(ctx, vmDetails, cacheKey)
 	if err != nil {
 		return "", "", err
 	}
@@ -858,14 +858,14 @@ func extractZoneName(uri string) string {
 	return parts[len(parts)-1]
 }
 
-func deleteOldCacheEntries(ctx context.Context, project string, targetZones []string, builderFilter string) error {
+func deleteOldCacheEntries(ctx context.Context, project string, targetZones []string, keyFilter string) error {
 	if len(targetZones) > 0 {
-		return deleteOldCacheEntriesInZones(ctx, project, targetZones, builderFilter)
+		return deleteOldCacheEntriesInZones(ctx, project, targetZones, keyFilter)
 	}
-	return deleteOldCacheEntriesAggregated(ctx, project, builderFilter)
+	return deleteOldCacheEntriesAggregated(ctx, project, keyFilter)
 }
 
-func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []string, builderFilter string) error {
+func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []string, keyFilter string) error {
 	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create instant snapshots client: %w", err)
@@ -873,8 +873,8 @@ func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []s
 	defer snapshotsClient.Close()
 
 	filter := "labels.builder:*"
-	if builderFilter != "" {
-		filter = formatBuilderFilter(builderFilter)
+	if keyFilter != "" {
+		filter = formatCacheKeyFilter(keyFilter)
 	}
 
 	for _, zone := range zones {
@@ -900,7 +900,7 @@ func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []s
 
 		if len(snapshots) > 0 {
 			logging.Infof(ctx, "Found %d snapshots in zone %s", len(snapshots), zone)
-			if err := cleanupZoneSnapshots(ctx, project, zone, snapshots, builderFilter); err != nil {
+			if err := cleanupZoneSnapshots(ctx, project, zone, snapshots, keyFilter); err != nil {
 				logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zone, err)
 			}
 		}
@@ -909,7 +909,7 @@ func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []s
 	return nil
 }
 
-func deleteOldCacheEntriesAggregated(ctx context.Context, project string, builderFilter string) error {
+func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFilter string) error {
 	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create instant snapshots client: %w", err)
@@ -917,8 +917,8 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, builde
 	defer snapshotsClient.Close()
 
 	filter := "labels.builder:*"
-	if builderFilter != "" {
-		filter = formatBuilderFilter(builderFilter)
+	if keyFilter != "" {
+		filter = formatCacheKeyFilter(keyFilter)
 	}
 
 	req := &computepb.AggregatedListInstantSnapshotsRequest{
@@ -948,7 +948,7 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, builde
 		}
 
 		logging.Infof(ctx, "Found %d snapshots in zone %s", len(snapshots), zoneName)
-		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots, builderFilter); err != nil {
+		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots, keyFilter); err != nil {
 			logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zoneName, err)
 		}
 	}
@@ -956,22 +956,22 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, builde
 	return nil
 }
 
-func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, builderFilter string) error {
+func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string) error {
 	vmDetails := VMDetails{
 		ProjectID: project,
 		Zone:      zone,
 	}
 
-	// Group snapshots by builder, validating timestamps
-	snapshotsByBuilder := make(map[string][]*computepb.InstantSnapshot)
-	var expectedBuilderLabel string
-	if builderFilter != "" {
-		expectedBuilderLabel = createSnapshotBuilderLabel(builderFilter)
+	// Group snapshots by cache key label, validating timestamps
+	snapshotsByKey := make(map[string][]*computepb.InstantSnapshot)
+	var expectedKeyLabel string
+	if keyFilter != "" {
+		expectedKeyLabel = createSnapshotKeyLabel(keyFilter)
 	}
 	for _, resp := range snapshots {
-		builder := resp.GetLabels()["builder"]
-		if builder != "" {
-			if builderFilter != "" && builder != expectedBuilderLabel {
+		keyLabel := resp.GetLabels()["builder"]
+		if keyLabel != "" {
+			if keyFilter != "" && keyLabel != expectedKeyLabel {
 				continue
 			}
 			// Validate timestamp
@@ -981,7 +981,7 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 					zone, resp.GetCreationTimestamp(), resp.GetName(), err)
 				continue
 			}
-			snapshotsByBuilder[builder] = append(snapshotsByBuilder[builder], resp)
+			snapshotsByKey[keyLabel] = append(snapshotsByKey[keyLabel], resp)
 		}
 	}
 
@@ -989,7 +989,7 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 	var disksToDelete []string
 	seenDisks := make(map[string]bool)
 
-	for builder, snaps := range snapshotsByBuilder {
+	for keyLabel, snaps := range snapshotsByKey {
 		if len(snaps) <= 1 {
 			continue
 		}
@@ -998,8 +998,8 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 		sortSnapshots(snaps)
 
 		latestSourceDisk := extractDiskName(snaps[0].GetSourceDisk())
-		logging.Infof(ctx, "Zone %s: Builder %s has %d snapshots. Keeping latest source disk: %s (newest snap: %s)",
-			zone, builder, len(snaps), latestSourceDisk, snaps[0].GetName())
+		logging.Infof(ctx, "Zone %s: Cache key %s has %d snapshots. Keeping latest source disk: %s (newest snap: %s)",
+			zone, keyLabel, len(snaps), latestSourceDisk, snaps[0].GetName())
 
 		// Older snapshots from previous CI source disks are marked for deletion.
 		for _, oldSnap := range snaps[1:] {
@@ -1037,9 +1037,9 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 }
 
 // getValidSnapshotZones searches for all zones containing a valid instant snapshot for the given
-// builderName across the specified zones. If targetZones is empty, it searches all zones.
+// cacheKey across the specified zones. If targetZones is empty, it searches all zones.
 // Returns a sorted list of unique zone names with valid snapshots younger than maxAge.
-func getValidSnapshotZones(ctx context.Context, project string, targetZones []string, builderName string, maxAge time.Duration) ([]string, error) {
+func getValidSnapshotZones(ctx context.Context, project string, targetZones []string, cacheKey string, maxAge time.Duration) ([]string, error) {
 	if maxAge <= 0 {
 		// TryCacheMaxAge (24 hours) is the hard upper bound for cache validity.
 		// Any snapshot > 24hr is considered completely expired.
@@ -1052,7 +1052,7 @@ func getValidSnapshotZones(ctx context.Context, project string, targetZones []st
 	}
 	defer snapshotsClient.Close()
 
-	filter := formatBuilderFilter(builderName)
+	filter := formatCacheKeyFilter(cacheKey)
 
 	validZonesSet := make(map[string]bool)
 
@@ -1115,9 +1115,9 @@ func getValidSnapshotZones(ctx context.Context, project string, targetZones []st
 }
 
 // getLatestSnapshotZone searches for the newest instant snapshot for the given
-// builderName across the specified zones. If targetZones is empty, it searches all zones.
+// cacheKey across the specified zones. If targetZones is empty, it searches all zones.
 // Returns the zone of the newest snapshot younger than maxAge, otherwise returns an empty string.
-func getLatestSnapshotZone(ctx context.Context, project string, targetZones []string, builderName string, maxAge time.Duration) (string, error) {
+func getLatestSnapshotZone(ctx context.Context, project string, targetZones []string, cacheKey string, maxAge time.Duration) (string, error) {
 	if maxAge <= 0 {
 		maxAge = TryCacheMaxAge
 	}
@@ -1128,7 +1128,7 @@ func getLatestSnapshotZone(ctx context.Context, project string, targetZones []st
 	}
 	defer snapshotsClient.Close()
 
-	filter := formatBuilderFilter(builderName)
+	filter := formatCacheKeyFilter(cacheKey)
 
 	var latestZone string
 	var latestTime time.Time
