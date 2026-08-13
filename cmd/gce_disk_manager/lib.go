@@ -876,6 +876,41 @@ func sortSnapshots(snaps []*computepb.InstantSnapshot) {
 	})
 }
 
+// groupSnapshotsByGeneration groups snapshots into generations based on their source disk,
+// preserving descending chronological order (newest generation first).
+func groupSnapshotsByGeneration(snaps []*computepb.InstantSnapshot) [][]*computepb.InstantSnapshot {
+	// Ensure snapshots are sorted descending by creation timestamp regardless of caller ordering.
+	sorted := make([]*computepb.InstantSnapshot, len(snaps))
+	copy(sorted, snaps)
+	sortSnapshots(sorted)
+
+	var generations [][]*computepb.InstantSnapshot
+	seenGenerations := make(map[string]int)
+
+	for _, snap := range sorted {
+		creationTimestamp := snap.GetCreationTimestamp()
+		if creationTimestamp == "" {
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339, creationTimestamp); err != nil {
+			continue
+		}
+
+		genKey := snap.GetSourceDisk()
+		if genKey == "" {
+			genKey = creationTimestamp
+		}
+
+		if idx, exists := seenGenerations[genKey]; exists {
+			generations[idx] = append(generations[idx], snap)
+		} else {
+			seenGenerations[genKey] = len(generations)
+			generations = append(generations, []*computepb.InstantSnapshot{snap})
+		}
+	}
+	return generations
+}
+
 // compareTimestamps compares two RFC3339 timestamps.
 // Returns > 0 if t1 is after t2, < 0 if t1 is before t2, 0 if equal.
 func compareTimestamps(t1, t2 string) int {
