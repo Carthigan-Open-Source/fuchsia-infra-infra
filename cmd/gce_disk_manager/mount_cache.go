@@ -85,23 +85,23 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 		// Group all valid snapshots into generations (already validated to be younger than TryCacheMaxAge).
 		generations := groupSnapshotsByGeneration(validSnapshots)
 
+		maxGenerations := min(len(generations), MaxRetainedGenerations)
 		var attemptedGenerations int
 		var lastMountErr error
 		for genIdx, pool := range generations {
-			creationTime, _ := time.Parse(time.RFC3339, pool[0].GetCreationTimestamp())
-			genAge := time.Since(creationTime).Truncate(time.Second)
-
-			// The newest generation (genIdx == 0) is always attempted up to TryCacheMaxAge.
-			// Older fallback generations (genIdx > 0) are only attempted if within MaxFallbackAge.
-			if genIdx > 0 && genAge > MaxFallbackAge {
-				logging.Infof(ctx, "Stopping fallback: generation %d/%d (age: %v) exceeds MaxFallbackAge (%v)",
-					genIdx+1, len(generations), genAge, MaxFallbackAge)
+			// Limit fallback attempts to the newest MaxRetainedGenerations generations.
+			if genIdx >= MaxRetainedGenerations {
+				logging.Infof(ctx, "Stopping fallback: reached maximum generation limit (%d/%d generations attempted)",
+					genIdx, MaxRetainedGenerations)
 				break
 			}
 			attemptedGenerations++
 
+			creationTime, _ := time.Parse(time.RFC3339, pool[0].GetCreationTimestamp())
+			genAge := time.Since(creationTime).Truncate(time.Second)
+
 			logging.Infof(ctx, "Attempting cache generation %d/%d (age: %v, %d snapshot replica(s))...",
-				genIdx+1, len(generations), genAge, len(pool))
+				genIdx+1, maxGenerations, genAge, len(pool))
 
 			// Randomize snapshot selection within the generation to evenly distribute read operations
 			shuffled := make([]*computepb.InstantSnapshot, len(pool))
@@ -138,10 +138,10 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 				if mountErr == nil {
 					if c.cacheKey != "" && c.cacheKey != c.builderName {
 						logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s with cache key: %s.",
-							diskName, snapshotName, genIdx+1, len(generations), genAge, c.builderName, activeKey)
+							diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName, activeKey)
 					} else {
 						logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s.",
-							diskName, snapshotName, genIdx+1, len(generations), genAge, c.builderName)
+							diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName)
 					}
 					return nil
 				}
@@ -160,9 +160,9 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 				}
 			}
 
-			if genIdx+1 < len(generations) {
+			if genIdx+1 < maxGenerations {
 				logging.Warningf(ctx, "All %d snapshot replica(s) in generation %d/%d (age: %v) failed. Falling back to older generation...",
-					len(pool), genIdx+1, len(generations), genAge)
+					len(pool), genIdx+1, maxGenerations, genAge)
 			}
 		}
 		logging.Warningf(ctx, "All %d attempted snapshot generation(s) failed (last error: %v). Falling back to clean build.", attemptedGenerations, lastMountErr)

@@ -1030,13 +1030,9 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFil
 	return nil
 }
 
-func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string) error {
-	vmDetails := VMDetails{
-		ProjectID: project,
-		Zone:      zone,
-	}
-
-	// Group snapshots by cache key label, validating timestamps
+// findOldGenerationDisksToDelete identifies source disks belonging to generations older
+// than MaxRetainedGenerations for each cache key matching keyFilter.
+func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string) []string {
 	snapshotsByKey := make(map[string][]*computepb.InstantSnapshot)
 	var expectedKeyLabel string
 	if keyFilter != "" {
@@ -1048,10 +1044,9 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 			if keyFilter != "" && keyLabel != expectedKeyLabel {
 				continue
 			}
-			// Validate timestamp
 			_, err := time.Parse(time.RFC3339, resp.GetCreationTimestamp())
 			if err != nil {
-				logging.Errorf(ctx, "Zone %s: Failed to parse creation timestamp %q for snapshot %s: %v. Skipping this snapshot.",
+				logging.Errorf(ctx, "Zone %s: Failed to parse creation timestamp %q for snapshot %s: %v. Skipping.",
 					zone, resp.GetCreationTimestamp(), resp.GetName(), err)
 				continue
 			}
@@ -1059,53 +1054,51 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 		}
 	}
 
-	// Identify old snapshots and their source disks
 	var disksToDelete []string
 	seenDisks := make(map[string]bool)
 
 	for keyLabel, snaps := range snapshotsByKey {
-		if len(snaps) <= 1 {
+		generations := groupSnapshotsByGeneration(snaps)
+		if len(generations) <= MaxRetainedGenerations {
+			logging.Infof(ctx, "Zone %s: Cache key %s has %d generation(s) (<= MaxRetainedGenerations %d). No cleanup needed.",
+				zone, keyLabel, len(generations), MaxRetainedGenerations)
 			continue
 		}
 
-		// Sort snapshots by creation timestamp descending.
-		sortSnapshots(snaps)
+		logging.Infof(ctx, "Zone %s: Cache key %s has %d generations. Retaining newest %d generations.",
+			zone, keyLabel, len(generations), MaxRetainedGenerations)
 
-		latestSourceDisk := extractDiskName(snaps[0].GetSourceDisk())
-		logging.Infof(ctx, "Zone %s: Cache key %s has %d snapshots. Keeping latest source disk: %s (newest snap: %s)",
-			zone, keyLabel, len(snaps), latestSourceDisk, snaps[0].GetName())
-
-		// Older snapshots from previous CI source disks are marked for deletion only if older than
-		// CleanupGracePeriod. This ensures we don't delete source disks for in-flight snapshot creations
-		// or snapshots that tryjobs are actively provisioning disks from.
-		for _, oldSnap := range snaps[1:] {
-			sourceDiskURI := oldSnap.GetSourceDisk()
+		for _, oldGen := range generations[MaxRetainedGenerations:] {
+			sourceDiskURI := oldGen[0].GetSourceDisk()
 			if sourceDiskURI == "" {
-				logging.Warningf(ctx, "Snapshot %s has no source disk", oldSnap.GetName())
+				logging.Warningf(ctx, "Generation snapshot %s has no source disk", oldGen[0].GetName())
 				continue
 			}
 			diskName := extractDiskName(sourceDiskURI)
-			if diskName != "" && diskName != latestSourceDisk && !seenDisks[diskName] {
-				snapTime, err := time.Parse(time.RFC3339, oldSnap.GetCreationTimestamp())
-				if err == nil && time.Since(snapTime) < CleanupGracePeriod {
-					logging.Infof(ctx, "Skipping old source disk %s: snapshot %s is within %v grace period (age: %v)",
-						diskName, oldSnap.GetName(), CleanupGracePeriod, time.Since(snapTime).Round(time.Second))
-					continue
-				}
+			if diskName != "" && !seenDisks[diskName] {
 				seenDisks[diskName] = true
-				logging.Infof(ctx, "Marking old source disk %s (from snapshot %s, created %s) for deletion",
-					diskName, oldSnap.GetName(), oldSnap.GetCreationTimestamp())
+				logging.Infof(ctx, "Marking old generation source disk %s (from snapshot %s, created %s) for deletion",
+					diskName, oldGen[0].GetName(), oldGen[0].GetCreationTimestamp())
 				disksToDelete = append(disksToDelete, diskName)
 			}
 		}
 	}
 
+	return disksToDelete
+}
+
+func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string) error {
+	disksToDelete := findOldGenerationDisksToDelete(ctx, zone, snapshots, keyFilter)
 	if len(disksToDelete) == 0 {
 		logging.Infof(ctx, "No old cache entries to delete in zone %s.", zone)
 		return nil
 	}
 
-	// Delete the source disks of old snapshots
+	vmDetails := VMDetails{
+		ProjectID: project,
+		Zone:      zone,
+	}
+
 	for _, diskName := range disksToDelete {
 		logging.Infof(ctx, "Deleting disk %s in zone %s...", diskName, zone)
 		if err := deleteDisk(ctx, vmDetails, diskName); err != nil {
