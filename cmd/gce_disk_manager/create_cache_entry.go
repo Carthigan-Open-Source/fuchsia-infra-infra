@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/common/logging"
@@ -32,16 +33,20 @@ type createCacheEntryRun struct {
 	cacheKey         string
 	builderName      string
 	snapshotsPerDisk int
+	sourceDisks      int
 }
 
 func (c *createCacheEntryRun) Init() {
 	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
 	c.Flags.StringVar(&c.builderName, "builder-name", "", "Builder name to create cache entry for. Required.")
 	c.Flags.StringVar(&c.cacheKey, "cache-key", "", "Cache key to create cache entry for. Optional, fallback to builder-name.")
-	// Default to 2 snapshots per source disk. GCE enforces a rate limit of 6 disk creations per snapshot
-	// per hour (RESOURCE_OPERATION_RATE_EXCEEDED). Creating 2 replicas doubles zonal throughput to 12 reads/hr
-	// to handle concurrent Tryjob bursts while adding zero incremental disk storage cost (blocks are shared).
-	c.Flags.IntVar(&c.snapshotsPerDisk, "snapshots-per-disk", 2, "Number of instant snapshots to create from the source disk.")
+	// Default to 2 snapshots per source disk and 2 source disks (4 total snapshot replicas).
+	// GCE enforces a rate limit of 6 disk provisions per instant snapshot per hour.
+	// Distributing snapshots across multiple source disks scales zonal read throughput to
+	// ~23 reads/hr (accounting for 1 clone used to seed secondary disks) to absorb concurrent
+	// Tryjob bursts without hitting GCE rate limits.
+	c.Flags.IntVar(&c.snapshotsPerDisk, "snapshots-per-disk", 2, "Number of instant snapshots to create per source disk.")
+	c.Flags.IntVar(&c.sourceDisks, "source-disks", 2, "Number of source disks to create snapshots across.")
 }
 
 func (c *createCacheEntryRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -85,14 +90,16 @@ func (c *createCacheEntryRun) main(ctx context.Context) error {
 	if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
 		return fmt.Errorf("failed to detach disk: %w", err)
 	}
-	if err := createSnapshotsFromDisk(ctx, *vmDetails, diskName, key, c.snapshotsPerDisk); err != nil {
+	generationID := fmt.Sprintf("%d", time.Now().UnixNano())
+	createdSnapshots, sourceDisksCount, err := createSnapshotsAcrossSourceDisks(ctx, *vmDetails, diskName, key, c.snapshotsPerDisk, c.sourceDisks, generationID)
+	if err != nil {
 		return fmt.Errorf("failed to create snapshots from disk: %w", err)
 	}
 
 	if c.cacheKey != "" && c.cacheKey != c.builderName {
-		logging.Infof(ctx, "Successfully created %d cache snapshot(s) from disk %s for builder: %s with cache key: %s", c.snapshotsPerDisk, diskName, c.builderName, c.cacheKey)
+		logging.Infof(ctx, "Successfully created %d cache snapshot(s) across %d source disk(s) for builder: %s with cache key: %s (generation: %s)", createdSnapshots, sourceDisksCount, c.builderName, c.cacheKey, generationID)
 	} else {
-		logging.Infof(ctx, "Successfully created %d cache snapshot(s) from disk %s for builder: %s", c.snapshotsPerDisk, diskName, c.builderName)
+		logging.Infof(ctx, "Successfully created %d cache snapshot(s) across %d source disk(s) for builder: %s (generation: %s)", createdSnapshots, sourceDisksCount, c.builderName, generationID)
 	}
 	return nil
 }

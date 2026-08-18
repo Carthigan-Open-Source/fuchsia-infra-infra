@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	compute "cloud.google.com/go/compute/apiv1"
@@ -216,11 +217,7 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 	if strings.Contains(instanceName, "internal") {
 		prefix = "internal"
 	}
-	diskName := fmt.Sprintf("cache-disk-%s-%s-%d", prefix, after, time.Now().UnixNano())
-	if err := os.WriteFile("gce_disk_manager_disk_name.txt", []byte(diskName), 0644); err != nil {
-		return "", fmt.Errorf("save disk name: %w", err)
-	}
-	return diskName, nil
+	return fmt.Sprintf("cache-disk-%s-%s-%d", prefix, after, time.Now().UnixNano()), nil
 }
 
 // getCurrentDiskName dynamically discovers the name of the cache disk
@@ -432,27 +429,25 @@ func createSnapshotKeyLabel(key string) string {
 	return createHash(key)
 }
 
-func createSnapshotName(instanceName, cacheKey string, index int) string {
+func createSnapshotName(instanceName, cacheKey, diskName string) string {
 	prefix := "public"
 	if strings.Contains(instanceName, "internal") {
 		prefix = "internal"
 	}
-	return prefix + "-" + createHash(fmt.Sprintf("%s-%d-%d", cacheKey, time.Now().Unix(), index))
+	return prefix + "-" + createHash(fmt.Sprintf("%s-%s-%d", cacheKey, diskName, time.Now().UnixNano()))
 }
 
 func createHash(input string) string {
-	// 1. Compute SHA-256 (32 bytes)
+	// Compute SHA-256 (32 bytes)
 	hash := sha256.Sum256([]byte(input))
 
-	// 2. Create an encoder without padding
+	// Create an encoder without padding
 	// base32.StdEncoding uses A-Z and 2-7
 	// WithPadding(base32.NoPadding) returns a new Encoding object
 	encoder := base32.StdEncoding.WithPadding(base32.NoPadding)
 
-	// 3. Encode the hash
+	// Encode the hash and convert to lowercase
 	base32Hash := encoder.EncodeToString(hash[:])
-
-	// 4. Convert the encoded string to lowercase
 	return strings.ToLower(base32Hash)
 }
 
@@ -580,61 +575,43 @@ func isRateLimitError(err error) bool {
 		strings.Contains(errMsg, "too frequent operations")
 }
 
-// createSnapshotFromDisk captures a disk's state into a single zonal Instant Snapshot.
-func createSnapshotFromDisk(ctx context.Context, vmDetails VMDetails, diskName, cacheKey string) error {
-	return createSnapshotsFromDisk(ctx, vmDetails, diskName, cacheKey, 1)
-}
-
 // createSnapshotsFromDisk captures a disk's state into count Instant Snapshots on the same source disk.
-// Creating multiple snapshot replicas (e.g. count=2) increases zonal read throughput to count * 6 reads/hr,
+// Creating multiple snapshot replicas increases zonal read throughput (count * 6 reads/hr),
 // enabling parallel Tryjobs to load-balance across the snapshot pool without hitting GCE rate limits.
 // If count < 1, defaults defensively to 1 to ensure a cache snapshot is always saved.
-func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName, cacheKey string, count int) error {
+func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName, cacheKey string, count int, generationID, baseCheckoutTime string) ([]string, error) {
 	if count < 1 {
 		count = 1
 	}
-
-	instantSnapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
-	if err != nil {
-		return fmt.Errorf("NewInstantSnapshotsRESTClient: %w", err)
+	if generationID == "" {
+		generationID = strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
-	defer instantSnapshotsClient.Close()
-
-	disksClient, err := compute.NewDisksRESTClient(ctx)
-	if err != nil {
-		return fmt.Errorf("NewDisksRESTClient: %w", err)
-	}
-	defer disksClient.Close()
-
-	disk, err := disksClient.Get(ctx, &computepb.GetDiskRequest{
-		Project: vmDetails.ProjectID,
-		Zone:    vmDetails.Zone,
-		Disk:    diskName,
-	})
-	if err != nil {
-		return fmt.Errorf("get disk %s: %w", diskName, err)
-	}
-	baseCheckoutTime := disk.GetLabels()["base_checkout_time"]
 	if baseCheckoutTime == "" {
 		baseCheckoutTime = strconv.FormatInt(time.Now().Unix(), 10)
 	}
 
+	instantSnapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("NewInstantSnapshotsRESTClient: %w", err)
+	}
+	defer instantSnapshotsClient.Close()
+
 	sourceDiskURI := fmt.Sprintf("projects/%s/zones/%s/disks/%s", vmDetails.ProjectID, vmDetails.Zone, diskName)
 	snapshotDesc := fmt.Sprintf("shared GCE cache instant snapshot for %s", cacheKey)
 
-	createdCount := 0
+	var createdSnapshotNames []string
 	var lastErr error
 	for i := 0; i < count; i++ {
 		if i > 0 {
 			logging.Infof(ctx, "Waiting 30 seconds before creating snapshot %d/%d to satisfy GCE snapshot creation rate limit...", i+1, count)
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return nil, ctx.Err()
 			case <-time.After(30 * time.Second):
 			}
 		}
 
-		snapshotName := createSnapshotName(vmDetails.InstanceName, cacheKey, i)
+		snapshotName := createSnapshotName(vmDetails.InstanceName, cacheKey, diskName)
 		req := &computepb.InsertInstantSnapshotRequest{
 			Project: vmDetails.ProjectID,
 			Zone:    vmDetails.Zone,
@@ -645,6 +622,7 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 				Labels: map[string]string{
 					"builder":            createSnapshotKeyLabel(cacheKey),
 					"base_checkout_time": baseCheckoutTime,
+					"generation_id":      generationID,
 				},
 			},
 		}
@@ -658,7 +636,7 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 					attempt-1, maxAttempts, snapshotName, lastErr, backoff)
 				select {
 				case <-ctx.Done():
-					return ctx.Err()
+					return nil, ctx.Err()
 				case <-time.After(backoff):
 				}
 			}
@@ -682,7 +660,7 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 			}
 			logging.Infof(ctx, "Instant Snapshot %d/%d (%s) successfully created", i+1, count, snapshotName)
 			snapshotCreated = true
-			createdCount++
+			createdSnapshotNames = append(createdSnapshotNames, snapshotName)
 			break
 		}
 
@@ -693,15 +671,155 @@ func createSnapshotsFromDisk(ctx context.Context, vmDetails VMDetails, diskName,
 		}
 	}
 
-	if createdCount == 0 {
-		return fmt.Errorf("unable to create any instant snapshots from disk %s: %w", diskName, lastErr)
+	if len(createdSnapshotNames) == 0 {
+		return nil, fmt.Errorf("unable to create any instant snapshots from disk %s: %w", diskName, lastErr)
 	}
 
-	return nil
+	return createdSnapshotNames, nil
+}
+
+// createSnapshotsAcrossSourceDisks provisions multiple source disks and creates instant snapshots
+// across all of them in parallel to multiply zonal read throughput while respecting GCE's 6 snapshot/disk/hr limit.
+// Returns the total number of snapshots and source disks successfully created and retained.
+func createSnapshotsAcrossSourceDisks(ctx context.Context, vmDetails VMDetails, primaryDiskName, cacheKey string, snapshotsPerDisk, sourceDisks int, generationID string) (int, int, error) {
+	if snapshotsPerDisk < 1 {
+		snapshotsPerDisk = 1
+	}
+	// maxSourceDisks is capped at 6 because secondary source disks are cloned from a single
+	// seed instant snapshot on the primary disk, and GCE enforces a rate limit of at most
+	// 6 disk provisions per instant snapshot per rolling 60-minute window.
+	const maxSourceDisks = 6
+	if sourceDisks > maxSourceDisks {
+		logging.Warningf(ctx, "Requested %d source disks exceeds maximum of %d (GCE hourly clone limit per seed snapshot). Clamping to %d.",
+			sourceDisks, maxSourceDisks, maxSourceDisks)
+		sourceDisks = maxSourceDisks
+	}
+	if sourceDisks < 1 {
+		sourceDisks = 1
+	}
+
+	// Fetch base_checkout_time once from primary disk
+	disksClient, err := compute.NewDisksRESTClient(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("NewDisksRESTClient: %w", err)
+	}
+	defer disksClient.Close()
+
+	primaryDisk, err := disksClient.Get(ctx, &computepb.GetDiskRequest{
+		Project: vmDetails.ProjectID,
+		Zone:    vmDetails.Zone,
+		Disk:    primaryDiskName,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("get primary disk %s: %w", primaryDiskName, err)
+	}
+	baseCheckoutTime := primaryDisk.GetLabels()["base_checkout_time"]
+	if baseCheckoutTime == "" {
+		baseCheckoutTime = strconv.FormatInt(time.Now().Unix(), 10)
+	}
+
+	// Create the initial snapshot from the primary disk to seed secondary disks and serve as the first replica.
+	seedCreatedAt := time.Now()
+	seedSnaps, err := createSnapshotsFromDisk(ctx, vmDetails, primaryDiskName, cacheKey, 1, generationID, baseCheckoutTime)
+	if err != nil {
+		return 0, 0, fmt.Errorf("create initial seed snapshot from primary disk %s: %w", primaryDiskName, err)
+	}
+	seedSnapshotName := seedSnaps[0]
+
+	// Provision secondary source disks from the seed snapshot if multiple source disks are requested.
+	var secondaryDisks []string
+	for s := 1; s < sourceDisks; s++ {
+		secondaryDiskName, err := getNewDiskName(vmDetails.Zone, vmDetails.InstanceName)
+		if err != nil {
+			logging.Warningf(ctx, "Failed to generate secondary disk name: %v. Continuing with available disks.", err)
+			continue
+		}
+		logging.Infof(ctx, "Provisioning secondary source disk %d/%d (%s) from seed snapshot %s...",
+			s+1, sourceDisks, secondaryDiskName, seedSnapshotName)
+		if err := createDiskFromSnapshot(ctx, vmDetails, secondaryDiskName, seedSnapshotName, baseCheckoutTime); err != nil {
+			logging.Warningf(ctx, "Failed to provision secondary source disk %s: %v. Continuing with available disks.", secondaryDiskName, err)
+			continue
+		}
+		secondaryDisks = append(secondaryDisks, secondaryDiskName)
+	}
+
+	type snapshotJob struct {
+		diskName    string
+		count       int
+		initialWait time.Duration
+		isSecondary bool
+	}
+
+	var jobs []snapshotJob
+	// The primary disk already created 1 seed snapshot (used to provision secondary disks
+	// and serve as its first replica), so it only needs snapshotsPerDisk - 1 remaining snapshots
+	// to reach the target replica count per disk.
+	primaryRemaining := snapshotsPerDisk - 1
+	if primaryRemaining > 0 {
+		const minSnapshotGap = 30 * time.Second
+		jobs = append(jobs, snapshotJob{
+			diskName:    primaryDiskName,
+			count:       primaryRemaining,
+			initialWait: minSnapshotGap - time.Since(seedCreatedAt),
+		})
+	}
+	for _, disk := range secondaryDisks {
+		jobs = append(jobs, snapshotJob{
+			diskName:    disk,
+			count:       snapshotsPerDisk,
+			isSecondary: true,
+		})
+	}
+
+	var (
+		wg              sync.WaitGroup
+		mu              sync.Mutex
+		totalCreated    = len(seedSnaps)
+		successfulDisks = 1
+	)
+
+	for _, job := range jobs {
+		j := job
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if j.initialWait > 0 {
+				logging.Infof(ctx, "Waiting %v before creating remaining snapshot(s) on disk %s to satisfy GCE snapshot creation rate limit...",
+					j.initialWait.Truncate(time.Millisecond), j.diskName)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(j.initialWait):
+				}
+			}
+			logging.Infof(ctx, "Creating %d snapshot(s) from disk %s...", j.count, j.diskName)
+			snaps, err := createSnapshotsFromDisk(ctx, vmDetails, j.diskName, cacheKey, j.count, generationID, baseCheckoutTime)
+			if err != nil || len(snaps) == 0 {
+				logging.Warningf(ctx, "Failed to create snapshots from disk %s: %v", j.diskName, err)
+				if j.isSecondary {
+					logging.Infof(ctx, "Deleting orphaned secondary disk %s...", j.diskName)
+					if delErr := deleteDisk(ctx, vmDetails, j.diskName); delErr != nil {
+						logging.Warningf(ctx, "Failed to delete orphaned secondary disk %s: %v", j.diskName, delErr)
+					}
+				}
+				return
+			}
+			mu.Lock()
+			totalCreated += len(snaps)
+			if j.isSecondary {
+				successfulDisks++
+			}
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+	return totalCreated, successfulDisks, nil
 }
 
 // createDiskFromSnapshot provisions a new zonal disk prepopulated with data from an Instant Snapshot.
-// It incorporates a jittered exponential retry loop to handle transient rate limit bursts.
+// If GCE quota or rate limits are encountered, it fails fast so the caller (mount_cache) can immediately
+// try another snapshot replica in the pool without delay.
 func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, snapshotName, baseCheckoutTime string) error {
 	disksClient, err := compute.NewDisksRESTClient(ctx)
 	if err != nil {
@@ -740,37 +858,16 @@ func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, 
 		DiskResource: disk,
 	}
 
-	const maxAttempts = 4
-	var lastErr error
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if attempt > 1 {
-			backoff := calculateBackoff(attempt - 1)
-			logging.Warningf(ctx, "Previous attempt (%d/%d) to insert disk %s from snapshot %s hit rate limit (%v). Retrying in %v...",
-				attempt-1, maxAttempts, diskName, snapshotName, lastErr, backoff)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(backoff):
-			}
-		}
-
-		logging.Infof(ctx, "Provisioning disk %s from instant snapshot %s (attempt %d/%d)...", diskName, snapshotName, attempt, maxAttempts)
-		op, err := disksClient.Insert(ctx, req)
-		if err != nil {
-			lastErr = err
-			if isRateLimitError(err) {
-				continue
-			}
-			return fmt.Errorf("unable to insert disk: %w", err)
-		}
-		if err = op.Wait(ctx); err != nil {
-			return fmt.Errorf("unable to wait for disk provisioning: %w", err)
-		}
-		logging.Infof(ctx, "Disk %s successfully created instantly with zero lazy hydration penalty", diskName)
-		return nil
+	logging.Infof(ctx, "Provisioning disk %s from instant snapshot %s...", diskName, snapshotName)
+	op, err := disksClient.Insert(ctx, req)
+	if err != nil {
+		return fmt.Errorf("unable to insert disk: %w", err)
 	}
-
-	return fmt.Errorf("unable to create disk from snapshot %s after %d attempts: %w", snapshotName, maxAttempts, lastErr)
+	if err = op.Wait(ctx); err != nil {
+		return fmt.Errorf("unable to wait for disk provisioning: %w", err)
+	}
+	logging.Infof(ctx, "Disk %s successfully created instantly with zero lazy hydration penalty", diskName)
+	return nil
 }
 
 // calculateBackoff computes a jittered exponential backoff for a retry attempt (1-indexed).
@@ -876,8 +973,8 @@ func sortSnapshots(snaps []*computepb.InstantSnapshot) {
 	})
 }
 
-// groupSnapshotsByGeneration groups snapshots into generations based on their source disk,
-// preserving descending chronological order (newest generation first).
+// groupSnapshotsByGeneration groups snapshots into generations based on their generation_id label
+// (or falling back to source disk for legacy snapshots), preserving descending chronological order.
 func groupSnapshotsByGeneration(snaps []*computepb.InstantSnapshot) [][]*computepb.InstantSnapshot {
 	// Ensure snapshots are sorted descending by creation timestamp regardless of caller ordering.
 	sorted := make([]*computepb.InstantSnapshot, len(snaps))
@@ -896,9 +993,12 @@ func groupSnapshotsByGeneration(snaps []*computepb.InstantSnapshot) [][]*compute
 			continue
 		}
 
-		genKey := snap.GetSourceDisk()
+		genKey := snap.GetLabels()["generation_id"]
 		if genKey == "" {
-			genKey = creationTimestamp
+			genKey = snap.GetSourceDisk()
+			if genKey == "" {
+				genKey = creationTimestamp
+			}
 		}
 
 		if idx, exists := seenGenerations[genKey]; exists {
@@ -1069,17 +1169,19 @@ func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots 
 			zone, keyLabel, len(generations), MaxRetainedGenerations)
 
 		for _, oldGen := range generations[MaxRetainedGenerations:] {
-			sourceDiskURI := oldGen[0].GetSourceDisk()
-			if sourceDiskURI == "" {
-				logging.Warningf(ctx, "Generation snapshot %s has no source disk", oldGen[0].GetName())
-				continue
-			}
-			diskName := extractDiskName(sourceDiskURI)
-			if diskName != "" && !seenDisks[diskName] {
-				seenDisks[diskName] = true
-				logging.Infof(ctx, "Marking old generation source disk %s (from snapshot %s, created %s) for deletion",
-					diskName, oldGen[0].GetName(), oldGen[0].GetCreationTimestamp())
-				disksToDelete = append(disksToDelete, diskName)
+			for _, snap := range oldGen {
+				sourceDiskURI := snap.GetSourceDisk()
+				if sourceDiskURI == "" {
+					logging.Warningf(ctx, "Generation snapshot %s has no source disk", snap.GetName())
+					continue
+				}
+				diskName := extractDiskName(sourceDiskURI)
+				if diskName != "" && !seenDisks[diskName] {
+					seenDisks[diskName] = true
+					logging.Infof(ctx, "Marking old generation source disk %s (from snapshot %s, created %s) for deletion",
+						diskName, snap.GetName(), snap.GetCreationTimestamp())
+					disksToDelete = append(disksToDelete, diskName)
+				}
 			}
 		}
 	}
