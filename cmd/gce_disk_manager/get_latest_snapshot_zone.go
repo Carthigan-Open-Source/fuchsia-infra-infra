@@ -19,7 +19,7 @@ func cmdGetLatestSnapshotZone() *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "get-latest-snapshot-zone -builder-name <builder-name> [-cache-key <cache-key>] [-project <project>] [-zones <zones>] -log-level <log-level>",
 		ShortDesc: "Print the GCP zone containing the latest valid cache entry for a cache key.",
-		LongDesc: "Finds the latest valid instant snapshot for a cache key across zones (created within 24 hours). " +
+		LongDesc: "Finds the latest valid instant snapshot for a cache key across zones. " +
 			"Prints the zone name to stdout if found, or prints nothing if no valid snapshot exists or an error occurs.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &getLatestSnapshotZoneRun{}

@@ -13,12 +13,14 @@ const (
 	HyperdiskProvisionedThroughput = 2400
 
 	// TryCacheMaxAge defines the maximum age of a cache entry considered valid for Presubmit (Try) builds.
-	// 24 hours maximizes cache reuse across tryjobs while ensuring code changes don't build against excessively stale artifacts.
-	TryCacheMaxAge = 24 * time.Hour
+	// On active builders with daily clean rebuilds, the oldest of the 5 retained generations is based on a
+	// clean build that is at most ~5 days to a week old (worst case). Setting a 4-week upper bound ensures
+	// cache hit rates remain high across low-frequency builders, long holiday periods, and weekends.
+	TryCacheMaxAge = 4 * 7 * 24 * time.Hour
 
 	// CICacheMaxAge defines the proactive refresh threshold for Postsubmit (CI) builds.
 	// At 18 hours, CI builds ignore existing snapshots and perform clean builds to seed fresh cache entries,
-	// ensuring a new snapshot is available before the 24-hour Tryjob TTL expires (avoiding a cliff where all builders miss cache).
+	// ensuring daily clean rebuilds to keep the cache modern.
 	CICacheMaxAge = 18 * time.Hour
 
 	// MaxRetainedGenerations defines the maximum number of source disk generations

@@ -1218,8 +1218,8 @@ func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots [
 // Returns a sorted list of unique zone names with valid snapshots younger than maxAge.
 func getValidSnapshotZones(ctx context.Context, project string, targetZones []string, cacheKey string, maxAge time.Duration) ([]string, error) {
 	if maxAge <= 0 {
-		// TryCacheMaxAge (24 hours) is the hard upper bound for cache validity.
-		// Any snapshot > 24hr is considered completely expired.
+		// TryCacheMaxAge is the hard upper bound for cache validity.
+		// Any snapshot older than this is considered completely expired.
 		maxAge = TryCacheMaxAge
 	}
 
