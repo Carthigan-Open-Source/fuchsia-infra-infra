@@ -194,7 +194,7 @@ func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
 			ProvisionedIOPS:       HyperdiskProvisionedIOPS,
 			ProvisionedThroughput: HyperdiskProvisionedThroughput,
 		}, nil
-	case "n2":
+	case "c3", "n2":
 		return &DiskConfig{
 			Type:   "pd-ssd",
 			SizeGB: PersistentDiskSizeGB,

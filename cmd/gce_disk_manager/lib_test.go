@@ -291,6 +291,17 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("c3 machine family uses PD-SSD", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "c3"}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for c3: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != PersistentDiskSizeGB {
+			t.Errorf("unexpected disk config for c3: %+v", cfg)
+		}
+	})
+
 	t.Run("n2 machine family uses PD-SSD", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "n2"}
 		cfg, err := getDiskConfig(vm)
