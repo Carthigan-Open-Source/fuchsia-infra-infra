@@ -69,7 +69,28 @@ func (_ PluginIO) PluginCmd() string {
 	return fido2PluginExecutable
 }
 
-// Dial and ping SSH Agent to check if it understoods ReAuth LUCI extension.
+// Returns an error if ReAuth with the plugin will fail (i.e. there's an
+// obvious misconfiguration).
+func (p PluginIO) CheckAvailable(ctx context.Context) error {
+	cmd := p.PluginCmd()
+	if cmd == "" {
+		return errors.New("security key plugin isn't set")
+	}
+
+	logging.Debugf(ctx, "PluginIO.PluginCmd(): %v", cmd)
+	cmdName := strings.TrimSuffix(path.Base(cmd), path.Ext(cmd))
+
+	// Using SSH plugin.
+	if strings.EqualFold(cmdName, sshPluginExecutable) {
+		if err := pingSSHAgent(ctx); err != nil {
+			return errors.WrapIf(err, "LUCI SSH agent isn't usable")
+		}
+	}
+
+	return nil
+}
+
+// Dial and ping SSH Agent to check if it supports our ReAuth extension protocol.
 // Returns an error if anything failed.
 func pingSSHAgent(ctx context.Context) error {
 	d := DefaultAgentDialer{}
@@ -95,27 +116,6 @@ func pingSSHAgent(ctx context.Context) error {
 		} else {
 			// Other errors.
 			return err
-		}
-	}
-
-	return nil
-}
-
-// Returns an error if ReAuth with the plugin will fail (i.e. there's an
-// obvious misconfiguration).
-func (p PluginIO) CheckAvailable(ctx context.Context) error {
-	cmd := p.PluginCmd()
-	if cmd == "" {
-		return errors.New("security key plugin isn't set")
-	}
-
-	logging.Debugf(ctx, "PluginIO.PluginCmd(): %v", cmd)
-	cmdName := strings.TrimSuffix(path.Base(cmd), path.Ext(cmd))
-
-	// Using SSH plugin.
-	if strings.EqualFold(cmdName, sshPluginExecutable) {
-		if err := pingSSHAgent(ctx); err != nil {
-			return errors.WrapIf(err, "LUCI SSH agent isn't usable")
 		}
 	}
 
@@ -279,11 +279,14 @@ func (h pluginHandler) sendRequest(ctx context.Context, req *webauthn.GetAsserti
 	logging.Debugf(ctx, "Sending signing plugin input: %q", ereq)
 	out, err := h.Send(ctx, bytes.NewReader(ereq))
 
-	// It's fine to continue on exec.ExitError, if the plugin produces a valid
-	// webauthn.GetAssertionResponse. Early return in other cases.
 	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
-		return nil, errors.Fmt("pluginHandler.sendRequest: failed to invoke the plugin: %w", err)
+	if err != nil {
+		if !errors.As(err, &exitErr) {
+			return nil, errors.Fmt("pluginHandler.sendRequest: failed to invoke the plugin: %w", err)
+		}
+		// It's fine to continue on exec.ExitError, if the plugin still produces a valid
+		// webauthn.GetAssertionResponse.
+		logging.Warningf(ctx, "signing plugin exited with %d (this may not be fatal, will try to continue)", exitErr.ExitCode())
 	}
 
 	if len(out) == 0 {

@@ -323,6 +323,13 @@ type Options struct {
 	// Defaults: the value of ClientID to mimic UserCredentialsMethod.
 	Audience string
 
+	// RestrictToHosts is a list of hostnames for which we will authenticate
+	// requests.
+	//
+	// If this is empty, then we will authenticate any non-redirect request, or
+	// any redirects to the same host as the original request.
+	RestrictToHosts []string
+
 	// ActAsServiceAccount is used to act as a specified service account email.
 	//
 	// When this option is set, there are two identities involved:
@@ -679,13 +686,6 @@ func SelectBestMethod(ctx context.Context, opts Options) Method {
 		return GoogleADCMethod
 	}
 
-	// Asked to use ADC if it is available.
-	if opts.GoogleADCPolicy == GoogleADCAllow {
-		if _, err := google.FindDefaultCredentials(ctx); err == nil {
-			return GoogleADCMethod
-		}
-	}
-
 	// Asked to use a credential helper. If it is missing, we'll crash a bit later
 	// when actually invoking it. If ID tokens are requested we should not
 	// select this method as credential helpers currently don't support ID
@@ -701,6 +701,20 @@ func SelectBestMethod(ctx context.Context, opts Options) Method {
 		}
 	}
 
+	// Asked to use ADC if it is available.
+	if opts.GoogleADCPolicy == GoogleADCAllow {
+		if creds, err := google.FindDefaultCredentials(ctx); err == nil {
+			_, err := creds.TokenSource.Token()
+			if err == nil {
+				return GoogleADCMethod
+			}
+			var nde metadata.NotDefinedError
+			if !errors.As(err, &nde) {
+				logging.Debugf(ctx, "Skipping GoogleADCMethod: unknown error minting token: %s", err)
+			}
+		}
+	}
+
 	return UserCredentialsMethod
 }
 
@@ -711,9 +725,10 @@ func SelectBestMethod(ctx context.Context, opts Options) Method {
 // Authenticator also knows how to run interactive login flow, if required.
 type Authenticator struct {
 	// Immutable members.
-	loginMode LoginMode
-	transport http.RoundTripper
-	ctx       context.Context
+	loginMode       LoginMode
+	transport       http.RoundTripper
+	ctx             context.Context
+	restrictToHosts stringset.Set
 
 	// Mutable members.
 	lock sync.RWMutex
@@ -768,6 +783,9 @@ func NewAuthenticator(ctx context.Context, loginMode LoginMode, opts Options) *A
 		ctx:       ctx,
 		loginMode: loginMode,
 		opts:      &opts,
+	}
+	if len(opts.RestrictToHosts) > 0 {
+		auth.restrictToHosts = stringset.NewFromSlice(opts.RestrictToHosts...)
 	}
 	auth.transport = NewModifyingTransport(opts.Transport, auth.authTokenInjector)
 
@@ -1274,17 +1292,7 @@ func (a *Authenticator) ensureInitialized() error {
 	}
 
 	if a.opts.CredentialHelper == nil {
-		// LUCI_AUTH_CREDENTIAL_HELPER binary must satisfy the RECLIENT
-		// protocol and accept "-scopes" flag with a comma separated list of
-		// requested scopes.
-		if exe := environ.FromCtx(a.ctx).Get("LUCI_AUTH_CREDENTIAL_HELPER"); exe != "" {
-			a.opts.CredentialHelper = &credhelperpb.Config{
-				Exec:                   exe,
-				Protocol:               credhelperpb.Protocol_RECLIENT,
-				DynamicOauthScopesFlag: "-scopes",
-				CacheTokensOnDisk:      true,
-			}
-		}
+		a.opts.CredentialHelper = CredentialHelperFromEnv(a.ctx)
 	}
 
 	// SelectBestMethod may do heavy calls like talking to GCE metadata server,
@@ -1594,12 +1602,25 @@ func (a *Authenticator) authTokenInjector(req *http.Request) error {
 	switch tok, err := a.GetAccessToken(a.opts.MinTokenLifetime); {
 	case err == ErrLoginRequired && a.effectiveLoginMode() == OptionalLogin:
 		return nil // skip auth, no need for modifications
+
 	case err != nil:
 		return err
-	default:
+
+	case a.restrictToHosts != nil:
+		if a.restrictToHosts.Has(req.URL.Hostname()) {
+			tok.SetAuthHeader(req)
+		} else {
+			logging.Warningf(a.ctx, "luci/auth: skipping authentication for %q",
+				req.URL.Hostname())
+		}
+
+	case req.Response == nil || req.Response.Request.URL.Hostname() == req.URL.Hostname():
+		logging.Debugf(a.ctx, "luci/auth: authenticating request for %q",
+			req.URL.Hostname())
+
 		tok.SetAuthHeader(req)
-		return nil
 	}
+	return nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////
