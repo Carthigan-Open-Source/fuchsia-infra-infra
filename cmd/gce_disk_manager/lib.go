@@ -973,6 +973,28 @@ func sortSnapshots(snaps []*computepb.InstantSnapshot) {
 	})
 }
 
+// getNewestSnapshotTimestamp parses and returns the creation timestamp of the first snapshot in the sorted slice.
+func getNewestSnapshotTimestamp(snapshots []*computepb.InstantSnapshot) (time.Time, bool) {
+	if len(snapshots) == 0 {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, snapshots[0].GetCreationTimestamp())
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// hasNewerSnapshotGeneration checks whether freshSnapshots contains a snapshot
+// created strictly after previousNewestTime.
+func hasNewerSnapshotGeneration(freshSnapshots []*computepb.InstantSnapshot, previousNewestTime time.Time) bool {
+	latestTimestamp, ok := getNewestSnapshotTimestamp(freshSnapshots)
+	if !ok {
+		return false
+	}
+	return latestTimestamp.After(previousNewestTime)
+}
+
 // groupSnapshotsByGeneration groups snapshots into generations based on their generation_id label
 // (or falling back to source disk for legacy snapshots), preserving descending chronological order.
 func groupSnapshotsByGeneration(snaps []*computepb.InstantSnapshot) [][]*computepb.InstantSnapshot {
@@ -1032,14 +1054,14 @@ func extractZoneName(uri string) string {
 	return parts[len(parts)-1]
 }
 
-func deleteOldCacheEntries(ctx context.Context, project string, targetZones []string, keyFilter string) error {
+func deleteOldCacheEntries(ctx context.Context, project string, targetZones []string, keyFilter string, maxRetainedGenerations int) error {
 	if len(targetZones) > 0 {
-		return deleteOldCacheEntriesInZones(ctx, project, targetZones, keyFilter)
+		return deleteOldCacheEntriesInZones(ctx, project, targetZones, keyFilter, maxRetainedGenerations)
 	}
-	return deleteOldCacheEntriesAggregated(ctx, project, keyFilter)
+	return deleteOldCacheEntriesAggregated(ctx, project, keyFilter, maxRetainedGenerations)
 }
 
-func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []string, keyFilter string) error {
+func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []string, keyFilter string, maxRetainedGenerations int) error {
 	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create instant snapshots client: %w", err)
@@ -1074,7 +1096,7 @@ func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []s
 
 		if len(snapshots) > 0 {
 			logging.Infof(ctx, "Found %d snapshots in zone %s", len(snapshots), zone)
-			if err := cleanupZoneSnapshots(ctx, project, zone, snapshots, keyFilter); err != nil {
+			if err := cleanupZoneSnapshots(ctx, project, zone, snapshots, keyFilter, maxRetainedGenerations); err != nil {
 				logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zone, err)
 			}
 		}
@@ -1083,7 +1105,7 @@ func deleteOldCacheEntriesInZones(ctx context.Context, project string, zones []s
 	return nil
 }
 
-func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFilter string) error {
+func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFilter string, maxRetainedGenerations int) error {
 	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create instant snapshots client: %w", err)
@@ -1122,7 +1144,7 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFil
 		}
 
 		logging.Infof(ctx, "Found %d snapshots in zone %s", len(snapshots), zoneName)
-		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots, keyFilter); err != nil {
+		if err := cleanupZoneSnapshots(ctx, project, zoneName, snapshots, keyFilter, maxRetainedGenerations); err != nil {
 			logging.Errorf(ctx, "Failed to cleanup zone %s: %v", zoneName, err)
 		}
 	}
@@ -1131,8 +1153,12 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFil
 }
 
 // findOldGenerationDisksToDelete identifies source disks belonging to generations older
-// than MaxRetainedGenerations for each cache key matching keyFilter.
-func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string) []string {
+// than maxRetainedGenerations for each cache key matching keyFilter.
+func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string, maxRetainedGenerations int) []string {
+	if maxRetainedGenerations <= 0 {
+		maxRetainedGenerations = DefaultMaxRetainedGenerations
+	}
+
 	snapshotsByKey := make(map[string][]*computepb.InstantSnapshot)
 	var expectedKeyLabel string
 	if keyFilter != "" {
@@ -1159,16 +1185,16 @@ func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots 
 
 	for keyLabel, snaps := range snapshotsByKey {
 		generations := groupSnapshotsByGeneration(snaps)
-		if len(generations) <= MaxRetainedGenerations {
-			logging.Infof(ctx, "Zone %s: Cache key %s has %d generation(s) (<= MaxRetainedGenerations %d). No cleanup needed.",
-				zone, keyLabel, len(generations), MaxRetainedGenerations)
+		if len(generations) <= maxRetainedGenerations {
+			logging.Infof(ctx, "Zone %s: Cache key %s has %d generation(s) (<= maxRetainedGenerations %d). No cleanup needed.",
+				zone, keyLabel, len(generations), maxRetainedGenerations)
 			continue
 		}
 
 		logging.Infof(ctx, "Zone %s: Cache key %s has %d generations. Retaining newest %d generations.",
-			zone, keyLabel, len(generations), MaxRetainedGenerations)
+			zone, keyLabel, len(generations), maxRetainedGenerations)
 
-		for _, oldGen := range generations[MaxRetainedGenerations:] {
+		for _, oldGen := range generations[maxRetainedGenerations:] {
 			for _, snap := range oldGen {
 				sourceDiskURI := snap.GetSourceDisk()
 				if sourceDiskURI == "" {
@@ -1189,8 +1215,8 @@ func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots 
 	return disksToDelete
 }
 
-func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string) error {
-	disksToDelete := findOldGenerationDisksToDelete(ctx, zone, snapshots, keyFilter)
+func cleanupZoneSnapshots(ctx context.Context, project, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string, maxRetainedGenerations int) error {
+	disksToDelete := findOldGenerationDisksToDelete(ctx, zone, snapshots, keyFilter, maxRetainedGenerations)
 	if len(disksToDelete) == 0 {
 		logging.Infof(ctx, "No old cache entries to delete in zone %s.", zone)
 		return nil

@@ -18,7 +18,7 @@ import (
 
 func cmdMountCache() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "mount-cache -builder-name <builder-name> [-cache-key <cache-key>] -log-level <log-level>",
+		UsageLine: "mount-cache -builder-name <builder-name> [-cache-key <cache-key>] [-max-retained-generations <n>] -log-level <log-level>",
 		ShortDesc: "Mount a shared cache disk, preparing a clean build if needed.",
 		LongDesc:  "Mount a shared cache disk, preparing a clean build if needed.",
 		CommandRun: func() subcommands.CommandRun {
@@ -31,15 +31,17 @@ func cmdMountCache() *subcommands.Command {
 
 type mountCacheRun struct {
 	subcommands.CommandRunBase
-	logLevel    logging.Level
-	cacheKey    string
-	builderName string
+	logLevel               logging.Level
+	cacheKey               string
+	builderName            string
+	maxRetainedGenerations int
 }
 
 func (c *mountCacheRun) Init() {
 	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
 	c.Flags.StringVar(&c.builderName, "builder-name", "", "Builder name to check cache image for. Required.")
 	c.Flags.StringVar(&c.cacheKey, "cache-key", "", "Cache key to check cache image for. Optional, defaults to builder-name.")
+	c.Flags.IntVar(&c.maxRetainedGenerations, "max-retained-generations", DefaultMaxRetainedGenerations, "Maximum number of snapshot generations to attempt before falling back to clean build.")
 }
 
 func (c *mountCacheRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -81,91 +83,55 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 		}
 	}
 
-	if err == nil && len(validSnapshots) > 0 {
-		// Group all valid snapshots into generations (already validated to be younger than TryCacheMaxAge).
-		generations := groupSnapshotsByGeneration(validSnapshots)
-
-		maxGenerations := min(len(generations), MaxRetainedGenerations)
-		var attemptedGenerations int
-		var lastMountErr error
-		for genIdx, pool := range generations {
-			// Limit fallback attempts to the newest MaxRetainedGenerations generations.
-			if genIdx >= MaxRetainedGenerations {
-				logging.Infof(ctx, "Stopping fallback: reached maximum generation limit (%d/%d generations attempted)",
-					genIdx, MaxRetainedGenerations)
-				break
-			}
-			attemptedGenerations++
-
-			creationTime, _ := time.Parse(time.RFC3339, pool[0].GetCreationTimestamp())
-			genAge := time.Since(creationTime).Truncate(time.Second)
-
-			logging.Infof(ctx, "Attempting cache generation %d/%d (age: %v, %d snapshot replica(s))...",
-				genIdx+1, maxGenerations, genAge, len(pool))
-
-			// Randomize snapshot selection within the generation to evenly distribute read operations
-			shuffled := make([]*computepb.InstantSnapshot, len(pool))
-			copy(shuffled, pool)
-			rand.Shuffle(len(shuffled), func(i, j int) {
-				shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
-			})
-
-			for _, snap := range shuffled {
-				snapshotName := snap.GetName()
-				baseCheckoutTime := snap.GetLabels()["base_checkout_time"]
-				diskName, err := getNewDiskName(vmDetails.Zone, vmDetails.InstanceName)
-				if err != nil {
-					return fmt.Errorf("unable to get disk name: %w", err)
-				}
-				logging.Infof(ctx, "Attempting to mount cache entry from snapshot %s onto disk %s...", snapshotName, diskName)
-
-				var diskCreated, diskAttached bool
-				mountErr := func() error {
-					if err := createDiskFromSnapshot(ctx, *vmDetails, diskName, snapshotName, baseCheckoutTime); err != nil {
-						return err
-					}
-					diskCreated = true
-					if err := attachDisk(ctx, *vmDetails, diskName); err != nil {
-						return err
-					}
-					diskAttached = true
-					if err := mountExistingCacheEntry(ctx, diskName); err != nil {
-						return err
-					}
-					return nil
-				}()
-
-				if mountErr == nil {
-					if c.cacheKey != "" && c.cacheKey != c.builderName {
-						logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s with cache key: %s.",
-							diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName, activeKey)
-					} else {
-						logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s.",
-							diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName)
-					}
-					return nil
-				}
-
-				lastMountErr = mountErr
-				logging.Warningf(ctx, "Failed to mount cache entry from snapshot %s onto disk %s: %v. Cleaning up...", snapshotName, diskName, mountErr)
-				if diskAttached {
-					if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
-						logging.Warningf(ctx, "Cleanup: detach disk %s: %v", diskName, err)
-					}
-				}
-				if diskCreated {
-					if err := deleteDisk(ctx, *vmDetails, diskName); err != nil {
-						logging.Warningf(ctx, "Cleanup: delete disk %s: %v", diskName, err)
-					}
-				}
-			}
-
-			if genIdx+1 < maxGenerations {
-				logging.Warningf(ctx, "All %d snapshot replica(s) in generation %d/%d (age: %v) failed. Falling back to older generation...",
-					len(pool), genIdx+1, maxGenerations, genAge)
-			}
+	var lastSeenCreationTime time.Time
+	if len(validSnapshots) > 0 {
+		if t, ok := getNewestSnapshotTimestamp(validSnapshots); ok {
+			lastSeenCreationTime = t
 		}
-		logging.Warningf(ctx, "All %d attempted snapshot generation(s) failed (last error: %v). Falling back to clean build.", attemptedGenerations, lastMountErr)
+	}
+
+	if err == nil && len(validSnapshots) > 0 {
+		mounted, mountErr := c.tryMountGenerations(ctx, vmDetails, validSnapshots, activeKey)
+		if mounted {
+			return nil
+		}
+
+		// State-based recovery: check if a newer snapshot generation was published while
+		// we were attempting to mount the older generation. This handles any race condition
+		// and accounts for GCE snapshot indexing/discovery latency.
+		const maxRefreshAttempts = 3
+		for refreshAttempt := 1; refreshAttempt <= maxRefreshAttempts; refreshAttempt++ {
+			if refreshAttempt > 1 {
+				logging.Infof(ctx, "Waiting 2 seconds before re-checking for newly published snapshots (attempt %d/%d)...",
+					refreshAttempt, maxRefreshAttempts)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(2 * time.Second):
+				}
+			}
+
+			freshSnapshots, refreshErr := getValidInstantSnapshots(ctx, *vmDetails, activeKey)
+			if refreshErr != nil || len(freshSnapshots) == 0 {
+				continue
+			}
+			if !hasNewerSnapshotGeneration(freshSnapshots, lastSeenCreationTime) {
+				continue
+			}
+
+			latestTimestamp, _ := getNewestSnapshotTimestamp(freshSnapshots)
+			logging.Infof(ctx, "Detected newer cache generation published during mount (created %s, previous newest was %s). Retrying mount with fresh generation...",
+				freshSnapshots[0].GetCreationTimestamp(), lastSeenCreationTime.Format(time.RFC3339))
+			lastSeenCreationTime = latestTimestamp
+
+			freshMounted, freshErr := c.tryMountGenerations(ctx, vmDetails, freshSnapshots, activeKey)
+			if freshMounted {
+				return nil
+			}
+			mountErr = freshErr
+		}
+
+		logging.Warningf(ctx, "All attempted snapshot generation(s) failed (last error: %v). Falling back to clean build.", mountErr)
 	} else if err != nil {
 		if c.cacheKey != "" && c.cacheKey != c.builderName {
 			logging.Warningf(ctx, "Could not get valid instant snapshots for builder: %s with cache key: %s: %v", c.builderName, primaryKey, err)
@@ -195,4 +161,95 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 
 	logging.Infof(ctx, "Disk %s mounted successfully.", cleanDiskName)
 	return nil
+}
+
+// tryMountGenerations attempts to mount a cache disk from the provided snapshot generations.
+// Returns true if a disk was successfully provisioned and mounted, or false with the last error encountered.
+func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDetails, snapshots []*computepb.InstantSnapshot, activeKey string) (bool, error) {
+	generations := groupSnapshotsByGeneration(snapshots)
+
+	maxGenLimit := c.maxRetainedGenerations
+	if maxGenLimit <= 0 {
+		maxGenLimit = DefaultMaxRetainedGenerations
+	}
+	maxGenerations := min(len(generations), maxGenLimit)
+	var lastMountErr error
+	for genIdx, pool := range generations {
+		// Limit fallback attempts to the newest maxGenLimit generations.
+		if genIdx >= maxGenLimit {
+			logging.Infof(ctx, "Stopping fallback: reached maximum generation limit (%d/%d generations attempted)",
+				genIdx, maxGenLimit)
+			break
+		}
+
+		creationTime, _ := time.Parse(time.RFC3339, pool[0].GetCreationTimestamp())
+		genAge := time.Since(creationTime).Truncate(time.Second)
+
+		logging.Infof(ctx, "Attempting cache generation %d/%d (age: %v, %d snapshot replica(s))...",
+			genIdx+1, maxGenerations, genAge, len(pool))
+
+		// Randomize snapshot selection within the generation to evenly distribute read operations
+		shuffled := make([]*computepb.InstantSnapshot, len(pool))
+		copy(shuffled, pool)
+		rand.Shuffle(len(shuffled), func(i, j int) {
+			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+		})
+
+		for _, snap := range shuffled {
+			snapshotName := snap.GetName()
+			baseCheckoutTime := snap.GetLabels()["base_checkout_time"]
+			diskName, err := getNewDiskName(vmDetails.Zone, vmDetails.InstanceName)
+			if err != nil {
+				return false, fmt.Errorf("unable to get disk name: %w", err)
+			}
+			logging.Infof(ctx, "Attempting to mount cache entry from snapshot %s onto disk %s...", snapshotName, diskName)
+
+			var diskCreated, diskAttached bool
+			mountErr := func() error {
+				if err := createDiskFromSnapshot(ctx, *vmDetails, diskName, snapshotName, baseCheckoutTime); err != nil {
+					return err
+				}
+				diskCreated = true
+				if err := attachDisk(ctx, *vmDetails, diskName); err != nil {
+					return err
+				}
+				diskAttached = true
+				if err := mountExistingCacheEntry(ctx, diskName); err != nil {
+					return err
+				}
+				return nil
+			}()
+
+			if mountErr == nil {
+				if c.cacheKey != "" && c.cacheKey != c.builderName {
+					logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s with cache key: %s.",
+						diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName, activeKey)
+				} else {
+					logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s.",
+						diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName)
+				}
+				return true, nil
+			}
+
+			lastMountErr = mountErr
+			logging.Warningf(ctx, "Failed to mount cache entry from snapshot %s onto disk %s: %v. Cleaning up...", snapshotName, diskName, mountErr)
+			if diskAttached {
+				if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
+					logging.Warningf(ctx, "Cleanup: detach disk %s: %v", diskName, err)
+				}
+			}
+			if diskCreated {
+				if err := deleteDisk(ctx, *vmDetails, diskName); err != nil {
+					logging.Warningf(ctx, "Cleanup: delete disk %s: %v", diskName, err)
+				}
+			}
+		}
+
+		if genIdx+1 < maxGenerations {
+			logging.Warningf(ctx, "All %d snapshot replica(s) in generation %d/%d (age: %v) failed. Falling back to older generation...",
+				len(pool), genIdx+1, maxGenerations, genAge)
+		}
+	}
+
+	return false, lastMountErr
 }

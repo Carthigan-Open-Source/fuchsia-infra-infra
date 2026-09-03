@@ -23,8 +23,9 @@ const (
 	// ensuring daily clean rebuilds to keep the cache modern.
 	CICacheMaxAge = 18 * time.Hour
 
-	// MaxRetainedGenerations defines the maximum number of source disk generations
-	// retained per cache key in a zone. Setting this to 5 provides up to 30 snapshot replicas
-	// (180 cache reads/hour/zone) while strictly capping retained disk quota to <= 460 TB fleet-wide.
-	MaxRetainedGenerations = 5
+	// DefaultMaxRetainedGenerations defines the default maximum number of source disk generations
+	// retained per cache key in a zone. Setting this to 1 retains the latest generation of source disks
+	// across zones, strictly capping fleet-wide static disk storage well within regional quotas
+	// while providing sufficient snapshot replicas for Tryjob read bursts.
+	DefaultMaxRetainedGenerations = 1
 )

@@ -16,7 +16,7 @@ import (
 
 func cmdDeleteOldCacheEntries() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "delete-old-cache-entries [-projects <projects>] [-zones <zones>] [-builder-name <builder-name>] [-cache-key <cache-key>] -log-level <log-level>",
+		UsageLine: "delete-old-cache-entries [-projects <projects>] [-zones <zones>] [-builder-name <builder-name>] [-cache-key <cache-key>] [-max-retained-generations <n>] -log-level <log-level>",
 		ShortDesc: "Delete old cache entries by deleting their source disks.",
 		LongDesc: "Delete old cache entries by deleting their source disks. Keeps only the latest snapshot for each cache key per zone. " +
 			"If projects is not specified, it defaults to the current project and zone detected from GCE metadata. " +
@@ -31,11 +31,12 @@ func cmdDeleteOldCacheEntries() *subcommands.Command {
 
 type deleteOldCacheEntriesRun struct {
 	subcommands.CommandRunBase
-	logLevel    logging.Level
-	projects    string
-	zones       string
-	cacheKey    string
-	builderName string
+	logLevel               logging.Level
+	projects               string
+	zones                  string
+	cacheKey               string
+	builderName            string
+	maxRetainedGenerations int
 }
 
 func (c *deleteOldCacheEntriesRun) Init() {
@@ -44,6 +45,7 @@ func (c *deleteOldCacheEntriesRun) Init() {
 	c.Flags.StringVar(&c.zones, "zones", "", "Comma-separated list of GCE Zones to check. Optional, defaults to current zone if projects is empty, or all zones if projects is specified.")
 	c.Flags.StringVar(&c.builderName, "builder-name", "", "Builder name to clean up cache entries for. Optional, cleans up all builders if empty.")
 	c.Flags.StringVar(&c.cacheKey, "cache-key", "", "Cache key to clean up cache entries for. Optional, cleans up all entries if empty.")
+	c.Flags.IntVar(&c.maxRetainedGenerations, "max-retained-generations", DefaultMaxRetainedGenerations, "Maximum number of source disk generations to retain per cache key in a zone.")
 }
 
 func (c *deleteOldCacheEntriesRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -127,7 +129,7 @@ func (c *deleteOldCacheEntriesRun) main(ctx context.Context) error {
 			if c.builderName != "" {
 				logging.Infof(ctx, "Cleaning up cache entries in project %s for builder: %s (key: %s)", project, c.builderName, kf)
 			}
-			if err := deleteOldCacheEntries(ctx, project, targetZones, kf); err != nil {
+			if err := deleteOldCacheEntries(ctx, project, targetZones, kf, c.maxRetainedGenerations); err != nil {
 				logging.Errorf(ctx, "Failed to cleanup project %s for filter %q: %v", project, kf, err)
 			}
 		}

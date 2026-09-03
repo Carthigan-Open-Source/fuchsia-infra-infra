@@ -367,7 +367,50 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 
-	t.Run("deletes disks beyond MaxRetainedGenerations with deduplicated replicas", func(t *testing.T) {
+	t.Run("defaults to 1 generation when maxRetainedGenerations is 0", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-1", "projects/p/zones/z/disks/disk-1", now.Add(-1*time.Hour), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2", "projects/p/zones/z/disks/disk-2", now.Add(-2*time.Hour), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-3", "projects/p/zones/z/disks/disk-3", now.Add(-3*time.Hour), "target-builder", "gen-3"),
+		}
+
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", 0)
+		want := []string{"disk-2", "disk-3"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOldGenerationDisksToDelete() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("explicitly retains 1 generation and deletes older generations", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-1", "projects/p/zones/z/disks/disk-1", now.Add(-1*time.Hour), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2", "projects/p/zones/z/disks/disk-2", now.Add(-2*time.Hour), "target-builder", "gen-2"),
+		}
+
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", 1)
+		want := []string{"disk-2"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOldGenerationDisksToDelete() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("negative maxRetainedGenerations defaults to 1 generation", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-1", "projects/p/zones/z/disks/disk-1", now.Add(-1*time.Hour), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2", "projects/p/zones/z/disks/disk-2", now.Add(-2*time.Hour), "target-builder", "gen-2"),
+		}
+
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", -1)
+		want := []string{"disk-2"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOldGenerationDisksToDelete() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("deletes disks beyond custom maxRetainedGenerations with deduplicated replicas", func(t *testing.T) {
 		// 7 generations, each with 2 snapshot replicas pointing to the same source disk
 		snaps := []*computepb.InstantSnapshot{
 			makeLabeledTestSnapshot("snap-gen-1-1", "projects/p/zones/z/disks/disk-gen-1", now.Add(-1*time.Hour), "target-builder", ""),
@@ -386,7 +429,7 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 			makeLabeledTestSnapshot("snap-gen-7-2", "projects/p/zones/z/disks/disk-gen-7", now.Add(-7*time.Hour), "target-builder", ""),
 		}
 
-		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "")
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", 5)
 		want := []string{"disk-gen-6", "disk-gen-7"}
 
 		if diff := cmp.Diff(want, got); diff != "" {
@@ -394,7 +437,7 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 		}
 	})
 
-	t.Run("no deletions when generations <= MaxRetainedGenerations", func(t *testing.T) {
+	t.Run("no deletions when generations <= maxRetainedGenerations", func(t *testing.T) {
 		snaps := []*computepb.InstantSnapshot{
 			makeLabeledTestSnapshot("snap-1", "projects/p/zones/z/disks/disk-gen-1", now.Add(-1*time.Hour), "target-builder", ""),
 			makeLabeledTestSnapshot("snap-2", "projects/p/zones/z/disks/disk-gen-2", now.Add(-2*time.Hour), "target-builder", ""),
@@ -403,7 +446,7 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 			makeLabeledTestSnapshot("snap-5", "projects/p/zones/z/disks/disk-gen-5", now.Add(-5*time.Hour), "target-builder", ""),
 		}
 
-		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "")
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", 5)
 		if len(got) != 0 {
 			t.Errorf("expected 0 disks to delete, got %v", got)
 		}
@@ -411,20 +454,20 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 
 	t.Run("isolates multiple builder keys independently", func(t *testing.T) {
 		snaps := []*computepb.InstantSnapshot{
-			// builder-a has 6 generations (should delete disk-a-6)
+			// builder-a has 6 generations (should delete disk-a-6 with limit 5)
 			makeLabeledTestSnapshot("snap-a-1", "projects/p/zones/z/disks/disk-a-1", now.Add(-1*time.Hour), "builder-a", ""),
 			makeLabeledTestSnapshot("snap-a-2", "projects/p/zones/z/disks/disk-a-2", now.Add(-2*time.Hour), "builder-a", ""),
 			makeLabeledTestSnapshot("snap-a-3", "projects/p/zones/z/disks/disk-a-3", now.Add(-3*time.Hour), "builder-a", ""),
 			makeLabeledTestSnapshot("snap-a-4", "projects/p/zones/z/disks/disk-a-4", now.Add(-4*time.Hour), "builder-a", ""),
 			makeLabeledTestSnapshot("snap-a-5", "projects/p/zones/z/disks/disk-a-5", now.Add(-5*time.Hour), "builder-a", ""),
 			makeLabeledTestSnapshot("snap-a-6", "projects/p/zones/z/disks/disk-a-6", now.Add(-6*time.Hour), "builder-a", ""),
-			// builder-b has 3 generations (should delete nothing)
+			// builder-b has 3 generations (should delete nothing with limit 5)
 			makeLabeledTestSnapshot("snap-b-1", "projects/p/zones/z/disks/disk-b-1", now.Add(-1*time.Hour), "builder-b", ""),
 			makeLabeledTestSnapshot("snap-b-2", "projects/p/zones/z/disks/disk-b-2", now.Add(-2*time.Hour), "builder-b", ""),
 			makeLabeledTestSnapshot("snap-b-3", "projects/p/zones/z/disks/disk-b-3", now.Add(-3*time.Hour), "builder-b", ""),
 		}
 
-		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "")
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", 5)
 		want := []string{"disk-a-6"}
 
 		if diff := cmp.Diff(want, got); diff != "" {
@@ -443,13 +486,13 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 		}
 
 		// When keyFilter matches key-b, key-a is ignored even if > 5 generations
-		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "key-b")
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "key-b", 5)
 		if len(got) != 0 {
 			t.Errorf("expected 0 disks to delete when keyFilter does not match, got %v", got)
 		}
 
 		// When keyFilter matches key-a, disk-a-6 is deleted
-		gotMatch := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "key-a")
+		gotMatch := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "key-a", 5)
 		want := []string{"disk-a-6"}
 		if diff := cmp.Diff(want, gotMatch); diff != "" {
 			t.Errorf("findOldGenerationDisksToDelete() mismatch (-want +got):\n%s", diff)
@@ -473,11 +516,93 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 			makeLabeledTestSnapshot("snap-6-b", "projects/p/zones/z/disks/disk-6-b", now.Add(-6*time.Hour), "target-builder", "gen-6"),
 		}
 
-		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "")
+		got := findOldGenerationDisksToDelete(ctx, "us-central1-a", snaps, "", 5)
 		want := []string{"disk-6-a", "disk-6-b"}
 
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("findOldGenerationDisksToDelete() multi-source-disk mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestGetNewestSnapshotTimestamp(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	t.Run("returns newest timestamp for valid snapshots", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-1", "projects/p/zones/z/disks/disk-1", now, "builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2", "projects/p/zones/z/disks/disk-2", now.Add(-1*time.Hour), "builder", "gen-2"),
+		}
+		gotTime, ok := getNewestSnapshotTimestamp(snaps)
+		if !ok {
+			t.Fatalf("expected ok=true, got false")
+		}
+		if !gotTime.Equal(now) {
+			t.Errorf("expected %v, got %v", now, gotTime)
+		}
+	})
+
+	t.Run("returns false for empty slice", func(t *testing.T) {
+		_, ok := getNewestSnapshotTimestamp(nil)
+		if ok {
+			t.Errorf("expected ok=false for nil slice")
+		}
+	})
+
+	t.Run("returns false for invalid timestamp", func(t *testing.T) {
+		badTime := "invalid-time"
+		snaps := []*computepb.InstantSnapshot{
+			{
+				CreationTimestamp: &badTime,
+			},
+		}
+		_, ok := getNewestSnapshotTimestamp(snaps)
+		if ok {
+			t.Errorf("expected ok=false for bad timestamp")
+		}
+	})
+}
+
+func TestHasNewerSnapshotGeneration(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	previousTime := now.Add(-30 * time.Minute)
+
+	t.Run("returns true when fresh snapshots have newer timestamp", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-new", "projects/p/zones/z/disks/disk-new", now, "builder", "gen-new"),
+		}
+		if !hasNewerSnapshotGeneration(snaps, previousTime) {
+			t.Errorf("expected true when fresh snapshot is newer than previousTime")
+		}
+	})
+
+	t.Run("returns false when fresh snapshots have same or older timestamp", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-old", "projects/p/zones/z/disks/disk-old", previousTime, "builder", "gen-old"),
+		}
+		if hasNewerSnapshotGeneration(snaps, previousTime) {
+			t.Errorf("expected false when fresh snapshot has same timestamp")
+		}
+
+		snapsOlder := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-older", "projects/p/zones/z/disks/disk-older", previousTime.Add(-1*time.Hour), "builder", "gen-older"),
+		}
+		if hasNewerSnapshotGeneration(snapsOlder, previousTime) {
+			t.Errorf("expected false when fresh snapshot has older timestamp")
+		}
+	})
+
+	t.Run("returns false for empty slice", func(t *testing.T) {
+		if hasNewerSnapshotGeneration(nil, previousTime) {
+			t.Errorf("expected false for nil slice")
+		}
+	})
+
+	t.Run("returns true when previousTime is zero time and fresh snapshots exist", func(t *testing.T) {
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-1", "projects/p/zones/z/disks/disk-1", now, "builder", "gen-1"),
+		}
+		if !hasNewerSnapshotGeneration(snaps, time.Time{}) {
+			t.Errorf("expected true when previousTime is zero and fresh snapshot exists")
 		}
 	})
 }
