@@ -56,20 +56,19 @@ func (c *getLatestSnapshotZoneRun) Run(a subcommands.Application, args []string,
 		return 1
 	}
 
-	primaryKey := c.cacheKey
-	if primaryKey == "" {
-		primaryKey = c.builderName
+	cacheKey := c.cacheKey
+	if cacheKey == "" {
+		cacheKey = c.builderName
 	}
-	fallbackKey := c.builderName
 
-	if err := c.main(ctx, a.GetOut(), primaryKey, fallbackKey); err != nil {
+	if err := c.main(ctx, a.GetOut(), cacheKey); err != nil {
 		logging.Errorf(ctx, "get-latest-snapshot-zone failed: %v", err)
 		return 1
 	}
 	return 0
 }
 
-func (c *getLatestSnapshotZoneRun) main(ctx context.Context, out io.Writer, primaryKey, fallbackKey string) error {
+func (c *getLatestSnapshotZoneRun) main(ctx context.Context, out io.Writer, cacheKey string) error {
 	project := c.project
 	if project == "" {
 		vmDetails, err := getVMDetails(ctx)
@@ -88,16 +87,7 @@ func (c *getLatestSnapshotZoneRun) main(ctx context.Context, out io.Writer, prim
 		}
 	}
 
-	zone, err := getLatestSnapshotZone(ctx, project, targetZones, primaryKey, TryCacheMaxAge)
-	if (err != nil || zone == "") && fallbackKey != "" && fallbackKey != primaryKey {
-		logging.Infof(ctx, "No latest snapshot zone found for builder: %s with primary cache key: %s, falling back to legacy builder name...", c.builderName, primaryKey)
-		fallbackZone, fallbackErr := getLatestSnapshotZone(ctx, project, targetZones, fallbackKey, TryCacheMaxAge)
-		if fallbackErr == nil && fallbackZone != "" {
-			zone = fallbackZone
-			err = nil
-			logging.Infof(ctx, "Found latest snapshot zone %s for builder: %s using fallback builder name %q", zone, c.builderName, fallbackKey)
-		}
-	}
+	zone, err := getLatestSnapshotZone(ctx, project, targetZones, cacheKey, TryCacheMaxAge)
 
 	if err != nil {
 		return err

@@ -60,28 +60,16 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	if c.builderName == "" {
 		return fmt.Errorf("--builder-name is required")
 	}
-	primaryKey := c.cacheKey
-	if primaryKey == "" {
-		primaryKey = c.builderName
+	cacheKey := c.cacheKey
+	if cacheKey == "" {
+		cacheKey = c.builderName
 	}
-	fallbackKey := c.builderName
 	vmDetails, err := getVMDetails(ctx)
 	if err != nil {
 		return fmt.Errorf("unable to fetch VM metadata: %w", err)
 	}
 
-	activeKey := primaryKey
-	validSnapshots, err := getValidInstantSnapshots(ctx, *vmDetails, primaryKey)
-	if (err != nil || len(validSnapshots) == 0) && fallbackKey != "" && fallbackKey != primaryKey {
-		logging.Infof(ctx, "No valid snapshots found for builder %s with primary cache key: %s, falling back to legacy builder name...", c.builderName, primaryKey)
-		fallbackSnapshots, fallbackErr := getValidInstantSnapshots(ctx, *vmDetails, fallbackKey)
-		if fallbackErr == nil && len(fallbackSnapshots) > 0 {
-			validSnapshots = fallbackSnapshots
-			activeKey = fallbackKey
-			err = nil
-			logging.Infof(ctx, "Found %d valid snapshot(s) for builder %s using fallback builder name %q", len(validSnapshots), c.builderName, fallbackKey)
-		}
-	}
+	validSnapshots, err := getValidInstantSnapshots(ctx, *vmDetails, cacheKey)
 
 	var lastSeenCreationTime time.Time
 	if len(validSnapshots) > 0 {
@@ -91,7 +79,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	}
 
 	if err == nil && len(validSnapshots) > 0 {
-		mounted, mountErr := c.tryMountGenerations(ctx, vmDetails, validSnapshots, activeKey)
+		mounted, mountErr := c.tryMountGenerations(ctx, vmDetails, validSnapshots, cacheKey)
 		if mounted {
 			return nil
 		}
@@ -111,7 +99,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 				}
 			}
 
-			freshSnapshots, refreshErr := getValidInstantSnapshots(ctx, *vmDetails, activeKey)
+			freshSnapshots, refreshErr := getValidInstantSnapshots(ctx, *vmDetails, cacheKey)
 			if refreshErr != nil || len(freshSnapshots) == 0 {
 				continue
 			}
@@ -124,7 +112,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 				freshSnapshots[0].GetCreationTimestamp(), lastSeenCreationTime.Format(time.RFC3339))
 			lastSeenCreationTime = latestTimestamp
 
-			freshMounted, freshErr := c.tryMountGenerations(ctx, vmDetails, freshSnapshots, activeKey)
+			freshMounted, freshErr := c.tryMountGenerations(ctx, vmDetails, freshSnapshots, cacheKey)
 			if freshMounted {
 				return nil
 			}
@@ -134,7 +122,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 		logging.Warningf(ctx, "All attempted snapshot generation(s) failed (last error: %v). Falling back to clean build.", mountErr)
 	} else if err != nil {
 		if c.cacheKey != "" && c.cacheKey != c.builderName {
-			logging.Warningf(ctx, "Could not get valid instant snapshots for builder: %s with cache key: %s: %v", c.builderName, primaryKey, err)
+			logging.Warningf(ctx, "Could not get valid instant snapshots for builder: %s with cache key: %s: %v", c.builderName, cacheKey, err)
 		} else {
 			logging.Warningf(ctx, "Could not get valid instant snapshots for builder: %s: %v", c.builderName, err)
 		}
@@ -145,7 +133,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 		return fmt.Errorf("unable to get clean disk name: %w", err)
 	}
 	if c.cacheKey != "" && c.cacheKey != c.builderName {
-		logging.Infof(ctx, "Preparing for a clean build for builder: %s with cache key: %s on disk %s.", c.builderName, primaryKey, cleanDiskName)
+		logging.Infof(ctx, "Preparing for a clean build for builder: %s with cache key: %s on disk %s.", c.builderName, cacheKey, cleanDiskName)
 	} else {
 		logging.Infof(ctx, "Preparing for a clean build for builder: %s on disk %s.", c.builderName, cleanDiskName)
 	}
@@ -165,7 +153,7 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 
 // tryMountGenerations attempts to mount a cache disk from the provided snapshot generations.
 // Returns true if a disk was successfully provisioned and mounted, or false with the last error encountered.
-func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDetails, snapshots []*computepb.InstantSnapshot, activeKey string) (bool, error) {
+func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDetails, snapshots []*computepb.InstantSnapshot, cacheKey string) (bool, error) {
 	generations := groupSnapshotsByGeneration(snapshots)
 
 	maxGenLimit := c.maxRetainedGenerations
@@ -223,7 +211,7 @@ func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDe
 			if mountErr == nil {
 				if c.cacheKey != "" && c.cacheKey != c.builderName {
 					logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s with cache key: %s.",
-						diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName, activeKey)
+						diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName, cacheKey)
 				} else {
 					logging.Infof(ctx, "Disk %s mounted successfully from snapshot %s (generation %d/%d, age: %v) for builder: %s.",
 						diskName, snapshotName, genIdx+1, maxGenerations, genAge, c.builderName)

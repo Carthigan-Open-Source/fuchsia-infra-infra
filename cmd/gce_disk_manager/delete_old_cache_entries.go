@@ -112,22 +112,17 @@ func (c *deleteOldCacheEntriesRun) main(ctx context.Context) error {
 		logging.Infof(ctx, "No zones provided. Checking all zones.")
 	}
 
-	var keyFilters []string
-	if c.cacheKey != "" {
-		keyFilters = append(keyFilters, c.cacheKey)
-	}
-	if c.builderName != "" && c.builderName != c.cacheKey {
-		keyFilters = append(keyFilters, c.builderName)
-	}
-	if len(keyFilters) == 0 {
-		keyFilters = []string{""}
-	}
+	keyFilters := getKeyFilters(c.cacheKey, c.builderName)
 
 	for _, project := range targetProjects {
 		logging.Infof(ctx, "Cleaning up project: %s", project)
 		for _, kf := range keyFilters {
-			if c.builderName != "" {
+			if c.builderName != "" && c.cacheKey == "" {
 				logging.Infof(ctx, "Cleaning up cache entries in project %s for builder: %s (key: %s)", project, c.builderName, kf)
+			} else if c.builderName != "" && c.cacheKey != "" {
+				logging.Infof(ctx, "Cleaning up cache entries in project %s for builder: %s with cache key: %s", project, c.builderName, kf)
+			} else if kf != "" {
+				logging.Infof(ctx, "Cleaning up cache entries in project %s for key: %s", project, kf)
 			}
 			if err := deleteOldCacheEntries(ctx, project, targetZones, kf, c.maxRetainedGenerations); err != nil {
 				logging.Errorf(ctx, "Failed to cleanup project %s for filter %q: %v", project, kf, err)
@@ -136,4 +131,18 @@ func (c *deleteOldCacheEntriesRun) main(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// getKeyFilters resolves the cache key filters to clean up.
+// When cacheKey is specified, it strictly targets only that key without falling back to builderName.
+// If cacheKey is omitted but builderName is provided, it targets builderName.
+// If neither is specified, it returns an empty string filter to clean up all entries.
+func getKeyFilters(cacheKey, builderName string) []string {
+	if cacheKey != "" {
+		return []string{cacheKey}
+	}
+	if builderName != "" {
+		return []string{builderName}
+	}
+	return []string{""}
 }

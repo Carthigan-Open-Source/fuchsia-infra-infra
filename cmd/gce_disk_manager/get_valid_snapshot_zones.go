@@ -59,20 +59,19 @@ func (c *getValidSnapshotZonesRun) Run(a subcommands.Application, args []string,
 		return 1
 	}
 
-	primaryKey := c.cacheKey
-	if primaryKey == "" {
-		primaryKey = c.builderName
+	cacheKey := c.cacheKey
+	if cacheKey == "" {
+		cacheKey = c.builderName
 	}
-	fallbackKey := c.builderName
 
-	if err := c.main(ctx, a.GetOut(), primaryKey, fallbackKey); err != nil {
+	if err := c.main(ctx, a.GetOut(), cacheKey); err != nil {
 		logging.Errorf(ctx, "get-valid-snapshot-zones failed: %v", err)
 		return 1
 	}
 	return 0
 }
 
-func (c *getValidSnapshotZonesRun) main(ctx context.Context, out io.Writer, primaryKey, fallbackKey string) error {
+func (c *getValidSnapshotZonesRun) main(ctx context.Context, out io.Writer, cacheKey string) error {
 	project := c.project
 	var instanceName string
 	if project == "" {
@@ -100,16 +99,7 @@ func (c *getValidSnapshotZonesRun) main(ctx context.Context, out io.Writer, prim
 		maxCacheAge = CICacheMaxAge
 	}
 
-	zones, err := getValidSnapshotZones(ctx, project, targetZones, primaryKey, maxCacheAge)
-	if (err != nil || len(zones) == 0) && fallbackKey != "" && fallbackKey != primaryKey {
-		logging.Infof(ctx, "No valid snapshot zones found for builder: %s with primary cache key: %s, falling back to legacy builder name...", c.builderName, primaryKey)
-		fallbackZones, fallbackErr := getValidSnapshotZones(ctx, project, targetZones, fallbackKey, maxCacheAge)
-		if fallbackErr == nil && len(fallbackZones) > 0 {
-			zones = fallbackZones
-			err = nil
-			logging.Infof(ctx, "Found %d valid zone(s) for builder: %s using fallback builder name %q: %v", len(zones), c.builderName, fallbackKey, zones)
-		}
-	}
+	zones, err := getValidSnapshotZones(ctx, project, targetZones, cacheKey, maxCacheAge)
 
 	if err != nil {
 		return err

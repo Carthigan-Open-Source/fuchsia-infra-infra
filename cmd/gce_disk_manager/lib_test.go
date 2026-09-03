@@ -606,3 +606,37 @@ func TestHasNewerSnapshotGeneration(t *testing.T) {
 		}
 	})
 }
+
+func TestGetKeyFilters(t *testing.T) {
+	t.Run("cacheKey specified ignores builderName without fallback", func(t *testing.T) {
+		got := getKeyFilters("custom-cache-key", "legacy-builder")
+		want := []string{"custom-cache-key"}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("getKeyFilters() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("only builderName specified uses builderName", func(t *testing.T) {
+		got := getKeyFilters("", "legacy-builder")
+		want := []string{"legacy-builder"}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("getKeyFilters() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("neither specified returns empty string filter for all entries", func(t *testing.T) {
+		got := getKeyFilters("", "")
+		want := []string{""}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("getKeyFilters() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("identical cacheKey and builderName returns cacheKey", func(t *testing.T) {
+		got := getKeyFilters("builder-name", "builder-name")
+		want := []string{"builder-name"}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("getKeyFilters() mismatch (-want +got):\n%s", diff)
+		}
+	})
+}

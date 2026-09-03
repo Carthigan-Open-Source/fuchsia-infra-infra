@@ -39,7 +39,7 @@ type createCacheEntryRun struct {
 func (c *createCacheEntryRun) Init() {
 	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
 	c.Flags.StringVar(&c.builderName, "builder-name", "", "Builder name to create cache entry for. Required.")
-	c.Flags.StringVar(&c.cacheKey, "cache-key", "", "Cache key to create cache entry for. Optional, fallback to builder-name.")
+	c.Flags.StringVar(&c.cacheKey, "cache-key", "", "Cache key to create cache entry for. Optional, defaults to builder-name.")
 	// Default to 2 snapshots per source disk and 2 source disks (4 total snapshot replicas).
 	// GCE enforces a rate limit of 6 disk provisions per instant snapshot per hour.
 	// Distributing snapshots across multiple source disks scales zonal read throughput to
