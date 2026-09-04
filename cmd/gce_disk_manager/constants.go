@@ -19,9 +19,10 @@ const (
 	TryCacheMaxAge = 4 * 7 * 24 * time.Hour
 
 	// CICacheMaxAge defines the proactive refresh threshold for Postsubmit (CI) builds.
-	// At 18 hours, CI builds ignore existing snapshots and perform clean builds to seed fresh cache entries,
-	// ensuring daily clean rebuilds to keep the cache modern.
-	CICacheMaxAge = 18 * time.Hour
+	// At 48 hours, CI builds ignore existing snapshots and perform clean builds to seed fresh cache entries,
+	// ensuring clean rebuilds every 2 days to keep the cache modern while reducing redundant clean builds
+	// across low-frequency builders and bridging weekends cleanly.
+	CICacheMaxAge = 48 * time.Hour
 
 	// DefaultMaxRetainedGenerations defines the default maximum number of source disk generations
 	// retained per cache key in a zone. Setting this to 1 retains the latest generation of source disks
