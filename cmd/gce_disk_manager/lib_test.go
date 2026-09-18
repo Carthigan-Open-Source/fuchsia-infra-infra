@@ -291,25 +291,46 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3 machine family uses PD-SSD", func(t *testing.T) {
-		vm := VMDetails{MachineFamily: "c3"}
-		cfg, err := getDiskConfig(vm)
-		if err != nil {
-			t.Fatalf("unexpected error for c3: %v", err)
-		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != PersistentDiskSizeGB {
-			t.Errorf("unexpected disk config for c3: %+v", cfg)
-		}
-	})
-
-	t.Run("n2 machine family uses PD-SSD", func(t *testing.T) {
-		vm := VMDetails{MachineFamily: "n2"}
+	t.Run("n2-32 machine family uses optimally sized PD-SSD", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "n2", Cores: 32}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
 			t.Fatalf("unexpected error for n2: %v", err)
 		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != PersistentDiskSizeGB {
-			t.Errorf("unexpected disk config for n2: %+v", cfg)
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1334 {
+			t.Errorf("unexpected disk config for n2-32: %+v", cfg)
+		}
+	})
+
+	t.Run("n2-64 machine family uses optimally sized PD-SSD", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "n2", Cores: 64}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for n2: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 2667 {
+			t.Errorf("unexpected disk config for n2-64: %+v", cfg)
+		}
+	})
+	t.Run("n2d-96 machine family uses optimally sized PD-SSD", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "n2d", Cores: 96}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for n2d: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 3334 {
+			t.Errorf("unexpected disk config for n2d-96: %+v", cfg)
+		}
+	})
+
+	t.Run("c3-88 machine family uses optimally sized PD-SSD", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "c3", Cores: 88}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for c3: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 3334 {
+			t.Errorf("unexpected disk config for c3-88: %+v", cfg)
 		}
 	})
 

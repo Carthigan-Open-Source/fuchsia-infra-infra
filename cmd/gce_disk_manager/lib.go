@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ type VMDetails struct {
 	InstanceName string
 	// MachineFamily is the detected GCE machine family (e.g., "n2", "c4").
 	MachineFamily string
+	// Cores is the number of vCPUs detected on the instance.
+	Cores int
 }
 
 // getVMDetails gets the VM details from the metadata server.
@@ -57,11 +60,11 @@ func getVMDetails(ctx context.Context) (*VMDetails, error) {
 	}
 	logging.Infof(ctx, "Instance name is: %s.", instanceName)
 
-	machineFamily, err := getMachineFamily(ctx)
+	machineFamily, cores, err := getMachineDetails(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get machine family: %w", err)
+		return nil, fmt.Errorf("get machine details: %w", err)
 	}
-	logging.Infof(ctx, "Machine family is: %s.", machineFamily)
+	logging.Infof(ctx, "Machine family is: %s, Cores: %d.", machineFamily, cores)
 
 	// In LUCI Swarming environments, the official Go SDKs are redirected to a
 	// local security proxy via the GCE_METADATA_HOST environment variable.
@@ -83,6 +86,7 @@ func getVMDetails(ctx context.Context) (*VMDetails, error) {
 		Zone:          zone,
 		InstanceName:  instanceName,
 		MachineFamily: machineFamily,
+		Cores:         cores,
 	}, nil
 }
 
@@ -154,22 +158,33 @@ func getRealProjectID(ctx context.Context) (string, error) {
 	return projectID, nil
 }
 
-// getMachineFamily detects the machine family (e.g. "n2", "c4") from the metadata server.
-func getMachineFamily(ctx context.Context) (string, error) {
+// getMachineDetails detects the machine family and CPU core count (e.g. "n2", 32) from the metadata server.
+func getMachineDetails(ctx context.Context) (string, int, error) {
 	if !metadata.OnGCE() {
-		return "", fmt.Errorf("not running on Google Cloud Compute Engine")
+		return "", 0, fmt.Errorf("not running on Google Cloud Compute Engine")
 	}
 	// Bypass the LUCI local proxy as it may stub out machine-type.
 	machineType, err := getRealMetadata(ctx, "instance/machine-type")
 	if err != nil {
-		return "", fmt.Errorf("get machine type from metadata: %w", err)
+		return "", 0, fmt.Errorf("get machine type from metadata: %w", err)
 	}
-	// machineType is like "projects/123456789/machineTypes/n2-standard-8"
+	// machineType is like "projects/123456789/machineTypes/n2-standard-32"
 	parts := strings.Split(machineType, "/")
-	machineTypeName := parts[len(parts)-1] // e.g. "n2-standard-8"
+	machineTypeName := parts[len(parts)-1] // e.g. "n2-standard-32"
 
 	familyParts := strings.Split(machineTypeName, "-")
-	return familyParts[0], nil
+
+	cores := 0
+	if len(familyParts) >= 3 {
+		// Cores are typically at index 2 for both standard and custom machine types
+		if c, err := strconv.Atoi(familyParts[2]); err == nil {
+			cores = c
+		}
+	}
+	if cores == 0 {
+		cores = runtime.NumCPU() // safe fallback if parsing fails
+	}
+	return familyParts[0], cores, nil
 }
 
 // DiskConfig defines the provisioning parameters for the cache disk.
@@ -194,10 +209,34 @@ func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
 			ProvisionedIOPS:       HyperdiskProvisionedIOPS,
 			ProvisionedThroughput: HyperdiskProvisionedThroughput,
 		}, nil
-	case "c3", "n2":
+	case "c3", "n2", "c3d", "n2d":
+		// Calculate optimal disk size based on IOPS required to max out the specific machine type
+		// pd-ssd natively provides 30 IOPS / GB.
+		targetIOPS := 40000 // safe baseline fallback
+		switch vmDetails.MachineFamily {
+		case "n2", "n2d":
+			if vmDetails.Cores >= 80 {
+				targetIOPS = 100000
+			} else if vmDetails.Cores >= 64 {
+				targetIOPS = 80000
+			} else {
+				targetIOPS = 40000
+			}
+		case "c3", "c3d":
+			// the C3 architectures have significantly higher I/O bandwidth interconnects per core
+			if vmDetails.Cores >= 88 {
+				targetIOPS = 100000
+			} else if vmDetails.Cores >= 44 {
+				targetIOPS = 80000
+			} else {
+				targetIOPS = 60000 // e.g. c3d-standard-30 gives a higher baseline than n2-32
+			}
+		}
+		optimalSize := int64((targetIOPS + 29) / 30) // ceil division
+
 		return &DiskConfig{
 			Type:   "pd-ssd",
-			SizeGB: PersistentDiskSizeGB,
+			SizeGB: optimalSize,
 		}, nil
 	default:
 		return nil, fmt.Errorf("unknown or unsupported machine family type: %q", vmDetails.MachineFamily)
@@ -828,9 +867,33 @@ func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, 
 	}
 	defer disksClient.Close()
 
+	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("NewInstantSnapshotsRESTClient: %w", err)
+	}
+	defer snapshotsClient.Close()
+
 	config, err := getDiskConfig(vmDetails)
 	if err != nil {
 		return fmt.Errorf("get disk config: %w", err)
+	}
+
+	snapReq := &computepb.GetInstantSnapshotRequest{
+		Project:         vmDetails.ProjectID,
+		Zone:            vmDetails.Zone,
+		InstantSnapshot: snapshotName,
+	}
+	snap, err := snapshotsClient.Get(ctx, snapReq)
+	if err != nil {
+		return fmt.Errorf("failed to get instant snapshot %s: %w", snapshotName, err)
+	}
+
+	// GCP restricts creating a disk smaller than the source snapshot it is cloned from.
+	// If the snapshot is larger than our optimal performance configuration, we MUST
+	// upscale the provisioned disk size to match the snapshot size.
+	if snap.GetDiskSizeGb() > config.SizeGB {
+		logging.Infof(ctx, "Upscaling clone from optimal size %d GB to snapshot size %d GB to satisfy GCP API physics", config.SizeGB, snap.GetDiskSizeGb())
+		config.SizeGB = snap.GetDiskSizeGb()
 	}
 
 	// Instant Snapshots are zonal resources (unlike standard snapshots which are global)

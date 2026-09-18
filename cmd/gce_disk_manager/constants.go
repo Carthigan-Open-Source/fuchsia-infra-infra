@@ -7,7 +7,6 @@ package main
 import "time"
 
 const (
-	PersistentDiskSizeGB           = 2000
 	HyperdiskSizeGB                = 325
 	HyperdiskProvisionedIOPS       = 160000
 	HyperdiskProvisionedThroughput = 2400
