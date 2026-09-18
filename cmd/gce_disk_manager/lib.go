@@ -303,6 +303,7 @@ func attachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 		return fmt.Errorf("wait for disk device to be attached to the VM: %w", err)
 	}
 	logging.Infof(ctx, "Disk %s attached to instance %s at %s.", diskName, vmDetails.InstanceName, diskPath)
+	time.Sleep(2 * time.Second)
 	return nil
 }
 
