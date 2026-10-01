@@ -11,10 +11,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/client/authcli"
@@ -29,15 +31,17 @@ type repo struct {
 }
 
 type flags struct {
-	branch     string
-	outputFile string
-	authFlags  authcli.Flags
+	branch          string
+	outputFile      string
+	errorOutputFile string
+	authFlags       authcli.Flags
 }
 
 func parseArgs() (flags, []string) {
 	var f flags
 	flag.StringVar(&f.branch, "branch", "", "name of the branch this roller is rolling from")
 	flag.StringVar(&f.outputFile, "json-output", "", "name of the file to JSON output to (default is stdout)")
+	flag.StringVar(&f.errorOutputFile, "error-output", "", "name of the file to write a human-readable error message to if rolls are blocked for too long")
 
 	authOpts := chromeinfra.DefaultAuthOptions()
 	authOpts.Scopes = []string{
@@ -90,9 +94,17 @@ func mainImpl(ctx context.Context) error {
 	gitilesClient := &realGitilesClient{authClient: authClient}
 	gerritClient := &realGerritClient{authClient: authClient}
 
-	out, err := resolve(ctx, repos, flags.branch, gitilesClient, gerritClient)
+	out, blockedErr, err := resolve(ctx, repos, flags.branch, time.Now(), gitilesClient, gerritClient)
 	if err != nil {
 		return err
+	}
+
+	if flags.errorOutputFile != "" {
+		if err := os.WriteFile(flags.errorOutputFile, []byte(blockedErr), 0o600); err != nil {
+			return err
+		}
+	} else if blockedErr != "" {
+		log.Println(blockedErr)
 	}
 
 	b, err := json.MarshalIndent(out, "", "  ")

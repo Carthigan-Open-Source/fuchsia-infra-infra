@@ -11,11 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func remote(name string) string {
@@ -33,6 +35,15 @@ func remoteURL(name string) *url.URL {
 type commit struct {
 	hash string
 	deps []string
+	// open indicates that the commit corresponds to a CL that has not yet been
+	// submitted.
+	open bool
+}
+
+// fakeCommitTime is the committer time that the fake Gitiles client reports
+// for the commit at index i of a repo's commit list.
+func fakeCommitTime(i int) time.Time {
+	return time.Unix(int64(i)*3600, 0).UTC()
 }
 
 func TestResolve(t *testing.T) {
@@ -271,14 +282,18 @@ func TestResolve(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotCommits, err := resolve(
+			gotCommits, gotBlockedErr, err := resolve(
 				t.Context(),
 				tc.repos,
 				"main",
+				fakeCommitTime(0),
 				&fakeGitilesClient{commits: tc.commits},
 				&fakeGerritClient{commits: tc.commits})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if gotBlockedErr != "" {
+				t.Errorf("unexpected blocked error: %s", gotBlockedErr)
 			}
 
 			// Convert commit objects to just hashes for comparison with the
@@ -295,6 +310,133 @@ func TestResolve(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("resolve diff (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestResolveBlocked(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		commits   map[string][]commit
+		repos     []repo
+		now       time.Time
+		wantRolls []map[string][]string
+		wantError string
+	}{
+		{
+			// One side of a circular dependency landed recently, so it should
+			// hold back the dependent commit without reporting an error yet.
+			name: "circular dep with unsubmitted partner under threshold",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"bcd"}},
+					commit{hash: "234"},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{"123"}, open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "234"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now: fakeCommitTime(2).Add(10 * time.Minute),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "",
+		},
+		{
+			// One side of a circular dependency landed over maxBlockedDuration
+			// ago and its partner still hasn't landed.
+			name: "circular dep with unsubmitted partner over threshold",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"bcd"}},
+					commit{hash: "234"},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{"123"}, open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "234"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "Rolls blocked for over 30m by unlanded circular dependencies: " +
+				"[foo/2](https://example-review.googlesource.com/c/foo/+/2). " +
+				"Land them, or if they can't land, manually roll past the commits " +
+				"that depend on them. Reverting the landed side does not unblock the roller.",
+		},
+		{
+			// The partner landed after the revision this build is rolling to,
+			// so it will be picked up by a later build without human
+			// intervention even if it's older than the threshold.
+			name: "circular dep with partner merged after newRev",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "123", deps: []string{"bcd"}},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{"123"}},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now:       fakeCommitTime(1).Add(2 * time.Hour),
+			wantRolls: nil,
+			wantError: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotCommits, gotError, err := resolve(
+				t.Context(),
+				tc.repos,
+				"main",
+				tc.now,
+				&fakeGitilesClient{commits: tc.commits},
+				&fakeGerritClient{commits: tc.commits})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			gotRolls := make([]map[string][]string, len(gotCommits))
+			for i, group := range gotCommits {
+				gotRolls[i] = make(map[string][]string)
+				for remote, commits := range group {
+					for _, commit := range commits {
+						gotRolls[i][remote] = append(gotRolls[i][remote], commit.Id)
+					}
+				}
+			}
+			if diff := cmp.Diff(tc.wantRolls, gotRolls, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("resolve rolls diff (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.wantError, gotError); diff != "" {
+				t.Errorf("resolve error diff (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -328,8 +470,9 @@ func (g *fakeGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 		for i := startIndex + 1; i <= endIndex; i++ {
 			commit := commits[i]
 			entry := &git.Commit{
-				Id:      commit.hash,
-				Message: "do something\n\nFooter: foo",
+				Id:        commit.hash,
+				Message:   "do something\n\nFooter: foo",
+				Committer: &git.Commit_User{Time: timestamppb.New(fakeCommitTime(i))},
 			}
 			for _, dep := range commit.deps {
 				entry.Message += "\nDepends-on: example:I" + dep
@@ -373,18 +516,23 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 		if u.Host != strings.ReplaceAll(host, "-review", "") {
 			continue
 		}
-		for _, commit := range commits {
+		for i, commit := range commits {
 			if commit.hash != rev {
 				continue
+			}
+			status := gerritpb.ChangeStatus_MERGED
+			if commit.open {
+				status = gerritpb.ChangeStatus_NEW
 			}
 			msg := "do something\n\nFooter: foo"
 			for _, dep := range commit.deps {
 				msg += "\nDepends-on: example:I" + dep
 			}
 			res = append(res, &gerritpb.ChangeInfo{
+				Number:          int64(i),
 				CurrentRevision: rev,
 				Project:         strings.TrimPrefix(u.Path, "/"),
-				Status:          gerritpb.ChangeStatus_MERGED,
+				Status:          status,
 				Revisions: map[string]*gerritpb.RevisionInfo{
 					rev: {
 						Commit: &gerritpb.CommitInfo{

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.chromium.org/luci/common/proto/git"
@@ -19,7 +20,32 @@ import (
 
 type outputFormat []map[string][]*git.Commit
 
-func resolve(ctx context.Context, repos []repo, branch string, gitilesClient gitilesClient, gerritClient gerritClient) (outputFormat, error) {
+// maxBlockedDuration is how long an unmerged CL can block already-landed
+// commits from rolling before resolve reports an error. Circularly dependent
+// CLs normally land within a few minutes of each other, so anything much
+// longer means that one side is stuck and needs a human to intervene.
+const maxBlockedDuration = 30 * time.Minute
+
+type depChange struct {
+	host    string
+	project string
+	number  int64
+	status  gerritpb.ChangeStatus
+}
+
+// resolve determines the sequence of commit batches that can be safely rolled
+// across repos on the given branch without violating `Depends-on` relationships
+// between CLs.
+//
+// It returns:
+//   - The ordered list of rollable commit batches (each mapping remote URL to
+//     commits in chronological order), truncated before the first batch with an
+//     unsatisfied dependency.
+//   - A human-readable error message if any unmerged CL has been blocking
+//     already-landed commits from rolling for longer than maxBlockedDuration
+//     (relative to now), or an empty string otherwise.
+//   - An error if querying Gitiles or Gerrit fails.
+func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gitilesClient gitilesClient, gerritClient gerritClient) (outputFormat, string, error) {
 	oldRevisions := make(map[string]string)
 	for _, repo := range repos {
 		oldRevisions[repo.remote.String()] = repo.oldRev
@@ -35,6 +61,10 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 		}
 		depsGraph[parent][child] = struct{}{}
 	}
+
+	// Gerrit metadata for each revision discovered via a `Depends-on` footer,
+	// used to report which CLs are blocking the roll.
+	depChanges := make(map[string]depChange)
 
 	// Predefine so it can be called recursively.
 	var populateGraph func(*url.URL, string, string) error
@@ -117,6 +147,12 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 			}
 
 			addEdge(parentRevision, cl.CurrentRevision)
+			depChanges[cl.CurrentRevision] = depChange{
+				host:    gerritHost,
+				project: cl.Project,
+				number:  cl.Number,
+				status:  cl.Status,
+			}
 
 			msg := cl.Revisions[cl.CurrentRevision].Commit.Message
 			if err := populateGraph(remote, cl.CurrentRevision, msg); err != nil {
@@ -132,7 +168,7 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 	for _, repo := range repos {
 		log, err := gitilesClient.Log(ctx, repo.remote, repo.oldRev, repo.newRev)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		// Switch from reverse-chronological order to chronological order.
 		slices.Reverse(log)
@@ -147,7 +183,7 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 				addEdge(commit.Id, log[i-1].Id)
 			}
 			if err := populateGraph(repo.remote, commit.Id, commit.Message); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		}
 	}
@@ -188,5 +224,70 @@ func resolve(ctx context.Context, repos []repo, branch string, gitilesClient git
 		out = append(out, outGroup)
 	}
 
-	return out, nil
+	return out, blockedError(depsGraph, depChanges, commits, now), nil
+}
+
+// blockedError returns a human-readable error message if any unmerged CL has
+// been blocking landed commits from rolling for longer than
+// maxBlockedDuration, or an empty string otherwise.
+func blockedError(
+	depsGraph map[string]map[string]struct{},
+	depChanges map[string]depChange,
+	commits map[string]*git.Commit,
+	now time.Time,
+) string {
+	var overdue []depChange
+	seen := make(map[string]bool)
+	for dependent, deps := range depsGraph {
+		commit, ok := commits[dependent]
+		if !ok {
+			continue
+		}
+		for dep := range deps {
+			if _, ok := commits[dep]; ok {
+				continue
+			}
+			cl, ok := depChanges[dep]
+			if !ok {
+				// Every edge to a revision outside the roll range should come
+				// from a `Depends-on` footer, which is always recorded. This
+				// is only used for reporting, so don't abort the roll if that
+				// invariant is violated.
+				log.Printf("no Gerrit metadata for dependency %s of %s\n", dep, dependent)
+				continue
+			}
+			log.Printf("commit %s blocked on https://%s/c/%s/+/%d (%s)\n", dependent, cl.host, cl.project, cl.number, cl.status)
+			// A MERGED blocker only landed after the revision this build
+			// resolved to, so a subsequent build will roll it without human
+			// intervention.
+			if cl.status == gerritpb.ChangeStatus_MERGED || seen[dep] {
+				continue
+			}
+			// Gerrit rewrites the committer on submit for the repos this is
+			// used with, so committer time is approximately when the commit
+			// landed.
+			ts := commit.GetCommitter().GetTime()
+			if ts != nil && now.Sub(ts.AsTime()) > maxBlockedDuration {
+				seen[dep] = true
+				overdue = append(overdue, cl)
+			}
+		}
+	}
+	if len(overdue) == 0 {
+		return ""
+	}
+	slices.SortFunc(overdue, func(a, b depChange) int {
+		return cmp.Or(cmp.Compare(a.host, b.host), cmp.Compare(a.project, b.project), cmp.Compare(a.number, b.number))
+	})
+	links := make([]string, len(overdue))
+	for i, cl := range overdue {
+		links[i] = fmt.Sprintf("[%s/%d](https://%s/c/%s/+/%d)", cl.project, cl.number, cl.host, cl.project, cl.number)
+	}
+	return fmt.Sprintf(
+		"Rolls blocked for over %dm by unlanded circular dependencies: %s. "+
+			"Land them, or if they can't land, manually roll past the commits "+
+			"that depend on them. Reverting the landed side does not unblock the roller.",
+		int(maxBlockedDuration.Minutes()),
+		strings.Join(links, ", "),
+	)
 }
