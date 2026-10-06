@@ -38,6 +38,27 @@ type commit struct {
 	// open indicates that the commit corresponds to a CL that has not yet been
 	// submitted.
 	open bool
+	// revertOf is the hash of the commit that this commit reverts, if any.
+	revertOf string
+}
+
+// message returns a fake commit message for c.
+func (c commit) message() string {
+	msg := "do something\n\n"
+	if c.revertOf != "" {
+		msg += "This reverts commit " + c.revertOf + ".\n\n"
+	}
+	msg += "Footer: foo"
+	for _, dep := range c.deps {
+		msg += "\nDepends-on: example:I" + dep
+	}
+	return msg
+}
+
+// sha returns a fake 40-character commit hash, since revert detection only
+// recognizes full hashes.
+func sha(c byte) string {
+	return strings.Repeat(string(c), 40)
 }
 
 // fakeCommitTime is the committer time that the fake Gitiles client reports
@@ -378,10 +399,11 @@ func TestResolveBlocked(t *testing.T) {
 			wantRolls: []map[string][]string{
 				{remote("bar"): {"012"}},
 			},
-			wantError: "Rolls blocked for over 30m by unlanded circular dependencies: " +
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded circular dependencies: " +
 				"[foo/2](https://example-review.googlesource.com/c/foo/+/2). " +
-				"Land them, or if they can't land, manually roll past the commits " +
-				"that depend on them. Reverting the landed side does not unblock the roller.",
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
 		},
 		{
 			// The partner landed after the revision this build is rolling to,
@@ -404,6 +426,131 @@ func TestResolveBlocked(t *testing.T) {
 				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
 			},
 			now:       fakeCommitTime(1).Add(2 * time.Hour),
+			wantRolls: nil,
+			wantError: "",
+		},
+		{
+			// Reverting the landed side of a stuck circular dependency should
+			// unblock the roller. The reverted commit must roll in the same
+			// batch as its revert so it's never pinned without its partner.
+			name: "reverted circular dep with unsubmitted partner",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: sha('a'), deps: []string{"bcd"}},
+					commit{hash: "234"},
+					commit{hash: sha('b'), revertOf: sha('a')},
+					commit{hash: "456"},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{sha('a')}, open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "456"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now: fakeCommitTime(5).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+				{remote("bar"): {sha('a'), "234", sha('b')}},
+				{remote("bar"): {"456"}},
+				{remote("foo"): {"abc"}},
+			},
+			wantError: "",
+		},
+		{
+			// If the revert was itself reverted, the original commit is back
+			// in effect so its dependencies still apply.
+			name: "relanded circular dep with unsubmitted partner",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: sha('a'), deps: []string{"bcd"}},
+					commit{hash: sha('b'), revertOf: sha('a')},
+					commit{hash: sha('c'), revertOf: sha('b')},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{sha('a')}, open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: sha('c')},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now: fakeCommitTime(4).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded circular dependencies: " +
+				"[foo/2](https://example-review.googlesource.com/c/foo/+/2). " +
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
+		},
+		{
+			// The reverted commit's dependencies should stay ignored even if
+			// it's reached via another commit's `Depends-on` footer.
+			name: "reverted circular dep reached via another dependent",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: sha('a'), deps: []string{"bcd"}},
+					commit{hash: sha('b'), revertOf: sha('a')},
+				},
+				remote("baz"): {
+					commit{hash: "old3"},
+					commit{hash: "def", deps: []string{sha('a')}},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{sha('a')}, open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: sha('b')},
+				{remote: remoteURL("baz"), oldRev: "old3", newRev: "def"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {sha('a'), sha('b')}},
+				{remote("foo"): {"abc"}},
+				{remote("baz"): {"def"}},
+			},
+			wantError: "",
+		},
+		{
+			// A blocked commit between the reverted commit and its revert
+			// still blocks the batch containing both of them (and, as
+			// always, every batch after it).
+			name: "reverted commit with blocked commit before revert",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: sha('a'), deps: []string{"bcd"}},
+					commit{hash: "234", deps: []string{"cde"}},
+					commit{hash: sha('b'), revertOf: sha('a')},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "abc"},
+					commit{hash: "bcd", deps: []string{sha('a')}, open: true},
+					commit{hash: "cde", deps: []string{"234"}, open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: sha('b')},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
+			},
+			now:       fakeCommitTime(2).Add(10 * time.Minute),
 			wantRolls: nil,
 			wantError: "",
 		},
@@ -471,11 +618,8 @@ func (g *fakeGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 			commit := commits[i]
 			entry := &git.Commit{
 				Id:        commit.hash,
-				Message:   "do something\n\nFooter: foo",
+				Message:   commit.message(),
 				Committer: &git.Commit_User{Time: timestamppb.New(fakeCommitTime(i))},
-			}
-			for _, dep := range commit.deps {
-				entry.Message += "\nDepends-on: example:I" + dep
 			}
 			if i > 0 {
 				entry.Parents = append(entry.Parents, commits[i-1].hash)
@@ -524,10 +668,7 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 			if commit.open {
 				status = gerritpb.ChangeStatus_NEW
 			}
-			msg := "do something\n\nFooter: foo"
-			for _, dep := range commit.deps {
-				msg += "\nDepends-on: example:I" + dep
-			}
+			msg := commit.message()
 			res = append(res, &gerritpb.ChangeInfo{
 				Number:          int64(i),
 				CurrentRevision: rev,

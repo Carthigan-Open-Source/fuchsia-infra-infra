@@ -9,7 +9,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -66,9 +68,22 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 	// used to report which CLs are blocking the roll.
 	depChanges := make(map[string]depChange)
 
+	// Mapping from each commit that's reverted within the roll range to its
+	// revert. Populated before populateGraph is called.
+	var reverts map[string]string
+
 	// Predefine so it can be called recursively.
 	var populateGraph func(*url.URL, string, string) error
 	populateGraph = func(parentRemote *url.URL, parentRevision, parentCommitMsg string) error {
+		// A commit and its revert cancel out, so the commit's `Depends-on`
+		// partners don't need to roll with it. This lets a human unblock the
+		// roller by reverting the landed half of a circular dependency whose
+		// partner can't land. This check must happen here rather than only
+		// at the top level, since the reverted commit may also be reached
+		// via another commit's `Depends-on` footer.
+		if _, ok := reverts[parentRevision]; ok {
+			return nil
+		}
 		deps := append(parseFooter(parentCommitMsg, "Depends-on"), parseFooter(parentCommitMsg, "Depends-On")...)
 		for _, dep := range deps {
 			var changeID string
@@ -165,22 +180,39 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 	commitIndices := make(map[string]int)
 	commitRemotes := make(map[string]string)
 	commits := make(map[string]*git.Commit)
-	for _, repo := range repos {
+	logs := make([][]*git.Commit, len(repos))
+	for i, repo := range repos {
 		log, err := gitilesClient.Log(ctx, repo.remote, repo.oldRev, repo.newRev)
 		if err != nil {
 			return nil, "", err
 		}
 		// Switch from reverse-chronological order to chronological order.
 		slices.Reverse(log)
-		for i, commit := range log {
+		logs[i] = log
+		for j, commit := range log {
 			commits[commit.Id] = commit
 			commitRemotes[commit.Id] = repo.remote.String()
-			commitIndices[commit.Id] = i
-			if i == 0 {
+			commitIndices[commit.Id] = j
+			if j == 0 {
 				depsGraph[commit.Id] = nil
 			} else {
 				// Add an edge to the commit's parent.
-				addEdge(commit.Id, log[i-1].Id)
+				addEdge(commit.Id, log[j-1].Id)
+			}
+		}
+	}
+
+	reverts = findReverts(logs)
+	for i, repo := range repos {
+		for _, commit := range logs[i] {
+			if revert, ok := reverts[commit.Id]; ok {
+				// A reverted commit must never roll without its revert, or
+				// the integration repo would briefly pin it without its
+				// `Depends-on` partners. The edge back to the revert (which
+				// already transitively depends on the commit via parent
+				// edges) puts both in the same strongly connected component.
+				log.Printf("ignoring dependencies of commit %s since it was reverted by %s\n", commit.Id, revert)
+				addEdge(commit.Id, revert)
 			}
 			if err := populateGraph(repo.remote, commit.Id, commit.Message); err != nil {
 				return nil, "", err
@@ -224,7 +256,67 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 		out = append(out, outGroup)
 	}
 
-	return out, blockedError(depsGraph, depChanges, commits, now), nil
+	return out, blockedError(depsGraph, depChanges, commits, commitRemotes, now), nil
+}
+
+// revertRegexp matches the `This reverts commit <sha>.` line that both Gerrit's
+// Revert button/API and a default `git revert` add to the commit message. It
+// requires the full 40-character SHA, so it doesn't recognize:
+//   - Reverts whose author deleted or reworded that line.
+//   - `git revert --reference`, which writes an abbreviated SHA plus the
+//     subject and date.
+//
+// Unrecognized reverts are treated like any other commit, so the reverted
+// commit's `Depends-on` footers still block the roll and it must be rolled
+// past manually.
+var revertRegexp = regexp.MustCompile(`(?m)^This reverts commit ([0-9a-f]{40})\.?\s*$`)
+
+// findReverts returns a mapping from each commit in the given per-repo logs
+// (each in chronological order) to the earliest later commit in the same log
+// that reverts it.
+//
+// A commit whose revert has itself been reverted (i.e. relanded) within the
+// logs is excluded, since its changes will still be in effect after the roll.
+func findReverts(logs [][]*git.Commit) map[string]string {
+	revertedBy := make(map[string][]string)
+	for _, repoLog := range logs {
+		seen := make(map[string]bool)
+		for _, commit := range repoLog {
+			for _, match := range revertRegexp.FindAllStringSubmatch(commit.GetMessage(), -1) {
+				// Reverts of commits that were already rolled don't affect
+				// this roll.
+				if reverted := match[1]; seen[reverted] {
+					revertedBy[reverted] = append(revertedBy[reverted], commit.Id)
+				}
+			}
+			seen[commit.Id] = true
+		}
+	}
+
+	res := make(map[string]string)
+	memo := make(map[string]bool)
+	// Predefine so it can be called recursively.
+	var isReverted func(string) bool
+	isReverted = func(id string) bool {
+		if v, ok := memo[id]; ok {
+			return v
+		}
+		memo[id] = false
+		// Reverts always come later in history than the commits they revert,
+		// so this recursion terminates.
+		for _, revert := range revertedBy[id] {
+			if !isReverted(revert) {
+				memo[id] = true
+				res[id] = revert
+				break
+			}
+		}
+		return memo[id]
+	}
+	for id := range revertedBy {
+		isReverted(id)
+	}
+	return res
 }
 
 // blockedError returns a human-readable error message if any unmerged CL has
@@ -234,10 +326,12 @@ func blockedError(
 	depsGraph map[string]map[string]struct{},
 	depChanges map[string]depChange,
 	commits map[string]*git.Commit,
+	commitRemotes map[string]string,
 	now time.Time,
 ) string {
 	var overdue []depChange
 	seen := make(map[string]bool)
+	blockedRemotes := make(map[string]bool)
 	for dependent, deps := range depsGraph {
 		commit, ok := commits[dependent]
 		if !ok {
@@ -260,7 +354,7 @@ func blockedError(
 			// A MERGED blocker only landed after the revision this build
 			// resolved to, so a subsequent build will roll it without human
 			// intervention.
-			if cl.status == gerritpb.ChangeStatus_MERGED || seen[dep] {
+			if cl.status == gerritpb.ChangeStatus_MERGED {
 				continue
 			}
 			// Gerrit rewrites the committer on submit for the repos this is
@@ -268,8 +362,11 @@ func blockedError(
 			// landed.
 			ts := commit.GetCommitter().GetTime()
 			if ts != nil && now.Sub(ts.AsTime()) > maxBlockedDuration {
-				seen[dep] = true
-				overdue = append(overdue, cl)
+				blockedRemotes[commitRemotes[dependent]] = true
+				if !seen[dep] {
+					seen[dep] = true
+					overdue = append(overdue, cl)
+				}
 			}
 		}
 	}
@@ -283,10 +380,19 @@ func blockedError(
 	for i, cl := range overdue {
 		links[i] = fmt.Sprintf("[%s/%d](https://%s/c/%s/+/%d)", cl.project, cl.number, cl.host, cl.project, cl.number)
 	}
+	var repoLinks []string
+	for _, remote := range slices.Sorted(maps.Keys(blockedRemotes)) {
+		name := remote
+		if u, err := url.Parse(remote); err == nil {
+			name = strings.TrimPrefix(u.Path, "/")
+		}
+		repoLinks = append(repoLinks, fmt.Sprintf("[%s](%s)", name, remote))
+	}
 	return fmt.Sprintf(
-		"Rolls blocked for over %dm by unlanded circular dependencies: %s. "+
-			"Land them, or if they can't land, manually roll past the commits "+
-			"that depend on them. Reverting the landed side does not unblock the roller.",
+		"Rolls of %s have been blocked for over %dm by unlanded circular dependencies: %s. "+
+			"Land them, or if they can't land, revert the landed commits "+
+			"that depend on them.",
+		strings.Join(repoLinks, ", "),
 		int(maxBlockedDuration.Minutes()),
 		strings.Join(links, ", "),
 	)
