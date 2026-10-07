@@ -75,22 +75,37 @@ func newStrategy(input *buildbucketpb.Build_Input, repoURL url.URL, defaultRevis
 }
 
 // checks out from a Gerrit change by rebasing that change on top of a Gitiles commit.
+//
+// If shallow is set, the rebase is done without fetching the repository's
+// history. A rebase of a single commit is a 3-way merge that only needs three
+// commits: the change itself, the change's parent (the merge base), and the
+// commit being rebased onto. So rather than fetching the full history so that
+// git can compute the merge base, we fetch exactly those three commits and
+// tell git the merge base explicitly with `rebase --onto <base> HEAD~1`. For
+// a single-commit change this produces the same result as a full rebase.
+//
+// A shallow rebase is only correct if the change is an open, single non-merge
+// commit whose parent is already merged. If the change's content is already
+// upstream, a full rebase would detect that and apply nothing, whereas a
+// shallow rebase would re-apply it and likely conflict. In this case, a full
+// checkout will then be applied (see CheckoutWithOptions).
 type checkoutChange struct {
-	change *buildbucketpb.GerritChange
-	parent *buildbucketpb.GitilesCommit
+	change  *buildbucketpb.GerritChange
+	parent  *buildbucketpb.GitilesCommit
+	shallow bool
 }
 
 func (c checkoutChange) Equal(o strategy) bool {
 	switch other := o.(type) {
 	case checkoutChange:
-		return proto.Equal(other.parent, c.parent) && proto.Equal(other.change, c.change)
+		return other.shallow == c.shallow && proto.Equal(other.parent, c.parent) && proto.Equal(other.change, c.change)
 	default:
 		return false
 	}
 }
 
 func (c checkoutChange) String() string {
-	return fmt.Sprintf("change: %s parent: %s", c.change, c.parent)
+	return fmt.Sprintf("change: %s parent: %s shallow: %t", c.change, c.parent, c.shallow)
 }
 
 func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Executor) error {
@@ -98,31 +113,46 @@ func (c checkoutChange) Checkout(ctx context.Context, executor *execution.Execut
 	url := fmt.Sprintf("https://%s/%s", host, c.change.Project)
 	ref := GitilesChangeRef(c.change)
 
-	// If rebase is not necessary, we only need to fetch depth 1.
-	var fetchOpt string
-	if c.parent == nil {
-		fetchOpt = "--depth=1"
-	} else {
-		fetchOpt = "--tags"
+	var changeFetch []string
+	switch {
+	case c.parent == nil:
+		// If rebase is not necessary, we only need to fetch depth 1.
+		changeFetch = []string{git, "fetch", "--quiet", "--depth=1", "origin", ref}
+	case c.shallow:
+		// Fetch the change and its parent commit, which is the merge base for
+		// the rebase.
+		changeFetch = []string{git, "fetch", "--quiet", "--no-tags", "--depth=2", "origin", ref}
+	default:
+		changeFetch = []string{git, "fetch", "--quiet", "--tags", "origin", ref}
 	}
 
 	cmds := []execution.Command{
 		// Checkout the patch.
 		{Args: []string{git, "init", "--quiet"}},
 		{Args: []string{git, "remote", "add", "origin", url}},
-		{Args: []string{git, "fetch", "--quiet", fetchOpt, "origin", ref}},
+		{Args: changeFetch},
 		{Args: []string{git, "checkout", "--quiet", "--force", "FETCH_HEAD"}},
 	}
-	if c.parent != nil {
-		cmds = append(cmds, []execution.Command{
-			// Rebase on top of parent.
-			{Args: []string{git, "fetch", "--quiet", "origin", c.parent.Id}},
-			// Rebase failures are generally user-caused, e.g. because the user
-			// is trying to rebase a change that has a merge conflict with the
-			// parent that needs to be manually fixed.
-			{Args: []string{git, "rebase", "--quiet", "FETCH_HEAD"}, UserCausedError: true},
-		}...)
+	if c.parent == nil {
+		return executor.ExecAll(ctx, cmds)
 	}
+
+	// Rebase on top of parent.
+	parentFetch := []string{git, "fetch", "--quiet", "origin", c.parent.Id}
+	rebase := []string{git, "rebase", "--quiet", "FETCH_HEAD"}
+	if c.shallow {
+		// Fetch only the commit to rebase onto, and replay only the change
+		// commit (HEAD~1..HEAD) onto it.
+		parentFetch = []string{git, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", c.parent.Id}
+		rebase = []string{git, "rebase", "--quiet", "--onto", "FETCH_HEAD", "HEAD~1"}
+	}
+	cmds = append(cmds,
+		execution.Command{Args: parentFetch},
+		// Rebase failures are generally user-caused, e.g. because the user
+		// is trying to rebase a change that has a merge conflict with the
+		// parent that needs to be manually fixed.
+		execution.Command{Args: rebase, UserCausedError: true},
+	)
 	return executor.ExecAll(ctx, cmds)
 }
 

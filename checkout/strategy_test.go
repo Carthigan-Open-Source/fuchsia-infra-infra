@@ -193,6 +193,9 @@ func TestNewCheckoutStrategy(t *testing.T) {
 			if !expected.Equal(actual) {
 				t.Errorf("wanted\n%+v\ngot\n%+v\n", expected, actual)
 			}
+			if c, ok := actual.(checkoutChange); ok && c.shallow {
+				t.Errorf("newStrategy must never return a shallow strategy")
+			}
 		})
 	}
 }

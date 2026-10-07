@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 
 	"go.chromium.org/luci/auth"
 	"go.chromium.org/luci/auth/scopes"
 	buildbucketpb "go.chromium.org/luci/buildbucket/proto"
 	"go.chromium.org/luci/common/logging"
+	gerritpb "go.chromium.org/luci/common/proto/gerrit"
 	"go.fuchsia.dev/infra/checkout"
 	rbc "go.fuchsia.dev/infra/cmd/recipe_wrapper/checkout"
 	"go.fuchsia.dev/infra/cmd/recipe_wrapper/props"
@@ -30,6 +33,10 @@ const (
 	// Default integration.git remote, for when build has no input, e.g. when
 	// the build is manually triggered with LUCI scheduler.
 	defaultIntegrationRemote = "https://fuchsia.googlesource.com/integration"
+
+	// If set to true, always fetch the full integration history when
+	// checking out an integration change, rather than doing a shallow rebase.
+	disableShallowCheckoutProperty = "recipe_wrapper_disable_shallow_checkout"
 )
 
 // resolveRef returns a resolved sha1 from a ref e.g. refs/heads/main.
@@ -60,13 +67,9 @@ func resolveGitilesRef(ctx context.Context, buildInput *buildbucketpb.Build_Inpu
 		return buildInput.GitilesCommit.Ref, nil
 	}
 	if len(buildInput.GerritChanges) > 0 {
-		authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{scopes.Gerrit}}).Client()
+		client, err := newGerritClient(ctx, buildInput.GerritChanges[0].Host, buildInput.GerritChanges[0].Project)
 		if err != nil {
-			return "", fmt.Errorf("could not initialize auth client: %w", err)
-		}
-		client, err := gerrit.NewClient(buildInput.GerritChanges[0].Host, buildInput.GerritChanges[0].Project, authClient)
-		if err != nil {
-			return "", fmt.Errorf("failed to initialize gerrit client: %w", err)
+			return "", err
 		}
 		resp, err := client.GetChange(ctx, buildInput.GerritChanges[0].Change)
 		if err != nil {
@@ -140,10 +143,136 @@ func CheckoutIntegration(ctx context.Context, build *buildbucketpb.Build) (strin
 	}
 	tctx, cancel := context.WithTimeout(ctx, rbc.DefaultCheckoutTimeout)
 	defer cancel()
-	if err := checkout.Checkout(tctx, build.Input, *integrationURL, integrationBaseRevision, integrationDir); err != nil {
+	opts := integrationCheckoutOptions(tctx, build, integrationURL)
+	if err := checkout.CheckoutWithOptions(tctx, build.Input, *integrationURL, integrationBaseRevision, integrationDir, opts); err != nil {
 		return integrationDir, fmt.Errorf("failed to checkout integration repo: %w", err)
 	}
 	return integrationDir, nil
+}
+
+// integrationCheckoutOptions decides whether the integration checkout can use
+// a shallow rebase, which avoids fetching the full integration history when
+// the build is testing an integration change.
+//
+// A shallow rebase is only used if the build input has an integration change
+// to rebase onto a parent commit, and Gerrit confirms that the change is a
+// single non-merge commit that isn't stacked on other unmerged changes. Any error
+// while checking results in a regular full checkout.
+func integrationCheckoutOptions(ctx context.Context, build *buildbucketpb.Build, integrationURL *url.URL) checkout.Options {
+	disabled, err := props.Bool(build, disableShallowCheckoutProperty)
+	if err != nil {
+		logging.Warningf(ctx, "Not using shallow integration checkout: failed to read %s property: %s", disableShallowCheckoutProperty, err)
+		return checkout.Options{}
+	}
+	if disabled {
+		logging.Infof(ctx, "Not using shallow integration checkout: disabled by %s property", disableShallowCheckoutProperty)
+		return checkout.Options{}
+	}
+	hasChange, err := rbc.HasRepoChange(build.Input, integrationURL.String())
+	if err != nil {
+		logging.Warningf(ctx, "Not using shallow integration checkout: failed to check repo change: %s", err)
+		return checkout.Options{}
+	}
+	if !hasChange || build.Input.GitilesCommit == nil {
+		// No integration change to rebase, so the checkout is already shallow.
+		return checkout.Options{}
+	}
+
+	change := build.Input.GerritChanges[0]
+	safe, reason, err := isShallowRebaseSafeFn(ctx, change)
+	if err != nil {
+		logging.Warningf(ctx, "Not using shallow integration checkout: failed to query Gerrit: %s", err)
+		return checkout.Options{}
+	}
+	if !safe {
+		logging.Infof(ctx, "Not using shallow integration checkout: %s", reason)
+		return checkout.Options{}
+	}
+	logging.Infof(ctx, "Using shallow integration checkout: %s", reason)
+	return checkout.Options{ShallowRebase: true}
+}
+
+// newGerritClient returns an authenticated Gerrit client for host and project.
+func newGerritClient(ctx context.Context, host, project string) (*gerrit.Client, error) {
+	authClient, err := auth.NewAuthenticator(ctx, auth.SilentLogin, auth.Options{Scopes: []string{scopes.Gerrit}}).Client()
+	if err != nil {
+		return nil, fmt.Errorf("could not initialize auth client: %w", err)
+	}
+	client, err := gerrit.NewClient(host, project, authClient)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize gerrit client: %w", err)
+	}
+	return client, nil
+}
+
+// isShallowRebaseSafeFn is overridden in tests to avoid querying Gerrit.
+var isShallowRebaseSafeFn = isShallowRebaseSafe
+
+// isShallowRebaseSafe queries Gerrit to determine whether the given change
+// can be checked out with a shallow rebase, returning a human-readable reason.
+func isShallowRebaseSafe(ctx context.Context, change *buildbucketpb.GerritChange) (bool, string, error) {
+	client, err := newGerritClient(ctx, change.Host, change.Project)
+	if err != nil {
+		return false, "", err
+	}
+	info, err := client.GetChange(ctx, change.Change, gerritpb.QueryOption_ALL_REVISIONS, gerritpb.QueryOption_ALL_COMMITS)
+	if err != nil {
+		return false, "", err
+	}
+	related, err := client.GetRelatedChanges(ctx, change.Change, strconv.FormatInt(change.Patchset, 10))
+	if err != nil {
+		return false, "", err
+	}
+	safe, reason := canShallowRebase(change, info, related.GetChanges())
+	return safe, reason, nil
+}
+
+// canShallowRebase returns whether the given patchset of a change is an open
+// change consisting of a single non-merge commit with no unmerged ancestors
+// in its relation chain, along with a human-readable reason.
+//
+// related is Gerrit's relation chain, ordered from descendants to ancestors.
+func canShallowRebase(change *buildbucketpb.GerritChange, info *gerritpb.ChangeInfo, related []*gerritpb.GetRelatedChangesResponse_ChangeAndCommit) (bool, string) {
+	// If the change is already merged (or its content landed some other way),
+	// a full rebase sees that the change is already upstream and applies
+	// nothing, but a shallow rebase can't see that and would re-apply the
+	// change, likely causing spurious conflicts. So only use a shallow rebase
+	// for open changes.
+	if status := info.GetStatus(); status != gerritpb.ChangeStatus_NEW {
+		return false, fmt.Sprintf("change status is %s, not NEW", status)
+	}
+	var commit *gerritpb.CommitInfo
+	for _, rev := range info.GetRevisions() {
+		if int64(rev.GetNumber()) == change.Patchset {
+			commit = rev.GetCommit()
+			break
+		}
+	}
+	if commit == nil {
+		return false, fmt.Sprintf("could not find commit info for patchset %d", change.Patchset)
+	}
+	if n := len(commit.GetParents()); n != 1 {
+		return false, fmt.Sprintf("patchset %d commit has %d parents", change.Patchset, n)
+	}
+	// A shallow rebase only applies the change's own commit, so any unmerged
+	// (open or abandoned) ancestor would be silently dropped.
+	if len(related) > 0 {
+		self := slices.IndexFunc(related, func(r *gerritpb.GetRelatedChangesResponse_ChangeAndCommit) bool {
+			return r.GetNumber() == change.Change
+		})
+		if self < 0 {
+			return false, "change not found in its relation chain"
+		}
+		for _, r := range related[self+1:] {
+			if r.GetStatus() != gerritpb.ChangeStatus_MERGED {
+				if r.GetNumber() == 0 {
+					return false, fmt.Sprintf("change is stacked on unmerged commit %s", r.GetCommit().GetId())
+				}
+				return false, fmt.Sprintf("change is stacked on %s change %d (patchset %d)", r.GetStatus(), r.GetNumber(), r.GetPatchset())
+			}
+		}
+	}
+	return true, fmt.Sprintf("patchset %d is a single commit with no unmerged ancestors", change.Patchset)
 }
 
 // resolveIntegration resolves the integration URL and revision to checkout.

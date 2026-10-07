@@ -78,6 +78,25 @@ func (c *Client) GetChange(ctx context.Context, changeNum int64, opts ...gerritp
 	return resp, nil
 }
 
+// GetRelatedChanges returns the changes in the relation chain (ancestors and
+// descendants) of the given revision of a Gerrit change.
+func (c *Client) GetRelatedChanges(ctx context.Context, changeNum int64, revisionID string) (*gerritpb.GetRelatedChangesResponse, error) {
+	var resp *gerritpb.GetRelatedChangesResponse
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		var err error
+		resp, err = c.client.GetRelatedChanges(ctx, &gerritpb.GetRelatedChangesRequest{
+			Number:     changeNum,
+			Project:    c.project,
+			RevisionId: revisionID,
+		})
+		return err
+	}, extraTransientRPCCodes...); err != nil {
+		changeURL := fmt.Sprintf("https://%s/c/%s/+/%d", c.host, c.project, changeNum)
+		return nil, fmt.Errorf("failed to get related changes for %s: %w", changeURL, err)
+	}
+	return resp, nil
+}
+
 // CreateChange creates an empty Gerrit change.
 func (c *Client) CreateChange(ctx context.Context, subject, baseCommit, ref string) (*gerritpb.ChangeInfo, error) {
 	var resp *gerritpb.ChangeInfo

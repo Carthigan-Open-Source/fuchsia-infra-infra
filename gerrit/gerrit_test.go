@@ -72,6 +72,59 @@ func TestGetChange(t *testing.T) {
 	}
 }
 
+func TestGetRelatedChanges(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		project    string
+		changeNum  int64
+		revisionID string
+		expected   *gerritpb.GetRelatedChangesResponse
+	}{
+		{
+			name:       "success",
+			project:    "test-project",
+			changeNum:  int64(123456),
+			revisionID: "2",
+			expected: &gerritpb.GetRelatedChangesResponse{
+				Changes: []*gerritpb.GetRelatedChangesResponse_ChangeAndCommit{
+					{
+						Number:   int64(123456),
+						Patchset: 2,
+						Commit:   &gerritpb.CommitInfo{Id: "commit-sha"},
+						Status:   gerritpb.ChangeStatus_NEW,
+					},
+				},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			mockGerritClient := gerritpb.NewMockGerritClient(ctrl)
+			req := gerritpb.GetRelatedChangesRequest{
+				Number:     test.changeNum,
+				Project:    test.project,
+				RevisionId: test.revisionID,
+			}
+			mockGerritClient.EXPECT().GetRelatedChanges(gomock.Any(), &req).Return(test.expected, nil)
+			mockGerritClientWrapper := Client{
+				client:  mockGerritClient,
+				project: test.project,
+			}
+			ctx := t.Context()
+			resp, err := mockGerritClientWrapper.GetRelatedChanges(ctx, test.changeNum, test.revisionID)
+			if err != nil {
+				t.Fatalf("got unexpected err: %s", err)
+			}
+			if diff := cmp.Diff(test.expected, resp, cmp.Comparer(proto.Equal)); diff != "" {
+				t.Fatalf("different (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestCreateChange(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

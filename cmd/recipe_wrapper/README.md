@@ -130,6 +130,21 @@ This is useful for builders that checkout integration repositories that use
 different branch naming schemes from global integration, and that still need to
 run against changes to global integration-based repositories.
 
+### `recipe_wrapper_disable_shallow_checkout`
+
+Example: `true`
+
+When a build tests an integration change, recipe_wrapper normally checks out
+integration with a shallow rebase: it fetches only the change, the change's
+parent, and the commit to rebase onto, rather than the full integration
+history. This is only done if Gerrit confirms that the change is a single
+non-merge commit that isn't stacked on other unmerged changes, and recipe_wrapper
+falls back to a full checkout if the shallow checkout fails for any reason
+(including a merge conflict).
+
+Setting this property to `true` disables the shallow rebase and always fetches
+the full history.
+
 ## Testing with led
 
 recipe_wrapper has unit tests, and in general as much logic as possible should
