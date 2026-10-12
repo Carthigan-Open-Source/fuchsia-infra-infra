@@ -93,6 +93,9 @@ func (c *createCacheEntryRun) main(ctx context.Context) error {
 	generationID := fmt.Sprintf("%d", time.Now().UnixNano())
 	createdSnapshots, sourceDisksCount, err := createSnapshotsAcrossSourceDisks(ctx, *vmDetails, diskName, key, c.snapshotsPerDisk, c.sourceDisks, generationID)
 	if err != nil {
+		if delErr := deleteDisk(ctx, *vmDetails, diskName); delErr != nil {
+			logging.Warningf(ctx, "Failed to clean up detached primary disk %s after snapshot error: %v", diskName, delErr)
+		}
 		return fmt.Errorf("failed to create snapshots from disk: %w", err)
 	}
 

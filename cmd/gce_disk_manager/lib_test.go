@@ -716,3 +716,89 @@ func TestGetKeyFilters(t *testing.T) {
 		}
 	})
 }
+
+func makeTestDisk(name, status string, users []string, creationTime time.Time) *computepb.Disk {
+	creationTimeStr := creationTime.Format(time.RFC3339)
+	return &computepb.Disk{
+		Name:              &name,
+		Status:            &status,
+		Users:             users,
+		CreationTimestamp: &creationTimeStr,
+	}
+}
+
+func TestFindOrphanedCacheDisksToDelete(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	minAge := 2 * time.Hour
+
+	activeSnaps := []*computepb.InstantSnapshot{
+		makeTestSnapshot("snap-1", "cache-disk-active-source-1", now.Unix(), now.Add(-3*time.Hour)),
+		makeTestSnapshot("snap-2", "cache-disk-active-source-2", now.Unix(), now.Add(-5*time.Hour)),
+	}
+
+	t.Run("identifies unattached snapshot-less cache disks older than minAge", func(t *testing.T) {
+		disks := []*computepb.Disk{
+			// Eligible: cache-disk prefix, READY, no users, no snapshots, created 3h ago (> 2h)
+			makeTestDisk("cache-disk-orphan-1", "READY", nil, now.Add(-3*time.Hour)),
+			makeTestDisk("cache-disk-orphan-2", "READY", nil, now.Add(-5*time.Hour)),
+
+			// Ineligible: younger than minAge (created 30m ago)
+			makeTestDisk("cache-disk-young", "READY", nil, now.Add(-30*time.Minute)),
+
+			// Ineligible: currently attached to a VM (users non-empty)
+			makeTestDisk("cache-disk-in-use", "READY", []string{"https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/vm-1"}, now.Add(-4*time.Hour)),
+
+			// Ineligible: backing an active instant snapshot
+			makeTestDisk("cache-disk-active-source-1", "READY", nil, now.Add(-4*time.Hour)),
+
+			// Ineligible: non-READY status
+			makeTestDisk("cache-disk-deleting", "DELETING", nil, now.Add(-4*time.Hour)),
+			makeTestDisk("cache-disk-creating", "CREATING", nil, now.Add(-4*time.Hour)),
+
+			// Ineligible: not a cache-disk (e.g. boot disk)
+			makeTestDisk("fuchsia-internal-try-vm-boot", "READY", nil, now.Add(-4*time.Hour)),
+		}
+
+		got := findOrphanedCacheDisksToDelete(ctx, "us-central1-a", disks, activeSnaps, minAge)
+		want := []string{"cache-disk-orphan-1", "cache-disk-orphan-2"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOrphanedCacheDisksToDelete() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("handles invalid creation timestamp gracefully", func(t *testing.T) {
+		badTime := "invalid-timestamp"
+		name := "cache-disk-bad-time"
+		status := "READY"
+		disks := []*computepb.Disk{
+			{
+				Name:              &name,
+				Status:            &status,
+				CreationTimestamp: &badTime,
+			},
+		}
+
+		got := findOrphanedCacheDisksToDelete(ctx, "us-central1-a", disks, nil, minAge)
+		if len(got) != 0 {
+			t.Errorf("expected 0 disks for invalid timestamp, got %v", got)
+		}
+	})
+
+	t.Run("defaults to DefaultOrphanDiskMinAge when minAge <= 0", func(t *testing.T) {
+		disks := []*computepb.Disk{
+			// 1 hour old (less than DefaultOrphanDiskMinAge of 2h)
+			makeTestDisk("cache-disk-1h", "READY", nil, now.Add(-1*time.Hour)),
+			// 3 hours old (greater than DefaultOrphanDiskMinAge of 2h)
+			makeTestDisk("cache-disk-3h", "READY", nil, now.Add(-3*time.Hour)),
+		}
+
+		got := findOrphanedCacheDisksToDelete(ctx, "us-central1-a", disks, nil, 0)
+		want := []string{"cache-disk-3h"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOrphanedCacheDisksToDelete() mismatch (-want +got):\n%s", diff)
+		}
+	})
+}

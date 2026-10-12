@@ -1623,3 +1623,220 @@ func getLatestSnapshotZone(ctx context.Context, project string, targetZones []st
 
 	return latestZone, nil
 }
+
+// findOrphanedCacheDisksToDelete identifies unattached cache-disk-* disks that are not
+// referenced as the source disk of any active instant snapshot and are older than minAge.
+func findOrphanedCacheDisksToDelete(
+	ctx context.Context,
+	zone string,
+	disks []*computepb.Disk,
+	activeSnapshots []*computepb.InstantSnapshot,
+	minAge time.Duration,
+) []string {
+	if minAge <= 0 {
+		minAge = DefaultOrphanDiskMinAge
+	}
+
+	activeSourceDisks := make(map[string]bool)
+	for _, snap := range activeSnapshots {
+		if src := snap.GetSourceDisk(); src != "" {
+			activeSourceDisks[extractDiskName(src)] = true
+		}
+	}
+
+	var orphansToDelete []string
+	now := time.Now()
+
+	for _, d := range disks {
+		name := d.GetName()
+		if !strings.HasPrefix(name, "cache-disk-") {
+			continue
+		}
+		if d.GetStatus() != "READY" {
+			continue
+		}
+		if len(d.GetUsers()) > 0 {
+			continue
+		}
+		if activeSourceDisks[name] {
+			continue
+		}
+
+		creationTS := d.GetCreationTimestamp()
+		t, err := time.Parse(time.RFC3339, creationTS)
+		if err != nil {
+			logging.Warningf(ctx, "Zone %s: Failed to parse creation timestamp %q for disk %s: %v. Skipping.",
+				zone, creationTS, name, err)
+			continue
+		}
+
+		if now.Sub(t) > minAge {
+			logging.Infof(ctx, "Zone %s: Found orphaned cache disk %s (created %s, age %v > %v)",
+				zone, name, creationTS, now.Sub(t).Truncate(time.Second), minAge)
+			orphansToDelete = append(orphansToDelete, name)
+		}
+	}
+
+	slices.Sort(orphansToDelete)
+	return orphansToDelete
+}
+
+// sweepCandidateDisksInZone checks candidate disks in the specified zone against active instant snapshots and deletes orphans.
+func sweepCandidateDisksInZone(ctx context.Context, snapshotsClient *compute.InstantSnapshotsClient, project, zone string, candidateDisks []*computepb.Disk, minAge time.Duration) error {
+	if snapshotsClient == nil {
+		var err error
+		snapshotsClient, err = compute.NewInstantSnapshotsRESTClient(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to create instant snapshots client: %w", err)
+		}
+		defer snapshotsClient.Close()
+	}
+
+	snapReq := &computepb.ListInstantSnapshotsRequest{
+		Project: project,
+		Zone:    zone,
+	}
+	snapIt := snapshotsClient.List(ctx, snapReq)
+	var activeSnapshots []*computepb.InstantSnapshot
+	for {
+		snap, err := snapIt.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("failed to list instant snapshots in zone %s: %w", zone, err)
+		}
+		activeSnapshots = append(activeSnapshots, snap)
+	}
+
+	orphans := findOrphanedCacheDisksToDelete(ctx, zone, candidateDisks, activeSnapshots, minAge)
+	if len(orphans) == 0 {
+		logging.Infof(ctx, "Zone %s: No orphaned cache disks found (checked %d candidate disk(s) against %d snapshot(s)).",
+			zone, len(candidateDisks), len(activeSnapshots))
+		return nil
+	}
+
+	logging.Infof(ctx, "Zone %s: Found %d orphaned cache disk(s) to delete.", zone, len(orphans))
+	vmDetails := VMDetails{
+		ProjectID: project,
+		Zone:      zone,
+	}
+	for _, diskName := range orphans {
+		logging.Infof(ctx, "Zone %s: Deleting orphaned disk %s...", zone, diskName)
+		if err := deleteDisk(ctx, vmDetails, diskName); err != nil {
+			logging.Warningf(ctx, "Zone %s: Could not delete orphaned disk %s: %v", zone, diskName, err)
+		} else {
+			logging.Infof(ctx, "Zone %s: Successfully deleted orphaned disk %s", zone, diskName)
+		}
+	}
+	return nil
+}
+
+// sweepOrphanedCacheDisksInZone queries candidate disks in a single zone and deletes orphans.
+func sweepOrphanedCacheDisksInZone(ctx context.Context, disksClient *compute.DisksClient, snapshotsClient *compute.InstantSnapshotsClient, project, zone string, minAge time.Duration) error {
+	if disksClient == nil {
+		var err error
+		disksClient, err = compute.NewDisksRESTClient(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to create disks client: %w", err)
+		}
+		defer disksClient.Close()
+	}
+
+	filter := "name = \"cache-disk-*\" AND status = \"READY\""
+	diskReq := &computepb.ListDisksRequest{
+		Project: project,
+		Zone:    zone,
+		Filter:  &filter,
+	}
+	diskIt := disksClient.List(ctx, diskReq)
+	var candidateDisks []*computepb.Disk
+	for {
+		disk, err := diskIt.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("failed to list candidate disks in zone %s: %w", zone, err)
+		}
+		candidateDisks = append(candidateDisks, disk)
+	}
+
+	return sweepCandidateDisksInZone(ctx, snapshotsClient, project, zone, candidateDisks, minAge)
+}
+
+// sweepOrphanedCacheDisksInZones sweeps orphaned cache disks across an explicit list of zones.
+func sweepOrphanedCacheDisksInZones(ctx context.Context, project string, zones []string, minAge time.Duration) error {
+	disksClient, err := compute.NewDisksRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to create disks client: %w", err)
+	}
+	defer disksClient.Close()
+
+	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to create instant snapshots client: %w", err)
+	}
+	defer snapshotsClient.Close()
+
+	for _, zone := range zones {
+		if err := sweepOrphanedCacheDisksInZone(ctx, disksClient, snapshotsClient, project, zone, minAge); err != nil {
+			logging.Errorf(ctx, "Failed to sweep orphaned cache disks in zone %s: %v", zone, err)
+		}
+	}
+	return nil
+}
+
+// sweepOrphanedCacheDisksAggregated dynamically discovers and sweeps candidate cache disks across all zones in the project.
+func sweepOrphanedCacheDisksAggregated(ctx context.Context, project string, minAge time.Duration) error {
+	disksClient, err := compute.NewDisksRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to create disks client: %w", err)
+	}
+	defer disksClient.Close()
+
+	snapshotsClient, err := compute.NewInstantSnapshotsRESTClient(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to create instant snapshots client: %w", err)
+	}
+	defer snapshotsClient.Close()
+
+	filter := "name = \"cache-disk-*\" AND status = \"READY\""
+	req := &computepb.AggregatedListDisksRequest{
+		Project: project,
+		Filter:  &filter,
+	}
+	it := disksClient.AggregatedList(ctx, req)
+	for {
+		pair, err := it.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("list aggregated disks: %w", err)
+		}
+
+		zoneName := extractZoneName(pair.Key)
+		if zoneName == "" {
+			continue
+		}
+
+		candidateDisks := pair.Value.Disks
+		if len(candidateDisks) == 0 {
+			continue
+		}
+
+		if err := sweepCandidateDisksInZone(ctx, snapshotsClient, project, zoneName, candidateDisks, minAge); err != nil {
+			logging.Errorf(ctx, "Failed to sweep orphaned cache disks in zone %s: %v", zoneName, err)
+		}
+	}
+	return nil
+}
+
+// sweepOrphanedCacheDisks sweeps orphaned cache disks across targetZones (or dynamically across all zones in the project if empty).
+func sweepOrphanedCacheDisks(ctx context.Context, project string, targetZones []string, minAge time.Duration) error {
+	if len(targetZones) > 0 {
+		return sweepOrphanedCacheDisksInZones(ctx, project, targetZones, minAge)
+	}
+	return sweepOrphanedCacheDisksAggregated(ctx, project, minAge)
+}

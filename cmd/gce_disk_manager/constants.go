@@ -34,4 +34,10 @@ const (
 	// monolithic Fuchsia build trees (~750 GB - 1 TB) even when the host VM
 	// already has a large boot or secondary persistent disk attached.
 	MinCacheDiskSizeGB = 1000
+
+	// DefaultOrphanDiskMinAge defines the minimum age for an unattached cache disk with no
+	// instant snapshots to be considered orphaned and eligible for garbage collection.
+	// Setting this to 2 hours provides ample margin beyond maximum mount (10m) and
+	// snapshot creation (7.5m) timeouts to prevent racing active in-flight operations.
+	DefaultOrphanDiskMinAge = 2 * time.Hour
 )
