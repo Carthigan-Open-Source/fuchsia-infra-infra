@@ -334,6 +334,61 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("c3d-30 with 1TB attached storage provisions 1000GB cache disk (matching floor)", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 1000}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for c3d: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1000 {
+			t.Errorf("unexpected disk config for c3d-30 with 1TB attached: %+v", cfg)
+		}
+	})
+
+	t.Run("c3d-60 with 1TB attached storage provisions 1667GB cache disk", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "c3d", Cores: 60, AttachedPDSSDSizeGB: 1000}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for c3d: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1667 {
+			t.Errorf("unexpected disk config for c3d-60 with 1TB attached: %+v", cfg)
+		}
+	})
+
+	t.Run("c3d-30 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1000GB)", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 2000}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for c3d: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != MinCacheDiskSizeGB {
+			t.Errorf("unexpected disk config for c3d-30 with 2TB attached: %+v", cfg)
+		}
+	})
+
+	t.Run("c3d-30 with 0GB attached storage provisions full 2000GB", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 0}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for c3d: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 2000 {
+			t.Errorf("unexpected disk config for c3d-30 with 0GB attached: %+v", cfg)
+		}
+	})
+
+	t.Run("n2-32 with 20GB boot disk provisions 1314GB cache disk", func(t *testing.T) {
+		vm := VMDetails{MachineFamily: "n2", Cores: 32, AttachedPDSSDSizeGB: 20}
+		cfg, err := getDiskConfig(vm)
+		if err != nil {
+			t.Fatalf("unexpected error for n2: %v", err)
+		}
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1314 {
+			t.Errorf("unexpected disk config for n2-32 with 20GB attached: %+v", cfg)
+		}
+	})
+
 	t.Run("unsupported machine family returns error", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "unsupported-family"}
 		if _, err := getDiskConfig(vm); err == nil {

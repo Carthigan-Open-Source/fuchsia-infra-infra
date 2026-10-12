@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -42,6 +43,9 @@ type VMDetails struct {
 	MachineFamily string
 	// Cores is the number of vCPUs detected on the instance.
 	Cores int
+	// AttachedPDSSDSizeGB is the total capacity in GB of non-cache pd-ssd disks
+	// already attached to the instance (including the boot disk and any secondary disks).
+	AttachedPDSSDSizeGB int64
 }
 
 // getVMDetails gets the VM details from the metadata server.
@@ -81,13 +85,134 @@ func getVMDetails(ctx context.Context) (*VMDetails, error) {
 	}
 	logging.Infof(ctx, "Real project ID: %s.", projectID)
 
+	attachedPDSSDGB, err := getAttachedPDSSDSizeGB(ctx, machineFamily)
+	if err != nil {
+		return nil, fmt.Errorf("get attached pd-ssd disk size: %w", err)
+	}
+	logging.Infof(ctx, "Detected %d GB of existing attached pd-ssd storage.", attachedPDSSDGB)
+
 	return &VMDetails{
-		ProjectID:     projectID,
-		Zone:          zone,
-		InstanceName:  instanceName,
-		MachineFamily: machineFamily,
-		Cores:         cores,
+		ProjectID:           projectID,
+		Zone:                zone,
+		InstanceName:        instanceName,
+		MachineFamily:       machineFamily,
+		Cores:               cores,
+		AttachedPDSSDSizeGB: attachedPDSSDGB,
 	}, nil
+}
+
+// getAttachedPDSSDSizeGB discovers the total size (in GB) of pd-ssd disks
+// already attached to the current VM instance (such as the boot disk and any
+// secondary persistent disks), excluding any active cache disks and local scratch SSDs.
+// This discovers disk capacities directly by inspecting local block devices and
+// filesystem metadata, avoiding any dependency on the GCE 'compute.instances.get'
+// IAM permission.
+func getAttachedPDSSDSizeGB(ctx context.Context, machineFamily string) (int64, error) {
+	switch machineFamily {
+	case "c3", "c3d", "n2", "n2d":
+		sizeGB, err := getAttachedPersistentDiskSizeGB(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("detect attached persistent disk size: %w", err)
+		}
+		return sizeGB, nil
+	default:
+		return 0, nil
+	}
+}
+
+// getAttachedPersistentDiskSizeGB detects the combined size of all persistent disks
+// attached to the VM (excluding cache disks and local SSDs) by inspecting /dev/disk/by-id/.
+func getAttachedPersistentDiskSizeGB(ctx context.Context) (int64, error) {
+	seenDevs := make(map[string]bool)
+	var totalGB int64
+	var discoveredDisks []string
+
+	// Inspect /dev/disk/by-id/ for all persistent disks
+	files, err := os.ReadDir("/dev/disk/by-id")
+	if err != nil {
+		return 0, fmt.Errorf("read /dev/disk/by-id: %w", err)
+	}
+
+	for _, file := range files {
+		name := file.Name()
+		if strings.Contains(name, "-part") {
+			continue
+		}
+		// Only inspect Google-managed disk device links
+		if !strings.HasPrefix(name, "google-") {
+			continue
+		}
+		// Exclude cache disks and local scratch SSDs
+		if strings.HasPrefix(name, "google-cache-disk-") || strings.HasPrefix(name, "google-local-") {
+			logging.Infof(ctx, "Skipping non-persistent or cache disk in /dev/disk/by-id: %s", name)
+			continue
+		}
+		target, err := filepath.EvalSymlinks(filepath.Join("/dev/disk/by-id", name))
+		if err != nil {
+			logging.Warningf(ctx, "Failed to resolve symlink for /dev/disk/by-id/%s: %v", name, err)
+			continue
+		}
+		baseDev := stripPartitionSuffix(filepath.Base(target))
+		if seenDevs[baseDev] {
+			logging.Infof(ctx, "Skipping already inspected underlying block device %s (%s)", baseDev, name)
+			continue
+		}
+		seenDevs[baseDev] = true
+		size, err := getBlockDevSizeGB(target)
+		if err != nil {
+			logging.Warningf(ctx, "Failed to determine block device size for %s (%s): %v", name, target, err)
+			continue
+		}
+		if size > 0 {
+			logging.Infof(ctx, "Discovered attached persistent disk: %s -> %s (%d GB)", name, target, size)
+			totalGB += size
+			discoveredDisks = append(discoveredDisks, fmt.Sprintf("%s (%d GB)", name, size))
+		}
+	}
+
+	if totalGB == 0 {
+		return 0, fmt.Errorf("no attached persistent disks found in /dev/disk/by-id")
+	}
+
+	logging.Infof(ctx, "Discovered %d attached persistent disk(s) [%s], totalling %d GB", len(discoveredDisks), strings.Join(discoveredDisks, ", "), totalGB)
+	return totalGB, nil
+}
+
+func getBlockDevSizeGB(devPath string) (int64, error) {
+	if realPath, err := filepath.EvalSymlinks(devPath); err == nil {
+		devPath = realPath
+	}
+	baseDev := filepath.Base(devPath)
+	// Strip partition suffix if a partition path was passed (e.g., sda1 -> sda, nvme0n1p1 -> nvme0n1)
+	baseDev = stripPartitionSuffix(baseDev)
+
+	sizeFile := filepath.Join("/sys/block", baseDev, "size")
+	data, err := os.ReadFile(sizeFile)
+	if err != nil {
+		return 0, err
+	}
+	sectors, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	// Sector size is 512 bytes. GCE disk sizes in GB are in GiB (1024^3 bytes).
+	bytes := sectors * 512
+	sizeGB := bytes / (1024 * 1024 * 1024)
+	return sizeGB, nil
+}
+
+func stripPartitionSuffix(dev string) string {
+	// For NVMe devices like nvme0n1p1, strip the "p<digits>" suffix
+	if strings.Contains(dev, "nvme") {
+		if idx := strings.LastIndex(dev, "p"); idx != -1 {
+			if _, err := strconv.Atoi(dev[idx+1:]); err == nil {
+				return dev[:idx]
+			}
+		}
+		return dev
+	}
+	// For SCSI/Virtio devices like sda1, vda1, strip trailing digits
+	return strings.TrimRight(dev, "0123456789")
 }
 
 var (
@@ -193,6 +318,12 @@ type DiskConfig struct {
 	Type string
 	// SizeGB is the size of the disk in Gigabytes.
 	SizeGB int64
+	// TargetTotalGB is the total persistent storage capacity needed to maximize IOPS.
+	TargetTotalGB int64
+	// AttachedPDSSDSizeGB is the existing attached persistent storage offset.
+	AttachedPDSSDSizeGB int64
+	// ClampedToMin is true if the optimal size fell below MinCacheDiskSizeGB and was clamped.
+	ClampedToMin bool
 	// ProvisionedIOPS is the provisioned IOPS (only applicable for Hyperdisks).
 	ProvisionedIOPS int64
 	// ProvisionedThroughput is the provisioned throughput in MB/s (only applicable for Hyperdisks).
@@ -232,11 +363,25 @@ func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
 				targetIOPS = 60000 // e.g. c3d-standard-30 gives a higher baseline than n2-32
 			}
 		}
-		optimalSize := int64((targetIOPS + 29) / 30) // ceil division
+		targetTotalGB := int64((targetIOPS + 29) / 30) // ceil division
+
+		// GCE pools pd-ssd IOPS and throughput across all attached pd-ssd disks on the VM.
+		// Offset the cache disk size by the pd-ssd storage already attached (boot disk and
+		// any secondary disks), while maintaining MinCacheDiskSizeGB so the cache disk always
+		// has enough physical capacity for the largest Fuchsia build outputs.
+		optimalSize := targetTotalGB - vmDetails.AttachedPDSSDSizeGB
+		clampedToMin := false
+		if optimalSize < MinCacheDiskSizeGB {
+			optimalSize = MinCacheDiskSizeGB
+			clampedToMin = true
+		}
 
 		return &DiskConfig{
-			Type:   "pd-ssd",
-			SizeGB: optimalSize,
+			Type:                "pd-ssd",
+			SizeGB:              optimalSize,
+			TargetTotalGB:       targetTotalGB,
+			AttachedPDSSDSizeGB: vmDetails.AttachedPDSSDSizeGB,
+			ClampedToMin:        clampedToMin,
 		}, nil
 	default:
 		return nil, fmt.Errorf("unknown or unsupported machine family type: %q", vmDetails.MachineFamily)
@@ -294,6 +439,13 @@ func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string) 
 		return "", fmt.Errorf("get disk config: %w", err)
 	}
 
+	if config.ClampedToMin {
+		logging.Infof(ctx, "Calculated cache disk size %d GB (%d GB target - %d GB attached) is below minimum cache disk size %d GB; clamping cache disk to %d GB floor.",
+			config.TargetTotalGB-config.AttachedPDSSDSizeGB, config.TargetTotalGB, config.AttachedPDSSDSizeGB, MinCacheDiskSizeGB, config.SizeGB)
+	}
+	logging.Infof(ctx, "Provisioning blank cache disk %s: size=%d GB, type=%s (machine=%s, cores=%d, attached_pd_ssd=%d GB, min_floor=%d GB)",
+		diskName, config.SizeGB, config.Type, vmDetails.MachineFamily, vmDetails.Cores, vmDetails.AttachedPDSSDSizeGB, MinCacheDiskSizeGB)
+
 	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", vmDetails.ProjectID, vmDetails.Zone, config.Type)
 	baseCheckoutTime := strconv.FormatInt(time.Now().Unix(), 10)
 
@@ -341,7 +493,11 @@ func attachDisk(ctx context.Context, vmDetails VMDetails, diskName string) error
 	if err := waitForDevice(ctx, diskPath, 5*time.Minute); err != nil {
 		return fmt.Errorf("wait for disk device to be attached to the VM: %w", err)
 	}
-	logging.Infof(ctx, "Disk %s attached to instance %s at %s.", diskName, vmDetails.InstanceName, diskPath)
+	if sizeGB, err := getBlockDevSizeGB(diskPath); err == nil && sizeGB > 0 {
+		logging.Infof(ctx, "Disk %s (%d GB) attached to instance %s at %s.", diskName, sizeGB, vmDetails.InstanceName, diskPath)
+	} else {
+		logging.Infof(ctx, "Disk %s attached to instance %s at %s.", diskName, vmDetails.InstanceName, diskPath)
+	}
 	time.Sleep(2 * time.Second)
 	return nil
 }
@@ -878,6 +1034,13 @@ func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, 
 		return fmt.Errorf("get disk config: %w", err)
 	}
 
+	if config.ClampedToMin {
+		logging.Infof(ctx, "Calculated cache disk size %d GB (%d GB target - %d GB attached) is below minimum cache disk size %d GB; clamping cache disk to %d GB floor.",
+			config.TargetTotalGB-config.AttachedPDSSDSizeGB, config.TargetTotalGB, config.AttachedPDSSDSizeGB, MinCacheDiskSizeGB, config.SizeGB)
+	}
+	logging.Infof(ctx, "Target cache disk config before snapshot sizing: size=%d GB, type=%s (machine=%s, cores=%d, attached_pd_ssd=%d GB, min_floor=%d GB)",
+		config.SizeGB, config.Type, vmDetails.MachineFamily, vmDetails.Cores, vmDetails.AttachedPDSSDSizeGB, MinCacheDiskSizeGB)
+
 	snapReq := &computepb.GetInstantSnapshotRequest{
 		Project:         vmDetails.ProjectID,
 		Zone:            vmDetails.Zone,
@@ -892,9 +1055,11 @@ func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, 
 	// If the snapshot is larger than our optimal performance configuration, we MUST
 	// upscale the provisioned disk size to match the snapshot size.
 	if snap.GetDiskSizeGb() > config.SizeGB {
-		logging.Infof(ctx, "Upscaling clone from optimal size %d GB to snapshot size %d GB to satisfy GCP API physics", config.SizeGB, snap.GetDiskSizeGb())
+		logging.Infof(ctx, "Upscaling cache disk from optimal size %d GB to past cache snapshot size %d GB to maintain size congruency with the source snapshot (satisfying GCP Instant Snapshot requirements)", config.SizeGB, snap.GetDiskSizeGb())
 		config.SizeGB = snap.GetDiskSizeGb()
 	}
+
+	logging.Infof(ctx, "Provisioning cache disk %s from snapshot %s: size=%d GB, type=%s", diskName, snapshotName, config.SizeGB, config.Type)
 
 	// Instant Snapshots are zonal resources (unlike standard snapshots which are global)
 	sourceSnapshotURI := fmt.Sprintf("projects/%s/zones/%s/instantSnapshots/%s", vmDetails.ProjectID, vmDetails.Zone, snapshotName)

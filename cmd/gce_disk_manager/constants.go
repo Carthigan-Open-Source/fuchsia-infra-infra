@@ -28,4 +28,10 @@ const (
 	// across zones, strictly capping fleet-wide static disk storage well within regional quotas
 	// while providing sufficient snapshot replicas for Tryjob read bursts.
 	DefaultMaxRetainedGenerations = 1
+
+	// MinCacheDiskSizeGB defines the minimum size of a provisioned cache disk.
+	// This ensures the disk has sufficient physical capacity to hold the largest
+	// monolithic Fuchsia build trees (~750 GB - 1 TB) even when the host VM
+	// already has a large boot or secondary persistent disk attached.
+	MinCacheDiskSizeGB = 1000
 )
