@@ -84,6 +84,10 @@ type test struct {
 	Runs int64 `json:"runs"`
 
 	// The median duration of the test, in milliseconds, across all included runs.
+	//
+	// For the default "*" entry this is instead the average of the other
+	// tests' median durations (see addDefaultEntries). It keeps this field name
+	// because testsharder reads every entry using the same schema.
 	MedianDurationMS int64 `json:"median_duration_ms"`
 
 	// The builder that ran this test.
@@ -322,26 +326,35 @@ func calculateDefaultDurations(durations testDurationMap) ([]test, error) {
 	return defaultDurations, nil
 }
 
-// addDefaultEntries adds an new entry for each builder at index zero that
+// addDefaultEntries adds a new entry for each builder at index zero that
 // will be applied by testsharder to any test that doesn't have its own entry,
 // probably because it's a new test or has been renamed.
 //
-// The average of all existing tests' median durations is probably a good
-// estimate of the duration for any such tests. Average of medians is better
-// than median of medians in the case where many new tests are added, assuming
-// that the distribution of durations of the new tests is similar to the
-// distribution for existing tests. (If only a couple tests are added, it
+// The unweighted average of all existing tests' median durations is probably a
+// good estimate of the duration for any such tests. Average of medians is
+// better than median of medians in the case where many new tests are added,
+// assuming that the distribution of durations of the new tests is similar to
+// the distribution for existing tests. (If only a couple tests are added, it
 // doesn't make much of a difference either way). The median of medians might be
 // closer to the actual duration of *most* of the new tests, but it doesn't take
 // into account the fact that a few of the new tests are probably much longer
 // than the rest. This would lead to all the new tests being put into the same
 // shard, which would always time out because it has too many long tests.
+//
+// We use an unweighted average rather than weighting by run count so that a
+// subset of tests with a disproportionately high number of runs (e.g. host
+// tests or multiplied tests) doesn't skew the default duration for all new
+// tests on the builder.
 func addDefaultEntries(durations testDurationMap) error {
 	for builder, builderTests := range durations {
-		defaultDuration, err := averageDurationMS(builderTests)
-		if err != nil {
-			return err
+		if len(builderTests) == 0 {
+			return fmt.Errorf("cannot calculate default duration for builder %q with zero tests", builder)
 		}
+		var totalDurationMS int64
+		for _, t := range builderTests {
+			totalDurationMS += t.MedianDurationMS
+		}
+		defaultDuration := int64(math.Round(float64(totalDurationMS) / float64(len(builderTests))))
 		defaultTestEntry := test{
 			Name:             defaultTestName,
 			Builder:          builder,

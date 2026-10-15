@@ -2,7 +2,7 @@
   {
     "name": "*",
     "runs": 0,
-    "median_duration_ms": 64,
+    "median_duration_ms": 32,
     "last_seen": "0001-01-01T00:00:00Z"
   },
   {

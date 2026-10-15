@@ -125,6 +125,38 @@ func TestCalculateDefaultDurations(t *testing.T) {
 	}
 }
 
+func TestAddDefaultEntries(t *testing.T) {
+	t.Parallel()
+
+	durations := testDurationMap{
+		"foo": {
+			{Name: "fast_multiplied", Builder: "foo", Runs: 100, MedianDurationMS: 10},
+			{Name: "slow_once", Builder: "foo", Runs: 1, MedianDurationMS: 100},
+			{Name: "medium", Builder: "foo", Runs: 5, MedianDurationMS: 21},
+		},
+	}
+
+	if err := addDefaultEntries(durations); err != nil {
+		t.Fatalf("addDefaultEntries() failed: %s", err)
+	}
+
+	want := testDurationMap{
+		"foo": {
+			{Name: defaultTestName, Builder: "foo", MedianDurationMS: 44},
+			{Name: "fast_multiplied", Builder: "foo", Runs: 100, MedianDurationMS: 10},
+			{Name: "slow_once", Builder: "foo", Runs: 1, MedianDurationMS: 100},
+			{Name: "medium", Builder: "foo", Runs: 5, MedianDurationMS: 21},
+		},
+	}
+	if diff := cmp.Diff(want, durations); diff != "" {
+		t.Errorf("addDefaultEntries() diff (-want +got):\n%s", diff)
+	}
+
+	if err := addDefaultEntries(testDurationMap{"empty": nil}); err == nil {
+		t.Errorf("addDefaultEntries(empty) = nil, want non-nil error")
+	}
+}
+
 // testsWithDurations constructs a slice of tests with the given durations, in
 // order, all have the same builder.
 func testsWithDurations(builder string, durations ...int64) []test {
