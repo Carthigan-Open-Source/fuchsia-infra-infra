@@ -166,3 +166,11 @@ commands. For example:
 ```sh
 led get-build 8841535313446777120 | ./scripts/led-edit-recipe-wrapper.py | led launch
 ```
+
+## Rolling out changes
+
+After a `recipe_wrapper` change lands and is built by the `fuchsia/prod/infra`
+builder, it must be rolled out to dev (`CANARY_VERSION`) and prod
+(`STABLE_VERSION`) in `integration/infra/config/common/recipe_wrapper.star`. For
+AI agents, step-by-step rollout instructions live in
+`integration/infra/config/.agents/skills/roll_recipe_wrapper/SKILL.md`.
