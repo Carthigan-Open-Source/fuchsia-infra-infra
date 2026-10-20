@@ -146,6 +146,15 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 				panic("url parsing error")
 			}
 
+			// Gerrit has been seen omitting the current revision's commit
+			// info for a CL queried ~2 seconds after it was rebased and
+			// submitted. For merged CLs, the message can be taken from the
+			// Gitiles log below instead.
+			var msg string
+			if commit := cl.GetRevisions()[cl.GetCurrentRevision()].GetCommit(); commit != nil {
+				msg = commit.Message
+			}
+
 			if cl.Status == gerritpb.ChangeStatus_MERGED {
 				oldRev := oldRevisions[remote.String()]
 				log, err := gitilesClient.Log(ctx, remote, oldRev, cl.CurrentRevision)
@@ -159,6 +168,17 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 				if len(log) == 0 {
 					continue
 				}
+				if msg == "" {
+					if i := slices.IndexFunc(log, func(c *git.Commit) bool { return c.Id == cl.CurrentRevision }); i >= 0 {
+						msg = log[i].Message
+					}
+				}
+			}
+
+			if msg == "" {
+				// Skipping the CL would drop its own `Depends-on` edges and
+				// could let one half of a circular dependency roll alone.
+				return fmt.Errorf("no commit message found for %s/c/%s/+/%d at revision %s", gerritHost, cl.Project, cl.Number, cl.CurrentRevision)
 			}
 
 			addEdge(parentRevision, cl.CurrentRevision)
@@ -169,7 +189,6 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 				status:  cl.Status,
 			}
 
-			msg := cl.Revisions[cl.CurrentRevision].Commit.Message
 			if err := populateGraph(remote, cl.CurrentRevision, msg); err != nil {
 				return err
 			}

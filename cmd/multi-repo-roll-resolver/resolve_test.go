@@ -336,6 +336,71 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+// TestResolveMissingCommitInfo covers Gerrit omitting the current revision's
+// commit info, which has happened right after a CL was submitted.
+func TestResolveMissingCommitInfo(t *testing.T) {
+	t.Parallel()
+
+	repos := []repo{
+		{remote: remoteURL("foo"), oldRev: "old1", newRev: "abc"},
+		{remote: remoteURL("bar"), oldRev: "old2", newRev: "012"},
+	}
+
+	t.Run("merged dep falls back to gitiles", func(t *testing.T) {
+		t.Parallel()
+		commits := map[string][]commit{
+			remote("foo"): {
+				{hash: "old1"},
+				{hash: "abc", deps: []string{"012"}},
+			},
+			remote("bar"): {
+				{hash: "old2"},
+				{hash: "012", deps: []string{"abc"}},
+			},
+		}
+		got, _, err := resolve(
+			t.Context(),
+			repos,
+			"main",
+			fakeCommitTime(0),
+			&fakeGitilesClient{commits: commits},
+			&fakeGerritClient{commits: commits, omitCommitInfo: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || len(got[0]) != 2 {
+			t.Errorf("expected abc and 012 to roll together in one batch, got %v", got)
+		}
+	})
+
+	t.Run("open dep fails", func(t *testing.T) {
+		t.Parallel()
+		commits := map[string][]commit{
+			remote("foo"): {
+				{hash: "old1"},
+				{hash: "abc", deps: []string{"012"}},
+			},
+			remote("bar"): {
+				{hash: "old2"},
+				{hash: "012", deps: []string{"abc"}, open: true},
+			},
+		}
+		_, _, err := resolve(
+			t.Context(),
+			[]repo{
+				{remote: remoteURL("foo"), oldRev: "old1", newRev: "abc"},
+				{remote: remoteURL("bar"), oldRev: "old2", newRev: "old2"},
+			},
+			"main",
+			fakeCommitTime(0),
+			&fakeGitilesClient{commits: commits},
+			&fakeGerritClient{commits: commits, omitCommitInfo: true})
+		if err == nil || !strings.Contains(err.Error(), "no commit message found") {
+			t.Errorf("expected a missing commit message error, got %v", err)
+		}
+	})
+}
+
 func TestResolveBlocked(t *testing.T) {
 	t.Parallel()
 
@@ -635,6 +700,9 @@ func (g *fakeGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 
 type fakeGerritClient struct {
 	commits map[string][]commit
+	// omitCommitInfo makes returned changes lack commit info for their
+	// current revision.
+	omitCommitInfo bool
 }
 
 func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query string) ([]*gerritpb.ChangeInfo, error) {
@@ -669,19 +737,22 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 				status = gerritpb.ChangeStatus_NEW
 			}
 			msg := commit.message()
-			res = append(res, &gerritpb.ChangeInfo{
+			change := &gerritpb.ChangeInfo{
 				Number:          int64(i),
 				CurrentRevision: rev,
 				Project:         strings.TrimPrefix(u.Path, "/"),
 				Status:          status,
-				Revisions: map[string]*gerritpb.RevisionInfo{
+			}
+			if !g.omitCommitInfo {
+				change.Revisions = map[string]*gerritpb.RevisionInfo{
 					rev: {
 						Commit: &gerritpb.CommitInfo{
 							Message: msg,
 						},
 					},
-				},
-			})
+				}
+			}
+			res = append(res, change)
 		}
 	}
 
