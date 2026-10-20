@@ -31,7 +31,6 @@ import (
 
 // environment represents the environment within which a recipe is run.
 type environment struct {
-	environ    []string
 	recipesExe recipes.Checkout
 	buildProto *buildbucketpb.Build
 }
@@ -102,6 +101,26 @@ func initEnvironment(ctx context.Context) (*environment, func(), error) {
 		return nil, nil, fmt.Errorf("failed to unmarshal build.proto from stdin: %w", err)
 	}
 
+	// Set HOME and XDG_* before recipes.SetUp so that `recipes.py fetch` (when
+	// checking out recipes from Git) uses the same XDG_CACHE_HOME as
+	// `recipes.py luciexe`. That way the recipe_engine vpython virtualenv is
+	// initialized during SetUp (where failures are reported as infra failures
+	// via outputBuildSummary) and reused by `recipes.py luciexe` in runRecipe.
+	xdgEnvVars := []string{
+		"HOME",
+		"XDG_CACHE_HOME",
+		"XDG_CONFIG_HOME",
+		"XDG_DATA_HOME",
+		"XDG_HOME",
+		"XDG_STATE_HOME",
+	}
+	tmpdir := os.TempDir()
+	for _, envVar := range xdgEnvVars {
+		if err := os.Setenv(envVar, tmpdir); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	exe, err := recipes.SetUp(ctx, build, recipesDir)
 	if err != nil {
 		if outputErr := outputBuildSummary(ctx, build, err); outputErr != nil {
@@ -136,34 +155,20 @@ func initEnvironment(ctx context.Context) (*environment, func(), error) {
 		return nil, nil, err
 	}
 	path := strings.Join(append(binDirs, os.Getenv("PATH")), string(os.PathListSeparator))
-	os.Setenv("PATH", path)
-
-	recipeEnv := os.Environ()
-
-	xdgEnvVars := []string{
-		"HOME",
-		"XDG_CACHE_HOME",
-		"XDG_CONFIG_HOME",
-		"XDG_DATA_HOME",
-		"XDG_HOME",
-		"XDG_STATE_HOME",
-	}
-	tmpdir := os.Getenv("TMPDIR")
-	for _, envVar := range xdgEnvVars {
-		recipeEnv = append(recipeEnv, fmt.Sprintf("%s=%s", envVar, tmpdir))
+	if err := os.Setenv("PATH", path); err != nil {
+		return nil, nil, err
 	}
 
-	logging.Infof(ctx, "Initialized execution environment to:\n%+v", recipeEnv)
+	logging.Infof(ctx, "Initialized execution environment to:\n%+v", os.Environ())
 
 	return &environment{
-			environ:    recipeEnv,
-			recipesExe: exe,
-			buildProto: build,
-		}, func() {
-			// No need to check errors here, trashing temp files is best effort.
-			os.RemoveAll(recipesDir)
-			os.RemoveAll(rootBinDir)
-		}, err
+		recipesExe: exe,
+		buildProto: build,
+	}, func() {
+		// No need to check errors here, trashing temp files is best effort.
+		os.RemoveAll(recipesDir)
+		os.RemoveAll(rootBinDir)
+	}, err
 }
 
 func runRecipe(ctx context.Context, env *environment) error {
@@ -177,7 +182,6 @@ func runRecipe(ctx context.Context, env *environment) error {
 	cmd := exec.CommandContext(ctx, commandLine[0], commandLine[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = env.environ
 	inputData, err := proto.Marshal(env.buildProto)
 	if err != nil {
 		return fmt.Errorf("could not marshal input build: %w", err)

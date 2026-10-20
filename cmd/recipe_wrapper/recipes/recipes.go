@@ -289,11 +289,12 @@ func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, in
 }
 
 // fetchDeps runs `recipes.py fetch`, which checks out all recipe git
-// repos that the current recipes repo repends on. `recipes.py luciexe` would
-// handle fetching deps even if we didn't run `recipes.py fetch` separately
-// beforehand, but running `recipes.py fetch` separately makes it easier to
-// distinguish between fetch errors (which are generally caused by transient Git
-// server issues) and true build errors within the executed recipe.
+// repos that the current recipes repo depends on and initializes the
+// recipe_engine vpython environment. `recipes.py luciexe` would handle this
+// even if we didn't run `recipes.py fetch` separately beforehand, but running
+// `recipes.py fetch` separately makes it easier to distinguish between
+// setup/fetch errors (which are generally caused by transient Git or
+// vpython/CIPD issues) and true build errors within the executed recipe.
 func fetchDeps(ctx context.Context, recipesDir string) error {
 	args, err := pyCommand(recipesDir, "fetch")
 	if err != nil {
