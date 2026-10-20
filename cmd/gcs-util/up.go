@@ -131,7 +131,7 @@ func (c *upCmd) main() error {
 	}
 
 	// Flatten any directories in the manifest to files.
-	files := []types.Upload{}
+	var files []types.Upload
 	for _, upload := range manifest {
 		if len(upload.Source) == 0 {
 			files = append(files, upload)
@@ -151,6 +151,7 @@ func (c *upCmd) main() error {
 			files = append(files, contents...)
 		}
 	}
+	files = dedupUploads(files)
 
 	pkey, err := lib.PrivateKey(c.privateKeyPath)
 	if err != nil {
@@ -316,11 +317,23 @@ func (s *cloudSink) write(ctx context.Context, upload *types.Upload) error {
 		return err
 	}
 
-	// Now confirm that the MD5 matches upstream, just in case. If the file was
-	// uploaded by another client (a race condition), loop until the MD5 is set.
-	// This guarantees that the file is properly uploaded before this function
-	// quits.
+	// Now confirm that the MD5 matches upstream, just in case.
 	d := h.h.Sum(nil)
+	// In the common case, our write succeeded and the object metadata returned
+	// by Close already includes the MD5, so there's no need for an extra RPC.
+	if closeErr == nil {
+		if attrs := sw.Attrs(); attrs != nil && len(attrs.MD5) != 0 {
+			if !bytes.Equal(attrs.MD5, d) {
+				return md5MismatchError{fmt.Errorf("MD5 mismatch for %s; local: %x, remote: %x", upload.Destination, d, attrs.MD5)}
+			}
+			return nil
+		}
+	}
+	// Otherwise, fetch the attributes explicitly. This is required when
+	// checkGCSErr swallowed a 412 because another client created the object
+	// first: sw.Attrs() is nil in that case, but we still need to verify that
+	// the existing object's contents match ours. Loop until the MD5 is set to
+	// guarantee that the file is properly uploaded before this function quits.
 	t := time.Second
 	const max = 30 * time.Second
 	for {
@@ -415,6 +428,30 @@ func dirToFiles(ctx context.Context, dir types.Upload) ([]types.Upload, error) {
 		})
 	}
 	return files, nil
+}
+
+// dedupUploads removes duplicate uploads targeting the same Destination when
+// Deduplicate is true, preserving Signed if any duplicate requires signing.
+// Uploads with Deduplicate set to false are kept so uploadFiles can still
+// detect and report destination collisions.
+func dedupUploads(uploads []types.Upload) []types.Upload {
+	seen := make(map[string]int, len(uploads))
+	res := make([]types.Upload, 0, len(uploads))
+	for _, u := range uploads {
+		if !u.Deduplicate {
+			res = append(res, u)
+			continue
+		}
+		if idx, ok := seen[u.Destination]; ok {
+			if u.Signed {
+				res[idx].Signed = true
+			}
+			continue
+		}
+		seen[u.Destination] = len(res)
+		res = append(res, u)
+	}
+	return res
 }
 
 func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int, namespace string) error {

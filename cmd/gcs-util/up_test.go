@@ -287,4 +287,23 @@ func TestUploading(t *testing.T) {
 			t.Fatal("transient upload error: got false, want true")
 		}
 	})
+
+	t.Run("dedupUploads", func(t *testing.T) {
+		in := []types.Upload{
+			{Source: "dir1/blobA", Destination: "blobs/1/blobA", Deduplicate: true, Signed: false},
+			{Source: "dir2/blobA", Destination: "blobs/1/blobA", Deduplicate: true, Signed: true},
+			{Source: "dir3/blobA", Destination: "blobs/1/blobA", Deduplicate: true, Signed: false},
+			{Source: "dir1/fileB", Destination: "builds/ns/fileB", Deduplicate: false},
+			{Source: "dir2/fileB", Destination: "builds/ns/fileB", Deduplicate: false},
+		}
+		want := []types.Upload{
+			{Source: "dir1/blobA", Destination: "blobs/1/blobA", Deduplicate: true, Signed: true},
+			{Source: "dir1/fileB", Destination: "builds/ns/fileB", Deduplicate: false},
+			{Source: "dir2/fileB", Destination: "builds/ns/fileB", Deduplicate: false},
+		}
+		got := dedupUploads(in)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("dedupUploads() = %+v, want %+v", got, want)
+		}
+	})
 }
