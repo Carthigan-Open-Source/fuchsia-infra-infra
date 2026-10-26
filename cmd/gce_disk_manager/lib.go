@@ -5,11 +5,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand"
 	"net/http"
 	"os"
@@ -1262,6 +1264,99 @@ func groupSnapshotsByGeneration(snaps []*computepb.InstantSnapshot) [][]*compute
 	return generations
 }
 
+// maxGenerationReplicas returns the maximum replica count across generations.
+func maxGenerationReplicas(generations [][]*computepb.InstantSnapshot) int {
+	maxReplicas := 0
+	for _, pool := range generations {
+		if len(pool) > maxReplicas {
+			maxReplicas = len(pool)
+		}
+	}
+	return maxReplicas
+}
+
+// isGenerationInProgress reports whether pool appears to be a cache generation
+// that is still actively being populated by create-cache-entry. A generation is
+// considered in progress when it has fewer replicas than the largest available
+// generation for the same key (or only a single seed snapshot) and its most
+// recent snapshot was created within InProgressGenerationMaxIdle.
+func isGenerationInProgress(pool []*computepb.InstantSnapshot, maxReplicas int, now time.Time) bool {
+	if len(pool) == 0 || (len(pool) >= maxReplicas && len(pool) > 1) {
+		return false
+	}
+	newestTime, ok := getNewestSnapshotTimestamp(pool)
+	if !ok {
+		return false
+	}
+	return now.Sub(newestTime) < InProgressGenerationMaxIdle
+}
+
+// isGenerationSpinningUp reports whether pool is in the early spin-up phase of
+// create-cache-entry (having only a single seed snapshot or strictly fewer than
+// half of maxReplicas, with its newest snapshot created within
+// InProgressGenerationMaxIdle). Generations in this phase are retained by
+// delete-old-cache-entries without evicting completed generations.
+func isGenerationSpinningUp(pool []*computepb.InstantSnapshot, maxReplicas int, now time.Time) bool {
+	if len(pool) > 1 && len(pool)*2 >= maxReplicas {
+		return false
+	}
+	return isGenerationInProgress(pool, maxReplicas, now)
+}
+
+// isGenerationComplete reports whether pool is a complete (or mostly complete
+// and quiescent) snapshot generation suitable for primary mount attempts.
+// Generations that are still actively being created or that stopped with
+// strictly fewer than half of maxReplicas are considered incomplete so
+// mount-cache prefers full generations first.
+func isGenerationComplete(pool []*computepb.InstantSnapshot, maxReplicas int, now time.Time) bool {
+	if len(pool) == 0 {
+		return false
+	}
+	if len(pool) >= maxReplicas && !isGenerationInProgress(pool, maxReplicas, now) {
+		return true
+	}
+	if isGenerationInProgress(pool, maxReplicas, now) {
+		return false
+	}
+	return len(pool)*2 >= maxReplicas
+}
+
+// selectGenerationsForMount groups snapshots into generations and orders up to
+// maxGenLimit of them for mount-cache. Complete generations (newest first) are
+// ordered ahead of incomplete/in-progress generations (ordered by replica count
+// descending then newest first) so concurrent builds do not dogpile a brand-new
+// 1-snapshot seed generation while a full generation is available, and still
+// reach complete generations when multiple builds are mid-create-cache-entry.
+func selectGenerationsForMount(snapshots []*computepb.InstantSnapshot, maxGenLimit int, now time.Time) [][]*computepb.InstantSnapshot {
+	if maxGenLimit <= 0 {
+		maxGenLimit = DefaultMaxRetainedGenerations
+	}
+	generations := groupSnapshotsByGeneration(snapshots)
+	if len(generations) <= 1 {
+		return generations
+	}
+
+	maxReplicas := maxGenerationReplicas(generations)
+	var complete, incomplete [][]*computepb.InstantSnapshot
+	for _, pool := range generations {
+		if isGenerationComplete(pool, maxReplicas, now) {
+			complete = append(complete, pool)
+		} else {
+			incomplete = append(incomplete, pool)
+		}
+	}
+
+	slices.SortStableFunc(incomplete, func(a, b []*computepb.InstantSnapshot) int {
+		return cmp.Compare(len(b), len(a))
+	})
+
+	ordered := append(complete, incomplete...)
+	if len(ordered) > maxGenLimit {
+		ordered = ordered[:maxGenLimit]
+	}
+	return ordered
+}
+
 // compareTimestamps compares two RFC3339 timestamps.
 // Returns > 0 if t1 is after t2, < 0 if t1 is before t2, 0 if equal.
 func compareTimestamps(t1, t2 string) int {
@@ -1384,6 +1479,10 @@ func deleteOldCacheEntriesAggregated(ctx context.Context, project string, keyFil
 // findOldGenerationDisksToDelete identifies source disks belonging to generations older
 // than maxRetainedGenerations for each cache key matching keyFilter.
 func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string, maxRetainedGenerations int) []string {
+	return findOldGenerationDisksToDeleteAt(ctx, zone, snapshots, keyFilter, maxRetainedGenerations, time.Now())
+}
+
+func findOldGenerationDisksToDeleteAt(ctx context.Context, zone string, snapshots []*computepb.InstantSnapshot, keyFilter string, maxRetainedGenerations int, now time.Time) []string {
 	if maxRetainedGenerations <= 0 {
 		maxRetainedGenerations = DefaultMaxRetainedGenerations
 	}
@@ -1412,7 +1511,8 @@ func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots 
 	var disksToDelete []string
 	seenDisks := make(map[string]bool)
 
-	for keyLabel, snaps := range snapshotsByKey {
+	for _, keyLabel := range slices.Sorted(maps.Keys(snapshotsByKey)) {
+		snaps := snapshotsByKey[keyLabel]
 		generations := groupSnapshotsByGeneration(snaps)
 		if len(generations) <= maxRetainedGenerations {
 			logging.Infof(ctx, "Zone %s: Cache key %s has %d generation(s) (<= maxRetainedGenerations %d). No cleanup needed.",
@@ -1420,10 +1520,40 @@ func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots 
 			continue
 		}
 
-		logging.Infof(ctx, "Zone %s: Cache key %s has %d generations. Retaining newest %d generations.",
-			zone, keyLabel, len(generations), maxRetainedGenerations)
+		maxReplicas := maxGenerationReplicas(generations)
+		var settled, inProgress [][]*computepb.InstantSnapshot
+		for _, gen := range generations {
+			if isGenerationSpinningUp(gen, maxReplicas, now) {
+				inProgress = append(inProgress, gen)
+			} else {
+				settled = append(settled, gen)
+			}
+		}
 
-		for _, oldGen := range generations[maxRetainedGenerations:] {
+		if len(inProgress) > 0 {
+			logging.Infof(ctx, "Zone %s: Cache key %s has %d in-progress generation(s); retaining without counting toward maxRetainedGenerations (%d).",
+				zone, keyLabel, len(inProgress), maxRetainedGenerations)
+		}
+
+		if len(settled) <= maxRetainedGenerations {
+			logging.Infof(ctx, "Zone %s: Cache key %s has %d settled generation(s) (<= maxRetainedGenerations %d). No cleanup needed.",
+				zone, keyLabel, len(settled), maxRetainedGenerations)
+			continue
+		}
+
+		logging.Infof(ctx, "Zone %s: Cache key %s has %d settled generations. Retaining newest %d generations.",
+			zone, keyLabel, len(settled), maxRetainedGenerations)
+
+		retainedDisks := make(map[string]bool)
+		for _, keptGen := range append(inProgress, settled[:maxRetainedGenerations]...) {
+			for _, snap := range keptGen {
+				if diskName := extractDiskName(snap.GetSourceDisk()); diskName != "" {
+					retainedDisks[diskName] = true
+				}
+			}
+		}
+
+		for _, oldGen := range settled[maxRetainedGenerations:] {
 			for _, snap := range oldGen {
 				sourceDiskURI := snap.GetSourceDisk()
 				if sourceDiskURI == "" {
@@ -1431,7 +1561,7 @@ func findOldGenerationDisksToDelete(ctx context.Context, zone string, snapshots 
 					continue
 				}
 				diskName := extractDiskName(sourceDiskURI)
-				if diskName != "" && !seenDisks[diskName] {
+				if diskName != "" && !retainedDisks[diskName] && !seenDisks[diskName] {
 					seenDisks[diskName] = true
 					logging.Infof(ctx, "Marking old generation source disk %s (from snapshot %s, created %s) for deletion",
 						diskName, snap.GetName(), snap.GetCreationTimestamp())

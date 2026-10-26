@@ -40,4 +40,12 @@ const (
 	// Setting this to 2 hours provides ample margin beyond maximum mount (10m) and
 	// snapshot creation (7.5m) timeouts to prevent racing active in-flight operations.
 	DefaultOrphanDiskMinAge = 2 * time.Hour
+
+	// InProgressGenerationMaxIdle defines the maximum time since a generation's
+	// most recent snapshot during which the generation is considered actively in
+	// progress if it has fewer replicas than another valid generation for the same
+	// cache key. During create-cache-entry, snapshots are created at 30-second
+	// intervals per source disk, so an active generation adds new snapshots well
+	// within this window.
+	InProgressGenerationMaxIdle = 2 * time.Minute
 )

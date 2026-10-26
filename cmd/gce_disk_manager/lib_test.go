@@ -599,6 +599,170 @@ func TestFindOldGenerationDisksToDelete(t *testing.T) {
 			t.Errorf("findOldGenerationDisksToDelete() multi-source-disk mismatch (-want +got):\n%s", diff)
 		}
 	})
+
+	t.Run("retains in-progress generation without evicting completed generations", func(t *testing.T) {
+		// Gen 0 is mid-create-cache-entry (created 20s ago, only 1 of 4 replicas so far).
+		// Gen 1 (5m ago, 4 replicas) and Gen 2 (10m ago, 4 replicas) are completed.
+		// Gen 3 (20m ago, 4 replicas) is an older completed generation.
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-0-a", "projects/p/zones/z/disks/disk-0-a", now.Add(-20*time.Second), "target-builder", "gen-0"),
+			makeLabeledTestSnapshot("snap-1-a", "projects/p/zones/z/disks/disk-1-a", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-b", "projects/p/zones/z/disks/disk-1-b", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-c", "projects/p/zones/z/disks/disk-1-a", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-d", "projects/p/zones/z/disks/disk-1-b", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2-a", "projects/p/zones/z/disks/disk-2-a", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-b", "projects/p/zones/z/disks/disk-2-b", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-c", "projects/p/zones/z/disks/disk-2-a", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-d", "projects/p/zones/z/disks/disk-2-b", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-3-a", "projects/p/zones/z/disks/disk-3-a", now.Add(-20*time.Minute), "target-builder", "gen-3"),
+			makeLabeledTestSnapshot("snap-3-b", "projects/p/zones/z/disks/disk-3-b", now.Add(-20*time.Minute), "target-builder", "gen-3"),
+			makeLabeledTestSnapshot("snap-3-c", "projects/p/zones/z/disks/disk-3-a", now.Add(-20*time.Minute), "target-builder", "gen-3"),
+			makeLabeledTestSnapshot("snap-3-d", "projects/p/zones/z/disks/disk-3-b", now.Add(-20*time.Minute), "target-builder", "gen-3"),
+		}
+
+		// With maxRetainedGenerations = 2, Gen 0 (in-progress) plus Gen 1 and Gen 2
+		// (the 2 newest settled generations) must be retained, and only Gen 3 deleted.
+		got := findOldGenerationDisksToDeleteAt(ctx, "us-central1-a", snaps, "", 2, now)
+		want := []string{"disk-3-a", "disk-3-b"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOldGenerationDisksToDeleteAt() with in-progress generation mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("treats just-finished generation with half or more replicas as settled", func(t *testing.T) {
+		// Gen 0 just finished create-cache-entry 5s ago with 2 of 4 replicas (e.g. 1 of 2 source disks succeeded).
+		// Gen 1 (5m ago, 4 replicas) and Gen 2 (10m ago, 4 replicas) are older settled generations.
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-0-a", "projects/p/zones/z/disks/disk-0-a", now.Add(-35*time.Second), "target-builder", "gen-0"),
+			makeLabeledTestSnapshot("snap-0-b", "projects/p/zones/z/disks/disk-0-a", now.Add(-5*time.Second), "target-builder", "gen-0"),
+			makeLabeledTestSnapshot("snap-1-a", "projects/p/zones/z/disks/disk-1-a", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-b", "projects/p/zones/z/disks/disk-1-b", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-c", "projects/p/zones/z/disks/disk-1-a", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-d", "projects/p/zones/z/disks/disk-1-b", now.Add(-5*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2-a", "projects/p/zones/z/disks/disk-2-a", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-b", "projects/p/zones/z/disks/disk-2-b", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-c", "projects/p/zones/z/disks/disk-2-a", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-d", "projects/p/zones/z/disks/disk-2-b", now.Add(-10*time.Minute), "target-builder", "gen-2"),
+		}
+
+		got := findOldGenerationDisksToDeleteAt(ctx, "us-central1-a", snaps, "", 2, now)
+		want := []string{"disk-2-a", "disk-2-b"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOldGenerationDisksToDeleteAt() with just-finished generation mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("evicts older larger generation when newer settled generations have fewer replicas", func(t *testing.T) {
+		// Gen 0 (10m ago, 2 replicas) and Gen 1 (20m ago, 2 replicas) are newer settled generations,
+		// while Gen 2 (1h ago, 4 replicas) is an older generation.
+		snaps := []*computepb.InstantSnapshot{
+			makeLabeledTestSnapshot("snap-0-a", "projects/p/zones/z/disks/disk-0-a", now.Add(-10*time.Minute), "target-builder", "gen-0"),
+			makeLabeledTestSnapshot("snap-0-b", "projects/p/zones/z/disks/disk-0-a", now.Add(-10*time.Minute), "target-builder", "gen-0"),
+			makeLabeledTestSnapshot("snap-1-a", "projects/p/zones/z/disks/disk-1-a", now.Add(-20*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-1-b", "projects/p/zones/z/disks/disk-1-a", now.Add(-20*time.Minute), "target-builder", "gen-1"),
+			makeLabeledTestSnapshot("snap-2-a", "projects/p/zones/z/disks/disk-2-a", now.Add(-1*time.Hour), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-b", "projects/p/zones/z/disks/disk-2-b", now.Add(-1*time.Hour), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-c", "projects/p/zones/z/disks/disk-2-a", now.Add(-1*time.Hour), "target-builder", "gen-2"),
+			makeLabeledTestSnapshot("snap-2-d", "projects/p/zones/z/disks/disk-2-b", now.Add(-1*time.Hour), "target-builder", "gen-2"),
+		}
+
+		got := findOldGenerationDisksToDeleteAt(ctx, "us-central1-a", snaps, "", 2, now)
+		want := []string{"disk-2-a", "disk-2-b"}
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("findOldGenerationDisksToDeleteAt() chronological eviction mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestSelectGenerationsForMount(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+
+	t.Run("orders complete generations ahead of in-progress generations", func(t *testing.T) {
+		// Gen 1 (9s old, 1 replica) and Gen 2 (21s old, 2 replicas) are in-progress.
+		// Gen 3 (3m old, 4 replicas) and Gen 4 (10m old, 4 replicas) are complete.
+		gen1Snap0 := makeLabeledTestSnapshot("snap-g1-0", "projects/p/zones/z/disks/disk-g1-a", now.Add(-9*time.Second), "builder", "gen-1")
+
+		gen2Snap0 := makeLabeledTestSnapshot("snap-g2-0", "projects/p/zones/z/disks/disk-g2-a", now.Add(-22*time.Second), "builder", "gen-2")
+		gen2Snap1 := makeLabeledTestSnapshot("snap-g2-1", "projects/p/zones/z/disks/disk-g2-b", now.Add(-21*time.Second), "builder", "gen-2")
+
+		gen3Snap0 := makeLabeledTestSnapshot("snap-g3-0", "projects/p/zones/z/disks/disk-g3-a", now.Add(-4*time.Minute), "builder", "gen-3")
+		gen3Snap1 := makeLabeledTestSnapshot("snap-g3-1", "projects/p/zones/z/disks/disk-g3-b", now.Add(-4*time.Minute+5*time.Second), "builder", "gen-3")
+		gen3Snap2 := makeLabeledTestSnapshot("snap-g3-2", "projects/p/zones/z/disks/disk-g3-a", now.Add(-3*time.Minute-30*time.Second), "builder", "gen-3")
+		gen3Snap3 := makeLabeledTestSnapshot("snap-g3-3", "projects/p/zones/z/disks/disk-g3-b", now.Add(-3*time.Minute), "builder", "gen-3")
+
+		gen4Snap0 := makeLabeledTestSnapshot("snap-g4-0", "projects/p/zones/z/disks/disk-g4-a", now.Add(-11*time.Minute), "builder", "gen-4")
+		gen4Snap1 := makeLabeledTestSnapshot("snap-g4-1", "projects/p/zones/z/disks/disk-g4-b", now.Add(-11*time.Minute+5*time.Second), "builder", "gen-4")
+		gen4Snap2 := makeLabeledTestSnapshot("snap-g4-2", "projects/p/zones/z/disks/disk-g4-a", now.Add(-10*time.Minute-30*time.Second), "builder", "gen-4")
+		gen4Snap3 := makeLabeledTestSnapshot("snap-g4-3", "projects/p/zones/z/disks/disk-g4-b", now.Add(-10*time.Minute), "builder", "gen-4")
+
+		snaps := []*computepb.InstantSnapshot{
+			gen1Snap0,
+			gen2Snap0, gen2Snap1,
+			gen3Snap0, gen3Snap1, gen3Snap2, gen3Snap3,
+			gen4Snap0, gen4Snap1, gen4Snap2, gen4Snap3,
+		}
+
+		// With maxGenLimit = 2, the 2 complete generations (Gen 3, Gen 4) are selected
+		// ahead of the in-progress generations (Gen 1, Gen 2).
+		got := selectGenerationsForMount(snaps, 2, now)
+		want := [][]*computepb.InstantSnapshot{
+			{gen3Snap3, gen3Snap2, gen3Snap1, gen3Snap0},
+			{gen4Snap3, gen4Snap2, gen4Snap1, gen4Snap0},
+		}
+		if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
+			t.Errorf("selectGenerationsForMount(maxGenLimit=2) mismatch (-want +got):\n%s", diff)
+		}
+
+		// With maxGenLimit = 3, the 2 complete generations come first, followed by
+		// the larger in-progress generation (Gen 2 before Gen 1).
+		got3 := selectGenerationsForMount(snaps, 3, now)
+		want3 := [][]*computepb.InstantSnapshot{
+			{gen3Snap3, gen3Snap2, gen3Snap1, gen3Snap0},
+			{gen4Snap3, gen4Snap2, gen4Snap1, gen4Snap0},
+			{gen2Snap1, gen2Snap0},
+		}
+		if diff := cmp.Diff(want3, got3, protocmp.Transform()); diff != "" {
+			t.Errorf("selectGenerationsForMount(maxGenLimit=3) mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("treats quiescent generation with at least half of replicas as complete", func(t *testing.T) {
+		// Gen 1 finished 10 minutes ago with 2/4 replicas (e.g. 1 of 2 source disks succeeded).
+		// Gen 2 finished 1 hour ago with 4/4 replicas.
+		// Gen 3 finished 2 hours ago with 4/4 replicas.
+		gen1Snap0 := makeLabeledTestSnapshot("snap-g1-0", "projects/p/zones/z/disks/disk-g1-a", now.Add(-11*time.Minute), "builder", "gen-1")
+		gen1Snap1 := makeLabeledTestSnapshot("snap-g1-1", "projects/p/zones/z/disks/disk-g1-a", now.Add(-10*time.Minute), "builder", "gen-1")
+
+		gen2Snap0 := makeLabeledTestSnapshot("snap-g2-0", "projects/p/zones/z/disks/disk-g2-a", now.Add(-60*time.Minute), "builder", "gen-2")
+		gen2Snap1 := makeLabeledTestSnapshot("snap-g2-1", "projects/p/zones/z/disks/disk-g2-b", now.Add(-60*time.Minute), "builder", "gen-2")
+		gen2Snap2 := makeLabeledTestSnapshot("snap-g2-2", "projects/p/zones/z/disks/disk-g2-a", now.Add(-60*time.Minute), "builder", "gen-2")
+		gen2Snap3 := makeLabeledTestSnapshot("snap-g2-3", "projects/p/zones/z/disks/disk-g2-b", now.Add(-60*time.Minute), "builder", "gen-2")
+
+		gen3Snap0 := makeLabeledTestSnapshot("snap-g3-0", "projects/p/zones/z/disks/disk-g3-a", now.Add(-120*time.Minute), "builder", "gen-3")
+		gen3Snap1 := makeLabeledTestSnapshot("snap-g3-1", "projects/p/zones/z/disks/disk-g3-b", now.Add(-120*time.Minute), "builder", "gen-3")
+		gen3Snap2 := makeLabeledTestSnapshot("snap-g3-2", "projects/p/zones/z/disks/disk-g3-a", now.Add(-120*time.Minute), "builder", "gen-3")
+		gen3Snap3 := makeLabeledTestSnapshot("snap-g3-3", "projects/p/zones/z/disks/disk-g3-b", now.Add(-120*time.Minute), "builder", "gen-3")
+
+		snaps := []*computepb.InstantSnapshot{
+			gen1Snap0, gen1Snap1,
+			gen2Snap0, gen2Snap1, gen2Snap2, gen2Snap3,
+			gen3Snap0, gen3Snap1, gen3Snap2, gen3Snap3,
+		}
+
+		// Gen 1 (2/4 replicas, >2m old) is treated as complete and tried before Gen 2,
+		// while Gen 3 exceeds maxGenLimit = 2.
+		got := selectGenerationsForMount(snaps, 2, now)
+		want := [][]*computepb.InstantSnapshot{
+			{gen1Snap1, gen1Snap0},
+			{gen2Snap0, gen2Snap1, gen2Snap2, gen2Snap3},
+		}
+		if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
+			t.Errorf("selectGenerationsForMount() quiescent half-replicas mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestGetNewestSnapshotTimestamp(t *testing.T) {

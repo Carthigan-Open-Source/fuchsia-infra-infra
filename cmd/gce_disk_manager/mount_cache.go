@@ -154,22 +154,10 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 // tryMountGenerations attempts to mount a cache disk from the provided snapshot generations.
 // Returns true if a disk was successfully provisioned and mounted, or false with the last error encountered.
 func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDetails, snapshots []*computepb.InstantSnapshot, cacheKey string) (bool, error) {
-	generations := groupSnapshotsByGeneration(snapshots)
-
-	maxGenLimit := c.maxRetainedGenerations
-	if maxGenLimit <= 0 {
-		maxGenLimit = DefaultMaxRetainedGenerations
-	}
-	maxGenerations := min(len(generations), maxGenLimit)
+	generations := selectGenerationsForMount(snapshots, c.maxRetainedGenerations, time.Now())
+	maxGenerations := len(generations)
 	var lastMountErr error
 	for genIdx, pool := range generations {
-		// Limit fallback attempts to the newest maxGenLimit generations.
-		if genIdx >= maxGenLimit {
-			logging.Infof(ctx, "Stopping fallback: reached maximum generation limit (%d/%d generations attempted)",
-				genIdx, maxGenLimit)
-			break
-		}
-
 		creationTime, _ := time.Parse(time.RFC3339, pool[0].GetCreationTimestamp())
 		genAge := time.Since(creationTime).Truncate(time.Second)
 
