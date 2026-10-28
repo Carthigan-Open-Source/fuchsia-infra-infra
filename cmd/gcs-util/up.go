@@ -482,14 +482,12 @@ func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int
 	}
 
 	objsToRefreshTTL := make(chan string)
+	var seenNonDedup sync.Map
 	var wg sync.WaitGroup
 	wg.Add(j)
 	upload := func() {
 		defer wg.Done()
 		for upload := range uploads {
-			// Files which are not deduplicated are uploaded to the dedicated
-			// -namespace. The manifest may already set the namespace, and in
-			// that case, don't try to prepend it.
 			if upload.Deduplicate {
 				exists, attrs, err := dest.objectExistsAt(ctx, upload.Destination)
 				if err != nil {
@@ -505,8 +503,17 @@ func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int
 					}
 					continue
 				}
-			} else if !strings.HasPrefix(upload.Destination, namespace) {
-				upload.Destination = path.Join(namespace, upload.Destination)
+			} else {
+				// Files which are not deduplicated are uploaded to the dedicated
+				// -namespace. The manifest may already set the namespace, and in
+				// that case, don't try to prepend it.
+				if !strings.HasPrefix(upload.Destination, namespace) {
+					upload.Destination = path.Join(namespace, upload.Destination)
+				}
+				if _, ok := seenNonDedup.LoadOrStore(upload.Destination, struct{}{}); ok {
+					errs <- fmt.Errorf("object %q: collided", upload.Destination)
+					return
+				}
 			}
 
 			if err := uploadFile(ctx, upload, dest); err != nil {

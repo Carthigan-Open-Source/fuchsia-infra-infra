@@ -327,6 +327,27 @@ func TestUploading(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects non-deduplicated destination collisions", func(t *testing.T) {
+		actual := map[string][]byte{
+			"a": []byte("one"),
+			"b": []byte("two"),
+		}
+		dir := newDirWithContents(t, actual)
+		sink := newMemSink()
+		ctx := context.Background()
+		files := []types.Upload{
+			{Source: filepath.Join(dir, "a"), Destination: "dest"},
+			{Source: filepath.Join(dir, "b"), Destination: "ns/dest"},
+		}
+		err := uploadFiles(ctx, files, sink, 1, "ns")
+		if err == nil || err.Error() != `object "ns/dest": collided` {
+			t.Fatalf("expected collision error, got %v", err)
+		}
+		if sink.existsCalls != 0 {
+			t.Fatalf("expected 0 objectExistsAt calls, got %d", sink.existsCalls)
+		}
+	})
+
 	t.Run("dedupUploads", func(t *testing.T) {
 		in := []types.Upload{
 			{Source: "dir1/blobA", Destination: "blobs/1/blobA", Deduplicate: true, Signed: false},
