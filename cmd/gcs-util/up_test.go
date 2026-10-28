@@ -32,9 +32,10 @@ const (
 
 // A simple in-memory implementation of dataSink.
 type memSink struct {
-	contents map[string][]byte
-	mutex    sync.RWMutex
-	err      error
+	contents    map[string][]byte
+	mutex       sync.RWMutex
+	err         error
+	existsCalls int
 }
 
 func newMemSink() *memSink {
@@ -44,8 +45,9 @@ func newMemSink() *memSink {
 }
 
 func (s *memSink) objectExistsAt(ctx context.Context, name string) (bool, *storage.ObjectAttrs, error) {
-	s.mutex.RLock()
-	defer s.mutex.RUnlock()
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.existsCalls++
 	if s.err != nil {
 		return false, nil, s.err
 	}
@@ -270,6 +272,9 @@ func TestUploading(t *testing.T) {
 		sink := newMemSink()
 		ctx := context.Background()
 		files := getUploadFiles(dir, expected)
+		for i := range files {
+			files[i].Deduplicate = true
+		}
 		err := uploadFiles(ctx, files, sink, 1, "")
 		if isTransientError(err) {
 			t.Fatal("transient upload error: got true, want false")
@@ -285,6 +290,40 @@ func TestUploading(t *testing.T) {
 		err = uploadFiles(ctx, files, sink, 1, "")
 		if !isTransientError(err) {
 			t.Fatal("transient upload error: got false, want true")
+		}
+	})
+
+	t.Run("skips objectExistsAt when Deduplicate is false", func(t *testing.T) {
+		actual := map[string][]byte{
+			"a":   []byte("one"),
+			"c/d": []byte("three"),
+		}
+		dir := newDirWithContents(t, actual)
+		sink := newMemSink()
+		ctx := context.Background()
+		files := getUploadFiles(dir, actual)
+		if err := uploadFiles(ctx, files, sink, 1, "ns"); err != nil {
+			t.Fatalf("failed to upload contents: %v", err)
+		}
+		if sink.existsCalls != 0 {
+			t.Fatalf("expected 0 objectExistsAt calls when Deduplicate is false, got %d", sink.existsCalls)
+		}
+		expected := map[string][]byte{
+			"ns/a":   []byte("one"),
+			"ns/c/d": []byte("three"),
+		}
+		sinkHasContents(t, sink, expected)
+
+		// Verify objectExistsAt is called when Deduplicate is true.
+		dedupSink := newMemSink()
+		for i := range files {
+			files[i].Deduplicate = true
+		}
+		if err := uploadFiles(ctx, files, dedupSink, 1, "ns"); err != nil {
+			t.Fatalf("failed to upload deduplicated contents: %v", err)
+		}
+		if dedupSink.existsCalls != len(files) {
+			t.Fatalf("expected %d objectExistsAt calls when Deduplicate is true, got %d", len(files), dedupSink.existsCalls)
 		}
 	})
 

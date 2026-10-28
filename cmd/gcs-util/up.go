@@ -490,26 +490,23 @@ func uploadFiles(ctx context.Context, files []types.Upload, dest dataSink, j int
 			// Files which are not deduplicated are uploaded to the dedicated
 			// -namespace. The manifest may already set the namespace, and in
 			// that case, don't try to prepend it.
-			if !upload.Deduplicate && !strings.HasPrefix(upload.Destination, namespace) {
-				upload.Destination = path.Join(namespace, upload.Destination)
-			}
-			exists, attrs, err := dest.objectExistsAt(ctx, upload.Destination)
-			if err != nil {
-				errs <- err
-				return
-			}
-			if exists {
-				logging.Debugf(ctx, "object %q: already exists remotely", upload.Destination)
-				if !upload.Deduplicate {
-					errs <- fmt.Errorf("object %q: collided", upload.Destination)
+			if upload.Deduplicate {
+				exists, attrs, err := dest.objectExistsAt(ctx, upload.Destination)
+				if err != nil {
+					errs <- err
 					return
 				}
-				// Add objects to update timestamps for that are older than
-				// daysSinceCustomTime.
-				if attrs != nil && time.Now().AddDate(0, 0, -daysSinceCustomTime).After(attrs.CustomTime) {
-					objsToRefreshTTL <- upload.Destination
+				if exists {
+					logging.Debugf(ctx, "object %q: already exists remotely", upload.Destination)
+					// Add objects to update timestamps for that are older than
+					// daysSinceCustomTime.
+					if attrs != nil && time.Now().AddDate(0, 0, -daysSinceCustomTime).After(attrs.CustomTime) {
+						objsToRefreshTTL <- upload.Destination
+					}
+					continue
 				}
-				continue
+			} else if !strings.HasPrefix(upload.Destination, namespace) {
+				upload.Destination = path.Join(namespace, upload.Destination)
 			}
 
 			if err := uploadFile(ctx, upload, dest); err != nil {
