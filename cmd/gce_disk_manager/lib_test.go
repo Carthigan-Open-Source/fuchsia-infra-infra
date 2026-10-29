@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -965,4 +967,48 @@ func TestFindOrphanedCacheDisksToDelete(t *testing.T) {
 			t.Errorf("findOrphanedCacheDisksToDelete() mismatch (-want +got):\n%s", diff)
 		}
 	})
+}
+
+func TestGetMountedCacheDiskName(t *testing.T) {
+	tmpDir := t.TempDir()
+	byIDDir := filepath.Join(tmpDir, "by-id")
+	devDir := filepath.Join(tmpDir, "dev")
+	if err := os.MkdirAll(byIDDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(devDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dev1 := filepath.Join(devDir, "nvme0n2")
+	dev2 := filepath.Join(devDir, "nvme0n3")
+	if err := os.WriteFile(dev1, []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dev2, []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(dev1, filepath.Join(byIDDir, "google-cache-disk-public-0001-111")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dev2, filepath.Join(byIDDir, "google-cache-disk-public-0001-222")); err != nil {
+		t.Fatal(err)
+	}
+
+	mountsFile := filepath.Join(tmpDir, "mounts")
+	mountsContent := fmt.Sprintf("/dev/nvme0n1p1 / ext4 rw,relatime 0 0\n%s /mnt/shared-cache ext4 rw,relatime 0 0\n", dev2)
+	if err := os.WriteFile(mountsFile, []byte(mountsContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := getMountedCacheDiskName(mountsFile, byIDDir, "/mnt/shared-cache")
+	want := "cache-disk-public-0001-222"
+	if got != want {
+		t.Errorf("getMountedCacheDiskName() = %q, want %q", got, want)
+	}
+
+	if unmounted := getMountedCacheDiskName(mountsFile, byIDDir, "/mnt/other"); unmounted != "" {
+		t.Errorf("expected empty string for unmounted path, got %q", unmounted)
+	}
 }

@@ -406,18 +406,69 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 	return fmt.Sprintf("cache-disk-%s-%s-%d", prefix, after, time.Now().UnixNano()), nil
 }
 
+// getMountedCacheDiskName inspects /proc/mounts and /dev/disk/by-id
+// to find the GCE disk name of the cache disk currently mounted at mountPoint (e.g. "/mnt/shared-cache").
+// Returns an empty string if mountPoint is not mounted or does not match a google-cache-disk-* device.
+func getMountedCacheDiskName(mountsFile, byIDDir, mountPoint string) string {
+	data, err := os.ReadFile(mountsFile)
+	if err != nil {
+		return ""
+	}
+	var mountedDev string
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == mountPoint {
+			mountedDev = fields[0]
+		}
+	}
+	if mountedDev == "" {
+		return ""
+	}
+	realMountedDev, err := filepath.EvalSymlinks(mountedDev)
+	if err != nil {
+		realMountedDev = mountedDev
+	}
+
+	files, err := os.ReadDir(byIDDir)
+	if err != nil {
+		return ""
+	}
+	for _, file := range files {
+		name := file.Name()
+		if !strings.HasPrefix(name, "google-cache-disk-") || strings.Contains(name, "-part") {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(filepath.Join(byIDDir, name))
+		if err != nil {
+			continue
+		}
+		if target == realMountedDev {
+			return strings.TrimPrefix(name, "google-")
+		}
+	}
+	return ""
+}
+
 // getCurrentDiskName dynamically discovers the name of the cache disk
-// attached to the current VM by inspecting the local /dev/disk/by-id/ directory.
+// attached to the current VM by first checking which disk is mounted at
+// /mnt/shared-cache and falling back to inspecting /dev/disk/by-id/.
 // This avoids needing the GCE 'compute.instances.get' IAM permission.
 func getCurrentDiskName() (string, error) {
+	if mounted := getMountedCacheDiskName("/proc/mounts", "/dev/disk/by-id", "/mnt/shared-cache"); mounted != "" {
+		return mounted, nil
+	}
+
 	files, err := os.ReadDir("/dev/disk/by-id")
 	if err != nil {
 		return "", fmt.Errorf("unable to read /dev/disk/by-id: %w", err)
 	}
 
-	for _, file := range files {
+	// os.ReadDir's output is guaranteed to be sorted alphabetically by filename.
+	// Since cache disk names share the same bot prefix and end with a unix-nano
+	// timestamp, iterating backwards selects the newest (most recently created) disk.
+	for _, file := range slices.Backward(files) {
 		name := file.Name()
-		if strings.HasPrefix(name, "google-cache-disk-") {
+		if strings.HasPrefix(name, "google-cache-disk-") && !strings.Contains(name, "-part") {
 			// Strip the "google-" prefix to get the actual GCE disk name
 			diskName := strings.TrimPrefix(name, "google-")
 			return diskName, nil
