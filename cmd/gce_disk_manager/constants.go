@@ -48,4 +48,24 @@ const (
 	// intervals per source disk, so an active generation adds new snapshots well
 	// within this window.
 	InProgressGenerationMaxIdle = 2 * time.Minute
+
+	// DefaultSharedCacheMountPoint defines the standard mount point for shared cache disks.
+	DefaultSharedCacheMountPoint = "/mnt/shared-cache"
+
+	// DefaultLRURegistryPath defines the local filesystem path where the
+	// multi-disk pool registry and LRU access records are stored.
+	DefaultLRURegistryPath = "/var/tmp/shared_cache_lru.json"
+
+	// DefaultMaxPoolDisks defines the maximum number of cache disks concurrently
+	// attached to a single bot. When attached disks exceed this threshold, the
+	// least recently used warm disks are evicted.
+	DefaultMaxPoolDisks = 3
+
+	// DefaultPoolIdleTTL defines the maximum idle duration before a warm disk
+	// in the pool is considered expired and eligible for eviction.
+	DefaultPoolIdleTTL = 3 * time.Hour
+
+	// DefaultPoolMaxLifetime defines the absolute maximum lifetime before a warm
+	// disk in the pool is considered expired and eligible for eviction.
+	DefaultPoolMaxLifetime = 24 * time.Hour
 )
