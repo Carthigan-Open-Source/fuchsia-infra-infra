@@ -240,8 +240,8 @@ func (c *rptCmd) main() error {
 		return err
 	}
 
-	triggeredBuilds = c.filterFailedBuilders(triggeredBuilds)
-	missingBuilders := c.getMissingBuilders(availablePresubmitBuilders, triggeredBuilds)
+	successfulBuilds := c.filterSuccessfulBuilders(triggeredBuilds)
+	missingBuilders := c.getMissingBuilders(availablePresubmitBuilders, successfulBuilds)
 	if err := c.writeJSONOutput(missingBuilders); err != nil {
 		return err
 	}
@@ -417,36 +417,31 @@ func (c *rptCmd) getTriggeredBuildsForChange(ctx context.Context, buildClient bu
 	return resp.GetBuilds(), nil
 }
 
-// filterFailedBuilders filters failed builders out of the triggered builders
-// so that they will be re-triggered by run-postsubmit-tryjobs.
-func (c *rptCmd) filterFailedBuilders(triggeredBuilds []*buildbucketpb.Build) []*buildbucketpb.Build {
-	var filteredBuilds []*buildbucketpb.Build
+// filterSuccessfulBuilders filters triggered builds so that only builds that
+// succeeded are kept, ensuring any builder without a passing build on this
+// patchset will be considered missing and triggered by run-postsubmit-tryjobs.
+func (c *rptCmd) filterSuccessfulBuilders(triggeredBuilds []*buildbucketpb.Build) []*buildbucketpb.Build {
+	var successfulBuilds []*buildbucketpb.Build
 	for _, build := range triggeredBuilds {
-		if !slices.Contains(
-			[]buildbucketpb.Status{
-				buildbucketpb.Status_FAILURE,
-				buildbucketpb.Status_INFRA_FAILURE,
-			},
-			build.GetStatus(),
-		) {
-			filteredBuilds = append(filteredBuilds, build)
+		if build.GetStatus() == buildbucketpb.Status_SUCCESS {
+			successfulBuilds = append(successfulBuilds, build)
 		}
 	}
-	return filteredBuilds
+	return successfulBuilds
 }
 
 // getMissingBuilders finds the diff between availablePresubmitBuilders and the
-// builds already triggered by the change.
-func (c *rptCmd) getMissingBuilders(availablePresubmitBuilders []*buildbucketpb.BuilderID, triggeredPresubmitBuilds []*buildbucketpb.Build) []*buildbucketpb.BuilderID {
+// builds that have already succeeded on the change.
+func (c *rptCmd) getMissingBuilders(availablePresubmitBuilders []*buildbucketpb.BuilderID, successfulPresubmitBuilds []*buildbucketpb.Build) []*buildbucketpb.BuilderID {
 	var missingBuilders []*buildbucketpb.BuilderID
-	var triggeredBuilders []string
-	for _, build := range triggeredPresubmitBuilds {
-		triggeredBuilders = append(triggeredBuilders, build.GetBuilder().GetBuilder())
+	var successfulBuilders []string
+	for _, build := range successfulPresubmitBuilds {
+		successfulBuilders = append(successfulBuilders, build.GetBuilder().GetBuilder())
 	}
 
-	// Find which builders haven't been triggered yet.
+	// Find which builders haven't succeeded yet.
 	for _, builder := range availablePresubmitBuilders {
-		if !slices.Contains(triggeredBuilders, builder.GetBuilder()) && !builderSliceContains(missingBuilders, builder) {
+		if !slices.Contains(successfulBuilders, builder.GetBuilder()) && !builderSliceContains(missingBuilders, builder) {
 			missingBuilders = append(missingBuilders, builder)
 		}
 	}

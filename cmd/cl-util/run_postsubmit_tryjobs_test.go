@@ -258,6 +258,87 @@ func TestGetAvailablePresubmitBuilders(t *testing.T) {
 	}
 }
 
+func TestFilterSuccessfulBuilders(t *testing.T) {
+	cmd := &rptCmd{}
+	testCases := []struct {
+		name     string
+		builds   []*buildbucketpb.Build
+		expected []*buildbucketpb.Build
+	}{
+		{
+			name: "Keeps SUCCESS builds and filters out FAILURE, INFRA_FAILURE, CANCELED, SCHEDULED, and STARTED",
+			builds: []*buildbucketpb.Build{
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-success"},
+					Status:  buildbucketpb.Status_SUCCESS,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-failure"},
+					Status:  buildbucketpb.Status_FAILURE,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-infra-failure"},
+					Status:  buildbucketpb.Status_INFRA_FAILURE,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-canceled"},
+					Status:  buildbucketpb.Status_CANCELED,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-scheduled"},
+					Status:  buildbucketpb.Status_SCHEDULED,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-started"},
+					Status:  buildbucketpb.Status_STARTED,
+				},
+			},
+			expected: []*buildbucketpb.Build{
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-success"},
+					Status:  buildbucketpb.Status_SUCCESS,
+				},
+			},
+		},
+		{
+			name: "Handles multiple builds for same builder retaining only SUCCESS",
+			builds: []*buildbucketpb.Build{
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-a"},
+					Status:  buildbucketpb.Status_FAILURE,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-a"},
+					Status:  buildbucketpb.Status_SUCCESS,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-b"},
+					Status:  buildbucketpb.Status_FAILURE,
+				},
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-b"},
+					Status:  buildbucketpb.Status_STARTED,
+				},
+			},
+			expected: []*buildbucketpb.Build{
+				{
+					Builder: &buildbucketpb.BuilderID{Builder: "builder-a"},
+					Status:  buildbucketpb.Status_SUCCESS,
+				},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := cmd.filterSuccessfulBuilders(tc.builds)
+			if diff := cmp.Diff(got, tc.expected, cmpopts.IgnoreUnexported(buildbucketpb.Build{}, buildbucketpb.BuilderID{})); diff != "" {
+				t.Fatalf("unexpected output (-got +want):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestGetMissingBuilders(t *testing.T) {
 	t.Run("Returns the diff between TriggeredPresubmitBuilders and AvailablePresubmitBuilders", func(t *testing.T) {
 		triggeredPresubmitBuilds := []*buildbucketpb.Build{
