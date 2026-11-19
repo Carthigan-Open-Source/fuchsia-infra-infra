@@ -38,6 +38,14 @@ func (r repo) outputRemote() string {
 	return r.remote.String()
 }
 
+func (r repo) project() string {
+	return strings.Trim(r.remote.Path, "/")
+}
+
+func gerritHost(gitilesHost string) string {
+	return strings.Replace(gitilesHost, ".", "-review.", 1)
+}
+
 type flags struct {
 	branch          string
 	destRepo        string
@@ -186,7 +194,7 @@ func mainImpl(ctx context.Context) error {
 	return os.WriteFile(flags.outputFile, b, 0o600)
 }
 
-// parseFooter parses commit message footers case-insensitively. Only footers in
+// parseFooter parses commit message footers case-sensitively. Only footers in
 // the last paragraph of the commit message are respected.
 func parseFooter(msg string, footer string) []string {
 	var values []string

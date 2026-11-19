@@ -41,6 +41,40 @@ type destRepo struct {
 	branch string
 }
 
+func (d destRepo) project() string {
+	return strings.Trim(d.remote.Path, "/")
+}
+
+var (
+	hostIDRegexp   = regexp.MustCompile(`^[a-zA-Z0-9-]+$`)
+	changeIDRegexp = regexp.MustCompile(`^I[0-9a-f]{40}$`)
+)
+
+func parseDependsOnFooters(msg string) []string {
+	return append(parseFooter(msg, "Depends-on"), parseFooter(msg, "Depends-On")...)
+}
+
+func parseDepFooter(dep, defaultGitilesHost string) (gitilesHost, changeID string, ok bool) {
+	switch strings.Count(dep, ":") {
+	case 0:
+		id := strings.TrimSpace(dep)
+		if !changeIDRegexp.MatchString(id) {
+			return "", "", false
+		}
+		return defaultGitilesHost, id, true
+	case 1:
+		hostID, id, _ := strings.Cut(dep, ":")
+		hostID = strings.ToLower(strings.TrimSpace(hostID))
+		id = strings.TrimSpace(id)
+		if !hostIDRegexp.MatchString(hostID) || !changeIDRegexp.MatchString(id) {
+			return "", "", false
+		}
+		return hostID + ".googlesource.com", id, true
+	default:
+		return "", "", false
+	}
+}
+
 type repoBranchKey struct {
 	host    string
 	project string
@@ -70,14 +104,14 @@ func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, n
 	for _, repo := range repos {
 		oldRevisions[repoBranchKey{
 			host:    repo.remote.Host,
-			project: strings.Trim(repo.remote.Path, "/"),
+			project: repo.project(),
 			branch:  branch,
 		}] = repo.oldRev
 	}
 	if dest != nil {
 		oldRevisions[repoBranchKey{
 			host:    dest.remote.Host,
-			project: strings.Trim(dest.remote.Path, "/"),
+			project: dest.project(),
 			branch:  destBranch,
 		}] = dest.rev
 	}
@@ -101,6 +135,9 @@ func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, n
 	// revert. Populated before populateGraph is called.
 	var reverts map[string]string
 
+	// Revisions whose outgoing Depends-on edges have already been expanded.
+	visited := make(map[string]bool)
+
 	// Predefine so it can be called recursively.
 	var populateGraph func(*url.URL, string, string) error
 	populateGraph = func(parentRemote *url.URL, parentRevision, parentCommitMsg string) error {
@@ -113,26 +150,27 @@ func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, n
 		if _, ok := reverts[parentRevision]; ok {
 			return nil
 		}
-		deps := append(parseFooter(parentCommitMsg, "Depends-on"), parseFooter(parentCommitMsg, "Depends-On")...)
+		if visited[parentRevision] {
+			return nil
+		}
+		visited[parentRevision] = true
+
+		deps := parseDependsOnFooters(parentCommitMsg)
 		for _, dep := range deps {
-			var changeID string
-			var gitilesHost string
-			switch strings.Count(dep, ":") {
-			case 0:
-				changeID = dep
-				gitilesHost = parentRemote.Host
-			case 1:
-				var hostID string
-				hostID, changeID, _ = strings.Cut(dep, ":")
-				gitilesHost = hostID + ".googlesource.com"
-			default:
+			gitilesHost, changeID, ok := parseDepFooter(dep, parentRemote.Host)
+			if !ok {
 				// Ignore invalid deps - this should never happen as they should
 				// be validated by the cl-deps-checker and Gerrit submit
 				// requirements.
 				log.Printf("invalid dep %q for commit %s in %s\n", dep, parentRevision, parentRemote)
 				continue
 			}
-			gerritHost := strings.Replace(gitilesHost, ".", "-review.", 1)
+			hostMatches := (dest != nil && dest.remote.Host == gitilesHost) ||
+				slices.ContainsFunc(repos, func(r repo) bool { return r.remote.Host == gitilesHost })
+			if !hostMatches {
+				continue
+			}
+			reviewHost := gerritHost(gitilesHost)
 			branchQuery := fmt.Sprintf("branch:%q", branch)
 			if dest != nil && dest.remote.Host == gitilesHost && destBranch != branch {
 				branchQuery = fmt.Sprintf("(branch:%q OR branch:%q)", branch, destBranch)
@@ -141,7 +179,13 @@ func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, n
 				"change:" + changeID,
 				branchQuery,
 			}, " ")
-			changes, err := gerritClient.SearchChanges(ctx, gerritHost, query)
+			changes, err := gerritClient.SearchChanges(
+				ctx,
+				reviewHost,
+				query,
+				gerritpb.QueryOption_CURRENT_REVISION,
+				gerritpb.QueryOption_CURRENT_COMMIT,
+			)
 			if err != nil {
 				return err
 			}
@@ -181,7 +225,7 @@ func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, n
 				continue
 			}
 			if len(changes) != 1 {
-				return fmt.Errorf("change ID %s does not uniquely identify a CL in %s", changeID, gerritHost)
+				return fmt.Errorf("change ID %s does not uniquely identify a CL in %s", changeID, reviewHost)
 			}
 
 			cl := changes[0]
@@ -236,12 +280,12 @@ func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, n
 			if msg == "" {
 				// Skipping the CL would drop its own `Depends-on` edges and
 				// could let one half of a circular dependency roll alone.
-				return fmt.Errorf("no commit message found for %s/c/%s/+/%d at revision %s", gerritHost, cl.Project, cl.Number, cl.CurrentRevision)
+				return fmt.Errorf("no commit message found for %s/c/%s/+/%d at revision %s", reviewHost, cl.Project, cl.Number, cl.CurrentRevision)
 			}
 
 			addEdge(parentRevision, cl.CurrentRevision)
 			depChanges[cl.CurrentRevision] = depChange{
-				host:    gerritHost,
+				host:    reviewHost,
 				project: cl.Project,
 				number:  cl.Number,
 				status:  cl.Status,

@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -49,6 +50,16 @@ type commit struct {
 	revertOf string
 }
 
+// fakeChangeID deterministically maps a short test identifier to a valid 40-hex
+// Gerrit Change-Id so synthetic test hashes satisfy parseDepFooter.
+func fakeChangeID(id string) string {
+	if changeIDRegexp.MatchString(id) {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return fmt.Sprintf("I%x", sum[:20])
+}
+
 // message returns a fake commit message for c.
 func (c commit) message() string {
 	msg := "do something\n\n"
@@ -57,7 +68,7 @@ func (c commit) message() string {
 	}
 	msg += "Footer: foo"
 	for _, dep := range c.deps {
-		msg += "\nDepends-on: example:I" + dep
+		msg += "\nDepends-on: example:" + fakeChangeID(dep)
 	}
 	return msg
 }
@@ -1219,17 +1230,15 @@ type fakeGerritClient struct {
 
 var branchPredicateRE = regexp.MustCompile(`branch:("(?:\\.|[^"\\])*"|[^\s()]+)`)
 
-func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query string) ([]*gerritpb.ChangeInfo, error) {
-	var rev string
+func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query string, _ ...gerritpb.QueryOption) ([]*gerritpb.ChangeInfo, error) {
+	var wantChangeID string
 	for part := range strings.SplitSeq(query, " ") {
-		// For simplicity, pretend that the change ID is always the change
-		// revision with a leading "I".
-		if strings.HasPrefix(part, "change:I") {
-			rev = strings.TrimPrefix(part, "change:I")
+		if strings.HasPrefix(part, "change:") {
+			wantChangeID = strings.TrimPrefix(part, "change:")
 			break
 		}
 	}
-	if rev == "" {
+	if wantChangeID == "" {
 		return nil, fmt.Errorf("fake gerrit client requires a `change:` query")
 	}
 
@@ -1265,7 +1274,7 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 			if changeID == "" {
 				changeID = commit.hash
 			}
-			if changeID != rev {
+			if fakeChangeID(changeID) != wantChangeID {
 				continue
 			}
 			commitBranch := commit.branch
@@ -1304,4 +1313,240 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 	}
 
 	return res, nil
+}
+
+type recordedQuery struct {
+	host  string
+	query string
+	opts  []gerritpb.QueryOption
+}
+
+type mapGerritClient struct {
+	byQuery  map[string][]*gerritpb.ChangeInfo
+	queries  []string
+	recorded []recordedQuery
+}
+
+func (c *mapGerritClient) SearchChanges(_ context.Context, host, query string, opts ...gerritpb.QueryOption) ([]*gerritpb.ChangeInfo, error) {
+	key := host + "|" + query
+	c.queries = append(c.queries, key)
+	c.recorded = append(c.recorded, recordedQuery{
+		host:  host,
+		query: query,
+		opts:  slices.Clone(opts),
+	})
+	res, ok := c.byQuery[key]
+	if !ok {
+		return nil, nil
+	}
+	return slices.Clone(res), nil
+}
+
+type staticGitilesClient struct {
+	log []*git.Commit
+}
+
+func (c *staticGitilesClient) Log(_ context.Context, _ *url.URL, _, _ string) ([]*git.Commit, error) {
+	return slices.Clone(c.log), nil
+}
+
+func TestParseDepFooter(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		dep      string
+		wantHost string
+		wantID   string
+		wantOK   bool
+	}{
+		{
+			name:     "bare Change-Id uses default host",
+			dep:      "Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantHost: "fuchsia.googlesource.com",
+			wantID:   "Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantOK:   true,
+		},
+		{
+			name:     "valid host prefix lowercased",
+			dep:      "Other-Host:Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantHost: "other-host.googlesource.com",
+			wantID:   "Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantOK:   true,
+		},
+		{
+			name:   "rejects SSRF query injection in host",
+			dep:    "a.evil.com?:Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantOK: false,
+		},
+		{
+			name:   "rejects host with dot",
+			dep:    "foo.bar:Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantOK: false,
+		},
+		{
+			name:   "rejects URL instead of host:change-id",
+			dep:    "https://evil.example/foo",
+			wantOK: false,
+		},
+		{
+			name:   "rejects multiple colons",
+			dep:    "fuchsia:extra:Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			wantOK: false,
+		},
+		{
+			name:   "rejects query operator injection in change ID",
+			dep:    "I1234 OR I5678",
+			wantOK: false,
+		},
+		{
+			name:   "rejects empty ID",
+			dep:    "fuchsia:   ",
+			wantOK: false,
+		},
+		{
+			name:   "rejects numeric CL number",
+			dep:    "12345",
+			wantOK: false,
+		},
+		{
+			name:   "rejects host-qualified numeric CL number",
+			dep:    "fuchsia:12345",
+			wantOK: false,
+		},
+		{
+			name:   "rejects short Change-Id prefix",
+			dep:    "I1234",
+			wantOK: false,
+		},
+		{
+			name:   "rejects non-Change-Id token",
+			dep:    "none",
+			wantOK: false,
+		},
+		{
+			name:   "rejects uppercase hex in Change-Id",
+			dep:    "I" + strings.Repeat("A", 40),
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotHost, gotID, gotOK := parseDepFooter(tc.dep, "fuchsia.googlesource.com")
+			if gotOK != tc.wantOK || gotHost != tc.wantHost || gotID != tc.wantID {
+				t.Errorf("parseDepFooter(%q) = (%q, %q, %v), want (%q, %q, %v)",
+					tc.dep, gotHost, gotID, gotOK, tc.wantHost, tc.wantID, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestPopulateGraphSkipsUnrolledAndMalformedDeps(t *testing.T) {
+	t.Parallel()
+
+	gitiles := &staticGitilesClient{
+		log: []*git.Commit{
+			{
+				Id: "abc",
+				Message: strings.Join([]string{
+					"[foo] Commit with external and malformed Depends-on footers",
+					"",
+					"Depends-on: other-host:Icccccccccccccccccccccccccccccccccccccccc",
+					"Depends-on: a.evil.com?:Idddddddddddddddddddddddddddddddddddddddd",
+					"Depends-on: https://evil.example/foo",
+					"Depends-on: I1234 OR I5678",
+					"Depends-on: none",
+					"Depends-on: 12345",
+					"Depends-on: I1234",
+				}, "\n"),
+			},
+		},
+	}
+	gerrit := &mapGerritClient{}
+	gotOut, gotBlockedErr, err := resolve(
+		t.Context(),
+		[]repo{{remote: remoteURL("foo"), oldRev: "old", newRev: "abc"}},
+		"main",
+		&destRepo{remote: remoteURL("integration"), rev: "dest1"},
+		fakeCommitTime(0),
+		gitiles,
+		gerrit,
+	)
+	if err != nil {
+		t.Fatalf("resolve() unexpected error: %v", err)
+	}
+	if gotBlockedErr != "" {
+		t.Errorf("resolve() unexpected blockedErr: %q", gotBlockedErr)
+	}
+	if len(gerrit.queries) != 0 {
+		t.Errorf("expected zero Gerrit queries, got %v", gerrit.queries)
+	}
+	if len(gotOut) != 1 || len(gotOut[0][remote("foo")]) != 1 || gotOut[0][remote("foo")][0].GetId() != "abc" {
+		t.Errorf("unexpected roll output: %v", gotOut)
+	}
+}
+
+func TestPopulateGraphAvoidsDuplicateCycleQueries(t *testing.T) {
+	t.Parallel()
+
+	const (
+		parentID = "Iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		childID  = "Ibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	gitiles := &staticGitilesClient{
+		log: []*git.Commit{
+			{
+				Id:      "child_rev",
+				Message: "[foo] Child\n\nDepends-on: " + parentID + "\nChange-Id: " + childID,
+			},
+		},
+	}
+	parentQ := `example-review.googlesource.com|change:` + parentID + ` branch:"main"`
+	childQ := `example-review.googlesource.com|change:` + childID + ` branch:"main"`
+	gerrit := &mapGerritClient{
+		byQuery: map[string][]*gerritpb.ChangeInfo{
+			parentQ: {{
+				Number:          1001,
+				Project:         "integration",
+				Branch:          "main",
+				Status:          gerritpb.ChangeStatus_NEW,
+				CurrentRevision: "parent_rev",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"parent_rev": {Commit: &gerritpb.CommitInfo{Message: "[integration] Parent\n\nDepends-on: " + childID}},
+				},
+			}},
+			childQ: {{
+				Number:          2002,
+				Project:         "foo",
+				Branch:          "main",
+				Status:          gerritpb.ChangeStatus_MERGED,
+				CurrentRevision: "child_rev",
+				Revisions: map[string]*gerritpb.RevisionInfo{
+					"child_rev": {Commit: &gerritpb.CommitInfo{Message: "[foo] Child\n\nDepends-on: " + parentID}},
+				},
+			}},
+		},
+	}
+
+	gotOut, _, err := resolve(
+		t.Context(),
+		[]repo{{remote: remoteURL("foo"), oldRev: "old", newRev: "child_rev"}},
+		"main",
+		&destRepo{remote: remoteURL("integration"), rev: "dest1"},
+		fakeCommitTime(0),
+		gitiles,
+		gerrit,
+	)
+	if err != nil {
+		t.Fatalf("resolve() unexpected error: %v", err)
+	}
+	if len(gotOut) != 0 {
+		t.Errorf("expected empty roll output for blocked cycle, got %v", gotOut)
+	}
+	wantQueries := []string{parentQ, childQ}
+	if diff := cmp.Diff(wantQueries, gerrit.queries); diff != "" {
+		t.Errorf("Gerrit queries diff (-want +got):\n%s", diff)
+	}
 }

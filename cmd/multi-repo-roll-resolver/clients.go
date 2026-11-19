@@ -16,6 +16,7 @@ import (
 	"go.chromium.org/luci/common/proto/git"
 	"go.fuchsia.dev/infra/gitiles"
 	"go.fuchsia.dev/infra/rpcutil"
+	"google.golang.org/grpc"
 )
 
 type gitilesClient interface {
@@ -74,34 +75,52 @@ func (g *realGitilesClient) Log(ctx context.Context, remote *url.URL, oldRev, ne
 }
 
 type gerritClient interface {
-	SearchChanges(ctx context.Context, host string, query string) ([]*gerritpb.ChangeInfo, error)
+	SearchChanges(ctx context.Context, host string, query string, opts ...gerritpb.QueryOption) ([]*gerritpb.ChangeInfo, error)
 }
 
 type realGerritClient struct {
 	authClient *http.Client
 }
 
-func (g *realGerritClient) SearchChanges(ctx context.Context, host string, query string) ([]*gerritpb.ChangeInfo, error) {
+type retryingListChangesClient struct {
+	client gerrit.PagingListChangesClient
+}
+
+func (r retryingListChangesClient) ListChanges(ctx context.Context, req *gerritpb.ListChangesRequest, opts ...grpc.CallOption) (*gerritpb.ListChangesResponse, error) {
+	var resp *gerritpb.ListChangesResponse
+	if err := rpcutil.RequestWithRetries(ctx, func() error {
+		var err error
+		resp, err = r.client.ListChanges(ctx, req, opts...)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (g *realGerritClient) SearchChanges(ctx context.Context, host string, query string, opts ...gerritpb.QueryOption) ([]*gerritpb.ChangeInfo, error) {
 	client, err := gerrit.NewRESTClient(g.authClient, host, true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gerrit client for %s: %w", host, err)
 	}
+	return searchChangesWithClient(ctx, client, host, query, opts...)
+}
 
+func searchChangesWithClient(ctx context.Context, client gerrit.PagingListChangesClient, host, query string, opts ...gerritpb.QueryOption) ([]*gerritpb.ChangeInfo, error) {
 	req := &gerritpb.ListChangesRequest{
-		Query: query,
-		Options: []gerritpb.QueryOption{
-			gerritpb.QueryOption_CURRENT_REVISION,
-			gerritpb.QueryOption_CURRENT_COMMIT,
-		},
+		Query:   query,
+		Options: opts,
 	}
 
-	var resp *gerritpb.ListChangesResponse
-	if err := rpcutil.RequestWithRetries(ctx, func() error {
-		var err error
-		resp, err = client.ListChanges(ctx, req)
-		return err
-	}); err != nil {
+	resp, err := gerrit.PagingListChanges(ctx, retryingListChangesClient{client: client}, req, gerrit.PagingListChangesOptions{
+		Limit:    1000,
+		PageSize: 100,
+	})
+	if err != nil {
 		return nil, err
+	}
+	if resp.GetMoreChanges() {
+		return nil, fmt.Errorf("Gerrit query %q on %s exceeded pagination limit (%d changes); results were truncated", query, host, len(resp.GetChanges()))
 	}
 	return resp.GetChanges(), nil
 }
