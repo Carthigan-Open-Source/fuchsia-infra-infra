@@ -111,15 +111,18 @@ func (c *pruneDiskPoolRun) main(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("unable to fetch VM details for disk eviction: %w", err)
 		}
-		mountedDisk := getMountedCacheDiskName("/proc/mounts", c.byIDDir, DefaultSharedCacheMountPoint)
 		for _, diskName := range disksToEvict {
 			logging.Infof(ctx, "Evicting disk %s from VM pool...", diskName)
-			if mountedDisk == diskName {
-				if err := unmountCache(ctx); err != nil {
+			mounted, err := isCacheDiskMounted(DefaultProcMountsPath, c.byIDDir, diskName)
+			if err != nil {
+				logging.Warningf(ctx, "Failed to check mount state for evicted disk %s: %v", diskName, err)
+				continue
+			}
+			if mounted {
+				if err := unmountCacheDisk(ctx, diskName); err != nil {
 					logging.Warningf(ctx, "Failed to unmount evicted disk %s before detachment: %v", diskName, err)
 					continue
 				}
-				mountedDisk = ""
 			}
 			if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
 				logging.Warningf(ctx, "Failed to detach evicted disk %s: %v", diskName, err)

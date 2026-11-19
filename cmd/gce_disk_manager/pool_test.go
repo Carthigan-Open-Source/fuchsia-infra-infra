@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -354,14 +355,32 @@ func TestGetMountedDiskSubcommand(t *testing.T) {
 		t.Errorf("expected output %q, got %q", "cache-disk-1", got)
 	}
 
-	// No disk mounted at specified mount point -> exits 1.
+	// No disk mounted at specified mount point -> exits 1 with empty stderr.
 	app.out.Reset()
+	app.err.Reset()
 	runGet2 := cmdGet.CommandRun().(*getMountedDiskRun)
 	runGet2.mountsFile = mountsFile
 	runGet2.byIDDir = byIDDir
 	runGet2.mountPoint = "/mnt/other"
 	if ret := runGet2.Run(app, nil, nil); ret != 1 {
 		t.Errorf("expected return code 1 for unmounted path, got %d", ret)
+	}
+	if app.err.Len() != 0 {
+		t.Errorf("expected empty stderr for unmounted path, got %q", app.err.String())
+	}
+
+	// Unreadable mountsFile -> exits 1 and reports error on stderr.
+	app.out.Reset()
+	app.err.Reset()
+	runGetErr := cmdGet.CommandRun().(*getMountedDiskRun)
+	runGetErr.mountsFile = filepath.Join(tmpDir, "missing-mounts")
+	runGetErr.byIDDir = byIDDir
+	runGetErr.mountPoint = "/mnt/shared-cache"
+	if ret := runGetErr.Run(app, nil, nil); ret != 1 {
+		t.Errorf("expected return code 1 for missing mountsFile, got %d", ret)
+	}
+	if !strings.Contains(app.err.String(), "inspect") {
+		t.Errorf("expected stderr to mention mount inspection error, got %q", app.err.String())
 	}
 }
 
@@ -570,5 +589,126 @@ func TestPruneDiskPoolSubcommand(t *testing.T) {
 	runBadByID.maxDisks = 5
 	if ret := runBadByID.Run(app, nil, nil); ret != 1 {
 		t.Errorf("expected return code 1 for invalid byIDDir, got %d", ret)
+	}
+}
+
+func TestSelectCleanupTargetDisk(t *testing.T) {
+	tmpDir := t.TempDir()
+	byIDDir := filepath.Join(tmpDir, "by-id")
+	devDir := filepath.Join(tmpDir, "dev")
+	regPath := filepath.Join(tmpDir, "lru.json")
+	mountsFile := filepath.Join(tmpDir, "mounts")
+	if err := os.MkdirAll(byIDDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(devDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dev1 := filepath.Join(devDir, "nvme0n2")
+	dev2 := filepath.Join(devDir, "nvme0n3")
+	dev3 := filepath.Join(devDir, "nvme0n4")
+	for _, d := range []string{dev1, dev2, dev3} {
+		if err := os.WriteFile(d, []byte(""), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	diskWarm1 := "cache-disk-public-0001-100"
+	diskWarm2 := "cache-disk-public-0001-200"
+	diskLeftover := "cache-disk-public-0001-300"
+	if err := os.Symlink(dev1, filepath.Join(byIDDir, "google-"+diskWarm1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dev2, filepath.Join(byIDDir, "google-"+diskWarm2)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Warm pool mounts only (active /mnt/shared-cache is unmounted).
+	unmountedActiveContent := strings.Join([]string{
+		"/dev/nvme0n1p1 / ext4 rw,relatime 0 0",
+		fmt.Sprintf("%s %s/%s ext4 rw,noatime 0 0", dev1, DefaultSharedCachePoolDir, diskWarm1),
+		fmt.Sprintf("%s %s/%s ext4 rw,noatime 0 0", dev2, DefaultSharedCachePoolDir, diskWarm2),
+	}, "\n") + "\n"
+	if err := os.WriteFile(mountsFile, []byte(unmountedActiveContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Unix()
+	if err := savePoolRegistry(regPath, map[string]poolDiskEntry{
+		diskWarm1: {DiskName: diskWarm1, Status: "SUCCESS", Timestamp: now - 50, MountedAt: now - 100},
+		diskWarm2: {DiskName: diskWarm2, Status: "SUCCESS", Timestamp: now - 10, MountedAt: now - 80},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicit -disk-name always wins, even for a warm pool disk.
+	if got, err := selectCleanupTargetDisk(mountsFile, byIDDir, regPath, diskWarm1); err != nil || got != diskWarm1 {
+		t.Errorf("selectCleanupTargetDisk(explicit) = (%q, %v), want (%q, nil)", got, err, diskWarm1)
+	}
+
+	// Explicit -disk-name rejects invalid or non-cache disk names.
+	for _, badName := range []string{"networked-disk", "../shared-cache"} {
+		if _, err := selectCleanupTargetDisk(mountsFile, byIDDir, regPath, badName); err == nil || errors.Is(err, errNoCleanupTargetDisk) {
+			t.Errorf("selectCleanupTargetDisk(%q) error = %v, want validation error", badName, err)
+		}
+	}
+
+	// With /mnt/shared-cache unmounted and only healthy warm pool disks attached, returns errNoCleanupTargetDisk.
+	if got, err := selectCleanupTargetDisk(mountsFile, byIDDir, regPath, ""); !errors.Is(err, errNoCleanupTargetDisk) {
+		t.Errorf("selectCleanupTargetDisk(only warm pool disks) = (%q, %v), want errNoCleanupTargetDisk", got, err)
+	}
+
+	// Missing byIDDir when /mnt/shared-cache is unmounted also returns errNoCleanupTargetDisk.
+	missingByID := filepath.Join(tmpDir, "missing-by-id")
+	if got, err := selectCleanupTargetDisk(mountsFile, missingByID, regPath, ""); !errors.Is(err, errNoCleanupTargetDisk) {
+		t.Errorf("selectCleanupTargetDisk(unmounted, missing by-id) = (%q, %v), want errNoCleanupTargetDisk", got, err)
+	}
+
+	// Missing mountsFile returns a fatal error rather than errNoCleanupTargetDisk.
+	missingMounts := filepath.Join(tmpDir, "missing-mounts")
+	if _, err := selectCleanupTargetDisk(missingMounts, byIDDir, regPath, ""); err == nil || errors.Is(err, errNoCleanupTargetDisk) {
+		t.Errorf("selectCleanupTargetDisk(missing mountsFile) error = %v, want non-sentinel error", err)
+	}
+
+	// Attach an untracked leftover disk; default cleanup selects only the leftover disk.
+	if err := os.Symlink(dev3, filepath.Join(byIDDir, "google-"+diskLeftover)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := selectCleanupTargetDisk(mountsFile, byIDDir, regPath, ""); err != nil || got != diskLeftover {
+		t.Errorf("selectCleanupTargetDisk(with leftover) = (%q, %v), want (%q, nil)", got, err, diskLeftover)
+	}
+
+	// A SUPERSEDED entry (Timestamp == 0) is not considered a healthy warm pool disk and is eligible for cleanup.
+	if err := os.Remove(filepath.Join(byIDDir, "google-"+diskLeftover)); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePoolRegistry(regPath, map[string]poolDiskEntry{
+		diskWarm1: {DiskName: diskWarm1, Status: "SUPERSEDED", Timestamp: 0, MountedAt: now - 100},
+		diskWarm2: {DiskName: diskWarm2, Status: "SUCCESS", Timestamp: now - 10, MountedAt: now - 80},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := selectCleanupTargetDisk(mountsFile, byIDDir, regPath, ""); err != nil || got != diskWarm1 {
+		t.Errorf("selectCleanupTargetDisk(superseded disk) = (%q, %v), want (%q, nil)", got, err, diskWarm1)
+	}
+	if err := savePoolRegistry(regPath, map[string]poolDiskEntry{
+		diskWarm1: {DiskName: diskWarm1, Status: "SUCCESS", Timestamp: now - 50, MountedAt: now - 100},
+		diskWarm2: {DiskName: diskWarm2, Status: "SUCCESS", Timestamp: now - 10, MountedAt: now - 80},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// If diskWarm2 is currently mounted at /mnt/shared-cache (e.g., failed sticky-reuse build),
+	// default cleanup targets diskWarm2 even though it has a prior SUCCESS entry in the registry.
+	mountedActiveContent := unmountedActiveContent + fmt.Sprintf("%s %s ext4 rw,noatime 0 0\n", dev2, DefaultSharedCacheMountPoint)
+	if err := os.WriteFile(mountsFile, []byte(mountedActiveContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := selectCleanupTargetDisk(mountsFile, byIDDir, regPath, ""); err != nil || got != diskWarm2 {
+		t.Errorf("selectCleanupTargetDisk(mounted active warm disk) = (%q, %v), want (%q, nil)", got, err, diskWarm2)
+	}
+	if _, err := selectCleanupTargetDisk(mountsFile, missingByID, regPath, ""); err == nil || errors.Is(err, errNoCleanupTargetDisk) {
+		t.Errorf("selectCleanupTargetDisk(mounted active disk, missing by-id) error = %v, want non-sentinel error", err)
 	}
 }

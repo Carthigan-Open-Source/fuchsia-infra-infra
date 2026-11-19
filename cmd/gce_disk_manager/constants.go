@@ -52,6 +52,14 @@ const (
 	// DefaultSharedCacheMountPoint defines the standard mount point for shared cache disks.
 	DefaultSharedCacheMountPoint = "/mnt/shared-cache"
 
+	// DefaultSharedCachePoolDir defines the base directory where persistent pool mounts
+	// for warm attached cache disks are maintained in the host kernel namespace.
+	DefaultSharedCachePoolDir = "/mnt/shared-cache-pool"
+
+	// DefaultProcMountsPath defines the PID 1 mount table path inspected to match
+	// mount_disk's nsenter -t 1 -m namespace rather than the child service namespace.
+	DefaultProcMountsPath = "/proc/1/mounts"
+
 	// DefaultLRURegistryPath defines the local filesystem path where the
 	// multi-disk pool registry and LRU access records are stored.
 	DefaultLRURegistryPath = "/var/tmp/shared_cache_lru.json"

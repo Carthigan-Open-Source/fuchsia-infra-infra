@@ -79,12 +79,15 @@ func (c *createCacheEntryRun) main(ctx context.Context) error {
 		logging.Warningf(ctx, "Skipping create-cache-entry: VM instance %q is not a postsubmit (CI) machine", vmDetails.InstanceName)
 		return nil
 	}
-	diskName, err := getCurrentDiskName()
+	diskName, err := getMountedCacheDiskName(DefaultProcMountsPath, "/dev/disk/by-id", DefaultSharedCacheMountPoint)
 	if err != nil {
-		return fmt.Errorf("unable to get current disk name: %w", err)
+		return fmt.Errorf("unable to get mounted cache disk name: %w", err)
+	}
+	if diskName == "" {
+		return fmt.Errorf("no cache disk mounted at %s", DefaultSharedCacheMountPoint)
 	}
 	syncFileSystem(ctx)
-	if err := unmountCache(ctx); err != nil {
+	if err := unmountCacheDisk(ctx, diskName); err != nil {
 		return fmt.Errorf("failed to unmount cache: %w", err)
 	}
 	if err := detachDisk(ctx, *vmDetails, diskName); err != nil {

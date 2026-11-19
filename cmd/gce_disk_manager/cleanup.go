@@ -6,8 +6,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/maruel/subcommands"
 	"go.chromium.org/luci/common/logging"
@@ -35,7 +38,7 @@ type cleanupRun struct {
 
 func (c *cleanupRun) Init() {
 	c.Flags.Var(&c.logLevel, "log-level", "Logging level. Can be debug, info, warning, or error.")
-	c.Flags.StringVar(&c.diskName, "disk-name", "", "Specific cache disk name to detach and delete. Optional, defaults to the mounted or newest attached cache disk.")
+	c.Flags.StringVar(&c.diskName, "disk-name", "", "Specific cache disk name to detach and delete. Optional, defaults to the mounted or newest leftover cache disk.")
 }
 
 func (c *cleanupRun) Run(a subcommands.Application, args []string, env subcommands.Env) int {
@@ -50,30 +53,25 @@ func (c *cleanupRun) Run(a subcommands.Application, args []string, env subcomman
 	return 0
 }
 
-func (c *cleanupRun) main(ctx context.Context) error {
-	mountedDisk := getMountedCacheDiskName("/proc/mounts", "/dev/disk/by-id", "/mnt/shared-cache")
-	diskName := c.diskName
+var errNoCleanupTargetDisk = errors.New("no active or leftover cache disk attached")
 
-	if diskName == "" {
-		if mountedDisk != "" {
-			diskName = mountedDisk
-		} else {
-			var diskErr error
-			diskName, diskErr = getCurrentDiskName()
-			if diskErr != nil {
-				if os.IsNotExist(diskErr) {
-					logging.Infof(ctx, "No active cache disk attached to the VM. Nothing to clean up.")
-					return nil
-				}
-				return fmt.Errorf("unable to get disk name: %w", diskErr)
-			}
+func (c *cleanupRun) main(ctx context.Context) error {
+	diskName, err := selectCleanupTargetDisk(DefaultProcMountsPath, "/dev/disk/by-id", DefaultLRURegistryPath, c.diskName)
+	if err != nil {
+		if errors.Is(err, errNoCleanupTargetDisk) {
+			logging.Infof(ctx, "No active or leftover cache disk attached to the VM. Nothing to clean up.")
+			return nil
 		}
-		if err := unmountCache(ctx); err != nil {
-			logging.Errorf(ctx, "Failed to unmount the disk: %v.", err)
-		}
-	} else if mountedDisk == diskName {
-		if err := unmountCache(ctx); err != nil {
-			logging.Errorf(ctx, "Failed to unmount the disk %s: %v.", diskName, err)
+		return fmt.Errorf("unable to get disk name: %w", err)
+	}
+
+	mounted, err := isCacheDiskMounted(DefaultProcMountsPath, "/dev/disk/by-id", diskName)
+	if err != nil {
+		return fmt.Errorf("unable to check mount state for disk %s: %w", diskName, err)
+	}
+	if mounted {
+		if err := unmountCacheDisk(ctx, diskName); err != nil {
+			return fmt.Errorf("unable to unmount disk %s before detachment: %w", diskName, err)
 		}
 	}
 
@@ -91,4 +89,55 @@ func (c *cleanupRun) main(ctx context.Context) error {
 
 	logging.Infof(ctx, "Disk %s cleaned up successfully.", diskName)
 	return nil
+}
+
+// selectCleanupTargetDisk chooses which cache disk cleanup should tear down:
+//   - If explicitDiskName is provided, it is validated and returned directly.
+//   - Otherwise, if a cache disk is currently mounted at DefaultSharedCacheMountPoint
+//     ("/mnt/shared-cache"), that active disk is returned (even if previously recorded
+//     in the pool registry, e.g., when cleaning up a failed sticky-reuse build).
+//   - Otherwise, /dev/disk/by-id is scanned from newest to oldest, skipping warm pool
+//     disks tracked as clean ("SUCCESS" with Timestamp > 0) in registryPath so default
+//     cleanup does not delete healthy preserved pool disks.
+func selectCleanupTargetDisk(mountsFile, byIDDir, registryPath, explicitDiskName string) (string, error) {
+	if explicitDiskName != "" {
+		if err := validateCacheDiskName(explicitDiskName); err != nil {
+			return "", err
+		}
+		return explicitDiskName, nil
+	}
+
+	mountedDisk, err := getMountedCacheDiskName(mountsFile, byIDDir, DefaultSharedCacheMountPoint)
+	if err != nil {
+		return "", err
+	}
+	if mountedDisk != "" {
+		return mountedDisk, nil
+	}
+
+	files, err := os.ReadDir(byIDDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", errNoCleanupTargetDisk
+		}
+		return "", fmt.Errorf("unable to read %s: %w", byIDDir, err)
+	}
+	registry, err := loadPoolRegistry(registryPath)
+	if err != nil {
+		return "", fmt.Errorf("load pool registry: %w", err)
+	}
+
+	for _, file := range slices.Backward(files) {
+		name := file.Name()
+		if !strings.HasPrefix(name, "google-cache-disk-") || strings.Contains(name, "-part") {
+			continue
+		}
+		diskName := strings.TrimPrefix(name, "google-")
+		if entry, ok := registry[diskName]; ok && entry.Status == "SUCCESS" && entry.Timestamp > 0 {
+			continue
+		}
+		return diskName, nil
+	}
+
+	return "", errNoCleanupTargetDisk
 }

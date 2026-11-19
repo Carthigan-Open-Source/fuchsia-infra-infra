@@ -18,7 +18,7 @@ func cmdGetMountedDisk() *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "get-mounted-disk [-mount-point <mount-point>] [-by-id-dir <path>] -log-level <log-level>",
 		ShortDesc: "Print the GCE disk name of the cache disk currently mounted.",
-		LongDesc:  "Inspects /proc/mounts and /dev/disk/by-id to find the GCE disk name mounted at mountPoint. Prints the disk name to stdout.",
+		LongDesc:  "Inspects /proc/1/mounts and /dev/disk/by-id to find the GCE disk name mounted at mountPoint. Prints the disk name to stdout.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &getMountedDiskRun{}
 			c.Init()
@@ -48,10 +48,14 @@ func (c *getMountedDiskRun) Run(a subcommands.Application, args []string, env su
 
 	mountsFile := c.mountsFile
 	if mountsFile == "" {
-		mountsFile = "/proc/mounts"
+		mountsFile = DefaultProcMountsPath
 	}
 
-	diskName := getMountedCacheDiskName(mountsFile, c.byIDDir, c.mountPoint)
+	diskName, err := getMountedCacheDiskName(mountsFile, c.byIDDir, c.mountPoint)
+	if err != nil {
+		fmt.Fprintf(a.GetErr(), "%s: %s\n", a.GetName(), err)
+		return 1
+	}
 	if diskName == "" {
 		logging.Infof(ctx, "No cache disk mounted at %s", c.mountPoint)
 		return 1

@@ -1002,13 +1002,127 @@ func TestGetMountedCacheDiskName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := getMountedCacheDiskName(mountsFile, byIDDir, "/mnt/shared-cache")
+	got, err := getMountedCacheDiskName(mountsFile, byIDDir, "/mnt/shared-cache")
+	if err != nil {
+		t.Fatalf("getMountedCacheDiskName() unexpected error: %v", err)
+	}
 	want := "cache-disk-public-0001-222"
 	if got != want {
 		t.Errorf("getMountedCacheDiskName() = %q, want %q", got, want)
 	}
 
-	if unmounted := getMountedCacheDiskName(mountsFile, byIDDir, "/mnt/other"); unmounted != "" {
-		t.Errorf("expected empty string for unmounted path, got %q", unmounted)
+	if unmounted, err := getMountedCacheDiskName(mountsFile, byIDDir, "/mnt/other"); err != nil || unmounted != "" {
+		t.Errorf("getMountedCacheDiskName(unmounted) = (%q, %v), want (\"\", nil)", unmounted, err)
+	}
+
+	if _, err := getMountedCacheDiskName(filepath.Join(tmpDir, "missing-mounts"), byIDDir, "/mnt/shared-cache"); err == nil {
+		t.Errorf("getMountedCacheDiskName(missing mounts file) error = nil, want non-nil error")
+	}
+	if _, err := getMountedCacheDiskName(mountsFile, filepath.Join(tmpDir, "missing-by-id"), "/mnt/shared-cache"); err == nil {
+		t.Errorf("getMountedCacheDiskName(missing by-id dir) error = nil, want non-nil error")
+	}
+}
+
+func TestIsCacheDiskMounted(t *testing.T) {
+	tmpDir := t.TempDir()
+	byIDDir := filepath.Join(tmpDir, "by-id")
+	devDir := filepath.Join(tmpDir, "dev")
+	if err := os.MkdirAll(byIDDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(devDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	devActive := filepath.Join(devDir, "nvme0n2")
+	devPool := filepath.Join(devDir, "nvme0n3")
+	devUnmounted := filepath.Join(devDir, "nvme0n4")
+	for _, d := range []string{devActive, devPool, devUnmounted} {
+		if err := os.WriteFile(d, []byte(""), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	diskActive := "cache-disk-public-0001-111"
+	diskPool := "cache-disk-public-0001-222"
+	diskUnmounted := "cache-disk-public-0001-333"
+	if err := os.Symlink(devActive, filepath.Join(byIDDir, "google-"+diskActive)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(devPool, filepath.Join(byIDDir, "google-"+diskPool)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(devUnmounted, filepath.Join(byIDDir, "google-"+diskUnmounted)); err != nil {
+		t.Fatal(err)
+	}
+
+	mountsFile := filepath.Join(tmpDir, "mounts")
+	mountsContent := strings.Join([]string{
+		"/dev/nvme0n1p1 / ext4 rw,relatime 0 0",
+		fmt.Sprintf("%s %s ext4 rw,noatime 0 0", devActive, DefaultSharedCacheMountPoint),
+		fmt.Sprintf("%s %s/%s ext4 rw,noatime 0 0", devPool, DefaultSharedCachePoolDir, diskPool),
+	}, "\n") + "\n"
+	if err := os.WriteFile(mountsFile, []byte(mountsContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active mount at /mnt/shared-cache is detected.
+	if mounted, err := isCacheDiskMounted(mountsFile, byIDDir, diskActive); err != nil || !mounted {
+		t.Errorf("isCacheDiskMounted(%q) = (%v, %v), want (true, nil)", diskActive, mounted, err)
+	}
+	// Inactive warm pool mount at /mnt/shared-cache-pool/<disk> is detected.
+	if mounted, err := isCacheDiskMounted(mountsFile, byIDDir, diskPool); err != nil || !mounted {
+		t.Errorf("isCacheDiskMounted(%q) = (%v, %v), want (true, nil)", diskPool, mounted, err)
+	}
+	// Attached disk mounted at neither location returns (false, nil).
+	if mounted, err := isCacheDiskMounted(mountsFile, byIDDir, diskUnmounted); err != nil || mounted {
+		t.Errorf("isCacheDiskMounted(%q) = (%v, %v), want (false, nil)", diskUnmounted, mounted, err)
+	}
+	// Empty disk name and empty target mount point return empty/false without error.
+	if mounted, err := isCacheDiskMounted(mountsFile, byIDDir, ""); err != nil || mounted {
+		t.Errorf("isCacheDiskMounted(\"\") = (%v, %v), want (false, nil)", mounted, err)
+	}
+	if dev, err := findMountDevice(mountsFile, ""); err != nil || dev != "" {
+		t.Errorf("findMountDevice(empty) = (%q, %v), want (\"\", nil)", dev, err)
+	}
+	// Invalid or non-cache disk names (including path-traversal, malformed RFC 1035, and >63-char inputs) return an error.
+	tooLongName := "cache-disk-" + strings.Repeat("a", 60)
+	for _, badName := range []string{"../shared-cache", "..", ".", "sub/disk", "boot-disk", "networked-disk", "cache-disk-", "cache-disk--", "cache-disk-foo-", tooLongName} {
+		if mounted, err := isCacheDiskMounted(mountsFile, byIDDir, badName); err == nil || mounted {
+			t.Errorf("isCacheDiskMounted(%q) = (%v, %v), want (false, error)", badName, mounted, err)
+		}
+	}
+	// Missing/unreadable mounts file or by-id dir returns a non-nil error so callers fail safely instead of detaching blindly.
+	missingMounts := filepath.Join(tmpDir, "missing")
+	if _, err := findMountDevice(missingMounts, DefaultSharedCacheMountPoint); err == nil {
+		t.Errorf("findMountDevice(missing file) error = nil, want non-nil error")
+	}
+	if _, err := isCacheDiskMounted(missingMounts, byIDDir, diskActive); err == nil {
+		t.Errorf("isCacheDiskMounted(missing file) error = nil, want non-nil error")
+	}
+	if _, err := isCacheDiskMounted(mountsFile, filepath.Join(tmpDir, "missing-by-id"), diskActive); err == nil {
+		t.Errorf("isCacheDiskMounted(missing by-id dir) error = nil, want non-nil error")
+	}
+}
+
+func TestUnmountCacheDiskArgs(t *testing.T) {
+	for _, badName := range []string{"", "boot-disk", "../shared-cache", "cache-disk--"} {
+		if got, err := unmountCacheDiskArgs(badName); err == nil {
+			t.Errorf("unmountCacheDiskArgs(%q) = (%v, nil), want validation error", badName, got)
+		}
+	}
+
+	got, err := unmountCacheDiskArgs("cache-disk-bot-123")
+	if err != nil {
+		t.Fatalf("unmountCacheDiskArgs(valid) unexpected error: %v", err)
+	}
+	want := []string{
+		"/usr/local/cipd/shared_cache/linux-amd64/mount_disk",
+		"--unmount",
+		"--logtostderr",
+		"--disk_name=cache-disk-bot-123",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("unmountCacheDiskArgs(valid) mismatch (-want +got):\n%s", diff)
 	}
 }

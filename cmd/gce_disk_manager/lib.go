@@ -5,10 +5,12 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -406,23 +408,44 @@ func getNewDiskName(zone, instanceName string) (string, error) {
 	return fmt.Sprintf("cache-disk-%s-%s-%d", prefix, after, time.Now().UnixNano()), nil
 }
 
-// getMountedCacheDiskName inspects /proc/mounts and /dev/disk/by-id
-// to find the GCE disk name of the cache disk currently mounted at mountPoint (e.g. "/mnt/shared-cache").
-// Returns an empty string if mountPoint is not mounted or does not match a google-cache-disk-* device.
-func getMountedCacheDiskName(mountsFile, byIDDir, mountPoint string) string {
-	data, err := os.ReadFile(mountsFile)
-	if err != nil {
-		return ""
+// findMountDevice streams mountsFile (e.g., "/proc/1/mounts") and returns the
+// backing device (fields[0]) for the topmost active mount at targetMountPoint,
+// or "" if targetMountPoint is not mounted. Returns an error if mountsFile
+// cannot be opened or read.
+func findMountDevice(mountsFile, targetMountPoint string) (string, error) {
+	if targetMountPoint == "" {
+		return "", nil
 	}
+	cleanTarget := filepath.Clean(targetMountPoint)
+	f, err := os.Open(mountsFile)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
 	var mountedDev string
-	for _, line := range strings.Split(string(data), "\n") {
+	reader := bufio.NewReader(f)
+	for {
+		line, err := reader.ReadString('\n')
 		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[1] == mountPoint {
+		if len(fields) >= 2 && filepath.Clean(fields[1]) == cleanTarget {
 			mountedDev = fields[0]
 		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return mountedDev, nil
+			}
+			return "", err
+		}
 	}
+}
+
+// resolveCacheDiskFromDevice maps a mounted block device path (e.g., "/dev/nvme0n2")
+// back to its GCE cache disk name ("cache-disk-...") via symlinks in byIDDir.
+// Returns ("", nil) if mountedDev is empty or does not match a google-cache-disk-* symlink.
+func resolveCacheDiskFromDevice(byIDDir, mountedDev string) (string, error) {
 	if mountedDev == "" {
-		return ""
+		return "", nil
 	}
 	realMountedDev, err := filepath.EvalSymlinks(mountedDev)
 	if err != nil {
@@ -431,7 +454,7 @@ func getMountedCacheDiskName(mountsFile, byIDDir, mountPoint string) string {
 
 	files, err := os.ReadDir(byIDDir)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read %s: %w", byIDDir, err)
 	}
 	for _, file := range files {
 		name := file.Name()
@@ -443,40 +466,91 @@ func getMountedCacheDiskName(mountsFile, byIDDir, mountPoint string) string {
 			continue
 		}
 		if target == realMountedDev {
-			return strings.TrimPrefix(name, "google-")
+			return strings.TrimPrefix(name, "google-"), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
-// getCurrentDiskName dynamically discovers the name of the cache disk
-// attached to the current VM by first checking which disk is mounted at
-// /mnt/shared-cache and falling back to inspecting /dev/disk/by-id/.
-// This avoids needing the GCE 'compute.instances.get' IAM permission.
-func getCurrentDiskName() (string, error) {
-	if mounted := getMountedCacheDiskName("/proc/mounts", "/dev/disk/by-id", "/mnt/shared-cache"); mounted != "" {
-		return mounted, nil
-	}
-
-	files, err := os.ReadDir("/dev/disk/by-id")
+// getMountedCacheDiskName inspects mountsFile (e.g., "/proc/1/mounts") and byIDDir
+// to find the GCE disk name of the cache disk currently mounted at mountPoint (e.g., "/mnt/shared-cache").
+// Returns ("", nil) if mountPoint is not mounted or does not match a google-cache-disk-* device,
+// or a non-nil error if mountsFile or byIDDir cannot be read.
+func getMountedCacheDiskName(mountsFile, byIDDir, mountPoint string) (string, error) {
+	mountedDev, err := findMountDevice(mountsFile, mountPoint)
 	if err != nil {
-		return "", fmt.Errorf("unable to read /dev/disk/by-id: %w", err)
+		return "", fmt.Errorf("inspect %s: %w", mountsFile, err)
 	}
+	if mountedDev == "" {
+		return "", nil
+	}
+	return resolveCacheDiskFromDevice(byIDDir, mountedDev)
+}
 
-	// os.ReadDir's output is guaranteed to be sorted alphabetically by filename.
-	// Since cache disk names share the same bot prefix and end with a unix-nano
-	// timestamp, iterating backwards selects the newest (most recently created) disk.
-	for _, file := range slices.Backward(files) {
-		name := file.Name()
-		if strings.HasPrefix(name, "google-cache-disk-") && !strings.Contains(name, "-part") {
-			// Strip the "google-" prefix to get the actual GCE disk name
-			diskName := strings.TrimPrefix(name, "google-")
-			return diskName, nil
+const maxGCEDiskNameLen = 63
+
+var validCacheDiskNameRe = regexp.MustCompile(`^cache-disk-[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+func validateCacheDiskName(diskName string) error {
+	if len(diskName) > maxGCEDiskNameLen || !validCacheDiskNameRe.MatchString(diskName) {
+		return fmt.Errorf("invalid cache disk name %q (must match %s and be at most %d chars)", diskName, validCacheDiskNameRe.String(), maxGCEDiskNameLen)
+	}
+	return nil
+}
+
+// isCacheDiskMounted reports whether diskName is currently mounted either at
+// DefaultSharedCacheMountPoint ("/mnt/shared-cache") or at its persistent pool
+// directory ("/mnt/shared-cache-pool/<diskName>") using a single pass over mountsFile.
+func isCacheDiskMounted(mountsFile, byIDDir, diskName string) (bool, error) {
+	if diskName == "" {
+		return false, nil
+	}
+	if err := validateCacheDiskName(diskName); err != nil {
+		return false, err
+	}
+	poolTarget := filepath.Clean(filepath.Join(DefaultSharedCachePoolDir, diskName))
+	activeTarget := filepath.Clean(DefaultSharedCacheMountPoint)
+
+	f, err := os.Open(mountsFile)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", mountsFile, err)
+	}
+	defer f.Close()
+
+	var poolMounted bool
+	var activeDev string
+	reader := bufio.NewReader(f)
+	for {
+		line, err := reader.ReadString('\n')
+		fields := strings.Fields(line)
+		if len(fields) >= 2 {
+			mp := filepath.Clean(fields[1])
+			if mp == poolTarget {
+				poolMounted = true
+			}
+			if mp == activeTarget {
+				activeDev = fields[0]
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return false, fmt.Errorf("inspect %s: %w", mountsFile, err)
 		}
 	}
 
-	// If no cache disk is found in the local devices, return os.ErrNotExist
-	return "", os.ErrNotExist
+	if poolMounted {
+		return true, nil
+	}
+	if activeDev == "" {
+		return false, nil
+	}
+	activeDisk, err := resolveCacheDiskFromDevice(byIDDir, activeDev)
+	if err != nil {
+		return false, err
+	}
+	return activeDisk == diskName, nil
 }
 
 // createBlankDisk creates a blank zonal disk with the given disk name.
@@ -720,8 +794,24 @@ func mountExistingCacheEntry(ctx context.Context, diskName string) error {
 	return nil
 }
 
-func unmountCache(ctx context.Context) error {
-	cmd := exec.Command("sudo", "/usr/local/cipd/shared_cache/linux-amd64/mount_disk", "--unmount", "--logtostderr")
+func unmountCacheDiskArgs(diskName string) ([]string, error) {
+	if err := validateCacheDiskName(diskName); err != nil {
+		return nil, err
+	}
+	return []string{
+		"/usr/local/cipd/shared_cache/linux-amd64/mount_disk",
+		"--unmount",
+		"--logtostderr",
+		fmt.Sprintf("--disk_name=%s", diskName),
+	}, nil
+}
+
+func unmountCacheDisk(ctx context.Context, diskName string) error {
+	args, err := unmountCacheDiskArgs(diskName)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "sudo", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("unmount disk: %w\n%s", err, filterCmdOutput(out))

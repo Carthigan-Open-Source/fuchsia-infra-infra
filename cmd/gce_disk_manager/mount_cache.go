@@ -137,13 +137,20 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	} else {
 		logging.Infof(ctx, "Preparing for a clean build for builder: %s on disk %s.", c.builderName, cleanDiskName)
 	}
+	var diskCreated, diskAttached bool
 	if _, err := createBlankDisk(ctx, *vmDetails, cleanDiskName); err != nil {
 		return fmt.Errorf("failed to create a blank disk: %w", err)
 	}
+	diskCreated = true
 	if err := attachDisk(ctx, *vmDetails, cleanDiskName); err != nil {
+		logging.Warningf(ctx, "Failed to attach clean cache disk %s: %v. Cleaning up...", cleanDiskName, err)
+		cleanupFailedMountDisk(ctx, *vmDetails, cleanDiskName, diskCreated, diskAttached)
 		return err
 	}
+	diskAttached = true
 	if err := mountCleanCache(ctx, cleanDiskName); err != nil {
+		logging.Warningf(ctx, "Failed to mount clean cache disk %s: %v. Cleaning up...", cleanDiskName, err)
+		cleanupFailedMountDisk(ctx, *vmDetails, cleanDiskName, diskCreated, diskAttached)
 		return err
 	}
 
@@ -209,16 +216,7 @@ func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDe
 
 			lastMountErr = mountErr
 			logging.Warningf(ctx, "Failed to mount cache entry from snapshot %s onto disk %s: %v. Cleaning up...", snapshotName, diskName, mountErr)
-			if diskAttached {
-				if err := detachDisk(ctx, *vmDetails, diskName); err != nil {
-					logging.Warningf(ctx, "Cleanup: detach disk %s: %v", diskName, err)
-				}
-			}
-			if diskCreated {
-				if err := deleteDisk(ctx, *vmDetails, diskName); err != nil {
-					logging.Warningf(ctx, "Cleanup: delete disk %s: %v", diskName, err)
-				}
-			}
+			cleanupFailedMountDisk(ctx, *vmDetails, diskName, diskCreated, diskAttached)
 		}
 
 		if genIdx+1 < maxGenerations {
@@ -228,4 +226,33 @@ func (c *mountCacheRun) tryMountGenerations(ctx context.Context, vmDetails *VMDe
 	}
 
 	return false, lastMountErr
+}
+
+func cleanupFailedMountDisk(ctx context.Context, vmDetails VMDetails, diskName string, diskCreated, diskAttached bool) {
+	canDelete := !diskAttached
+	if diskAttached {
+		canDetach := true
+		mounted, err := isCacheDiskMounted(DefaultProcMountsPath, "/dev/disk/by-id", diskName)
+		if err != nil {
+			logging.Warningf(ctx, "Cleanup: check mount state for disk %s: %v", diskName, err)
+			canDetach = false
+		} else if mounted {
+			if err := unmountCacheDisk(ctx, diskName); err != nil {
+				logging.Warningf(ctx, "Cleanup: unmount disk %s: %v", diskName, err)
+				canDetach = false
+			}
+		}
+		if canDetach {
+			if err := detachDisk(ctx, vmDetails, diskName); err != nil {
+				logging.Warningf(ctx, "Cleanup: detach disk %s: %v", diskName, err)
+			} else {
+				canDelete = true
+			}
+		}
+	}
+	if diskCreated && canDelete {
+		if err := deleteDisk(ctx, vmDetails, diskName); err != nil {
+			logging.Warningf(ctx, "Cleanup: delete disk %s: %v", diskName, err)
+		}
+	}
 }
