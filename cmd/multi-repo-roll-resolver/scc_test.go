@@ -77,6 +77,16 @@ func TestTarjan(t *testing.T) {
 			},
 			want: [][]int{{1}},
 		},
+		{
+			name: "deterministic child traversal order",
+			graph: map[int]map[int]struct{}{
+				1: {4: {}, 2: {}, 3: {}},
+				2: {},
+				3: {},
+				4: {},
+			},
+			want: [][]int{{2}, {3}, {4}, {1}},
+		},
 	}
 
 	for _, tc := range tests {

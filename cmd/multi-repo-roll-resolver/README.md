@@ -14,6 +14,11 @@ Where each `<oldcommit>` is the currently pinned version of the corresponding
 repository and `<newcommit>` is the commit to which each repository should be
 rolled.
 
+If `-dest-repo <remote>,<revision>` (and optional `-dest-branch <branch>`) is
+set, `Depends-on` footers targeting the destination repository are also checked
+against `<revision>` so commits are held back until their destination-repo
+dependencies have landed.
+
 If `-error-output <file>` is set, the tool also writes a human-readable error
 message if any unmerged CL has been blocking already-landed commits from
 rolling for more than 30 minutes (typically the unsubmitted half of a pair of

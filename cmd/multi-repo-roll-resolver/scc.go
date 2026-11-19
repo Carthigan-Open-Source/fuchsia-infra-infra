@@ -37,7 +37,7 @@ func stronglyConnectedComponents[T cmp.Ordered](graph map[T]map[T]struct{}) [][]
 
 		stack = append(stack, node)
 
-		for child := range graph[node] {
+		for _, child := range slices.Sorted(maps.Keys(graph[node])) {
 			if _, ok := indices[child]; !ok {
 				strongConnect(child)
 				lowLinks[node] = min(lowLinks[node], lowLinks[child])

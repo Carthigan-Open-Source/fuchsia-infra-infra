@@ -35,22 +35,51 @@ type depChange struct {
 	status  gerritpb.ChangeStatus
 }
 
+type destRepo struct {
+	remote *url.URL
+	rev    string
+	branch string
+}
+
+type repoBranchKey struct {
+	host    string
+	project string
+	branch  string
+}
+
 // resolve determines the sequence of commit batches that can be safely rolled
 // across repos on the given branch without violating `Depends-on` relationships
 // between CLs.
 //
 // It returns:
 //   - The ordered list of rollable commit batches (each mapping remote URL to
-//     commits in chronological order), truncated before the first batch with an
-//     unsatisfied dependency.
+//     commits in chronological order), omitting any batch with an unsatisfied
+//     direct or transitive dependency.
 //   - A human-readable error message if any unmerged CL has been blocking
 //     already-landed commits from rolling for longer than maxBlockedDuration
 //     (relative to now), or an empty string otherwise.
 //   - An error if querying Gitiles or Gerrit fails.
-func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gitilesClient gitilesClient, gerritClient gerritClient) (outputFormat, string, error) {
-	oldRevisions := make(map[string]string)
+func resolve(ctx context.Context, repos []repo, branch string, dest *destRepo, now time.Time, gitilesClient gitilesClient, gerritClient gerritClient) (outputFormat, string, error) {
+	branch = strings.TrimPrefix(branch, "refs/heads/")
+	destBranch := branch
+	if dest != nil && dest.branch != "" {
+		destBranch = strings.TrimPrefix(dest.branch, "refs/heads/")
+	}
+
+	oldRevisions := make(map[repoBranchKey]string)
 	for _, repo := range repos {
-		oldRevisions[repo.remote.String()] = repo.oldRev
+		oldRevisions[repoBranchKey{
+			host:    repo.remote.Host,
+			project: strings.Trim(repo.remote.Path, "/"),
+			branch:  branch,
+		}] = repo.oldRev
+	}
+	if dest != nil {
+		oldRevisions[repoBranchKey{
+			host:    dest.remote.Host,
+			project: strings.Trim(dest.remote.Path, "/"),
+			branch:  destBranch,
+		}] = dest.rev
 	}
 
 	// Mapping from each CL's change-id to change-ids of CLs that it depends on:
@@ -104,25 +133,47 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 				continue
 			}
 			gerritHost := strings.Replace(gitilesHost, ".", "-review.", 1)
+			branchQuery := fmt.Sprintf("branch:%q", branch)
+			if dest != nil && dest.remote.Host == gitilesHost && destBranch != branch {
+				branchQuery = fmt.Sprintf("(branch:%q OR branch:%q)", branch, destBranch)
+			}
 			query := strings.Join([]string{
 				"change:" + changeID,
-				"branch:" + branch,
+				branchQuery,
 			}, " ")
 			changes, err := gerritClient.SearchChanges(ctx, gerritHost, query)
 			if err != nil {
 				return err
 			}
 
-			// Skip changes that are in repos not rolled by this roller.
+			// Skip changes that are in repos not rolled by this roller (and not
+			// in the destination repo).
 			changes = slices.DeleteFunc(changes, func(c *gerritpb.ChangeInfo) bool {
-				for _, repo := range repos {
-					if repo.remote.Host == gitilesHost &&
-						strings.TrimPrefix(repo.remote.Path, "/") == c.Project {
-						return false
-					}
-				}
-				return true
+				_, ok := oldRevisions[repoBranchKey{
+					host:    gitilesHost,
+					project: c.Project,
+					branch:  strings.TrimPrefix(c.Branch, "refs/heads/"),
+				}]
+				return !ok
 			})
+			if len(changes) > 1 {
+				if slices.ContainsFunc(changes, func(c *gerritpb.ChangeInfo) bool {
+					return c.Status != gerritpb.ChangeStatus_ABANDONED
+				}) {
+					changes = slices.DeleteFunc(changes, func(c *gerritpb.ChangeInfo) bool {
+						return c.Status == gerritpb.ChangeStatus_ABANDONED
+					})
+				} else {
+					// If every matching change is ABANDONED, select the newest
+					// deterministically so the dependent commit is held back and
+					// reported via blockedError rather than aborting the entire
+					// resolver.
+					latest := slices.MaxFunc(changes, func(a, b *gerritpb.ChangeInfo) int {
+						return cmp.Compare(a.Number, b.Number)
+					})
+					changes = []*gerritpb.ChangeInfo{latest}
+				}
+			}
 
 			// This shouldn't happen, but if it does we shouldn't abort the
 			// roller.
@@ -156,7 +207,14 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 			}
 
 			if cl.Status == gerritpb.ChangeStatus_MERGED {
-				oldRev := oldRevisions[remote.String()]
+				oldRev := oldRevisions[repoBranchKey{
+					host:    gitilesHost,
+					project: cl.Project,
+					branch:  strings.TrimPrefix(cl.Branch, "refs/heads/"),
+				}]
+				if cl.CurrentRevision == oldRev {
+					continue
+				}
 				log, err := gitilesClient.Log(ctx, remote, oldRev, cl.CurrentRevision)
 				if err != nil {
 					return err
@@ -201,6 +259,9 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 	commits := make(map[string]*git.Commit)
 	logs := make([][]*git.Commit, len(repos))
 	for i, repo := range repos {
+		if repo.oldRev == repo.newRev {
+			continue
+		}
 		log, err := gitilesClient.Log(ctx, repo.remote, repo.oldRev, repo.newRev)
 		if err != nil {
 			return nil, "", err
@@ -210,7 +271,7 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 		logs[i] = log
 		for j, commit := range log {
 			commits[commit.Id] = commit
-			commitRemotes[commit.Id] = repo.remote.String()
+			commitRemotes[commit.Id] = repo.outputRemote()
 			commitIndices[commit.Id] = j
 			if j == 0 {
 				depsGraph[commit.Id] = nil
@@ -244,7 +305,8 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 	// Make an empty list to ensure JSON output is always a list, not null.
 	var out = make(outputFormat, 0)
 
-	for i, group := range groupedCommits {
+	blocked := make(map[string]bool)
+	for _, group := range groupedCommits {
 		canRoll := true
 		for _, rev := range group {
 			// Found a revision that isn't ready to be rolled yet - either the
@@ -253,10 +315,21 @@ func resolve(ctx context.Context, repos []repo, branch string, now time.Time, gi
 				canRoll = false
 				break
 			}
+			for dep := range depsGraph[rev] {
+				if blocked[dep] {
+					canRoll = false
+					break
+				}
+			}
+			if !canRoll {
+				break
+			}
 		}
 		if !canRoll {
-			groupedCommits = groupedCommits[:i]
-			break
+			for _, rev := range group {
+				blocked[rev] = true
+			}
+			continue
 		}
 
 		// Sort commits in chronological order within each group. It doesn't
@@ -381,7 +454,11 @@ func blockedError(
 			// landed.
 			ts := commit.GetCommitter().GetTime()
 			if ts != nil && now.Sub(ts.AsTime()) > maxBlockedDuration {
-				blockedRemotes[commitRemotes[dependent]] = true
+				remote := commitRemotes[dependent]
+				if u, err := parseRemoteURL(remote); err == nil {
+					remote = u.String()
+				}
+				blockedRemotes[remote] = true
 				if !seen[dep] {
 					seen[dep] = true
 					overdue = append(overdue, cl)
@@ -403,12 +480,12 @@ func blockedError(
 	for _, remote := range slices.Sorted(maps.Keys(blockedRemotes)) {
 		name := remote
 		if u, err := url.Parse(remote); err == nil {
-			name = strings.TrimPrefix(u.Path, "/")
+			name = strings.Trim(u.Path, "/")
 		}
 		repoLinks = append(repoLinks, fmt.Sprintf("[%s](%s)", name, remote))
 	}
 	return fmt.Sprintf(
-		"Rolls of %s have been blocked for over %dm by unlanded circular dependencies: %s. "+
+		"Rolls of %s have been blocked for over %dm by unlanded dependencies: %s. "+
 			"Land them, or if they can't land, revert the landed commits "+
 			"that depend on them.",
 		strings.Join(repoLinks, ", "),

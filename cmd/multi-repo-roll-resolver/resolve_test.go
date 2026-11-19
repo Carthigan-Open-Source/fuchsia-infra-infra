@@ -8,7 +8,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,10 +36,15 @@ func remoteURL(name string) *url.URL {
 
 type commit struct {
 	hash string
-	deps []string
+	// changeID overrides the default Change-Id ("I" + hash) in fakeGerritClient.
+	changeID string
+	branch   string
+	deps     []string
 	// open indicates that the commit corresponds to a CL that has not yet been
 	// submitted.
 	open bool
+	// abandoned indicates that the commit corresponds to an abandoned CL.
+	abandoned bool
 	// revertOf is the hash of the commit that this commit reverts, if any.
 	revertOf string
 }
@@ -76,6 +83,8 @@ func TestResolve(t *testing.T) {
 		// by repository remote.
 		commits map[string][]commit
 		repos   []repo
+		branch  string
+		dest    *destRepo
 		want    []map[string][]string
 	}{
 		{
@@ -299,14 +308,213 @@ func TestResolve(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "dest repo dep already merged at dest rev",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012", deps: []string{"dest_head"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_old"},
+					commit{hash: "dest_head"},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+		},
+		{
+			name: "dest repo dep already merged before dest rev",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012", deps: []string{"dest_older"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_older"},
+					commit{hash: "dest_head"},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+		},
+		{
+			name: "abandoned duplicate change ID ignored in favor of merged change",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012", deps: []string{"shared"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_old"},
+					commit{hash: "dest_head", changeID: "shared"},
+					commit{hash: "dest_abandoned", changeID: "shared", abandoned: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+		},
+		{
+			name: "change with same Change-Id on different branch of dest repo ignored",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012", deps: []string{"other_branch"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "other_branch", branch: "releases/f1", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+				branch: "main",
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+		},
+		{
+			name: "change with same Change-Id on mismatched branch ignored client-side when dest branch differs",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1", branch: "upstream"},
+					commit{hash: "012", branch: "upstream", deps: []string{"dest_wrong_branch", "rolled_wrong_branch"}},
+				},
+				remote("foo"): {
+					commit{hash: "old2", branch: "upstream"},
+					commit{hash: "rolled_wrong_branch", branch: "releases/f1", open: true},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head", branch: "releases/f1"},
+					commit{hash: "dest_wrong_branch", branch: "upstream", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "old2"},
+			},
+			branch: "upstream",
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+				branch: "releases/f1",
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+		},
+		{
+			name: "dest branch differs from source branch holds back open dest CL",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1", branch: "upstream"},
+					commit{hash: "012", branch: "upstream"},
+					commit{hash: "123", branch: "upstream", deps: []string{"dest_open"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head", branch: "releases/f1"},
+					commit{hash: "dest_open", branch: "releases/f1", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+			},
+			branch: "refs/heads/upstream",
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+				branch: "refs/heads/releases/f1",
+			},
+			want: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+		},
+		{
+			name: "regex source branch quoted cleanly with dest branch",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1", branch: `refs/tags/curl-\d+_\d+_0`},
+					commit{hash: "012", branch: `refs/tags/curl-\d+_\d+_0`, deps: []string{"dest_open"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head", branch: "main"},
+					commit{hash: "dest_open", branch: "main", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+			},
+			branch: `refs/tags/curl-\d+_\d+_0`,
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+				branch: "main",
+			},
+			want: nil,
+		},
+		{
+			name: "same repo different dest branch does not overwrite source oldRev",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1", branch: "upstream"},
+					commit{hash: "012", branch: "upstream", deps: []string{"123"}},
+					commit{hash: "123", branch: "upstream"},
+					commit{hash: "dest_head", branch: "main"},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "012"},
+			},
+			branch: "upstream",
+			dest: &destRepo{
+				remote: remoteURL("bar"),
+				rev:    "dest_head",
+				branch: "main",
+			},
+			want: nil,
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			branch := tc.branch
+			if branch == "" {
+				branch = "main"
+			}
 			gotCommits, gotBlockedErr, err := resolve(
 				t.Context(),
 				tc.repos,
-				"main",
+				branch,
+				tc.dest,
 				fakeCommitTime(0),
 				&fakeGitilesClient{commits: tc.commits},
 				&fakeGerritClient{commits: tc.commits})
@@ -362,6 +570,7 @@ func TestResolveMissingCommitInfo(t *testing.T) {
 			t.Context(),
 			repos,
 			"main",
+			nil,
 			fakeCommitTime(0),
 			&fakeGitilesClient{commits: commits},
 			&fakeGerritClient{commits: commits, omitCommitInfo: true})
@@ -392,6 +601,7 @@ func TestResolveMissingCommitInfo(t *testing.T) {
 				{remote: remoteURL("bar"), oldRev: "old2", newRev: "old2"},
 			},
 			"main",
+			nil,
 			fakeCommitTime(0),
 			&fakeGitilesClient{commits: commits},
 			&fakeGerritClient{commits: commits, omitCommitInfo: true})
@@ -408,6 +618,7 @@ func TestResolveBlocked(t *testing.T) {
 		name      string
 		commits   map[string][]commit
 		repos     []repo
+		dest      *destRepo
 		now       time.Time
 		wantRolls []map[string][]string
 		wantError string
@@ -436,6 +647,7 @@ func TestResolveBlocked(t *testing.T) {
 			now: fakeCommitTime(2).Add(10 * time.Minute),
 			wantRolls: []map[string][]string{
 				{remote("bar"): {"012"}},
+				{remote("foo"): {"abc"}},
 			},
 			wantError: "",
 		},
@@ -463,9 +675,10 @@ func TestResolveBlocked(t *testing.T) {
 			now: fakeCommitTime(2).Add(2 * time.Hour),
 			wantRolls: []map[string][]string{
 				{remote("bar"): {"012"}},
+				{remote("foo"): {"abc"}},
 			},
 			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
-				"by unlanded circular dependencies: " +
+				"by unlanded dependencies: " +
 				"[foo/2](https://example-review.googlesource.com/c/foo/+/2). " +
 				"Land them, or if they can't land, revert the landed commits " +
 				"that depend on them.",
@@ -490,8 +703,10 @@ func TestResolveBlocked(t *testing.T) {
 				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
 				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
 			},
-			now:       fakeCommitTime(1).Add(2 * time.Hour),
-			wantRolls: nil,
+			now: fakeCommitTime(1).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("foo"): {"abc"}},
+			},
 			wantError: "",
 		},
 		{
@@ -552,9 +767,10 @@ func TestResolveBlocked(t *testing.T) {
 			now: fakeCommitTime(4).Add(2 * time.Hour),
 			wantRolls: []map[string][]string{
 				{remote("bar"): {"012"}},
+				{remote("foo"): {"abc"}},
 			},
 			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
-				"by unlanded circular dependencies: " +
+				"by unlanded dependencies: " +
 				"[foo/2](https://example-review.googlesource.com/c/foo/+/2). " +
 				"Land them, or if they can't land, revert the landed commits " +
 				"that depend on them.",
@@ -594,8 +810,8 @@ func TestResolveBlocked(t *testing.T) {
 		},
 		{
 			// A blocked commit between the reverted commit and its revert
-			// still blocks the batch containing both of them (and, as
-			// always, every batch after it).
+			// still blocks the batch containing both of them (and any later
+			// commits in the same repo), while unrelated repos can still roll.
 			name: "reverted commit with blocked commit before revert",
 			commits: map[string][]commit{
 				remote("bar"): {
@@ -615,9 +831,304 @@ func TestResolveBlocked(t *testing.T) {
 				{remote: remoteURL("bar"), oldRev: "old1", newRev: sha('b')},
 				{remote: remoteURL("foo"), oldRev: "old2", newRev: "abc"},
 			},
-			now:       fakeCommitTime(2).Add(10 * time.Minute),
-			wantRolls: nil,
+			now: fakeCommitTime(2).Add(10 * time.Minute),
+			wantRolls: []map[string][]string{
+				{remote("foo"): {"abc"}},
+			},
 			wantError: "",
+		},
+		{
+			name: "dest repo dep merged after dest rev (not yet ancestor)",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"dest_newer"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_newer"},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "",
+		},
+		{
+			name: "dest repo dep open under threshold",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"dest_open"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_open", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(10 * time.Minute),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "",
+		},
+		{
+			name: "dest repo dep open over threshold",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"dest_open"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_open", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded dependencies: " +
+				"[dest/1](https://example-review.googlesource.com/c/dest/+/1). " +
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
+		},
+		{
+			name: "dest repo dep abandoned over threshold",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "123", deps: []string{"dest_abandoned"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_abandoned", abandoned: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now:       fakeCommitTime(1).Add(2 * time.Hour),
+			wantRolls: nil,
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded dependencies: " +
+				"[dest/1](https://example-review.googlesource.com/c/dest/+/1). " +
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
+		},
+		{
+			name: "multiple abandoned CLs with same Change-Id select newest deterministically",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"shared_abandoned"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_abandoned_1", changeID: "shared_abandoned", abandoned: true},
+					commit{hash: "dest_abandoned_2", changeID: "shared_abandoned", abandoned: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "123"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"012"}},
+			},
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded dependencies: " +
+				"[dest/2](https://example-review.googlesource.com/c/dest/+/2). " +
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
+		},
+		{
+			name: "reverted commit with open dest repo dep",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: sha('a'), deps: []string{"dest_open"}},
+					commit{hash: sha('b'), revertOf: sha('a')},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_open", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: sha('b')},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {sha('a'), sha('b')}},
+			},
+			wantError: "",
+		},
+		{
+			name: "unblocked commit before open dest repo dep rolls regardless of hash order",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "999"},
+					commit{hash: "111", deps: []string{"000_dest"}},
+					commit{hash: "222"},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "000_dest", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "222"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"999"}},
+			},
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded dependencies: " +
+				"[dest/1](https://example-review.googlesource.com/c/dest/+/1). " +
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
+		},
+		{
+			name: "unblocked commit before post-dest-rev merged dep rolls regardless of hash order",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "999"},
+					commit{hash: "111", deps: []string{"000_dest_newer"}},
+					commit{hash: "222"},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "000_dest_newer"},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "222"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"999"}},
+			},
+			wantError: "",
+		},
+		{
+			name: "transitive dependent across repos held back while unrelated commits roll",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "999"},
+					commit{hash: "111", deps: []string{"000_dest"}},
+				},
+				remote("foo"): {
+					commit{hash: "old2"},
+					commit{hash: "zzz"},
+					commit{hash: "222", deps: []string{"111"}},
+					commit{hash: "333"},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "000_dest", open: true},
+				},
+			},
+			repos: []repo{
+				{remote: remoteURL("bar"), oldRev: "old1", newRev: "111"},
+				{remote: remoteURL("foo"), oldRev: "old2", newRev: "333"},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(10 * time.Minute),
+			wantRolls: []map[string][]string{
+				{remote("bar"): {"999"}},
+				{remote("foo"): {"zzz"}},
+			},
+			wantError: "",
+		},
+		{
+			name: "blocked error canonicalizes rawRemote links while preserving JSON output key",
+			commits: map[string][]commit{
+				remote("bar"): {
+					commit{hash: "old1"},
+					commit{hash: "012"},
+					commit{hash: "123", deps: []string{"dest_open"}},
+				},
+				remote("dest"): {
+					commit{hash: "dest_head"},
+					commit{hash: "dest_open", open: true},
+				},
+			},
+			repos: []repo{
+				{
+					remote:    remoteURL("bar"),
+					rawRemote: "https://example.googlesource.com/a/bar.git/",
+					oldRev:    "old1",
+					newRev:    "123",
+				},
+			},
+			dest: &destRepo{
+				remote: remoteURL("dest"),
+				rev:    "dest_head",
+			},
+			now: fakeCommitTime(2).Add(2 * time.Hour),
+			wantRolls: []map[string][]string{
+				{"https://example.googlesource.com/a/bar.git/": {"012"}},
+			},
+			wantError: "Rolls of [bar](https://example.googlesource.com/bar) have been blocked for over 30m " +
+				"by unlanded dependencies: " +
+				"[dest/1](https://example-review.googlesource.com/c/dest/+/1). " +
+				"Land them, or if they can't land, revert the landed commits " +
+				"that depend on them.",
 		},
 	}
 
@@ -628,6 +1139,7 @@ func TestResolveBlocked(t *testing.T) {
 				t.Context(),
 				tc.repos,
 				"main",
+				tc.dest,
 				tc.now,
 				&fakeGitilesClient{commits: tc.commits},
 				&fakeGerritClient{commits: tc.commits})
@@ -705,6 +1217,8 @@ type fakeGerritClient struct {
 	omitCommitInfo bool
 }
 
+var branchPredicateRE = regexp.MustCompile(`branch:("(?:\\.|[^"\\])*"|[^\s()]+)`)
+
 func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query string) ([]*gerritpb.ChangeInfo, error) {
 	var rev string
 	for part := range strings.SplitSeq(query, " ") {
@@ -719,6 +1233,24 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 		return nil, fmt.Errorf("fake gerrit client requires a `change:` query")
 	}
 
+	var allowedBranches []string
+	for _, match := range branchPredicateRE.FindAllStringSubmatch(query, -1) {
+		raw := match[1]
+		if strings.HasPrefix(raw, `"`) {
+			unquoted, err := strconv.Unquote(raw)
+			if err != nil {
+				return nil, fmt.Errorf("invalid quoted branch predicate %s: %w", raw, err)
+			}
+			allowedBranches = append(allowedBranches, strings.TrimPrefix(unquoted, "refs/heads/"))
+		} else {
+			// Gerrit rejects unquoted backslashes in query values with HTTP 400.
+			if strings.Contains(raw, `\`) {
+				return nil, fmt.Errorf("unquoted backslash in Gerrit query %q", query)
+			}
+			allowedBranches = append(allowedBranches, strings.TrimPrefix(raw, "refs/heads/"))
+		}
+	}
+
 	var res []*gerritpb.ChangeInfo
 	for remote, commits := range g.commits {
 		u, err := url.Parse(remote)
@@ -729,23 +1261,38 @@ func (g *fakeGerritClient) SearchChanges(ctx context.Context, host string, query
 			continue
 		}
 		for i, commit := range commits {
-			if commit.hash != rev {
+			changeID := commit.changeID
+			if changeID == "" {
+				changeID = commit.hash
+			}
+			if changeID != rev {
+				continue
+			}
+			commitBranch := commit.branch
+			if commitBranch == "" {
+				commitBranch = "main"
+			}
+			commitBranch = strings.TrimPrefix(commitBranch, "refs/heads/")
+			if len(allowedBranches) > 0 && !slices.Contains(allowedBranches, commitBranch) {
 				continue
 			}
 			status := gerritpb.ChangeStatus_MERGED
 			if commit.open {
 				status = gerritpb.ChangeStatus_NEW
+			} else if commit.abandoned {
+				status = gerritpb.ChangeStatus_ABANDONED
 			}
 			msg := commit.message()
 			change := &gerritpb.ChangeInfo{
 				Number:          int64(i),
-				CurrentRevision: rev,
-				Project:         strings.TrimPrefix(u.Path, "/"),
+				CurrentRevision: commit.hash,
+				Project:         strings.Trim(u.Path, "/"),
+				Branch:          commitBranch,
 				Status:          status,
 			}
 			if !g.omitCommitInfo {
 				change.Revisions = map[string]*gerritpb.RevisionInfo{
-					rev: {
+					commit.hash: {
 						Commit: &gerritpb.CommitInfo{
 							Message: msg,
 						},

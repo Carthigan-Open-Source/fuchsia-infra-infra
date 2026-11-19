@@ -25,13 +25,23 @@ import (
 )
 
 type repo struct {
-	remote *url.URL
-	oldRev string
-	newRev string
+	remote    *url.URL
+	rawRemote string
+	oldRev    string
+	newRev    string
+}
+
+func (r repo) outputRemote() string {
+	if r.rawRemote != "" {
+		return r.rawRemote
+	}
+	return r.remote.String()
 }
 
 type flags struct {
 	branch          string
+	destRepo        string
+	destBranch      string
 	outputFile      string
 	errorOutputFile string
 	authFlags       authcli.Flags
@@ -40,6 +50,8 @@ type flags struct {
 func parseArgs() (flags, []string) {
 	var f flags
 	flag.StringVar(&f.branch, "branch", "", "name of the branch this roller is rolling from")
+	flag.StringVar(&f.destRepo, "dest-repo", "", "destination repository and revision in the form <remote>,<revision>")
+	flag.StringVar(&f.destBranch, "dest-branch", "", "name of the branch in the destination repository (defaults to -branch)")
 	flag.StringVar(&f.outputFile, "json-output", "", "name of the file to JSON output to (default is stdout)")
 	flag.StringVar(&f.errorOutputFile, "error-output", "", "name of the file to write a human-readable error message to if rolls are blocked for too long")
 
@@ -54,13 +66,86 @@ func parseArgs() (flags, []string) {
 	return f, flag.Args()
 }
 
+// parseRemoteURL validates and canonicalizes a Gitiles HTTPS repository URL so
+// host, project path, and remote string comparisons stay consistent even when
+// callers pass `/a/`, trailing `/`, or `.git`.
+func parseRemoteURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid remote URL %q: %w", raw, err)
+	}
+	if u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("remote URL %q must use https scheme and include a host", raw)
+	}
+	path := strings.TrimLeft(u.Path, "/")
+	path = strings.TrimPrefix(path, "a/")
+	path = strings.Trim(path, "/")
+	path = strings.TrimSuffix(path, ".git")
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return nil, fmt.Errorf("remote URL %q must include a repository path", raw)
+	}
+	return &url.URL{
+		Scheme: "https",
+		Host:   strings.ToLower(u.Host),
+		Path:   "/" + path,
+	}, nil
+}
+
+func parseCLIInputs(f flags, args []string) ([]repo, *destRepo, error) {
+	if len(args) < 1 {
+		return nil, nil, errors.New("at least one command-line arg is required")
+	}
+	if f.branch == "" {
+		return nil, nil, errors.New("-branch is required")
+	}
+	if f.destBranch != "" && f.destRepo == "" {
+		return nil, nil, errors.New("-dest-branch requires -dest-repo")
+	}
+
+	var repos []repo
+	for _, arg := range args {
+		parts := strings.Split(arg, ",")
+		if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+			return nil, nil, fmt.Errorf("invalid arg %q", arg)
+		}
+		remote, oldRev, newRev := parts[0], parts[1], parts[2]
+		remoteURL, err := parseRemoteURL(remote)
+		if err != nil {
+			return nil, nil, err
+		}
+		repos = append(repos, repo{
+			remote:    remoteURL,
+			rawRemote: remote,
+			oldRev:    oldRev,
+			newRev:    newRev,
+		})
+	}
+
+	var dest *destRepo
+	if f.destRepo != "" {
+		remote, rev, ok := strings.Cut(f.destRepo, ",")
+		if !ok || remote == "" || rev == "" || strings.Contains(rev, ",") {
+			return nil, nil, fmt.Errorf("invalid -dest-repo %q: expected <remote>,<revision>", f.destRepo)
+		}
+		remoteURL, err := parseRemoteURL(remote)
+		if err != nil {
+			return nil, nil, err
+		}
+		dest = &destRepo{
+			remote: remoteURL,
+			rev:    rev,
+			branch: f.destBranch,
+		}
+	}
+	return repos, dest, nil
+}
+
 func mainImpl(ctx context.Context) error {
 	flags, args := parseArgs()
-	if len(args) < 1 {
-		return errors.New("at least one command-line arg is required")
-	}
-	if flags.branch == "" {
-		return errors.New("-branch is required")
+	repos, dest, err := parseCLIInputs(flags, args)
+	if err != nil {
+		return err
 	}
 
 	authOpts, err := flags.authFlags.Options()
@@ -73,28 +158,10 @@ func mainImpl(ctx context.Context) error {
 		return fmt.Errorf("failed to initialize auth client: %w", err)
 	}
 
-	var repos []repo
-	for _, arg := range args {
-		parts := strings.Split(arg, ",")
-		if len(parts) != 3 {
-			return fmt.Errorf("invalid arg %q", arg)
-		}
-		remote, oldRev, newRev := parts[0], parts[1], parts[2]
-		remoteURL, err := url.Parse(remote)
-		if err != nil {
-			return err
-		}
-		repos = append(repos, repo{
-			remote: remoteURL,
-			oldRev: oldRev,
-			newRev: newRev,
-		})
-	}
-
 	gitilesClient := &realGitilesClient{authClient: authClient}
 	gerritClient := &realGerritClient{authClient: authClient}
 
-	out, blockedErr, err := resolve(ctx, repos, flags.branch, time.Now(), gitilesClient, gerritClient)
+	out, blockedErr, err := resolve(ctx, repos, flags.branch, dest, time.Now(), gitilesClient, gerritClient)
 	if err != nil {
 		return err
 	}

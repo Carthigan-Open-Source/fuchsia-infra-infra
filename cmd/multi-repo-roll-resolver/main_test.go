@@ -92,3 +92,142 @@ func TestParseFooter(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRemoteURL(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "canonical https URL",
+			raw:  "https://fuchsia.googlesource.com/fuchsia",
+			want: "https://fuchsia.googlesource.com/fuchsia",
+		},
+		{
+			name: "strips /a/, trailing slash, and .git",
+			raw:  "https://fuchsia.googlesource.com/a/third_party/mkbootimg.git/",
+			want: "https://fuchsia.googlesource.com/third_party/mkbootimg",
+		},
+		{
+			name: "strips trailing slash",
+			raw:  "https://fuchsia.googlesource.com/integration/",
+			want: "https://fuchsia.googlesource.com/integration",
+		},
+		{
+			name: "lowercases host",
+			raw:  "https://FUCHSIA.googlesource.com/fuchsia",
+			want: "https://fuchsia.googlesource.com/fuchsia",
+		},
+		{
+			name:    "rejects schemeless URL",
+			raw:     "fuchsia.googlesource.com/integration",
+			wantErr: true,
+		},
+		{
+			name:    "rejects sso scheme",
+			raw:     "sso://turquoise-internal/integration",
+			wantErr: true,
+		},
+		{
+			name:    "rejects missing repo path",
+			raw:     "https://fuchsia.googlesource.com/",
+			wantErr: true,
+		},
+		{
+			name:    "rejects auth prefix without repo path",
+			raw:     "https://fuchsia.googlesource.com/a/",
+			wantErr: true,
+		},
+		{
+			name:    "rejects auth prefix with only .git",
+			raw:     "https://fuchsia.googlesource.com/a/.git",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseRemoteURL(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseRemoteURL(%q) = %q, want error", tc.raw, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseRemoteURL(%q) unexpected error: %v", tc.raw, err)
+			}
+			if got.String() != tc.want {
+				t.Errorf("parseRemoteURL(%q) = %q, want %q", tc.raw, got.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestParseCLIInputs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects -dest-branch without -dest-repo", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := parseCLIInputs(
+			flags{branch: "main", destBranch: "releases/f1"},
+			[]string{"https://example.googlesource.com/foo,old,new"},
+		)
+		if err == nil {
+			t.Fatal("expected error for -dest-branch without -dest-repo")
+		}
+	})
+
+	t.Run("rejects schemeless -dest-repo", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := parseCLIInputs(
+			flags{branch: "main", destRepo: "example.googlesource.com/dest,rev1"},
+			[]string{"https://example.googlesource.com/foo,old,new"},
+		)
+		if err == nil {
+			t.Fatal("expected error for schemeless -dest-repo")
+		}
+	})
+
+	t.Run("rejects empty revisions in positional repo arg", func(t *testing.T) {
+		t.Parallel()
+		for _, arg := range []string{
+			"https://example.googlesource.com/foo,,",
+			"https://example.googlesource.com/foo,,new",
+			"https://example.googlesource.com/foo,old,",
+		} {
+			if _, _, err := parseCLIInputs(flags{branch: "main"}, []string{arg}); err == nil {
+				t.Errorf("parseCLIInputs(%q) = nil, want error", arg)
+			}
+		}
+	})
+
+	t.Run("normalizes repo and dest-repo URLs while preserving raw output key", func(t *testing.T) {
+		t.Parallel()
+		repos, dest, err := parseCLIInputs(
+			flags{
+				branch:     "main",
+				destRepo:   "https://example.googlesource.com/a/dest.git/,rev1",
+				destBranch: "releases/f1",
+			},
+			[]string{"https://example.googlesource.com/foo/,old,new"},
+		)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got, want := repos[0].remote.String(), "https://example.googlesource.com/foo"; got != want {
+			t.Errorf("repo remote = %q, want %q", got, want)
+		}
+		if got, want := repos[0].outputRemote(), "https://example.googlesource.com/foo/"; got != want {
+			t.Errorf("repo outputRemote = %q, want %q", got, want)
+		}
+		if dest == nil || dest.remote.String() != "https://example.googlesource.com/dest" || dest.rev != "rev1" || dest.branch != "releases/f1" {
+			t.Errorf("unexpected dest: %+v", dest)
+		}
+	})
+}
