@@ -326,12 +326,28 @@ type DiskConfig struct {
 	TargetTotalGB int64
 	// AttachedPDSSDSizeGB is the existing attached persistent storage offset.
 	AttachedPDSSDSizeGB int64
-	// ClampedToMin is true if the optimal size fell below MinCacheDiskSizeGB and was clamped.
+	// MinFloorGB is the minimum cache disk size floor applied for this VM size.
+	MinFloorGB int64
+	// ClampedToMin is true if the optimal size fell below MinFloorGB and was clamped.
 	ClampedToMin bool
 	// ProvisionedIOPS is the provisioned IOPS (only applicable for Hyperdisks).
 	ProvisionedIOPS int64
 	// ProvisionedThroughput is the provisioned throughput in MB/s (only applicable for Hyperdisks).
 	ProvisionedThroughput int64
+}
+
+// isLargeMachine reports whether a VM with the given vCPU count is a large machine
+// that can run the largest Fuchsia builders and requires a higher cache disk floor.
+func isLargeMachine(cores int) bool {
+	return cores >= LargeMachineMinCores
+}
+
+// minCacheDiskSizeGB returns the minimum provisioned cache disk size in GB for the VM.
+func minCacheDiskSizeGB(cores int) int64 {
+	if isLargeMachine(cores) {
+		return LargeMachineMinCacheDiskSizeGB
+	}
+	return MinCacheDiskSizeGB
 }
 
 // getDiskConfig returns the disk configuration based on the machine family.
@@ -371,12 +387,13 @@ func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
 
 		// GCE pools pd-ssd IOPS and throughput across all attached pd-ssd disks on the VM.
 		// Offset the cache disk size by the pd-ssd storage already attached (boot disk and
-		// any secondary disks), while maintaining MinCacheDiskSizeGB so the cache disk always
-		// has enough physical capacity for the largest Fuchsia build outputs.
+		// any secondary disks), while maintaining the VM-tier minimum floor so the cache disk
+		// always has enough physical capacity for the largest Fuchsia build outputs.
+		minFloor := minCacheDiskSizeGB(vmDetails.Cores)
 		optimalSize := targetTotalGB - vmDetails.AttachedPDSSDSizeGB
 		clampedToMin := false
-		if optimalSize < MinCacheDiskSizeGB {
-			optimalSize = MinCacheDiskSizeGB
+		if optimalSize < minFloor {
+			optimalSize = minFloor
 			clampedToMin = true
 		}
 
@@ -385,6 +402,7 @@ func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
 			SizeGB:              optimalSize,
 			TargetTotalGB:       targetTotalGB,
 			AttachedPDSSDSizeGB: vmDetails.AttachedPDSSDSizeGB,
+			MinFloorGB:          minFloor,
 			ClampedToMin:        clampedToMin,
 		}, nil
 	default:
@@ -568,10 +586,10 @@ func createBlankDisk(ctx context.Context, vmDetails VMDetails, diskName string) 
 
 	if config.ClampedToMin {
 		logging.Infof(ctx, "Calculated cache disk size %d GB (%d GB target - %d GB attached) is below minimum cache disk size %d GB; clamping cache disk to %d GB floor.",
-			config.TargetTotalGB-config.AttachedPDSSDSizeGB, config.TargetTotalGB, config.AttachedPDSSDSizeGB, MinCacheDiskSizeGB, config.SizeGB)
+			config.TargetTotalGB-config.AttachedPDSSDSizeGB, config.TargetTotalGB, config.AttachedPDSSDSizeGB, config.MinFloorGB, config.SizeGB)
 	}
 	logging.Infof(ctx, "Provisioning blank cache disk %s: size=%d GB, type=%s (machine=%s, cores=%d, attached_pd_ssd=%d GB, min_floor=%d GB)",
-		diskName, config.SizeGB, config.Type, vmDetails.MachineFamily, vmDetails.Cores, vmDetails.AttachedPDSSDSizeGB, MinCacheDiskSizeGB)
+		diskName, config.SizeGB, config.Type, vmDetails.MachineFamily, vmDetails.Cores, vmDetails.AttachedPDSSDSizeGB, config.MinFloorGB)
 
 	diskTypeURI := fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", vmDetails.ProjectID, vmDetails.Zone, config.Type)
 	baseCheckoutTime := strconv.FormatInt(time.Now().Unix(), 10)
@@ -1179,10 +1197,10 @@ func createDiskFromSnapshot(ctx context.Context, vmDetails VMDetails, diskName, 
 
 	if config.ClampedToMin {
 		logging.Infof(ctx, "Calculated cache disk size %d GB (%d GB target - %d GB attached) is below minimum cache disk size %d GB; clamping cache disk to %d GB floor.",
-			config.TargetTotalGB-config.AttachedPDSSDSizeGB, config.TargetTotalGB, config.AttachedPDSSDSizeGB, MinCacheDiskSizeGB, config.SizeGB)
+			config.TargetTotalGB-config.AttachedPDSSDSizeGB, config.TargetTotalGB, config.AttachedPDSSDSizeGB, config.MinFloorGB, config.SizeGB)
 	}
 	logging.Infof(ctx, "Target cache disk config before snapshot sizing: size=%d GB, type=%s (machine=%s, cores=%d, attached_pd_ssd=%d GB, min_floor=%d GB)",
-		config.SizeGB, config.Type, vmDetails.MachineFamily, vmDetails.Cores, vmDetails.AttachedPDSSDSizeGB, MinCacheDiskSizeGB)
+		config.SizeGB, config.Type, vmDetails.MachineFamily, vmDetails.Cores, vmDetails.AttachedPDSSDSizeGB, config.MinFloorGB)
 
 	snapReq := &computepb.GetInstantSnapshotRequest{
 		Project:         vmDetails.ProjectID,

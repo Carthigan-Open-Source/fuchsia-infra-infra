@@ -29,11 +29,20 @@ const (
 	// while providing sufficient snapshot replicas for Tryjob read bursts.
 	DefaultMaxRetainedGenerations = 1
 
-	// MinCacheDiskSizeGB defines the minimum size of a provisioned cache disk.
-	// This ensures the disk has sufficient physical capacity to hold the largest
-	// monolithic Fuchsia build trees (~750 GB - 1 TB) even when the host VM
-	// already has a large boot or secondary persistent disk attached.
+	// MinCacheDiskSizeGB defines the minimum size of a provisioned cache disk on regular VMs.
+	// This ensures the disk has sufficient physical capacity to hold monolithic Fuchsia build
+	// trees (~750 GB - 1 TB) even when the host VM already has a large boot or secondary disk.
 	MinCacheDiskSizeGB = 1000
+
+	// LargeMachineMinCores defines the vCPU threshold above which a VM is classified as a
+	// large machine (e.g., c3d-standard-60, c3-standard-88) that runs the largest builders.
+	LargeMachineMinCores = 60
+
+	// LargeMachineMinCacheDiskSizeGB defines the minimum cache disk size on large VMs.
+	// Coverage/asan builders on large VMs can exceed 1.5 TB on disk after ext4 overhead,
+	// so large VMs require a higher floor than regular VMs even when subtracting large
+	// attached pd-ssd boot disks (e.g., 2,000 GB on c3-standard-88).
+	LargeMachineMinCacheDiskSizeGB = 1800
 
 	// DefaultOrphanDiskMinAge defines the minimum age for an unattached cache disk with no
 	// instant snapshots to be considered orphaned and eligible for garbage collection.
