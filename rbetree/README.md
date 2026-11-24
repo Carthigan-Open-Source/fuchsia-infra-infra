@@ -29,10 +29,9 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
 ## Compatibility
 
 The RBETree JSON schema and pointer encoding are the ones `jiri` writes today,
-so trees written by either implementation can be read by the other. `jiri` will
-import this package rather than keep its own copy.
+so trees written by either tool can be read by the other. The two share the
+format, not the code.
 
 ## Users
 
 * [`cmd/casfs-tree`](../cmd/casfs-tree): CLI for pushing and materializing trees.
-* `jiri`: `prebuilt/` packages on ABFS workspaces.

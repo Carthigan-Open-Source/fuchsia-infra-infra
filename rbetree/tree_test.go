@@ -1,0 +1,225 @@
+// Copyright 2026 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package rbetree
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+// TestJiriWireCompatibility pins the JSON encoding to the RBETree v1 schema that jiri
+// writes for prebuilt packages.
+func TestJiriWireCompatibility(t *testing.T) {
+	t.Parallel()
+	d := DigestBytes([]byte("#!/bin/sh\necho hi\n"))
+	tree := &Tree{Root: Directory{
+		Files:       []FileNode{{Name: "tool", Digest: d, IsExecutable: true}},
+		Directories: []Directory{{Name: "lib", Symlinks: []SymlinkNode{{Name: "tool-link", Target: "../tool"}}}},
+	}}
+	raw, err := MarshalTree(tree, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`{"root":{"files":[{"name":"tool","digest":{"Hash":%q,"SizeBytes":%d},"is_executable":true}],`+
+		`"directories":[{"name":"lib","symlinks":[{"name":"tool-link","target":"../tool"}]}]}}`, d.Hash, d.SizeBytes)
+	if string(raw) != want {
+		t.Fatalf("JSON wire mismatch:\ngot:  %s\nwant: %s", raw, want)
+	}
+	decoded, err := UnmarshalTree(raw, ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(tree, decoded); diff != "" {
+		t.Fatalf("round-trip diff (-want +got):\n%s", diff)
+	}
+}
+
+func TestZstdRoundTrip(t *testing.T) {
+	t.Parallel()
+	var dirs []Directory
+	for i := range 40 {
+		var files []FileNode
+		for j := range 25 {
+			files = append(files, FileNode{Name: fmt.Sprintf("obj_%02d.o", j), Digest: DigestBytes(fmt.Appendf(nil, "%d-%d", i, j))})
+		}
+		dirs = append(dirs, Directory{Name: fmt.Sprintf("dir_%02d", i), Files: files})
+	}
+	orig := &Tree{Root: Directory{Directories: dirs}}
+	raw, err := MarshalTree(orig, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed, err := MarshalTree(orig, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(compressed, zstdMagic[:]) || len(compressed) >= len(raw)/3 {
+		t.Fatalf("compressed payload: %d bytes, prefix %x; raw %d bytes", len(compressed), compressed[:4], len(raw))
+	}
+	for _, data := range [][]byte{raw, compressed} {
+		got, err := UnmarshalTree(data, ValidateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(orig, got); diff != "" {
+			t.Fatalf("round-trip diff (-want +got):\n%s", diff)
+		}
+	}
+}
+
+func TestValidate(t *testing.T) {
+	t.Parallel()
+	d := DigestBytes(nil)
+	syms := func(s ...SymlinkNode) *Tree { return &Tree{Root: Directory{Symlinks: s}} }
+	for _, tc := range []struct {
+		name         string
+		tree         *Tree
+		wantErr      string // with default options
+		wantExternal bool   // still fails with AllowExternalSymlinks
+	}{
+		{"ok", &Tree{Root: Directory{Files: []FileNode{{Name: "a", Digest: d}},
+			Directories: []Directory{{Name: "sub", Symlinks: []SymlinkNode{{Name: "l", Target: "../a"}}}}}}, "", false},
+		{"slash in name", &Tree{Root: Directory{Files: []FileNode{{Name: "a/b", Digest: d}}}}, "invalid tree entry name", true},
+		{"dotdot name", &Tree{Root: Directory{Directories: []Directory{{Name: ".."}}}}, "invalid tree entry name", true},
+		{"duplicate", &Tree{Root: Directory{Files: []FileNode{{Name: "a", Digest: d}}, Directories: []Directory{{Name: "a"}}}}, "duplicate", true},
+		{"bad digest", &Tree{Root: Directory{Files: []FileNode{{Name: "a", Digest: Digest{Hash: "ABC"}}}}}, "invalid file digest", true},
+		{"named root", &Tree{Root: Directory{Name: "x"}}, "invalid root", true},
+		{"empty target", syms(SymlinkNode{Name: "l"}), "invalid symlink target", true},
+		{"absolute", syms(SymlinkNode{Name: "l", Target: "/etc/passwd"}), "absolute target", false},
+		{"escape", syms(SymlinkNode{Name: "l", Target: "../x"}), "escapes", false},
+		{"chained escape", syms(SymlinkNode{Name: "up", Target: "."}, SymlinkNode{Name: "esc", Target: "up/../x"}), "escapes", false},
+		{"cycle", syms(SymlinkNode{Name: "a", Target: "b/x"}, SymlinkNode{Name: "b", Target: "a"}), "cycle", false},
+		{"dangling", syms(SymlinkNode{Name: "l", Target: ".cipd/pkgs/0/_current/tool"}), "does not resolve", false},
+		{"through a file", &Tree{Root: Directory{Files: []FileNode{{Name: "f", Digest: d}},
+			Symlinks: []SymlinkNode{{Name: "l", Target: "f/x"}}}}, "does not resolve", false},
+		{"to a dir via a link", &Tree{Root: Directory{Directories: []Directory{{Name: "d", Files: []FileNode{{Name: "x", Digest: d}}}},
+			Symlinks: []SymlinkNode{{Name: "l", Target: "d"}, {Name: "m", Target: "l/x"}}}}, "", false},
+	} {
+		err := tc.tree.Validate()
+		if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%s: Validate() = %v, want error containing %q", tc.name, err, tc.wantErr)
+		}
+		err = tc.tree.ValidateWithOptions(ValidateOptions{AllowExternalSymlinks: true})
+		if (err != nil) != tc.wantExternal {
+			t.Errorf("%s: ValidateWithOptions(AllowExternalSymlinks) = %v, want error %v", tc.name, err, tc.wantExternal)
+		}
+	}
+	if _, err := UnmarshalTree([]byte(`{}`), ValidateOptions{}); err == nil || !strings.Contains(err.Error(), "root") {
+		t.Errorf("UnmarshalTree({}) = %v, want missing root error", err)
+	}
+}
+
+func TestPathMatcher(t *testing.T) {
+	t.Parallel()
+	match := PathMatcher([]string{"./gen/build/", "*.ninja", ".ninja_deps", "obj/*.o", "lib?.[ab]"})
+	for p, want := range map[string]bool{
+		"gen/build": true, "gen/build/x/y": true, "gen/buildx": false,
+		"build.ninja": true, "a/b/toolchain.ninja": true, "build.ninja.d": false,
+		".ninja_deps": true, "sub/.ninja_deps": true, "sub/x.ninja_deps": false,
+		"obj/foo.o": true, "obj/sub/foo.o": false,
+		"x/libc.a": true, "x/libc.so": false,
+	} {
+		if got := match(p); got != want {
+			t.Errorf("match(%q) = %v, want %v", p, got, want)
+		}
+	}
+	if all := PathMatcher([]string{"*"}); !all("a") || !all("a/b/.c") || PathMatcher(nil)("a") {
+		t.Errorf(`PathMatcher("*") must match everything and PathMatcher(nil) nothing`)
+	}
+}
+
+func writeFile(t *testing.T, root, rel string, data []byte, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestBuildTreeExcludesAndSymlinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, root, "args.gn", []byte("is_debug = false\n"), 0o644)
+	writeFile(t, root, "host_x64/tool", []byte("ELF"), 0o755)
+	writeFile(t, root, "gen/build/bazel/output_base/abs", []byte("excluded"), 0o644)
+	writeFile(t, root, ".ninja_lock", []byte("pid=123"), 0o644)
+	writeFile(t, root, "sub/drop.tmp", []byte("drop"), 0o644)
+	if err := os.Symlink("../../src/lib/foo.cc", filepath.Join(root, "sub", "src_link.cc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../args.gn", filepath.Join(root, "sub", "internal_link")); err != nil {
+		t.Fatal(err)
+	}
+	excludes := []string{"gen/build/bazel/output_base", ".ninja_lock", "*.tmp"}
+
+	if _, err := BuildTree(root, BuildOptions{Excludes: excludes}); err == nil || !strings.Contains(err.Error(), "escapes") {
+		t.Fatalf("BuildTree with confined symlinks = %v, want escape error", err)
+	}
+	built, err := BuildTree(root, BuildOptions{Excludes: excludes, AllowExternalSymlinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Tree{Root: Directory{
+		Files: []FileNode{{Name: "args.gn", Digest: DigestBytes([]byte("is_debug = false\n"))}},
+		Directories: []Directory{
+			{Name: "gen", Directories: []Directory{{Name: "build", Directories: []Directory{{Name: "bazel"}}}}},
+			{Name: "host_x64", Files: []FileNode{{Name: "tool", Digest: DigestBytes([]byte("ELF")), IsExecutable: true}}},
+			{Name: "sub", Symlinks: []SymlinkNode{{Name: "internal_link", Target: "../args.gn"}, {Name: "src_link.cc", Target: "../../src/lib/foo.cc"}}},
+		},
+	}}
+	if diff := cmp.Diff(want, built.Tree); diff != "" {
+		t.Fatalf("BuildTree diff (-want +got):\n%s", diff)
+	}
+	if len(built.LocalFiles) != 2 || len(built.VirtualStubs) != 0 {
+		t.Fatalf("LocalFiles = %v, VirtualStubs = %v", built.LocalFiles, built.VirtualStubs)
+	}
+}
+
+// TestBuildTreeReadsCasfsXattrs checks that files casfs has not hydrated are recorded
+// from their xattrs without being opened.
+func TestBuildTreeReadsCasfsXattrs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	hashed := DigestBytes(bytes.Repeat([]byte("rbe-output-1"), 200))
+	stubbed := DigestBytes(bytes.Repeat([]byte("rbe-output-2"), 150))
+	// casfs reports the logical size for cas_type_ari inodes and 0 for ari_size stubs.
+	hashedPath := writeFile(t, root, "obj/a.o", make([]byte, hashed.SizeBytes), 0o000)
+	stubbedPath := writeFile(t, root, "obj/b.o", nil, 0o111)
+	writeFile(t, root, "args.gn", []byte("x"), 0o644)
+	xattrs := map[string]map[string]string{
+		hashedPath:  {CasfsRBEARIHashXattr: hashed.Hash},
+		stubbedPath: {CasfsARISizeXattr: fmt.Sprintf("rbe:%s:%d:%d", stubbed.Hash, stubbed.SizeBytes, stubbed.SizeBytes)},
+	}
+	built, err := BuildTree(root, BuildOptions{GetXattr: func(p, attr string) ([]byte, error) {
+		if v, ok := xattrs[p][attr]; ok {
+			return []byte(v), nil
+		}
+		return nil, syscall.ENODATA
+	}})
+	if err != nil {
+		t.Fatalf("BuildTree opened an unreadable stub: %v", err)
+	}
+	wantStubs := map[Digest]string{hashed: hashedPath, stubbed: stubbedPath}
+	if diff := cmp.Diff(wantStubs, built.VirtualStubs); diff != "" {
+		t.Fatalf("VirtualStubs diff (-want +got):\n%s", diff)
+	}
+	if len(built.LocalFiles) != 1 {
+		t.Fatalf("LocalFiles = %v, want only args.gn", built.LocalFiles)
+	}
+	if got := built.Tree.Root.Directories[0].Files[1]; got.Digest != stubbed || !got.IsExecutable {
+		t.Fatalf("obj/b.o = %+v, want digest %v, executable", got, stubbed)
+	}
+}
