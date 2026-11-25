@@ -1,0 +1,242 @@
+// Copyright 2026 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package rbetree
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/lucictx"
+
+	"go.fuchsia.dev/infra/rbetree/rbetreetest"
+)
+
+func newTestClient(t *testing.T, cas *rbetreetest.CAS) *SDKCASClient {
+	t.Helper()
+	c, err := NewCASClient(context.Background(), CASClientOptions{InstanceName: "projects/p/instances/i", ServiceAddr: cas.Addr, NoSecurity: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func TestPushAndFetchAndMaterialize(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod and nanosecond lutimes")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	client := newTestClient(t, cas)
+	ctx := context.Background()
+
+	src := t.TempDir()
+	large := bytes.Repeat([]byte("ninja-deps-record-"), 250000) // > rbetreetest.MaxBatchBytes
+	shared := []byte("build shared: phony\n")
+	contents := map[string][]byte{
+		"build.ninja": []byte("subninja tc_a/shared.ninja\n"), "tc_a/shared.ninja": shared, "tc_b/shared.ninja": shared,
+		"empty.ninja": nil, ".ninja_deps": large, "dup/.ninja_deps": large, "obj/foo.o": []byte("elf"),
+	}
+	for rel, data := range contents {
+		writeFile(t, src, rel, data, 0o644)
+	}
+	writeFile(t, src, "exec.ninja", []byte("#!/bin/sh\n"), 0o755)
+	contents["exec.ninja"] = []byte("#!/bin/sh\n")
+	// casfs stubs: one whose blob CAS has (must not be opened) and one CAS has dropped.
+	kept, dropped := []byte("rbe-output-kept"), []byte("rbe-output-dropped")
+	cas.Put(kept)
+	keptPath := writeFile(t, src, "obj/kept.o", kept, 0o000)
+	droppedPath := writeFile(t, src, "obj/dropped.o", dropped, 0o644)
+	xattrs := map[string]Digest{keptPath: DigestBytes(kept), droppedPath: DigestBytes(dropped)}
+	getXattr := func(p, attr string) ([]byte, error) {
+		if d, ok := xattrs[p]; ok && attr == CasfsRBEARIHashXattr {
+			return []byte(d.Hash), nil
+		}
+		return nil, syscall.ENODATA
+	}
+
+	pushed, err := Push(ctx, client, src, PushOptions{BuildOptions: BuildOptions{GetXattr: getXattr}, CompressZstd: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// build.ninja, shared.ninja, large, foo.o, exec.ninja, dropped.o and the tree.
+	if pushed.UploadedBlobs != 7 || pushed.VirtualStubCount != 2 || !cas.Has(DigestBytes(dropped).String()) {
+		t.Fatalf("Push = %+v, want 7 uploads including obj/dropped.o", pushed)
+	}
+
+	reads, streams := cas.BatchReads.Load(), cas.StreamReads.Load()
+	dest := t.TempDir()
+	setXattr, gotARI := recordXattrs(dest)
+	clampTime := time.Date(2026, 11, 16, 8, 30, 0, 123456789, time.UTC)
+	tree, err := FetchAndMaterialize(ctx, client, pushed.TreeDigest, dest, MaterializeOptions{
+		Workers:    8,
+		ClampMtime: &clampTime,
+		SetXattr:   setXattr,
+		DirectDownload: func(rel string, _ FileNode) bool {
+			return strings.HasSuffix(rel, ".ninja") || strings.HasSuffix(rel, ".ninja_deps")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(pushed.Tree, tree); diff != "" {
+		t.Fatalf("fetched tree diff (-want +got):\n%s", diff)
+	}
+	// One batch for the small build-graph files; streams for the tree and one copy of large.
+	if got, want := [2]int32{cas.BatchReads.Load() - reads, cas.StreamReads.Load() - streams}, [2]int32{1, 2}; got != want {
+		t.Fatalf("(BatchReadBlobs, ByteStream.Read) = %v, want %v", got, want)
+	}
+	stubs := slices.Sorted(maps.Keys(gotARI))
+	if want := []string{"obj/dropped.o", "obj/foo.o", "obj/kept.o"}; !slices.Equal(stubs, want) {
+		t.Fatalf("stubs = %v, want %v", stubs, want)
+	}
+	for rel, want := range contents {
+		if strings.HasPrefix(rel, "obj/") {
+			continue
+		}
+		p := filepath.Join(dest, rel)
+		got, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s: %d bytes, %v; want %d bytes", rel, len(got), err, len(want))
+		}
+		fi, _ := os.Stat(p)
+		wantPerm := os.FileMode(0o644)
+		if rel == "exec.ninja" {
+			wantPerm = 0o755
+		}
+		if fi.Mode().Perm() != wantPerm || fi.ModTime().UnixNano() != clampTime.UnixNano() {
+			t.Fatalf("%s: perm %v mtime %v, want %v %v", rel, fi.Mode().Perm(), fi.ModTime(), wantPerm, clampTime)
+		}
+	}
+	for _, bad := range []string{"", ".", "../escape", "/abs"} {
+		if err := client.DownloadFiles(ctx, dest, []DownloadFile{{RelPath: bad, Digest: EmptyDigest}}); err == nil {
+			t.Errorf("DownloadFiles(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestNewCASClientHonorsBatchUpdateCapabilities(t *testing.T) {
+	t.Parallel()
+	for _, zstdBatch := range []bool{false, true} {
+		cas := rbetreetest.NewCAS(t, zstdBatch)
+		src := t.TempDir()
+		writeFile(t, src, "a.ninja", []byte("rule a\n"), 0o644)
+		writeFile(t, src, "b.ninja", []byte("rule b\n"), 0o644)
+		writeFile(t, src, ".ninja_deps", bytes.Repeat([]byte("bytestream-"), 500000), 0o644)
+		res, err := Push(context.Background(), newTestClient(t, cas), src, PushOptions{CompressZstd: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.UploadedBlobs != 4 || cas.BatchUpdates.Load() == 0 || cas.StreamWritesZstd.Load() != 1 {
+			t.Fatalf("zstdBatch=%v: uploaded %d, %d batch updates, %d zstd stream writes; want 4, >0, 1",
+				zstdBatch, res.UploadedBlobs, cas.BatchUpdates.Load(), cas.StreamWritesZstd.Load())
+		}
+		if got := cas.BatchUpdatesZstd.Load() > 0; got != zstdBatch {
+			t.Fatalf("zstdBatch=%v: zstd used in BatchUpdateBlobs = %v", zstdBatch, got)
+		}
+	}
+}
+
+func TestNewCASClientCredentialHelperAndFailFast(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell helper script")
+	}
+	cas, caPath := rbetreetest.NewTLSCAS(t, "helper-token-abc")
+	binDir := t.TempDir()
+	sentinel := filepath.Join(t.TempDir(), "gcloud-ran")
+	gcloudShim := filepath.Join(binDir, "gcloud")
+	if err := os.WriteFile(gcloudShim, fmt.Appendf(nil, "#!/bin/sh\necho ran > %q\nexit 1\n", sentinel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	// lucictx reads LUCI_CONTEXT once at process start, so setting the env var
+	// here is too late. On LUCI builders it carries a local_auth section, which
+	// luci/auth prefers over the credential helper; clear it in the context.
+	ctx := lucictx.SetLocalAuth(context.Background(), nil)
+	t.Setenv("GCE_METADATA_HOST", "127.0.0.1:1")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// 1. Without credentials, NewCASClient fails immediately without invoking gcloud.
+	t.Setenv("LUCI_AUTH_CREDENTIAL_HELPER", "")
+	_, err := NewCASClient(ctx, CASClientOptions{
+		InstanceName:  "projects/p/instances/i",
+		ServiceAddr:   cas.Addr,
+		TLSCACertFile: caPath,
+		Auth: auth.Options{
+			ClientID:          "test-id",
+			ClientSecret:      "test-secret",
+			LoginSessionsHost: "login.example.com",
+			SecretsDir:        t.TempDir(),
+		},
+	})
+	if !errors.Is(err, auth.ErrLoginRequired) {
+		t.Fatalf("unauthenticated NewCASClient err = %v, want %v", err, auth.ErrLoginRequired)
+	}
+	if _, statErr := os.Stat(sentinel); !os.IsNotExist(statErr) {
+		t.Fatalf("gcloud fallback was invoked unexpectedly")
+	}
+
+	// 2. A failing LUCI_AUTH_CREDENTIAL_HELPER fails immediately without invoking gcloud.
+	badHelper := filepath.Join(binDir, "bad-helper")
+	if err := os.WriteFile(badHelper, []byte("#!/bin/sh\necho 'helper boom' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LUCI_AUTH_CREDENTIAL_HELPER", badHelper)
+	if _, err := NewCASClient(ctx, CASClientOptions{
+		InstanceName:  "projects/p/instances/i",
+		ServiceAddr:   cas.Addr,
+		TLSCACertFile: caPath,
+	}); err == nil {
+		t.Fatalf("expected error from failing credential helper")
+	}
+	if _, statErr := os.Stat(sentinel); !os.IsNotExist(statErr) {
+		t.Fatalf("gcloud fallback was invoked after helper failure")
+	}
+
+	// 3. A valid LUCI_AUTH_CREDENTIAL_HELPER authenticates RPCs over TLS.
+	goodHelper := filepath.Join(binDir, "good-helper")
+	exp := time.Now().UTC().Add(30 * time.Minute).Format(time.UnixDate)
+	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n  *https://www.googleapis.com/auth/cloud-platform*) ;;\n  *) echo \"missing cloud-platform scope: $*\" >&2; exit 3 ;;\nesac\nprintf '{\"token\":\"helper-token-abc\",\"expiry\":%q}\\n'\n", exp)
+	if err := os.WriteFile(goodHelper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LUCI_AUTH_CREDENTIAL_HELPER", goodHelper)
+
+	cl, err := NewCASClient(ctx, CASClientOptions{
+		InstanceName:  "projects/p/instances/i",
+		ServiceAddr:   cas.Addr,
+		TLSCACertFile: caPath,
+		Auth:          auth.Options{SecretsDir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatalf("NewCASClient with credential helper: %v", err)
+	}
+	defer cl.Close()
+
+	want := []byte("authenticated-cas-blob")
+	d := DigestBytes(want)
+	if _, _, err := cl.UploadIfMissing(ctx, []UploadEntry{{Digest: d, Data: want}}); err != nil {
+		t.Fatalf("UploadIfMissing: %v", err)
+	}
+	got, err := cl.ReadBlob(ctx, d)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("ReadBlob = %q, %v; want %q", got, err, want)
+	}
+}

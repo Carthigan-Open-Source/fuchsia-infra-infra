@@ -26,6 +26,23 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
   digest xattrs, so files that are already stubs (such as virtualized RBE
   outputs) are recorded without being read.
 
+## How a tree moves
+
+### Producer
+
+* `Push()` snapshots a directory via `BuildTree()`, then uploads the encoded
+  RBETree as one CAS blob (optionally zstd-compressed), together with the file
+  blobs it references that aren't already in CAS. Like an ABFS deeptree, the
+  RBETree describes the whole tree in one blob: it contains directory nodes and
+  file leaf nodes whose names give each file's path, so it can omit the CAS
+  digests of directories. `Push()` returns the CAS digest of the RBETree blob.
+
+### Consumer
+
+* `FetchAndMaterialize()` reads the RBETree blob from CAS by digest, decodes
+  and validates it, and creates the tree. File contents stay in CAS until
+  `casfs` reads them, except files selected with `DirectDownload`.
+
 ## Compatibility
 
 The RBETree JSON schema and pointer encoding are the ones `jiri` writes today,
