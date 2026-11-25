@@ -7,11 +7,53 @@
 package main
 
 import (
-	"fmt"
+	"io"
+	"log"
 	"os"
+
+	"github.com/maruel/subcommands"
+	"go.chromium.org/luci/client/versioncli"
 )
 
+// version must be updated on functional changes (behavior, arguments, supported commands).
+const version = "0.0.1"
+
+type casfsTreeApp struct {
+	*subcommands.DefaultApplication
+	out, errOut io.Writer
+	setXattr    func(path, attr string, data []byte) error // for tests
+}
+
+func (a *casfsTreeApp) GetOut() io.Writer {
+	if a.out != nil {
+		return a.out
+	}
+	return a.DefaultApplication.GetOut()
+}
+
+func (a *casfsTreeApp) GetErr() io.Writer {
+	if a.errOut != nil {
+		return a.errOut
+	}
+	return a.DefaultApplication.GetErr()
+}
+
+func getApplication() *casfsTreeApp {
+	return &casfsTreeApp{
+		DefaultApplication: &subcommands.DefaultApplication{
+			Name:  "casfs-tree",
+			Title: "Snapshots directory trees to RBE CAS and materializes them onto casfs mounts.",
+			Commands: []*subcommands.Command{
+				cmdPush(),
+				cmdMaterialize(),
+				versioncli.CmdVersion(version),
+				subcommands.CmdHelp,
+			},
+		},
+	}
+}
+
 func main() {
-	fmt.Fprintln(os.Stderr, "casfs-tree: not implemented yet")
-	os.Exit(1)
+	log.SetFlags(log.Lmicroseconds)
+	os.Exit(subcommands.Run(getApplication(), nil))
 }
