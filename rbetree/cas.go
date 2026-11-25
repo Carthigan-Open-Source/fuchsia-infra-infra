@@ -82,24 +82,7 @@ func NewCASClient(ctx context.Context, opts CASClientOptions) (*SDKCASClient, er
 		TLSCACertFile: opts.TLSCACertFile,
 	}
 	if !opts.NoSecurity {
-		authOpts := opts.Auth
-		if len(authOpts.Scopes) == 0 {
-			authOpts.Scopes = scopes.CloudScopeSet()
-		}
-		if opts.CredFile != "" {
-			authOpts.ServiceAccountJSONPath = opts.CredFile
-		}
-		if opts.ActAsAccount != "" {
-			authOpts.ActAsServiceAccount = opts.ActAsAccount
-		}
-		if authOpts.GoogleADCPolicy == auth.GoogleADCNever {
-			if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
-				authOpts.GoogleADCPolicy = auth.GoogleADCAlways
-			} else {
-				authOpts.GoogleADCPolicy = auth.GoogleADCAllow
-			}
-		}
-		creds, err := auth.NewAuthenticator(ctx, auth.SilentLogin, authOpts).PerRPCCredentials()
+		creds, err := newAuthenticator(ctx, opts.Auth, opts.CredFile, opts.ActAsAccount).PerRPCCredentials()
 		if err != nil {
 			return nil, err
 		}
@@ -111,6 +94,29 @@ func NewCASClient(ctx context.Context, opts CASClientOptions) (*SDKCASClient, er
 		return nil, err
 	}
 	return &SDKCASClient{client: cl}, nil
+}
+
+// newAuthenticator returns a LUCI authenticator for Google Cloud APIs: authOpts
+// with cloud scopes by default, an optional service-account key file and service
+// account to impersonate, and Application Default Credentials allowed.
+func newAuthenticator(ctx context.Context, authOpts auth.Options, credFile, actAsAccount string) *auth.Authenticator {
+	if len(authOpts.Scopes) == 0 {
+		authOpts.Scopes = scopes.CloudScopeSet()
+	}
+	if credFile != "" {
+		authOpts.ServiceAccountJSONPath = credFile
+	}
+	if actAsAccount != "" {
+		authOpts.ActAsServiceAccount = actAsAccount
+	}
+	if authOpts.GoogleADCPolicy == auth.GoogleADCNever {
+		if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
+			authOpts.GoogleADCPolicy = auth.GoogleADCAlways
+		} else {
+			authOpts.GoogleADCPolicy = auth.GoogleADCAllow
+		}
+	}
+	return auth.NewAuthenticator(ctx, auth.SilentLogin, authOpts)
 }
 
 // Close closes the underlying gRPC connections.

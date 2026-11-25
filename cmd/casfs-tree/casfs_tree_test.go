@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -167,5 +168,83 @@ func TestAuthOptionsDefaultCredentialHelper(t *testing.T) {
 	defaultCredentialHelper = filepath.Join(t.TempDir(), "missing")
 	if got := authOptions().CredentialHelper; got != nil {
 		t.Errorf("helper not installed: CredentialHelper = %v, want nil", got)
+	}
+}
+
+func TestPushAndMaterializeByKey(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	const instance = "projects/p/instances/i"
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	pushFlags := append([]string{"-rbe-instance", instance}, connFlags...)
+	ciIndex, devIndex := "file://"+t.TempDir(), "file://"+t.TempDir()
+	const key = "gi/0123abcd/fuchsia.x64"
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule cc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-index", devIndex, "-key", key, "-key", "latest/fuchsia.x64"}, pushFlags...)...)
+	raw, err := os.ReadFile(filepath.Join(strings.TrimPrefix(devIndex, "file://"), key))
+	if want := `{"tree_digest":"` + digest + `","rbe_instance":"` + instance + `"}` + "\n"; err != nil || string(raw) != want {
+		t.Fatalf("index entry = %q, %v; want %q", raw, err, want)
+	}
+
+	// The key is found in the second index after the first doesn't have it, and the
+	// tree is read from the RBE instance recorded there.
+	dest := filepath.Join(t.TempDir(), "out")
+	got := runCLI(t, nil, append([]string{"materialize", "-dir", dest, "-key", key, "-index", ciIndex, "-index", devIndex, "-eager", "*"}, connFlags...)...)
+	if got != digest {
+		t.Fatalf("materialize -key printed %q, want %q", got, digest)
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "build.ninja")); err != nil || string(data) != "rule cc\n" {
+		t.Fatalf("build.ninja = %q, %v", data, err)
+	}
+	if got := runCLI(t, nil, append([]string{"materialize", "-dir", filepath.Join(t.TempDir(), "o"), "-key", "latest/fuchsia.x64",
+		"-index", devIndex, "-eager", "*"}, connFlags...)...); got != digest {
+		t.Fatalf("second key resolved to %q, want %q", got, digest)
+	}
+
+	// Republishing the same tree is quiet; publishing a different one warns.
+	pushStderr := func() string {
+		var out, errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut = &out, &errOut
+		if rc := subcommands.Run(app, append([]string{"push", "-dir", src, "-index", devIndex, "-key", key}, pushFlags...)); rc != 0 {
+			t.Fatalf("push: rc=%d stderr=%s", rc, errOut.String())
+		}
+		return errOut.String()
+	}
+	if stderr := pushStderr(); stderr != "" {
+		t.Errorf("republishing the same tree printed %q", stderr)
+	}
+	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule ld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if stderr := pushStderr(); !strings.Contains(stderr, "warning: \""+key+"\" in "+devIndex+" was "+digest+" in "+instance) {
+		t.Errorf("publishing a different tree printed %q, want a warning", stderr)
+	}
+
+	for _, args := range [][]string{
+		append([]string{"push", "-dir", src, "-key", key}, pushFlags...),                             // -key without -index
+		append([]string{"push", "-dir", src, "-index", devIndex}, pushFlags...),                      // -index without -key
+		append([]string{"push", "-dir", src, "-index", devIndex, "-key", "/a"}, pushFlags...),        // invalid key
+		append([]string{"push", "-dir", src}, connFlags...),                                          // no -rbe-instance
+		append([]string{"materialize", "-dir", dest, "-key", key}, connFlags...),                     // -key without -index
+		append([]string{"materialize", "-dir", dest, "-key", key, "-index", devIndex}, pushFlags...), // -key with -rbe-instance
+		append([]string{"materialize", "-dir", dest, "-digest", digest}, connFlags...),               // -digest without -rbe-instance
+		append([]string{"materialize", "-dir", dest, "-digest", digest, "-index", devIndex}, pushFlags...),
+		append([]string{"materialize", "-dir", dest, "-key", key, "-digest", digest, "-index", devIndex}, connFlags...),
+		append([]string{"materialize", "-dir", dest, "-key", "missing", "-index", ciIndex}, connFlags...), // nothing published
+	} {
+		var errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut = io.Discard, &errOut
+		if rc := subcommands.Run(app, args); rc == 0 {
+			t.Errorf("%v succeeded, want failure", args)
+		}
 	}
 }

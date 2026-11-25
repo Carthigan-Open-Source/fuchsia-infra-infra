@@ -18,16 +18,21 @@ import (
 
 func cmdMaterialize() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "materialize -dir <dest> -digest <sha256>/<size> -rbe-instance <instance> [-eager <pattern> ...]",
+		UsageLine: "materialize -dir <dest> {-digest <sha256>/<size> -rbe-instance <instance> | -key <key> -index <location> ...} [-eager <pattern> ...]",
 		ShortDesc: "Materialize a tree from RBE CAS as casfs stubs.",
 		LongDesc: "Fetches an RBETree manifest from RBE CAS and recreates it under -dir: files matching an -eager " +
 			"pattern are downloaded, every other file becomes a 0-byte casfs.ari_size stub that casfs fetches on " +
-			"first read. Use -eager '*' to download everything on a disk that is not casfs.",
+			"first read. Use -eager '*' to download everything on a disk that is not casfs. With -key, the tree and " +
+			"its RBE instance are the first ones published under the key, in the -index indexes in the order given, " +
+			"whose tree is valid and has all its blobs in that instance's CAS.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &materializeRun{}
 			c.initCommon()
 			c.Flags.StringVar(&c.dir, "dir", "", "Destination directory.")
 			c.Flags.StringVar(&c.digest, "digest", "", "RBE CAS digest of the tree (<sha256>/<size>).")
+			c.Flags.StringVar(&c.key, "key", "", "Key to look the tree up by in the -index indexes, instead of -digest.")
+			c.Flags.Var(&c.indexes, "index", "Tree index to look -key up in (gs://<bucket>[/<prefix>] or file:///<dir>; "+
+				"repeatable, most trusted first).")
 			c.Flags.Var(&c.eager, "eager", "Relative path or glob pattern of files to download instead of stubbing (repeatable). "+
 				"Patterns without a slash match base names.")
 			c.Flags.IntVar(&c.workers, "workers", rbetree.DefaultMaterializeWorkers, "Concurrent workers per phase.")
@@ -44,6 +49,8 @@ type materializeRun struct {
 
 	dir                   string
 	digest                string
+	key                   string
+	indexes               flagutil.RepeatedStringValue
 	eager                 flagutil.RepeatedStringValue
 	workers               int
 	allowExternalSymlinks bool
@@ -67,20 +74,28 @@ func (c *materializeRun) parseArgs(args []string) error {
 	if c.workers <= 0 {
 		return fmt.Errorf("-workers must be >= 1 (got %d)", c.workers)
 	}
+	if (c.key == "") == (c.digest == "") {
+		return errors.New("exactly one of -key or -digest is required")
+	}
+	if c.digest != "" && (c.rbeInstance == "" || len(c.indexes) > 0) {
+		return errors.New("-digest needs -rbe-instance and no -index")
+	}
+	if c.key != "" && (len(c.indexes) == 0 || c.rbeInstance != "") {
+		return errors.New("-key needs -index and no -rbe-instance: the index records each tree's RBE instance")
+	}
 	var err error
-	if c.treeDigest, err = rbetree.ParseDigest(c.digest); err != nil {
-		return fmt.Errorf("invalid -digest: %w", err)
+	if c.digest != "" {
+		if c.treeDigest, err = rbetree.ParseDigest(c.digest); err != nil {
+			return fmt.Errorf("invalid -digest: %w", err)
+		}
+	} else if err := rbetree.ValidateKey(c.key); err != nil {
+		return fmt.Errorf("invalid -key: %w", err)
 	}
 	c.clamp, err = parseClampMtime(c.clampMtime, time.Now())
 	return err
 }
 
 func (c *materializeRun) main(ctx context.Context, a subcommands.Application) error {
-	cas, err := c.openCAS(ctx)
-	if err != nil {
-		return err
-	}
-	defer cas.Close()
 	opts := rbetree.MaterializeOptions{
 		Workers:               c.workers,
 		AllowExternalSymlinks: c.allowExternalSymlinks,
@@ -93,9 +108,53 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		eager := rbetree.PathMatcher(c.eager)
 		opts.DirectDownload = func(rel string, _ rbetree.FileNode) bool { return eager(rel) }
 	}
-	if _, err := rbetree.FetchAndMaterialize(ctx, cas, c.treeDigest, c.dir, opts); err != nil {
+	if c.key == "" {
+		cas, err := c.openCAS(ctx, c.rbeInstance)
+		if err != nil {
+			return err
+		}
+		defer cas.Close()
+		if _, err := rbetree.FetchAndMaterialize(ctx, cas, c.treeDigest, c.dir, opts); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(a.GetOut(), c.treeDigest)
 		return err
 	}
-	_, err = fmt.Fprintln(a.GetOut(), c.treeDigest)
+
+	indexes, err := c.openIndexes(ctx, c.indexes)
+	if err != nil {
+		return err
+	}
+	defer closeIndexes(indexes)
+	clients := map[string]*rbetree.SDKCASClient{}
+	defer func() {
+		for _, cas := range clients {
+			cas.Close()
+		}
+	}()
+	openCAS := func(ctx context.Context, instance string) (rbetree.CASClient, error) {
+		if cas, ok := clients[instance]; ok {
+			return cas, nil
+		}
+		cas, err := c.openCAS(ctx, instance)
+		if err != nil {
+			return nil, err
+		}
+		clients[instance] = cas
+		return cas, nil
+	}
+	validate := rbetree.ValidateOptions{AllowExternalSymlinks: c.allowExternalSymlinks}
+	entry, tree, skipped, err := rbetree.FetchTreeByKey(ctx, openCAS, indexes, c.key, validate)
+	if err != nil {
+		return err
+	}
+	for _, s := range skipped {
+		fmt.Fprintf(a.GetErr(), "%s materialize: skipped %v\n", a.GetName(), s)
+	}
+	opts.Download = clients[entry.RBEInstance].DownloadFiles
+	if err := rbetree.Materialize(ctx, c.dir, tree, opts); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(a.GetOut(), entry.TreeDigest)
 	return err
 }

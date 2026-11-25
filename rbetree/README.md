@@ -16,10 +16,12 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
   directories. Each file entry records its RBE CAS digest (SHA-256 and size)
   and mode. The manifest itself is stored in RBE CAS (optionally
   zstd-compressed), so one digest names the whole tree.
-* **Pointer map:** an RBETree digest can be published under a key (for example
-  a CIPD instance, or a GI revision plus build configuration) in the ABFS
-  server's map, via the local `cacheman` daemon, so a client can find a tree
-  without already knowing its digest.
+* **Tree index:** an RBETree digest and the RBE instance that holds it can be
+  published under a key (for example a GI revision plus build configuration)
+  in a tree index (`OpenIndex()`): a GCS bucket prefix that one producer can
+  write and consumers can read. `FetchTreeByKey()` looks a key up in several
+  indexes, most trusted first, so a client can find a tree without already
+  knowing its digest or instance.
 * **casfs stubs:** on an ABFS (`casfs`) mount, materializing a tree creates
   each file as an empty inode with its digest in the `casfs.ari_size` extended
   attribute instead of downloading it. Snapshotting reads existing `casfs`
@@ -45,9 +47,8 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
 
 ## Compatibility
 
-The RBETree JSON schema and pointer encoding are the ones `jiri` writes today,
-so trees written by either tool can be read by the other. The two share the
-format, not the code.
+The RBETree JSON schema is the one `jiri` writes today, so trees written by
+either tool can be read by the other. The two share the format, not the code.
 
 ## Users
 

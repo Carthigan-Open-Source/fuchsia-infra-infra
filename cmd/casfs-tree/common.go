@@ -33,25 +33,47 @@ type commonFlags struct {
 }
 
 func (c *commonFlags) initCommon() {
-	c.Flags.StringVar(&c.rbeInstance, "rbe-instance", "", "REAPI v2 instance name (required).")
+	c.Flags.StringVar(&c.rbeInstance, "rbe-instance", "", "REAPI v2 instance name of the CAS that holds the tree.")
 	c.Flags.StringVar(&c.rbeService, "rbe-service", rbetree.DefaultRBEService, "RBE gRPC service host:port.")
 	c.Flags.StringVar(&c.credFile, "cred-file", "", "Optional service-account JSON credentials file for RBE CAS.")
 	c.Flags.StringVar(&c.actAsAccount, "act-as-account", "", "Optional service account email to impersonate for RBE CAS RPCs.")
 	c.Flags.BoolVar(&c.insecure, "insecure", false, "Connect to RBE CAS without TLS or authentication (testing only).")
 }
 
-func (c *commonFlags) openCAS(ctx context.Context) (*rbetree.SDKCASClient, error) {
-	if c.rbeInstance == "" {
-		return nil, fmt.Errorf("-rbe-instance is required")
-	}
+func (c *commonFlags) openCAS(ctx context.Context, instance string) (*rbetree.SDKCASClient, error) {
 	return rbetree.NewCASClient(ctx, rbetree.CASClientOptions{
-		InstanceName: c.rbeInstance,
+		InstanceName: instance,
 		ServiceAddr:  strings.TrimPrefix(c.rbeService, "https://"),
 		Auth:         authOptions(),
 		CredFile:     c.credFile,
 		ActAsAccount: c.actAsAccount,
 		NoSecurity:   c.insecure,
 	})
+}
+
+// openIndexes opens the tree indexes at locations, with the same credentials as RBE CAS.
+func (c *commonFlags) openIndexes(ctx context.Context, locations []string) ([]rbetree.TreeIndex, error) {
+	var indexes []rbetree.TreeIndex
+	for _, loc := range locations {
+		idx, err := rbetree.OpenIndex(ctx, loc, rbetree.IndexOptions{
+			Auth:         authOptions(),
+			CredFile:     c.credFile,
+			ActAsAccount: c.actAsAccount,
+			NoAuth:       c.insecure,
+		})
+		if err != nil {
+			closeIndexes(indexes)
+			return nil, err
+		}
+		indexes = append(indexes, idx)
+	}
+	return indexes, nil
+}
+
+func closeIndexes(indexes []rbetree.TreeIndex) {
+	for _, idx := range indexes {
+		idx.Close()
+	}
 }
 
 // defaultCredentialHelper is the gLinux SSO credential helper. /etc/profile.d

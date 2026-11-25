@@ -14,18 +14,49 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
 
 ## Producer
 
-`casfs-tree push -dir <dir>` walks a directory, uploads the files not already in
+`casfs-tree push -dir <dir> -rbe-instance <instance>` walks a directory, uploads the files not already in
 CAS plus the RBETree blob, and prints the RBETree's CAS digest
 (`<sha256>/<size>`). `-exclude` (repeatable) omits paths; `-json-output` writes
-a summary for recipes.
+a summary for recipes. With `-index <location> -key <key>` (`-key` repeatable),
+it also publishes the digest and RBE instance under each key in that tree
+index, so consumers can find the tree without knowing either.
 
 ## Consumer
 
-`casfs-tree materialize -digest <digest> -dir <dest>` reads the RBETree blob
-from CAS and recreates the tree under `<dest>` as `casfs` stubs and symlinks.
-Files matching a repeatable `-eager` pattern are downloaded instead, and
-`-clamp-mtime` sets one mtime on everything created. On a disk that isn't
-`casfs`, `-eager '*'` downloads everything.
+`casfs-tree materialize -digest <digest> -rbe-instance <instance> -dir <dest>`
+reads the RBETree blob from that instance's CAS and recreates the tree under
+`<dest>` as `casfs` stubs and symlinks. Files matching a repeatable `-eager`
+pattern are downloaded instead, and `-clamp-mtime` sets one mtime on
+everything created. On a disk that isn't `casfs`, `-eager '*'` downloads
+everything.
+
+`casfs-tree materialize -key <key> -index <location> ...` looks the tree up by
+key instead, and takes the RBE instance from the index rather than from
+`-rbe-instance`. It tries each `-index` in the order given (most trusted first)
+and uses the first tree that is valid and whose blobs are all still in its
+instance's CAS, reporting the indexes it skipped on stderr.
+
+## Tree indexes
+
+A tree index maps keys, such as a GI revision plus build configuration, to an
+RBETree digest and the RBE instance whose CAS holds it, e.g.
+`{"tree_digest":"<sha256>/<size>","rbe_instance":"projects/rbe-fuchsia-prod/instances/default"}`.
+Locations:
+
+* `gs://<bucket>[/<prefix>]`: one small JSON object per key, at
+  `<prefix>/<key>`. Requests use the same credentials as RBE CAS, so no other
+  tool (`gcloud`, `gsutil`) is needed.
+* `file:///<dir>`: one JSON file per key under `<dir>`, for tests and local use.
+
+Each producer (CI, TBI, a developer team) publishes to its own prefix, and IAM
+on the bucket or on a [managed folder](https://cloud.google.com/storage/docs/managed-folders)
+at that prefix decides who can write there. Consumers choose which producers to
+trust by which `-index` locations they pass, so a producer can't change the
+trees that consumers resolve from another producer's index.
+
+`casfs` fetches stubs through `cacheman`'s RBE instance, so on a `casfs` mount
+only trees in that instance work as stubs; a tree from another instance needs
+`-eager '*'`.
 
 Run `casfs-tree help <command>` for flags.
 
@@ -36,6 +67,7 @@ The producer, after a clean build:
 ```
 casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
   -dir out/default -allow-external-symlinks \
+  -index gs://fuchsia-casfs-tree-index/ci -key gi/<integration revision>/fuchsia.x64 \
   -exclude .ninja_lock -exclude _build_logs -exclude bazel_logs \
   -exclude 'gen/build/bazel/output_base/server' \
   -json-output push.json
@@ -44,8 +76,10 @@ casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
 The consumer, in a casfs workspace:
 
 ```
-casfs-tree materialize -rbe-instance projects/rbe-fuchsia-prod/instances/default \
-  -digest <digest> -dir out/default -allow-external-symlinks \
+casfs-tree materialize \
+  -key gi/<integration revision>/fuchsia.x64 \
+  -index gs://fuchsia-casfs-tree-index/ci -index gs://fuchsia-casfs-tree-index/tbi \
+  -dir out/default -allow-external-symlinks \
   -eager '*.ninja' -eager '*.ninja.d' -eager .ninja_deps -eager .ninja_log \
   -clamp-mtime now
 ```
@@ -59,6 +93,39 @@ casfs-tree materialize -rbe-instance projects/rbe-fuchsia-prod/instances/default
 * If the workspace path differs from the producer's, files in `out/` that embed
   the absolute path still point at the producer's tree; the caller has to
   rewrite them.
+
+## Example: on-demand prebuilts
+
+The producer (for example, the roller that pins a new CIPD package instance)
+exports the instance as plain files, without `.cipd/` symlinks, and publishes
+its tree under the package and instance:
+
+```
+echo 'fuchsia/third_party/clang/linux-amd64 <instance_id>' > ensure.txt
+cipd export -root clang -ensure-file ensure.txt
+casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
+  -dir clang \
+  -index gs://fuchsia-casfs-tree-index/ci \
+  -key cipd/fuchsia/third_party/clang/linux-amd64/<instance_id>
+```
+
+The consumer, in a casfs workspace:
+
+```
+casfs-tree materialize \
+  -key cipd/fuchsia/third_party/clang/linux-amd64/<instance_id> \
+  -index gs://fuchsia-casfs-tree-index/ci \
+  -dir prebuilt/third_party/clang/linux-x64
+```
+
+* The key is the CIPD package and instance ID, so a tree is published once per
+  instance and never changes; republishing the same tree writes nothing.
+* Prebuilt entries don't expire, so packages that rarely roll stay available.
+  If CAS has evicted some of a tree's blobs, `materialize` skips that tree and
+  tries the next `-index`, failing if none is left; pushing the instance again
+  uploads the missing blobs.
+* If `materialize` finds no usable tree, the caller falls back to fetching the
+  package with CIPD.
 
 ## Distribution
 
