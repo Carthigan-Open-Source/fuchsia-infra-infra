@@ -33,6 +33,7 @@ func cmdPush() *subcommands.Command {
 			c.Flags.Var(&c.excludes, "exclude", "Relative path or glob pattern to exclude from the snapshot (repeatable).")
 			c.Flags.BoolVar(&c.compress, "compress", true, "Compress the RBETree manifest with zstd.")
 			c.Flags.BoolVar(&c.allowExternalSymlinks, "allow-external-symlinks", false, "Allow symlinks that resolve outside -dir.")
+			c.Flags.BoolVar(&c.trustReproxyXattr, "trust-reproxy-xattr", false, "Trust valid user.fuchsia.rbe.digests.sha256 xattrs matching file size instead of hashing file contents (clean builds with all RBE outputs downloaded only).")
 			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write a JSON push summary.")
 			return c
 		},
@@ -48,6 +49,7 @@ type pushRun struct {
 	excludes              flagutil.RepeatedStringValue
 	compress              bool
 	allowExternalSymlinks bool
+	trustReproxyXattr     bool
 	jsonOutput            string
 }
 
@@ -95,7 +97,11 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 	}
 	defer cas.Close()
 	res, err := rbetree.Push(ctx, cas, c.dir, rbetree.PushOptions{
-		BuildOptions: rbetree.BuildOptions{Excludes: c.excludes, AllowExternalSymlinks: c.allowExternalSymlinks},
+		BuildOptions: rbetree.BuildOptions{
+			Excludes:              c.excludes,
+			AllowExternalSymlinks: c.allowExternalSymlinks,
+			TrustReproxyXattr:     c.trustReproxyXattr,
+		},
 		CompressZstd: c.compress,
 	})
 	if err != nil {

@@ -16,8 +16,12 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
 
 `casfs-tree push -dir <dir> -rbe-instance <instance>` walks a directory, uploads the files not already in
 CAS plus the RBETree blob, and prints the RBETree's CAS digest
-(`<sha256>/<size>`). `-exclude` (repeatable) omits paths; `-json-output` writes
-a summary for recipes. With `-index <location> -key <key>` (`-key` repeatable),
+(`<sha256>/<size>`). `-exclude` (repeatable) omits paths; `-trust-reproxy-xattr`
+reuses `user.fuchsia.rbe.digests.sha256` xattrs on clean non-`casfs` build
+directories instead of hashing RBE outputs (all RBE outputs must be downloaded,
+as in the default `cloudtop` and `infra` RBE modes; text download stubs from
+`low_bandwidth_remote` are not supported); `-json-output` writes a summary for
+recipes. With `-index <location> -key <key>` (`-key` repeatable),
 it also publishes the digest and RBE instance under each key in that tree
 index, so consumers can find the tree without knowing either.
 

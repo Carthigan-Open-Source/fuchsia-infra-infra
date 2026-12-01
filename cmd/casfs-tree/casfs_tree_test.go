@@ -21,6 +21,7 @@ import (
 
 	"go.fuchsia.dev/infra/rbetree"
 	"go.fuchsia.dev/infra/rbetree/rbetreetest"
+	"golang.org/x/sys/unix"
 )
 
 func TestParseClampMtime(t *testing.T) {
@@ -142,6 +143,63 @@ func TestPushAndMaterialize(t *testing.T) {
 		"-allow-external-symlinks"}, casFlags...)...)
 	if data, err := os.ReadFile(filepath.Join(dest, "obj/foo.o")); err != nil || string(data) != "elf" {
 		t.Fatalf("obj/foo.o = %q, %v", data, err)
+	}
+}
+
+func TestPushTrustReproxyXattr(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs Linux user.* xattrs")
+	}
+	src := t.TempDir()
+	remoteOut := filepath.Join(src, "remote.o")
+	localOut := filepath.Join(src, "local_rbe.o")
+	plainFile := filepath.Join(src, "args.gn")
+	remoteBytes := []byte("already-in-cas")
+	localBytes := []byte("stamped-locally-not-yet-in-cas")
+	// Write placeholder bytes of the same length to remoteOut: its real blob is already
+	// in CAS, so if push -trust-reproxy-xattr hashed remoteOut instead of trusting the
+	// xattr, the tree would get the placeholder digest rather than remoteDigest.
+	if err := os.WriteFile(remoteOut, bytes.Repeat([]byte("X"), len(remoteBytes)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localOut, localBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plainFile, []byte("is_debug = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	remoteDigest := rbetree.DigestBytes(remoteBytes)
+	localDigest := rbetree.DigestBytes(localBytes)
+	if err := unix.Setxattr(remoteOut, rbetree.ReproxySHA256Xattr, []byte(remoteDigest.String()), 0); err != nil {
+		t.Skipf("user.* xattrs not supported on TempDir (%v)", err)
+	}
+	if err := unix.Setxattr(localOut, rbetree.ReproxySHA256Xattr, []byte(localDigest.String()), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	cas := rbetreetest.NewCAS(t, false)
+	cas.Put(remoteBytes)
+	casFlags := []string{"-rbe-instance", "projects/p/instances/i", "-rbe-service", cas.Addr, "-insecure"}
+
+	summary := filepath.Join(t.TempDir(), "push_xattr.json")
+	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-trust-reproxy-xattr", "-json-output", summary}, casFlags...)...)
+	var res rbetree.PushResult
+	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &res) != nil {
+		t.Fatalf("reading -json-output: %v", err)
+	}
+	// 2 xattr-resolved files (remote.o + local_rbe.o), 1 hashed file (args.gn);
+	// uploaded = local_rbe.o + args.gn + tree manifest = 3 blobs (remote.o skipped).
+	if res.VirtualStubCount != 2 || res.LocalFileCount != 1 || res.UploadedBlobs != 3 {
+		t.Fatalf("push -trust-reproxy-xattr summary = %+v", res)
+	}
+
+	outDir := filepath.Join(t.TempDir(), "mat")
+	runCLI(t, nil, append([]string{"materialize", "-dir", outDir, "-digest", digest, "-eager", "*"}, casFlags...)...)
+	for name, want := range map[string]string{"remote.o": string(remoteBytes), "local_rbe.o": string(localBytes)} {
+		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v; want %q", name, got, err, want)
+		}
 	}
 }
 

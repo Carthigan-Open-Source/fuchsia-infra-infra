@@ -223,3 +223,58 @@ func TestBuildTreeReadsCasfsXattrs(t *testing.T) {
 		t.Fatalf("obj/b.o = %+v, want digest %v, executable", got, stubbed)
 	}
 }
+
+func TestBuildTreeTrustReproxyXattr(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	valid := DigestBytes(bytes.Repeat([]byte("rbe-elf"), 100))
+	overwrittenBody := []byte("modified after rbe")
+	overwrittenWant := DigestBytes(overwrittenBody)
+	malformedBody := []byte("plain-content")
+	malformedWant := DigestBytes(malformedBody)
+
+	// Unreadable 0o000 mode proves valid xattr hits never open the file, while
+	// TrustReproxyXattr=false attempts DigestFile and fails with permission denied.
+	validPath := writeFile(t, root, "obj/valid.o", make([]byte, valid.SizeBytes), 0o000)
+	overwrittenPath := writeFile(t, root, "obj/overwritten.o", overwrittenBody, 0o644)
+	malformedPath := writeFile(t, root, "obj/malformed.o", malformedBody, 0o644)
+	bareHexPath := writeFile(t, root, "obj/barehex.o", malformedBody, 0o644)
+
+	xattrs := map[string]map[string]string{
+		validPath:       {ReproxySHA256Xattr: valid.String()},
+		overwrittenPath: {ReproxySHA256Xattr: valid.String()}, // size 700 != 18 -> rehash
+		malformedPath:   {ReproxySHA256Xattr: "not-a-digest"},
+		bareHexPath:     {ReproxySHA256Xattr: malformedWant.Hash}, // missing /<size> -> rehash
+	}
+	mockGet := func(p, attr string) ([]byte, error) {
+		if v, ok := xattrs[p][attr]; ok {
+			return []byte(v), nil
+		}
+		return nil, syscall.ENODATA
+	}
+
+	if _, err := BuildTree(root, BuildOptions{GetXattr: mockGet}); err == nil {
+		t.Fatal("BuildTree with TrustReproxyXattr=false succeeded on 0o000 file, want open error")
+	}
+
+	built, err := BuildTree(root, BuildOptions{TrustReproxyXattr: true, GetXattr: mockGet})
+	if err != nil {
+		t.Fatalf("BuildTree(TrustReproxyXattr=true): %v", err)
+	}
+	if diff := cmp.Diff(map[Digest]string{valid: validPath}, built.VirtualStubs); diff != "" {
+		t.Fatalf("VirtualStubs diff (-want +got):\n%s", diff)
+	}
+	gotByName := map[string]Digest{}
+	for _, f := range built.Tree.Root.Directories[0].Files {
+		gotByName[f.Name] = f.Digest
+	}
+	wantByName := map[string]Digest{
+		"valid.o":       valid,
+		"overwritten.o": overwrittenWant,
+		"malformed.o":   malformedWant,
+		"barehex.o":     malformedWant,
+	}
+	if diff := cmp.Diff(wantByName, gotByName); diff != "" {
+		t.Fatalf("file digests diff (-want +got):\n%s", diff)
+	}
+}

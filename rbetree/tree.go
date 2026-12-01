@@ -31,6 +31,10 @@ const (
 	// cas_type_ari inodes containing the 64-character lowercase hex SHA-256 digest.
 	CasfsRBEARIHashXattr = "casfs.rbe_ari_hash"
 
+	// ReproxySHA256Xattr is the user extended attribute written by Fuchsia's
+	// build/rbe/remote_action.py ("<sha256>/<size_bytes>") and read by reproxy.
+	ReproxySHA256Xattr = "user.fuchsia.rbe.digests.sha256"
+
 	// maxDecompressedTreeBytes caps decompressed Tree JSON payloads (256 MiB).
 	maxDecompressedTreeBytes = 256 << 20
 
@@ -392,6 +396,14 @@ type BuildOptions struct {
 	// AllowExternalSymlinks permits symlinks that leave rootDir (see ValidateOptions).
 	AllowExternalSymlinks bool
 
+	// TrustReproxyXattr records regular files carrying a valid ReproxySHA256Xattr
+	// ("<sha256>/<size_bytes>") whose size matches stat.Size() without hashing
+	// their contents. Unlike casfs kernel xattrs, Linux does not clear user.*
+	// xattrs on in-place overwrites, so enable this only on clean build outputs
+	// where files are not modified in place after remote_action.py writes them,
+	// and where every RBE output was downloaded (no text download stubs).
+	TrustReproxyXattr bool
+
 	// GetXattr overrides extended attribute reads (for tests).
 	GetXattr func(path, attr string) ([]byte, error)
 }
@@ -401,34 +413,39 @@ type BuildResult struct {
 	Tree *Tree
 	// LocalFiles maps digests computed by hashing local file contents to a representative path.
 	LocalFiles map[Digest]string
-	// VirtualStubs maps digests read from casfs xattrs, without opening the file, to a
+	// VirtualStubs maps digests read from xattrs, without opening the file, to a
 	// representative path.
 	VirtualStubs map[Digest]string
 }
 
-// readStubDigest returns the RBE digest casfs records for an unhydrated file, if any.
-func readStubDigest(fullPath string, statSize int64, getXattr func(path, attr string) ([]byte, error)) (Digest, bool) {
+// readStubDigest returns the RBE digest recorded in a file's xattrs, if any.
+func readStubDigest(fullPath string, statSize int64, trustReproxy bool, getXattr func(path, attr string) ([]byte, error)) (Digest, bool) {
 	if raw, err := getXattr(fullPath, CasfsRBEARIHashXattr); err == nil {
 		d := Digest{Hash: strings.TrimRight(strings.TrimSpace(string(raw)), "\x00"), SizeBytes: statSize}
 		if d.Validate() == nil {
 			return d, true
 		}
 	}
-	raw, err := getXattr(fullPath, CasfsARISizeXattr)
-	if err != nil {
-		return Digest{}, false
+	if raw, err := getXattr(fullPath, CasfsARISizeXattr); err == nil {
+		rest, ok := strings.CutPrefix(strings.TrimRight(strings.TrimSpace(string(raw)), "\x00"), "rbe:")
+		parts := strings.Split(rest, ":")
+		if ok && len(parts) >= 2 && len(parts) <= 3 && (len(parts) < 3 || parts[2] == parts[1]) {
+			sz, err := strconv.ParseInt(parts[1], 10, 64)
+			d := Digest{Hash: parts[0], SizeBytes: sz}
+			if err == nil && d.Validate() == nil {
+				return d, true
+			}
+		}
 	}
-	rest, ok := strings.CutPrefix(strings.TrimRight(strings.TrimSpace(string(raw)), "\x00"), "rbe:")
-	parts := strings.Split(rest, ":")
-	if !ok || len(parts) < 2 || len(parts) > 3 || (len(parts) == 3 && parts[2] != parts[1]) {
-		return Digest{}, false
+	if trustReproxy {
+		if raw, err := getXattr(fullPath, ReproxySHA256Xattr); err == nil {
+			d, err := ParseDigest(strings.TrimRight(strings.TrimSpace(string(raw)), "\x00"))
+			if err == nil && d.SizeBytes == statSize {
+				return d, true
+			}
+		}
 	}
-	sz, err := strconv.ParseInt(parts[1], 10, 64)
-	d := Digest{Hash: parts[0], SizeBytes: sz}
-	if err != nil || d.Validate() != nil {
-		return Digest{}, false
-	}
-	return d, true
+	return Digest{}, false
 }
 
 // BuildTree walks rootDir and builds a deterministic Tree. On a casfs mount, files
@@ -476,7 +493,7 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 				dir.Directories = append(dir.Directories, child)
 			case mode.IsRegular():
 				seenAt := res.VirtualStubs
-				d, ok := readStubDigest(fullPath, info.Size(), getXattr)
+				d, ok := readStubDigest(fullPath, info.Size(), opts.TrustReproxyXattr, getXattr)
 				if !ok {
 					if d, err = DigestFile(fullPath); err != nil {
 						return Directory{}, err
