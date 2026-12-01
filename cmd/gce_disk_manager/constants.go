@@ -30,19 +30,18 @@ const (
 	DefaultMaxRetainedGenerations = 1
 
 	// MinCacheDiskSizeGB defines the minimum size of a provisioned cache disk on regular VMs.
-	// This ensures the disk has sufficient physical capacity to hold monolithic Fuchsia build
-	// trees (~750 GB - 1 TB) even when the host VM already has a large boot or secondary disk.
-	MinCacheDiskSizeGB = 1000
+	// This provides headroom above peak regular-VM build usage even when subtracting
+	// attached pd-ssd boot disks.
+	MinCacheDiskSizeGB = 1500
 
 	// LargeMachineMinCores defines the vCPU threshold above which a VM is classified as a
 	// large machine (e.g., c3d-standard-60, c3-standard-88) that runs the largest builders.
 	LargeMachineMinCores = 60
 
 	// LargeMachineMinCacheDiskSizeGB defines the minimum cache disk size on large VMs.
-	// Coverage/asan builders on large VMs can exceed 1.5 TB on disk after ext4 overhead,
-	// so large VMs require a higher floor than regular VMs even when subtracting large
-	// attached pd-ssd boot disks (e.g., 2,000 GB on c3-standard-88).
-	LargeMachineMinCacheDiskSizeGB = 1800
+	// Large VMs run the largest builders and need a higher floor for headroom above peak
+	// disk usage, even after subtracting large attached pd-ssd boot disks.
+	LargeMachineMinCacheDiskSizeGB = 2500
 
 	// DefaultOrphanDiskMinAge defines the minimum age for an unattached cache disk with no
 	// instant snapshots to be considered orphaned and eligible for garbage collection.

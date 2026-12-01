@@ -293,13 +293,13 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("n2-32 machine family uses optimally sized PD-SSD", func(t *testing.T) {
+	t.Run("n2-32 machine family clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "n2", Cores: 32}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
 			t.Fatalf("unexpected error for n2: %v", err)
 		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1334 {
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != MinCacheDiskSizeGB || !cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
 			t.Errorf("unexpected disk config for n2-32: %+v", cfg)
 		}
 	})
@@ -336,18 +336,18 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3d-30 with 1TB attached storage provisions 1000GB cache disk (matching floor)", func(t *testing.T) {
+	t.Run("c3d-30 with 1TB attached storage clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 1000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
 			t.Fatalf("unexpected error for c3d: %v", err)
 		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1000 {
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != MinCacheDiskSizeGB || !cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
 			t.Errorf("unexpected disk config for c3d-30 with 1TB attached: %+v", cfg)
 		}
 	})
 
-	t.Run("c3d-60 with 1TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (1800GB)", func(t *testing.T) {
+	t.Run("c3d-60 with 1TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (2500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3d", Cores: 60, AttachedPDSSDSizeGB: 1000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -358,7 +358,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3-88 with 2TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (1800GB)", func(t *testing.T) {
+	t.Run("c3-88 with 2TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (2500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3", Cores: 88, AttachedPDSSDSizeGB: 2000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -369,7 +369,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3-44 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1000GB)", func(t *testing.T) {
+	t.Run("c3-44 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3", Cores: 44, AttachedPDSSDSizeGB: 2000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -380,7 +380,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3d-30 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1000GB)", func(t *testing.T) {
+	t.Run("c3d-30 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 2000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -402,13 +402,13 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("n2-32 with 20GB boot disk provisions 1314GB cache disk", func(t *testing.T) {
+	t.Run("n2-32 with 20GB boot disk clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "n2", Cores: 32, AttachedPDSSDSizeGB: 20}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
 			t.Fatalf("unexpected error for n2: %v", err)
 		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1314 {
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != MinCacheDiskSizeGB || !cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
 			t.Errorf("unexpected disk config for n2-32 with 20GB attached: %+v", cfg)
 		}
 	})
