@@ -1148,3 +1148,47 @@ func TestUnmountCacheDiskArgs(t *testing.T) {
 		t.Errorf("unmountCacheDiskArgs(valid) mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestFilterSnapshotsForVM(t *testing.T) {
+	ctx := context.Background()
+	makeSnap := func(name string, sizeGB int64) *computepb.InstantSnapshot {
+		return &computepb.InstantSnapshot{Name: &name, DiskSizeGb: &sizeGB}
+	}
+	snaps := []*computepb.InstantSnapshot{
+		makeSnap("snap-1000", 1000),
+		makeSnap("snap-1500", 1500),
+		makeSnap("snap-2500", 2500),
+	}
+
+	t.Run("trybot keeps undersized snapshots", func(t *testing.T) {
+		vm := VMDetails{InstanceName: "fuchsia-try-c3-44-us-east1-b-1", MachineFamily: "c3", Cores: 44}
+		got := filterSnapshotsForVM(ctx, vm, snaps)
+		if len(got) != 3 {
+			t.Errorf("got %d snapshots on trybot, want 3", len(got))
+		}
+	})
+
+	t.Run("CI regular VM skips snapshots below MinCacheDiskSizeGB", func(t *testing.T) {
+		vm := VMDetails{InstanceName: "fuchsia-ci-n2-32-ssd4-us-central1-c-1", MachineFamily: "n2", Cores: 32}
+		got := filterSnapshotsForVM(ctx, vm, snaps)
+		if len(got) != 2 || got[0].GetName() != "snap-1500" || got[1].GetName() != "snap-2500" {
+			t.Errorf("unexpected filtered snapshots on CI regular VM: %+v", got)
+		}
+	})
+
+	t.Run("CI large VM skips snapshots below LargeMachineMinCacheDiskSizeGB", func(t *testing.T) {
+		vm := VMDetails{InstanceName: "fuchsia-ci-c3-88-us-central1-c-1", MachineFamily: "c3", Cores: 88}
+		got := filterSnapshotsForVM(ctx, vm, snaps)
+		if len(got) != 1 || got[0].GetName() != "snap-2500" {
+			t.Errorf("unexpected filtered snapshots on CI large VM: %+v", got)
+		}
+	})
+
+	t.Run("CI c4 hyperdisk keeps all snapshots", func(t *testing.T) {
+		vm := VMDetails{InstanceName: "fuchsia-ci-c4-96-us-central1-c-1", MachineFamily: "c4", Cores: 96}
+		got := filterSnapshotsForVM(ctx, vm, snaps)
+		if len(got) != 3 {
+			t.Errorf("got %d snapshots on CI c4 VM, want 3", len(got))
+		}
+	})
+}

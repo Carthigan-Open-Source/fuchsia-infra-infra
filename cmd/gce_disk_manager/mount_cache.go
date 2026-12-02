@@ -70,6 +70,9 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 	}
 
 	validSnapshots, err := getValidInstantSnapshots(ctx, *vmDetails, cacheKey)
+	if err == nil {
+		validSnapshots = filterSnapshotsForVM(ctx, *vmDetails, validSnapshots)
+	}
 
 	var lastSeenCreationTime time.Time
 	if len(validSnapshots) > 0 {
@@ -100,6 +103,9 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 			}
 
 			freshSnapshots, refreshErr := getValidInstantSnapshots(ctx, *vmDetails, cacheKey)
+			if refreshErr == nil {
+				freshSnapshots = filterSnapshotsForVM(ctx, *vmDetails, freshSnapshots)
+			}
 			if refreshErr != nil || len(freshSnapshots) == 0 {
 				continue
 			}
@@ -156,6 +162,37 @@ func (c *mountCacheRun) main(ctx context.Context) error {
 
 	logging.Infof(ctx, "Disk %s mounted successfully.", cleanDiskName)
 	return nil
+}
+
+// filterSnapshotsForVM drops undersized snapshots on postsubmit (CI) VMs so CI
+// builds fall back to a fresh full-size disk instead of perpetuating an old,
+// smaller ext4 filesystem across floor increases. Trybots keep using existing
+// snapshots until CI publishes the new full-size generation.
+func filterSnapshotsForVM(ctx context.Context, vmDetails VMDetails, snapshots []*computepb.InstantSnapshot) []*computepb.InstantSnapshot {
+	if !isPostsubmit(ctx, vmDetails.InstanceName) {
+		return snapshots
+	}
+	cfg, err := getDiskConfig(vmDetails)
+	if err != nil {
+		logging.Warningf(ctx, "Unable to determine disk config for snapshot filtering: %v", err)
+		return snapshots
+	}
+	if cfg.MinFloorGB <= 0 {
+		return snapshots
+	}
+	var filtered []*computepb.InstantSnapshot
+	var skipped int
+	for _, snap := range snapshots {
+		if snap.GetDiskSizeGb() < cfg.MinFloorGB {
+			skipped++
+			continue
+		}
+		filtered = append(filtered, snap)
+	}
+	if skipped > 0 {
+		logging.Infof(ctx, "Skipping %d undersized snapshot(s) (< %d GB floor) on CI; %d snapshot(s) remaining.", skipped, cfg.MinFloorGB, len(filtered))
+	}
+	return filtered
 }
 
 // tryMountGenerations attempts to mount a cache disk from the provided snapshot generations.
