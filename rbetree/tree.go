@@ -458,6 +458,7 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 	}
 	excluded := PathMatcher(opts.Excludes)
 	res := &BuildResult{LocalFiles: map[Digest]string{}, VirtualStubs: map[Digest]string{}}
+	inodes := map[inodeKey]Digest{}
 
 	var buildDir func(absDir, rel string) (Directory, error)
 	buildDir = func(absDir, rel string) (Directory, error) {
@@ -495,10 +496,18 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 				seenAt := res.VirtualStubs
 				d, ok := readStubDigest(fullPath, info.Size(), opts.TrustReproxyXattr, getXattr)
 				if !ok {
-					if d, err = DigestFile(fullPath); err != nil {
-						return Directory{}, err
-					}
 					seenAt = res.LocalFiles
+					key, linked := hardlinkKey(info)
+					if cached, hit := inodes[key]; linked && hit {
+						d = cached
+					} else {
+						if d, err = DigestFile(fullPath); err != nil {
+							return Directory{}, err
+						}
+						if linked {
+							inodes[key] = d
+						}
+					}
 				}
 				if _, dup := seenAt[d]; !dup {
 					seenAt[d] = fullPath

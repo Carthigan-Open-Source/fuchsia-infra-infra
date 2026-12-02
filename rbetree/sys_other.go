@@ -42,3 +42,11 @@ func sysLutimesNano(path string, mtime time.Time) error {
 	}
 	return os.Chtimes(path, mtime, mtime)
 }
+
+type inodeKey struct {
+	dev, ino uint64
+}
+
+func hardlinkKey(_ os.FileInfo) (inodeKey, bool) {
+	return inodeKey{}, false
+}

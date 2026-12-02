@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -276,5 +277,55 @@ func TestBuildTreeTrustReproxyXattr(t *testing.T) {
 	}
 	if diff := cmp.Diff(wantByName, gotByName); diff != "" {
 		t.Fatalf("file digests diff (-want +got):\n%s", diff)
+	}
+}
+
+func TestBuildTreeHardlinkDedup(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("hardlink inode dedup is Linux-only")
+	}
+	root := t.TempDir()
+	body := bytes.Repeat([]byte("unstripped-elf-payload"), 4096)
+	want := DigestBytes(body)
+	orig := writeFile(t, root, "a/bin", body, 0o755)
+	if err := os.MkdirAll(filepath.Join(root, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "b", "bin")
+	if err := os.Link(orig, link); err != nil {
+		t.Fatal(err)
+	}
+	// Separate file with identical bytes but a distinct inode.
+	other := writeFile(t, root, "c/bin", body, 0o755)
+	_ = other
+
+	built, err := BuildTree(root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built.Tree.Root.Directories) != 3 {
+		t.Fatalf("dirs = %d, want 3", len(built.Tree.Root.Directories))
+	}
+	for _, d := range built.Tree.Root.Directories {
+		if len(d.Files) != 1 || d.Files[0].Digest != want {
+			t.Fatalf("%s files = %+v, want digest %v", d.Name, d.Files, want)
+		}
+	}
+	if got := built.LocalFiles[want]; got != orig {
+		t.Fatalf("LocalFiles[%v] = %q, want %q", want, got, orig)
+	}
+	// Confirm hardlinkKey identifies orig and link as the same inode, and other as distinct.
+	fiOrig, _ := os.Lstat(orig)
+	fiLink, _ := os.Lstat(link)
+	fiOther, _ := os.Lstat(other)
+	kOrig, okOrig := hardlinkKey(fiOrig)
+	kLink, okLink := hardlinkKey(fiLink)
+	_, okOther := hardlinkKey(fiOther)
+	if !okOrig || !okLink || kOrig != kLink {
+		t.Fatalf("hardlinkKey mismatch: orig=(%v,%v) link=(%v,%v)", kOrig, okOrig, kLink, okLink)
+	}
+	if okOther {
+		t.Fatalf("single-link file unexpectedly returned hardlinkKey=true")
 	}
 }

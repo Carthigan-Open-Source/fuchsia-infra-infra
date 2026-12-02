@@ -73,3 +73,17 @@ func sysLutimesNano(path string, mtime time.Time) error {
 	times := []unix.Timespec{ts, ts}
 	return unix.UtimesNanoAt(unix.AT_FDCWD, path, times, unix.AT_SYMLINK_NOFOLLOW)
 }
+
+type inodeKey struct {
+	dev, ino uint64
+}
+
+// hardlinkKey returns the (dev, ino) key for fi when it has more than one hard link
+// (Nlink > 1), so BuildTree can reuse its digest without hashing the same inode twice.
+func hardlinkKey(fi os.FileInfo) (inodeKey, bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink <= 1 {
+		return inodeKey{}, false
+	}
+	return inodeKey{dev: uint64(st.Dev), ino: uint64(st.Ino)}, true
+}
