@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/maruel/subcommands"
 
 	"go.fuchsia.dev/infra/rbetree"
@@ -304,5 +306,119 @@ func TestPushAndMaterializeByKey(t *testing.T) {
 		if rc := subcommands.Run(app, args); rc == 0 {
 			t.Errorf("%v succeeded, want failure", args)
 		}
+	}
+}
+
+// Not parallel: it sets environment variables for the bare -relocate NAME form.
+func TestPushAndMaterializeRelocatable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod and nanosecond lutimes")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	casFlags := []string{"-rbe-service", cas.Addr, "-rbe-instance", "projects/test/instances/default", "-insecure"}
+
+	ws := t.TempDir()
+	src := filepath.Join(ws, "out", "x")
+	for rel, body := range map[string]string{
+		"build.ninja":     "command = " + ws + "/prebuilt/gn -C " + src + "\n",
+		"gen/config.txt":  "root=" + ws + "\n",
+		"gen/plain.txt":   "no paths\n",
+		"exe.unstripped":  "\x7fELF\x00" + ws + "\n",
+		"exe.map":         "  " + ws + "/src/main.c\n",
+		"gen/nested/a.sh": "#!/bin/sh\ncd " + src + "\n",
+	} {
+		p := filepath.Join(src, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(src+"/gen", filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FUCHSIA_DIR", ws)
+	summary := filepath.Join(t.TempDir(), "push.json")
+	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-allow-external-symlinks", "-json-output", summary,
+		"-relocate", "FUCHSIA_DIR", "-relocate", "FUCHSIA_BUILD_DIR=" + src + "/", "-relocatable-exclude", "*.map"}, casFlags...)...)
+	var res rbetree.PushResult
+	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &res) != nil {
+		t.Fatalf("reading -json-output: %v", err)
+	}
+	if diff := cmp.Diff([]rbetree.RelocationSkip{{Path: "exe.unstripped", Reason: "binary"}}, res.RelocationSkipped); diff != "" || res.RelocationSkippedCount != 1 {
+		t.Errorf("push relocation_skipped diff (-want +got):\n%s (count %d)", diff, res.RelocationSkippedCount)
+	}
+	if res.RelocationFiles != 3 || !maps.Equal(res.RelocationVars, map[string]string{"FUCHSIA_DIR": ws, "FUCHSIA_BUILD_DIR": src}) {
+		t.Fatalf("push summary = %+v, want 3 relocation files and both variables", res)
+	}
+
+	dest := filepath.Join(t.TempDir(), "out")
+	var mu sync.Mutex
+	stubs := map[string]bool{}
+	recordStub := func(p, _ string, _ []byte) error {
+		rel, err := filepath.Rel(dest, p)
+		mu.Lock()
+		stubs[filepath.ToSlash(rel)] = true
+		mu.Unlock()
+		return err
+	}
+	t.Setenv("FUCHSIA_BUILD_DIR", "/c/fuchsia/out/y")
+	runCLI(t, recordStub, append([]string{"materialize", "-dir", dest, "-digest", digest, "-allow-external-symlinks",
+		"-relocate", "FUCHSIA_DIR=/c/fuchsia", "-relocate", "FUCHSIA_BUILD_DIR"}, casFlags...)...)
+	if got, err := os.Readlink(filepath.Join(dest, "link")); err != nil || got != "/c/fuchsia/out/y/gen" {
+		t.Errorf("Readlink(link) = %q, %v", got, err)
+	}
+	for rel, want := range map[string]string{
+		"build.ninja":     "command = /c/fuchsia/prebuilt/gn -C /c/fuchsia/out/y\n",
+		"gen/config.txt":  "root=/c/fuchsia\n",
+		"gen/nested/a.sh": "#!/bin/sh\ncd /c/fuchsia/out/y\n",
+	} {
+		if got, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(rel))); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", rel, got, err, want)
+		}
+	}
+	for _, rel := range []string{"gen/plain.txt", "exe.unstripped", "exe.map"} {
+		if !stubs[rel] {
+			t.Errorf("%s should be a stub; stubs = %v", rel, stubs)
+		}
+	}
+
+	for _, bad := range [][]string{
+		{"push", "-dir", src, "-relocate", "WS=relative"},
+		{"push", "-dir", src, "-relocate", "=/ws"},
+		{"push", "-dir", src, "-relocate", "CASFS_TREE_TEST_UNSET_VARIABLE"},
+		{"push", "-dir", src, "-relocate", "WS=/a", "-relocate", "WS=/b"},
+		{"push", "-dir", src, "-relocatable-exclude", "*.map"},
+		{"materialize", "-dir", dest, "-digest", digest, "-relocate", "FUCHSIA_DIR=relative"},
+	} {
+		var errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut = io.Discard, &errOut
+		if rc := subcommands.Run(app, append(bad, casFlags...)); rc == 0 {
+			t.Errorf("%v succeeded, want failure", bad)
+		}
+	}
+	// Every name the tree records must be given.
+	var errOut bytes.Buffer
+	app := getApplication()
+	app.out, app.errOut = io.Discard, &errOut
+	if rc := subcommands.Run(app, append([]string{"materialize", "-dir", filepath.Join(t.TempDir(), "o"), "-digest", digest,
+		"-allow-external-symlinks", "-relocate", "FUCHSIA_DIR=/c/fuchsia"}, casFlags...)); rc != 1 || !strings.Contains(errOut.String(), "FUCHSIA_BUILD_DIR") {
+		t.Errorf("materialize without FUCHSIA_BUILD_DIR: rc=%d, stderr %q", rc, errOut.String())
+	}
+}
+
+func TestSkippedSummary(t *testing.T) {
+	t.Parallel()
+	skipped := []rbetree.RelocationSkip{{Path: "a", Reason: "binary"}, {Path: "b", Reason: "binary"}}
+	if got, want := skippedSummary(skipped), "2 binary files contain relocation paths but won't be rewritten: a, b"; got != want {
+		t.Errorf("skippedSummary = %q, want %q", got, want)
+	}
+	for _, p := range []string{"c", "d", "e", "f"} {
+		skipped = append(skipped, rbetree.RelocationSkip{Path: p, Reason: "binary"})
+	}
+	if got := skippedSummary(skipped); !strings.HasPrefix(got, "6 binary files") || strings.Contains(got, ", f") || !strings.HasSuffix(got, "e, ...; see -json-output for all") {
+		t.Errorf("skippedSummary(6 files) = %q", got)
 	}
 }

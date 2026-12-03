@@ -5,8 +5,10 @@
 package rbetree
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -188,5 +190,220 @@ func TestMaterializeDirectDownload(t *testing.T) {
 		if err != nil || fi.ModTime().UnixNano() != clampTime.UnixNano() {
 			t.Fatalf("mtime(%s) = %v, %v; want %v", rel, fi.ModTime(), err, clampTime)
 		}
+	}
+}
+
+func TestMaterializeRelocate(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod and nanosecond lutimes")
+	}
+	const prod = "/producer/ws/fuchsia"
+	content := map[string]string{
+		"build.ninja":         "command = " + prod + "/prebuilt/gn --root=" + prod + " -C " + prod + "/out/x\n",
+		"gen/bazel.sh.config": "_BAZEL_WORKSPACE=" + prod + "/out/x/gen/ws\n",
+		"gen/other.json":      "{\"a\": \"" + prod + "\"}\n",
+	}
+	node := func(name, rel string, exec bool) FileNode {
+		return FileNode{Name: name, Digest: DigestBytes([]byte(content[rel])), IsExecutable: exec}
+	}
+	tree := &Tree{
+		Root: Directory{
+			Files: []FileNode{node("build.ninja", "build.ninja", false)},
+			Directories: []Directory{{Name: "gen", Files: []FileNode{
+				node("bazel.sh.config", "gen/bazel.sh.config", true),
+				node("other.json", "gen/other.json", false),
+			}}},
+			Symlinks: []SymlinkNode{
+				{Name: "in_root", Target: prod + "/out/x/gen"},
+				{Name: "in_prefix", Target: prod + "/prebuilt/tool"},
+				{Name: "sibling", Target: prod + "2/x"},
+				{Name: "system", Target: "/usr/bin/env"},
+				{Name: "rel", Target: "../../src"},
+			},
+		},
+		Relocation: &Relocation{
+			Vars:  map[string]string{"FUCHSIA_DIR": prod, "FUCHSIA_BUILD_DIR": prod + "/out/x"},
+			Files: []string{"build.ninja", "gen/bazel.sh.config"},
+		},
+	}
+	download := func(_ context.Context, dir string, files []DownloadFile) error {
+		for _, f := range files {
+			if err := os.WriteFile(filepath.Join(dir, f.RelPath), []byte(content[f.RelPath]), 0o644); err != nil {
+				return err
+			}
+			if f.IsExecutable {
+				if err := os.Chmod(filepath.Join(dir, f.RelPath), 0o755); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	clampTime := time.Date(2026, 12, 2, 1, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name           string
+		relocate       map[string]string
+		noRelocation   bool
+		wantErr        string
+		wantFiles      map[string]string // downloaded files
+		wantLinks      map[string]string
+		wantStubsCount int
+	}{
+		{
+			// FUCHSIA_BUILD_DIR is under FUCHSIA_DIR; the longer match wins. EXTRA isn't in the tree.
+			name:     "both",
+			relocate: map[string]string{"FUCHSIA_DIR": "/c/fuchsia", "FUCHSIA_BUILD_DIR": "/c/fuchsia/out/y", "EXTRA": "/x"},
+			wantFiles: map[string]string{
+				"build.ninja":         "command = /c/fuchsia/prebuilt/gn --root=/c/fuchsia -C /c/fuchsia/out/y\n",
+				"gen/bazel.sh.config": "_BAZEL_WORKSPACE=/c/fuchsia/out/y/gen/ws\n",
+			},
+			wantLinks: map[string]string{
+				"in_root": "/c/fuchsia/out/y/gen", "in_prefix": "/c/fuchsia/prebuilt/tool",
+				"sibling": prod + "2/x", "system": "/usr/bin/env", "rel": "../../src",
+			},
+			wantStubsCount: 1,
+		},
+		{
+			name:     "build dir elsewhere",
+			relocate: map[string]string{"FUCHSIA_DIR": "/c/fuchsia", "FUCHSIA_BUILD_DIR": "/scratch/out"},
+			wantFiles: map[string]string{
+				"build.ninja":         "command = /c/fuchsia/prebuilt/gn --root=/c/fuchsia -C /scratch/out\n",
+				"gen/bazel.sh.config": "_BAZEL_WORKSPACE=/scratch/out/gen/ws\n",
+			},
+			wantLinks:      map[string]string{"in_root": "/scratch/out/gen", "in_prefix": "/c/fuchsia/prebuilt/tool"},
+			wantStubsCount: 1,
+		},
+		{
+			name:           "same paths",
+			relocate:       map[string]string{"FUCHSIA_DIR": prod, "FUCHSIA_BUILD_DIR": prod + "/out/x"},
+			wantLinks:      map[string]string{"in_root": prod + "/out/x/gen"},
+			wantStubsCount: 3,
+		},
+		{
+			name:     "missing name",
+			relocate: map[string]string{"FUCHSIA_DIR": "/c/fuchsia"},
+			wantErr:  "not given: FUCHSIA_BUILD_DIR",
+		},
+		{
+			name:           "tree without relocation",
+			relocate:       map[string]string{"FUCHSIA_DIR": "/c/fuchsia"},
+			noRelocation:   true,
+			wantLinks:      map[string]string{"in_root": prod + "/out/x/gen"},
+			wantStubsCount: 3,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := *tree
+			if tc.noRelocation {
+				tr.Relocation = nil
+			}
+			destDir := t.TempDir()
+			setXattr, gotARI := recordXattrs(destDir)
+			opts := MaterializeOptions{
+				AllowExternalSymlinks: true,
+				ClampMtime:            &clampTime,
+				SetXattr:              setXattr,
+				Download:              download,
+				Relocate:              tc.relocate,
+			}
+			if tc.wantErr != "" {
+				if err := Materialize(context.Background(), destDir, &tr, opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Materialize = %v, want error containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err := Materialize(context.Background(), destDir, &tr, opts); err != nil {
+				t.Fatal(err)
+			}
+			for rel, want := range tc.wantFiles {
+				p := filepath.Join(destDir, rel)
+				if b, err := os.ReadFile(p); err != nil || string(b) != want {
+					t.Errorf("%s = %q, %v; want %q", rel, b, err, want)
+				}
+				if fi, err := os.Lstat(p); err != nil || fi.ModTime().UnixNano() != clampTime.UnixNano() {
+					t.Errorf("mtime(%s) = %v, %v; want %v", rel, fi.ModTime(), err, clampTime)
+				}
+			}
+			if len(tc.wantFiles) > 0 {
+				if fi, err := os.Stat(filepath.Join(destDir, "gen/bazel.sh.config")); err != nil || fi.Mode().Perm() != 0o755 {
+					t.Errorf("gen/bazel.sh.config mode = %v, %v; want 0755", fi.Mode(), err)
+				}
+			}
+			if len(gotARI) != tc.wantStubsCount {
+				t.Errorf("stubs = %v, want %d", gotARI, tc.wantStubsCount)
+			}
+			for name, want := range tc.wantLinks {
+				if got, err := os.Readlink(filepath.Join(destDir, name)); err != nil || got != want {
+					t.Errorf("Readlink(%s) = %q, %v; want %q", name, got, err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestReplaceStream(t *testing.T) {
+	t.Parallel()
+	// Longest old path first, as Relocations orders them.
+	pairs := []string{"/w/fuchsia/out/x", "/c/f/out/y", "/w/fuchsia", "/c/f"}
+	r := strings.NewReplacer(pairs...)
+	inputs := []string{
+		"",
+		"no paths here",
+		"cmd = /w/fuchsia/out/x/gen and /w/fuchsia/src",
+		"/w/fuchsia",
+		"/w/fuchs",                      // a prefix of an old path at EOF
+		"//w/fuchsia//w/fuchsia/out/x/", // adjacent and overlapping candidates
+		"/w/fuchsia2/out/x",             // literal replace, like strings.Replacer
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	alphabet := []string{"/", "w", "/w/", "fuchsia", "/out", "/x", "a", "\n", "/w/fuchsia", "/w/fuchsia/out/x"}
+	for range 200 {
+		var b strings.Builder
+		for range rng.IntN(60) {
+			b.WriteString(alphabet[rng.IntN(len(alphabet))])
+		}
+		inputs = append(inputs, b.String())
+	}
+	for _, in := range inputs {
+		want := r.Replace(in)
+		// Chunks of 1 byte up to larger than the input split matches at every offset.
+		for _, chunk := range []int{1, 2, 3, 7, 16, 1 << 10} {
+			var got bytes.Buffer
+			if err := replaceStream(&got, strings.NewReader(in), pairs, chunk); err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != want {
+				t.Errorf("replaceStream(%q, chunk %d) = %q, want %q", in, chunk, got.String(), want)
+			}
+		}
+	}
+}
+
+func TestRelocateFileKeepsMode(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "tool.sh")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nexec /w/fuchsia/prebuilt/x\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := relocateFile(p, []string{"/w/fuchsia", "/c/f"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "#!/bin/sh\nexec /c/f/prebuilt/x\n"; string(got) != want {
+		t.Errorf("contents = %q, want %q", got, want)
+	}
+	if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("mode = %v (err %v), want 0755", info.Mode().Perm(), err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("dir has %d entries, want 1 (temporary file left behind)", len(entries))
 	}
 }

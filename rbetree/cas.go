@@ -305,6 +305,14 @@ type PushResult struct {
 	LocalFileCount   int    `json:"local_file_digests"`
 	UploadedBlobs    int    `json:"uploaded_blobs"`
 	BytesMoved       int64  `json:"bytes_moved"`
+	// RelocationVars and RelocationFiles are the tree's Relocation variables and
+	// the number of files it lists.
+	RelocationVars  map[string]string `json:"relocation_vars,omitempty"`
+	RelocationFiles int               `json:"relocation_files,omitempty"`
+	// RelocationSkipped lists the files that contain a relocation path but won't be
+	// relocated (see BuildResult.RelocationSkipped).
+	RelocationSkipped      []RelocationSkip `json:"relocation_skipped,omitempty"`
+	RelocationSkippedCount int              `json:"relocation_skipped_count,omitempty"`
 }
 
 // Push snapshots rootDir with BuildTree and uploads the missing file contents and the
@@ -350,7 +358,7 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 	}
 
 	dirs, files, syms := built.Tree.Counts()
-	return &PushResult{
+	res := &PushResult{
 		Tree:             built.Tree,
 		TreeDigest:       treeDigest,
 		TreeBytes:        int64(len(treeBlob)),
@@ -361,7 +369,12 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 		LocalFileCount:   len(built.LocalFiles),
 		UploadedBlobs:    uploaded,
 		BytesMoved:       moved,
-	}, nil
+	}
+	if r := built.Tree.Relocation; r != nil {
+		res.RelocationVars, res.RelocationFiles = r.Vars, len(r.Files)
+		res.RelocationSkipped, res.RelocationSkippedCount = built.RelocationSkipped, len(built.RelocationSkipped)
+	}
+	return res, nil
 }
 
 // FetchAndMaterialize reads the Tree blob treeDigest from RBE CAS and materializes it

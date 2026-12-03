@@ -127,6 +127,33 @@ type Directory struct {
 // jiri writes for prebuilt packages, so either tool can read trees written by the other.
 type Tree struct {
 	Root Directory `json:"root"`
+
+	// Relocation, if set, records the absolute paths the tree embeds, so that
+	// Materialize can move them to where the tree is materialized.
+	Relocation *Relocation `json:"relocation,omitempty"`
+}
+
+// Relocation lists where a tree embeds the absolute paths of the host it was
+// captured on.
+type Relocation struct {
+	// Vars maps names, which are opaque labels agreed on by producer and consumer,
+	// to the absolute paths on the producer that Files and symlink targets may contain.
+	Vars map[string]string `json:"vars"`
+	// Files lists the slash-separated relative paths of the regular files whose
+	// contents contain any of the Vars paths.
+	Files []string `json:"files,omitempty"`
+}
+
+// ValidateRelocationVar checks that name can name a relocation variable (non-empty,
+// without '=') and that value is an absolute, clean slash-separated path.
+func ValidateRelocationVar(name, value string) error {
+	if name == "" || strings.Contains(name, "=") {
+		return fmt.Errorf("invalid relocation variable name %q: must be non-empty, without '='", name)
+	}
+	if !path.IsAbs(value) || path.Clean(value) != value {
+		return fmt.Errorf("invalid relocation variable %s=%q: want an absolute, clean path", name, value)
+	}
+	return nil
 }
 
 // ValidateOptions configures Tree validation.
@@ -144,8 +171,9 @@ func (t *Tree) Validate() error {
 }
 
 // ValidateWithOptions checks that every entry name is a single path component and
-// unique in its directory, every digest is well formed, and, unless
-// opts.AllowExternalSymlinks is set, that symlinks resolve to entries of the tree.
+// unique in its directory, every digest is well formed, Relocation (if any) lists
+// files of the tree, and, unless opts.AllowExternalSymlinks is set, that symlinks
+// resolve to entries of the tree.
 func (t *Tree) ValidateWithOptions(opts ValidateOptions) error {
 	if t == nil {
 		return fmt.Errorf("tree is nil")
@@ -156,6 +184,15 @@ func (t *Tree) ValidateWithOptions(opts ValidateOptions) error {
 	symlinks := make(map[string]string)
 	entries := map[string]bool{"": true} // files and directories, for confinement
 	var order []string
+	var files map[string]bool // regular files, to check Relocation.Files
+	if r := t.Relocation; r != nil {
+		for name, value := range r.Vars {
+			if err := ValidateRelocationVar(name, value); err != nil {
+				return err
+			}
+		}
+		files = make(map[string]bool, len(r.Files))
+	}
 	var walk func(rel string, dir Directory) error
 	walk = func(rel string, dir Directory) error {
 		seen := make(map[string]bool, len(dir.Files)+len(dir.Symlinks)+len(dir.Directories))
@@ -178,6 +215,9 @@ func (t *Tree) ValidateWithOptions(opts ValidateOptions) error {
 			}
 			if !opts.AllowExternalSymlinks {
 				entries[joinRel(rel, f.Name)] = true
+			}
+			if files != nil {
+				files[joinRel(rel, f.Name)] = true
 			}
 		}
 		for _, s := range dir.Symlinks {
@@ -205,6 +245,13 @@ func (t *Tree) ValidateWithOptions(opts ValidateOptions) error {
 	}
 	if err := walk("", t.Root); err != nil {
 		return err
+	}
+	if t.Relocation != nil {
+		for _, rel := range t.Relocation.Files {
+			if !files[rel] {
+				return fmt.Errorf("invalid relocation: %q is not a file of the tree", rel)
+			}
+		}
 	}
 	if opts.AllowExternalSymlinks {
 		return nil
@@ -326,7 +373,8 @@ func UnmarshalTree(data []byte, opts ValidateOptions) (*Tree, error) {
 		return nil, fmt.Errorf("tree JSON payload exceeds %d bytes", maxDecompressedTreeBytes)
 	}
 	var raw struct {
-		Root *Directory `json:"root"`
+		Root       *Directory  `json:"root"`
+		Relocation *Relocation `json:"relocation"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
@@ -334,7 +382,7 @@ func UnmarshalTree(data []byte, opts ValidateOptions) (*Tree, error) {
 	if raw.Root == nil {
 		return nil, fmt.Errorf("invalid tree JSON: missing \"root\"")
 	}
-	t := &Tree{Root: *raw.Root}
+	t := &Tree{Root: *raw.Root, Relocation: raw.Relocation}
 	if err := t.ValidateWithOptions(opts); err != nil {
 		return nil, err
 	}
@@ -404,9 +452,23 @@ type BuildOptions struct {
 	// and where every RBE output was downloaded (no text download stubs).
 	TrustReproxyXattr bool
 
+	// RelocationVars, if not empty, makes BuildTree record a Relocation with these
+	// Vars. Its Files are the files that BuildTree hashes (rather than resolving
+	// from xattrs) that have no NUL byte in their first 32 KiB and contain any of
+	// the paths. Hashed files that contain a path but look binary are reported in
+	// BuildResult.RelocationSkipped. Files whose
+	// digest comes from an xattr are not read, so they are neither listed nor reported.
+	RelocationVars map[string]string
+
+	// RelocatableExcludes lists PathMatcher patterns of files not to search for
+	// RelocationVars paths.
+	RelocatableExcludes []string
+
 	// GetXattr overrides extended attribute reads (for tests).
 	GetXattr func(path, attr string) ([]byte, error)
 }
+
+const textSniffBytes = 32 << 10
 
 // BuildResult holds the Tree built by BuildTree and where each file digest came from.
 type BuildResult struct {
@@ -416,6 +478,16 @@ type BuildResult struct {
 	// VirtualStubs maps digests read from xattrs, without opening the file, to a
 	// representative path.
 	VirtualStubs map[Digest]string
+	// RelocationSkipped lists, sorted by path, the files that contain a
+	// BuildOptions.RelocationVars path but are not in the Relocation's Files
+	// because they look binary.
+	RelocationSkipped []RelocationSkip
+}
+
+// RelocationSkip is a file that contains a relocation path but won't be relocated.
+type RelocationSkip struct {
+	Path   string `json:"path"`   // slash-separated, relative to the tree root
+	Reason string `json:"reason"` // "binary" (a NUL byte in the first 32 KiB)
 }
 
 // readStubDigest returns the RBE digest recorded in a file's xattrs, if any.
@@ -448,6 +520,53 @@ func readStubDigest(fullPath string, statSize int64, trustReproxy bool, getXattr
 	return Digest{}, false
 }
 
+// scanWriter records whether the bytes written to it contain any of needles, and
+// whether their first 32 KiB contain a NUL byte.
+type scanWriter struct {
+	needles       [][]byte
+	window        []byte // the last maxNeedle-1 bytes before the current write
+	keep          int    // maxNeedle-1
+	n             int64
+	found, binary bool
+}
+
+func newScanWriter(needles [][]byte) *scanWriter {
+	w := &scanWriter{needles: needles}
+	for _, n := range needles {
+		w.keep = max(w.keep, len(n)-1)
+	}
+	return w
+}
+
+func (w *scanWriter) Write(p []byte) (int, error) {
+	if w.n < textSniffBytes && bytes.IndexByte(p[:min(int64(len(p)), textSniffBytes-w.n)], 0) >= 0 {
+		w.binary = true
+	}
+	w.n += int64(len(p))
+	if !w.found {
+		w.window = append(w.window, p...)
+		w.found = slices.ContainsFunc(w.needles, func(n []byte) bool { return bytes.Contains(w.window, n) })
+		w.window = w.window[:copy(w.window, w.window[max(0, len(w.window)-w.keep):])]
+	}
+	return len(p), nil
+}
+
+// digestAndScan hashes the file at p and searches it with a scanWriter for needles.
+func digestAndScan(p string, needles [][]byte) (Digest, *scanWriter, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return Digest{}, nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	scan := newScanWriter(needles)
+	n, err := io.Copy(io.MultiWriter(h, scan), f)
+	if err != nil {
+		return Digest{}, nil, err
+	}
+	return Digest{Hash: hex.EncodeToString(h.Sum(nil)), SizeBytes: n}, scan, nil
+}
+
 // BuildTree walks rootDir and builds a deterministic Tree. On a casfs mount, files
 // that casfs has not hydrated (such as virtualized RBE outputs) are recorded from
 // their casfs.rbe_ari_hash / casfs.ari_size xattrs without reading their contents.
@@ -458,7 +577,17 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 	}
 	excluded := PathMatcher(opts.Excludes)
 	res := &BuildResult{LocalFiles: map[Digest]string{}, VirtualStubs: map[Digest]string{}}
-	inodes := map[inodeKey]Digest{}
+	type hashed struct {
+		digest                 Digest
+		scanned, found, binary bool
+	}
+	inodes := map[inodeKey]hashed{}
+	var needles [][]byte
+	for _, value := range opts.RelocationVars {
+		needles = append(needles, []byte(value))
+	}
+	notScanned := PathMatcher(opts.RelocatableExcludes)
+	var relocFiles []string
 
 	var buildDir func(absDir, rel string) (Directory, error)
 	buildDir = func(absDir, rel string) (Directory, error) {
@@ -497,16 +626,33 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 				d, ok := readStubDigest(fullPath, info.Size(), opts.TrustReproxyXattr, getXattr)
 				if !ok {
 					seenAt = res.LocalFiles
+					scan := len(needles) > 0 && !notScanned(entryRel)
 					key, linked := hardlinkKey(info)
-					if cached, hit := inodes[key]; linked && hit {
-						d = cached
-					} else {
-						if d, err = DigestFile(fullPath); err != nil {
+					h, hit := inodes[key]
+					if !linked || !hit || (scan && !h.scanned) {
+						if scan {
+							var sw *scanWriter
+							if h.digest, sw, err = digestAndScan(fullPath, needles); err == nil {
+								h.found, h.binary = sw.found, sw.binary
+							}
+						} else {
+							h.digest, err = DigestFile(fullPath)
+						}
+						if err != nil {
 							return Directory{}, err
 						}
+						h.scanned = scan
 						if linked {
-							inodes[key] = d
+							inodes[key] = h
 						}
+					}
+					d = h.digest
+					switch {
+					case !scan || !h.found:
+					case h.binary:
+						res.RelocationSkipped = append(res.RelocationSkipped, RelocationSkip{Path: entryRel, Reason: "binary"})
+					default:
+						relocFiles = append(relocFiles, entryRel)
 					}
 				}
 				if _, dup := seenAt[d]; !dup {
@@ -523,6 +669,10 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 		return nil, err
 	}
 	res.Tree = &Tree{Root: root}
+	if len(needles) > 0 {
+		res.Tree.Relocation = &Relocation{Vars: opts.RelocationVars, Files: relocFiles}
+		slices.SortFunc(res.RelocationSkipped, func(a, b RelocationSkip) int { return strings.Compare(a.Path, b.Path) })
+	}
 	if err := res.Tree.ValidateWithOptions(ValidateOptions{AllowExternalSymlinks: opts.AllowExternalSymlinks}); err != nil {
 		return nil, err
 	}

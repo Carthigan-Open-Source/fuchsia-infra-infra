@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -149,3 +150,35 @@ func parseClampMtime(raw string, now time.Time) (*time.Time, error) {
 	t = t.UTC()
 	return &t, nil
 }
+
+// relocateFlag collects repeated -relocate NAME[=VALUE] flags. A bare NAME takes
+// its value from the environment variable of that name.
+type relocateFlag map[string]string
+
+func (r *relocateFlag) String() string { return fmt.Sprint(map[string]string(*r)) }
+
+func (r *relocateFlag) Set(s string) error {
+	name, value, explicit := strings.Cut(s, "=")
+	if !explicit {
+		value = os.Getenv(name)
+		if value == "" {
+			return fmt.Errorf("-relocate %s: $%s is not set", name, name)
+		}
+	}
+	if filepath.IsAbs(value) {
+		value = filepath.ToSlash(filepath.Clean(value))
+	}
+	if err := rbetree.ValidateRelocationVar(name, value); err != nil {
+		return err
+	}
+	if _, dup := (*r)[name]; dup {
+		return fmt.Errorf("-relocate %s given twice", name)
+	}
+	if *r == nil {
+		*r = relocateFlag{}
+	}
+	(*r)[name] = value
+	return nil
+}
+
+const relocateUsage = "NAME=<absolute path>, or NAME to use $NAME (repeatable)."

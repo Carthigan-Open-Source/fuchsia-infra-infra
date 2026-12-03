@@ -39,6 +39,8 @@ func cmdMaterialize() *subcommands.Command {
 			c.Flags.BoolVar(&c.allowExternalSymlinks, "allow-external-symlinks", false, "Allow symlinks that resolve outside -dir.")
 			c.Flags.StringVar(&c.clampMtime, "clamp-mtime", "", "Uniform mtime for everything created "+
 				"(RFC3339Nano, unix-ns, @<sec>.<nsec>, or \"now\").")
+			c.Flags.Var(&c.relocate, "relocate", "Path to replace the path that push -relocate recorded under the same name with, "+
+				"in the files that contain it and in absolute symlink targets; every name the tree records must be given: "+relocateUsage)
 			return c
 		},
 	}
@@ -55,6 +57,7 @@ type materializeRun struct {
 	workers               int
 	allowExternalSymlinks bool
 	clampMtime            string
+	relocate              relocateFlag
 
 	treeDigest rbetree.Digest
 	clamp      *time.Time
@@ -100,6 +103,7 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		Workers:               c.workers,
 		AllowExternalSymlinks: c.allowExternalSymlinks,
 		ClampMtime:            c.clamp,
+		Relocate:              c.relocate,
 	}
 	if app, ok := a.(*casfsTreeApp); ok {
 		opts.SetXattr = app.setXattr

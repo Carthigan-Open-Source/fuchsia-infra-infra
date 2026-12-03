@@ -25,6 +25,18 @@ recipes. With `-index <location> -key <key>` (`-key` repeatable),
 it also publishes the digest and RBE instance under each key in that tree
 index, so consumers can find the tree without knowing either.
 
+`-relocate NAME=<abs path>` (repeatable; a bare `NAME` uses `$NAME`) records
+the path under that name in the tree, along with the files that contain any of
+the recorded paths, so that `materialize` can move them. Names are labels that
+producer and consumer agree on; `casfs-tree` gives them no meaning. `push`
+searches the files it hashes itself, in the same pass that hashes them. Only
+text files (no NUL byte in the first 32 KiB) are relocated, whatever their size;
+`push` warns about binary files that contain a path and lists them in
+`-json-output` as `relocation_skipped`. Files whose digest comes from an xattr,
+such as RBE outputs, are not read, so they are neither searched nor warned
+about. `-relocatable-exclude` (repeatable) skips files that are known not to
+matter, such as linker map files, without a warning.
+
 ## Consumer
 
 `casfs-tree materialize -digest <digest> -rbe-instance <instance> -dir <dest>`
@@ -33,6 +45,14 @@ reads the RBETree blob from that instance's CAS and recreates the tree under
 pattern are downloaded instead, and `-clamp-mtime` sets one mtime on
 everything created. On a disk that isn't `casfs`, `-eager '*'` downloads
 everything.
+
+For trees pushed with `-relocate`, `materialize -relocate NAME=<abs path>`
+(same form) replaces the path recorded under each name with the one given, in
+the files that contain them (they are downloaded, not stubbed) and at the start
+of absolute symlink targets. Where recorded paths overlap, the longest match is
+replaced. Every name the tree records must be given, or `materialize` fails;
+names it doesn't record are ignored, and trees pushed without `-relocate` are
+materialized as is.
 
 `casfs-tree materialize -key <key> -index <location> ...` looks the tree up by
 key instead, and takes the RBE instance from the index rather than from
@@ -74,6 +94,7 @@ casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
   -index gs://fuchsia-casfs-tree-index/ci -key gi/<integration revision>/fuchsia.x64 \
   -exclude .ninja_lock -exclude _build_logs -exclude bazel_logs \
   -exclude 'gen/build/bazel/output_base/server' \
+  -relocate FUCHSIA_DIR -relocate FUCHSIA_BUILD_DIR -relocatable-exclude '*.map' \
   -json-output push.json
 ```
 
@@ -85,6 +106,7 @@ casfs-tree materialize \
   -index gs://fuchsia-casfs-tree-index/ci -index gs://fuchsia-casfs-tree-index/tbi \
   -dir out/default -allow-external-symlinks \
   -eager '*.ninja' -eager '*.ninja.d' -eager .ninja_deps -eager .ninja_log \
+  -relocate FUCHSIA_DIR -relocate FUCHSIA_BUILD_DIR \
   -clamp-mtime now
 ```
 
@@ -94,9 +116,9 @@ casfs-tree materialize \
   a 96-core host.
 * `-clamp-mtime`: one mtime newer than the sources, so Ninja treats the
   restored outputs as up to date.
-* If the workspace path differs from the producer's, files in `out/` that embed
-  the absolute path still point at the producer's tree; the caller has to
-  rewrite them.
+* `-relocate`: the checkout and build directory paths usually differ from the
+  producer's, and some files in `out/` embed them. Both sides pass the same
+  names; here the values come from `$FUCHSIA_DIR` and `$FUCHSIA_BUILD_DIR`.
 
 ## Example: on-demand prebuilts
 

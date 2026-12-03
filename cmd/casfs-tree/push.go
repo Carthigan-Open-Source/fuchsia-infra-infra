@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/maruel/subcommands"
 
@@ -35,6 +36,12 @@ func cmdPush() *subcommands.Command {
 			c.Flags.BoolVar(&c.allowExternalSymlinks, "allow-external-symlinks", false, "Allow symlinks that resolve outside -dir.")
 			c.Flags.BoolVar(&c.trustReproxyXattr, "trust-reproxy-xattr", false, "Trust valid user.fuchsia.rbe.digests.sha256 xattrs matching file size instead of hashing file contents (clean builds with all RBE outputs downloaded only).")
 			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write a JSON push summary.")
+			c.Flags.Var(&c.relocate, "relocate", "Path to record in the tree, under a name, with the files that contain it, "+
+				"so that materialize -relocate can replace it. Only text files are relocated; push warns about "+
+				"binary files that contain a path. Files whose digest comes from an xattr (such as RBE outputs) are "+
+				"neither searched nor warned about. "+relocateUsage)
+			c.Flags.Var(&c.relocatableExcludes, "relocatable-exclude", "Relative path or glob pattern of files not to search for "+
+				"-relocate paths or warn about (repeatable).")
 			return c
 		},
 	}
@@ -51,6 +58,8 @@ type pushRun struct {
 	allowExternalSymlinks bool
 	trustReproxyXattr     bool
 	jsonOutput            string
+	relocate              relocateFlag
+	relocatableExcludes   flagutil.RepeatedStringValue
 }
 
 func (c *pushRun) Run(a subcommands.Application, args []string, _ subcommands.Env) int {
@@ -78,6 +87,9 @@ func (c *pushRun) parseArgs(args []string) error {
 			return fmt.Errorf("invalid -key: %w", err)
 		}
 	}
+	if len(c.relocatableExcludes) > 0 && len(c.relocate) == 0 {
+		return errors.New("-relocatable-exclude needs -relocate")
+	}
 	return nil
 }
 
@@ -101,11 +113,16 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 			Excludes:              c.excludes,
 			AllowExternalSymlinks: c.allowExternalSymlinks,
 			TrustReproxyXattr:     c.trustReproxyXattr,
+			RelocationVars:        c.relocate,
+			RelocatableExcludes:   c.relocatableExcludes,
 		},
 		CompressZstd: c.compress,
 	})
 	if err != nil {
 		return err
+	}
+	if len(res.RelocationSkipped) > 0 {
+		fmt.Fprintf(a.GetErr(), "%s push: warning: %s\n", a.GetName(), skippedSummary(res.RelocationSkipped))
 	}
 	entry := rbetree.IndexEntry{TreeDigest: res.TreeDigest, RBEInstance: c.rbeInstance}
 	for _, key := range c.keys {
@@ -128,4 +145,22 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 	}
 	_, err = fmt.Fprintln(a.GetOut(), res.TreeDigest)
 	return err
+}
+
+// skippedSummary describes files that contain relocation paths but won't be
+// relocated, naming the first few.
+func skippedSummary(skipped []rbetree.RelocationSkip) string {
+	const maxNamed = 5
+	var named []string
+	for i, s := range skipped {
+		if i < maxNamed {
+			named = append(named, s.Path)
+		}
+	}
+	msg := fmt.Sprintf("%d binary files contain relocation paths but won't be rewritten: %s",
+		len(skipped), strings.Join(named, ", "))
+	if len(skipped) > maxNamed {
+		msg += ", ...; see -json-output for all"
+	}
+	return msg
 }

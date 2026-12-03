@@ -104,6 +104,13 @@ func TestValidate(t *testing.T) {
 			Symlinks: []SymlinkNode{{Name: "l", Target: "f/x"}}}}, "does not resolve", false},
 		{"to a dir via a link", &Tree{Root: Directory{Directories: []Directory{{Name: "d", Files: []FileNode{{Name: "x", Digest: d}}}},
 			Symlinks: []SymlinkNode{{Name: "l", Target: "d"}, {Name: "m", Target: "l/x"}}}}, "", false},
+		{"relocation", &Tree{Root: Directory{Directories: []Directory{{Name: "d", Files: []FileNode{{Name: "x", Digest: d}}}}},
+			Relocation: &Relocation{Vars: map[string]string{"WS": "/ws", "OUT": "/ws/out"}, Files: []string{"d/x"}}}, "", false},
+		{"relocation of a dir", &Tree{Root: Directory{Directories: []Directory{{Name: "d"}}},
+			Relocation: &Relocation{Vars: map[string]string{"WS": "/ws"}, Files: []string{"d"}}}, "not a file", true},
+		{"relative relocation path", &Tree{Relocation: &Relocation{Vars: map[string]string{"WS": "ws"}}}, "absolute", true},
+		{"unclean relocation path", &Tree{Relocation: &Relocation{Vars: map[string]string{"WS": "/ws/"}}}, "clean", true},
+		{"relocation name with =", &Tree{Relocation: &Relocation{Vars: map[string]string{"A=B": "/ws"}}}, "invalid relocation variable name", true},
 	} {
 		err := tc.tree.Validate()
 		if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
@@ -327,5 +334,95 @@ func TestBuildTreeHardlinkDedup(t *testing.T) {
 	}
 	if okOther {
 		t.Fatalf("single-link file unexpectedly returned hardlinkKey=true")
+	}
+}
+
+func TestBuildTreeRelocationVars(t *testing.T) {
+	t.Parallel()
+	ws := t.TempDir()
+	root := filepath.Join(ws, "out", "x")
+	withPrefix := []byte("command = " + ws + "/prebuilt/gn\n")
+	writeFile(t, root, "build.ninja", withPrefix, 0o644)
+	writeFile(t, root, "gen/a.json", []byte(`{"src": "../../src"}`), 0o644)
+	writeFile(t, root, "gen/sdk.txt", []byte("/opt/sdk/bin/tool\n"), 0o644) // the other variable
+	writeFile(t, root, "gen/b.json", []byte("\x00"+ws), 0o644)              // binary
+	writeFile(t, root, "bin.map", withPrefix, 0o644)                        // excluded from the scan
+	writeFile(t, root, "stub.txt", withPrefix, 0o644)                       // resolved from xattrs
+	stubPath := filepath.Join(root, "stub.txt")
+	getXattr := func(p, attr string) ([]byte, error) {
+		if p == stubPath && attr == CasfsRBEARIHashXattr {
+			return []byte(DigestBytes(withPrefix).Hash), nil
+		}
+		return nil, syscall.ENODATA
+	}
+	wantFiles := []string{"build.ninja", "gen/sdk.txt"}
+	wantSkipped := []RelocationSkip{{"gen/b.json", "binary"}}
+	if runtime.GOOS == "linux" {
+		// Each name of a hardlinked file is listed, even when another name of the
+		// same inode is hashed first without being scanned.
+		if err := os.Link(filepath.Join(root, "bin.map"), filepath.Join(root, "linked.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(root, "build.ninja"), filepath.Join(root, "gen", "linked.ninja")); err != nil {
+			t.Fatal(err)
+		}
+		wantFiles = []string{"build.ninja", "gen/linked.ninja", "gen/sdk.txt", "linked.txt"}
+		// Likewise for skipped files: a.map is excluded, z.bin is reported.
+		writeFile(t, root, "a.map", []byte("\x00"+ws), 0o644)
+		if err := os.Link(filepath.Join(root, "a.map"), filepath.Join(root, "z.bin")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(root, "gen", "b.json"), filepath.Join(root, "gen", "b2.json")); err != nil {
+			t.Fatal(err)
+		}
+		wantSkipped = append(wantSkipped, RelocationSkip{"gen/b2.json", "binary"}, RelocationSkip{"z.bin", "binary"})
+	}
+
+	vars := map[string]string{"WS": ws, "SDK": "/opt/sdk"}
+	built, err := BuildTree(root, BuildOptions{RelocationVars: vars, RelocatableExcludes: []string{"*.map"}, GetXattr: getXattr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Relocation{Vars: vars, Files: wantFiles}
+	if diff := cmp.Diff(want, built.Tree.Relocation); diff != "" {
+		t.Fatalf("Relocation diff (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wantSkipped, built.RelocationSkipped); diff != "" {
+		t.Fatalf("RelocationSkipped diff (-want +got):\n%s", diff)
+	}
+	plain, err := BuildTree(root, BuildOptions{GetXattr: getXattr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Tree.Relocation != nil || !cmp.Equal(plain.Tree.Root, built.Tree.Root) {
+		t.Fatalf("scanning changed the tree: %+v", plain.Tree.Relocation)
+	}
+
+	raw, err := MarshalTree(built.Tree, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := UnmarshalTree(raw, ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(built.Tree, got); diff != "" {
+		t.Fatalf("round-trip diff (-want +got):\n%s", diff)
+	}
+}
+
+func TestScanWriter(t *testing.T) {
+	t.Parallel()
+	w := newScanWriter([][]byte{[]byte("/a/fuchsia"), []byte("/sdk")})
+	for _, p := range []string{strings.Repeat("x", textSniffBytes-4), "x/a/f", "uchs", "ia\x00"} {
+		w.Write([]byte(p))
+	}
+	if !w.found || w.binary {
+		t.Errorf("split needle, NUL after 32 KiB: found=%v binary=%v; want true, false", w.found, w.binary)
+	}
+	w = newScanWriter([][]byte{[]byte("/a/fuchsia")})
+	w.Write([]byte("text\x00/a/fuchs"))
+	if w.found || !w.binary {
+		t.Errorf("partial needle, early NUL: found=%v binary=%v; want false, true", w.found, w.binary)
 	}
 }
