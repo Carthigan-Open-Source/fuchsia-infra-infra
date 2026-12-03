@@ -24,7 +24,7 @@ func cmdMaterialize() *subcommands.Command {
 			"pattern are downloaded, every other file becomes a 0-byte casfs.ari_size stub that casfs fetches on " +
 			"first read. Use -eager '*' to download everything on a disk that is not casfs. With -key, the tree and " +
 			"its RBE instance are the first ones published under the key, in the -index indexes in the order given, " +
-			"whose tree is valid and has all its blobs in that instance's CAS.",
+			"whose tree is valid and has all its blobs in that instance's CAS; if there is none, materialize exits with code 3.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &materializeRun{}
 			c.initCommon()
@@ -41,6 +41,7 @@ func cmdMaterialize() *subcommands.Command {
 				"(RFC3339Nano, unix-ns, @<sec>.<nsec>, or \"now\").")
 			c.Flags.Var(&c.relocate, "relocate", "Path to replace the path that push -relocate recorded under the same name with, "+
 				"in the files that contain it and in absolute symlink targets; every name the tree records must be given: "+relocateUsage)
+			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write a JSON materialize summary.")
 			return c
 		},
 	}
@@ -58,6 +59,7 @@ type materializeRun struct {
 	allowExternalSymlinks bool
 	clampMtime            string
 	relocate              relocateFlag
+	jsonOutput            string
 
 	treeDigest rbetree.Digest
 	clamp      *time.Time
@@ -99,6 +101,7 @@ func (c *materializeRun) parseArgs(args []string) error {
 }
 
 func (c *materializeRun) main(ctx context.Context, a subcommands.Application) error {
+	start := time.Now()
 	opts := rbetree.MaterializeOptions{
 		Workers:               c.workers,
 		AllowExternalSymlinks: c.allowExternalSymlinks,
@@ -112,17 +115,35 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		eager := rbetree.PathMatcher(c.eager)
 		opts.DirectDownload = func(rel string, _ rbetree.FileNode) bool { return eager(rel) }
 	}
+	done := func(tree *rbetree.Tree, summary materializeSummary) error {
+		if c.jsonOutput != "" {
+			summary.Directories, summary.Files, summary.Symlinks = tree.Counts()
+			summary.FileBytes = fileBytes(tree.Root)
+			if tree.Relocation != nil {
+				summary.RelocationVars = tree.Relocation.Vars
+				if pairs, _ := opts.Relocations(tree); len(pairs) > 0 { // Materialize already checked the error
+					summary.RelocatedFiles = len(tree.Relocation.Files)
+				}
+			}
+			summary.DurationSeconds = time.Since(start).Seconds()
+			if err := writeJSON(c.jsonOutput, summary); err != nil {
+				return err
+			}
+		}
+		_, err := fmt.Fprintln(a.GetOut(), summary.TreeDigest)
+		return err
+	}
 	if c.key == "" {
 		cas, err := c.openCAS(ctx, c.rbeInstance)
 		if err != nil {
 			return err
 		}
 		defer cas.Close()
-		if _, err := rbetree.FetchAndMaterialize(ctx, cas, c.treeDigest, c.dir, opts); err != nil {
+		tree, err := rbetree.FetchAndMaterialize(ctx, cas, c.treeDigest, c.dir, opts)
+		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(a.GetOut(), c.treeDigest)
-		return err
+		return done(tree, materializeSummary{TreeDigest: c.treeDigest, RBEInstance: c.rbeInstance})
 	}
 
 	indexes, err := c.openIndexes(ctx, c.indexes)
@@ -159,6 +180,31 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 	if err := rbetree.Materialize(ctx, c.dir, tree, opts); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(a.GetOut(), entry.TreeDigest)
-	return err
+	// FetchTreeByKey skips every index before the one it uses.
+	return done(tree, materializeSummary{TreeDigest: entry.TreeDigest, Index: indexes[len(skipped)].String(), RBEInstance: entry.RBEInstance})
+}
+
+// materializeSummary is what -json-output writes.
+type materializeSummary struct {
+	TreeDigest      rbetree.Digest    `json:"tree_digest"`
+	Index           string            `json:"index,omitempty"` // with -key, the index the tree came from
+	RBEInstance     string            `json:"rbe_instance"`
+	Directories     int               `json:"directories"`
+	Files           int               `json:"files"`
+	Symlinks        int               `json:"symlinks"`
+	FileBytes       int64             `json:"file_bytes"`
+	RelocationVars  map[string]string `json:"relocation_vars,omitempty"` // as the producer recorded them
+	RelocatedFiles  int               `json:"relocated_files"`
+	DurationSeconds float64           `json:"duration_seconds"`
+}
+
+func fileBytes(d rbetree.Directory) int64 {
+	var n int64
+	for _, f := range d.Files {
+		n += f.Digest.SizeBytes
+	}
+	for _, sub := range d.Directories {
+		n += fileBytes(sub)
+	}
+	return n
 }

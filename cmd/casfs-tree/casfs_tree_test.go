@@ -256,9 +256,19 @@ func TestPushAndMaterializeByKey(t *testing.T) {
 	// The key is found in the second index after the first doesn't have it, and the
 	// tree is read from the RBE instance recorded there.
 	dest := filepath.Join(t.TempDir(), "out")
-	got := runCLI(t, nil, append([]string{"materialize", "-dir", dest, "-key", key, "-index", ciIndex, "-index", devIndex, "-eager", "*"}, connFlags...)...)
+	summaryPath := filepath.Join(t.TempDir(), "materialize.json")
+	got := runCLI(t, nil, append([]string{"materialize", "-dir", dest, "-key", key, "-index", ciIndex, "-index", devIndex, "-eager", "*",
+		"-json-output", summaryPath}, connFlags...)...)
 	if got != digest {
 		t.Fatalf("materialize -key printed %q, want %q", got, digest)
+	}
+	var summary materializeSummary
+	if raw, err := os.ReadFile(summaryPath); err != nil || json.Unmarshal(raw, &summary) != nil {
+		t.Fatalf("reading -json-output: %v", err)
+	}
+	if summary.TreeDigest.String() != digest || summary.Index != devIndex || summary.RBEInstance != instance ||
+		summary.Files != 1 || summary.FileBytes != int64(len("rule cc\n")) || summary.RelocatedFiles != 0 || summary.DurationSeconds <= 0 {
+		t.Errorf("materialize -json-output = %+v", summary)
 	}
 	if data, err := os.ReadFile(filepath.Join(dest, "build.ninja")); err != nil || string(data) != "rule cc\n" {
 		t.Fatalf("build.ninja = %q, %v", data, err)
@@ -266,6 +276,23 @@ func TestPushAndMaterializeByKey(t *testing.T) {
 	if got := runCLI(t, nil, append([]string{"materialize", "-dir", filepath.Join(t.TempDir(), "o"), "-key", "latest/fuchsia.x64",
 		"-index", devIndex, "-eager", "*"}, connFlags...)...); got != digest {
 		t.Fatalf("second key resolved to %q, want %q", got, digest)
+	}
+
+	listPath := filepath.Join(t.TempDir(), "list.json")
+	if got := runCLI(t, nil, "list", "-index", devIndex); got != key+"\nlatest/fuchsia.x64" {
+		t.Errorf("list printed %q", got)
+	}
+	if got := runCLI(t, nil, "list", "-index", devIndex, "-prefix", "gi/", "-json-output", listPath); got != key {
+		t.Errorf("list -prefix gi/ printed %q", got)
+	}
+	if raw, err := os.ReadFile(listPath); err != nil || string(raw) != "{\n  \"keys\": [\n    \""+key+"\"\n  ]\n}\n" {
+		t.Errorf("list -json-output = %q, %v", raw, err)
+	}
+	if got := runCLI(t, nil, "list", "-index", ciIndex, "-json-output", listPath); got != "" {
+		t.Errorf("list of an empty index printed %q", got)
+	}
+	if raw, err := os.ReadFile(listPath); err != nil || string(raw) != "{\n  \"keys\": []\n}\n" {
+		t.Errorf("list -json-output of an empty index = %q, %v", raw, err)
 	}
 
 	// Republishing the same tree is quiet; publishing a different one warns.
@@ -298,14 +325,21 @@ func TestPushAndMaterializeByKey(t *testing.T) {
 		append([]string{"materialize", "-dir", dest, "-digest", digest}, connFlags...),               // -digest without -rbe-instance
 		append([]string{"materialize", "-dir", dest, "-digest", digest, "-index", devIndex}, pushFlags...),
 		append([]string{"materialize", "-dir", dest, "-key", key, "-digest", digest, "-index", devIndex}, connFlags...),
-		append([]string{"materialize", "-dir", dest, "-key", "missing", "-index", ciIndex}, connFlags...), // nothing published
+		{"list"}, // no -index
 	} {
 		var errOut bytes.Buffer
 		app := getApplication()
 		app.out, app.errOut = io.Discard, &errOut
-		if rc := subcommands.Run(app, args); rc == 0 {
-			t.Errorf("%v succeeded, want failure", args)
+		if rc := subcommands.Run(app, args); rc != 1 {
+			t.Errorf("%v: rc=%d, want 1", args, rc)
 		}
+	}
+	// Nothing published under the key: a distinct exit code, so callers can fall back.
+	var errOut bytes.Buffer
+	app := getApplication()
+	app.out, app.errOut = io.Discard, &errOut
+	if rc := subcommands.Run(app, append([]string{"materialize", "-dir", dest, "-key", "missing", "-index", ciIndex, "-index", devIndex}, connFlags...)); rc != 3 {
+		t.Errorf("materialize of a missing key: rc=%d, want 3 (stderr %q)", rc, errOut.String())
 	}
 }
 
@@ -352,6 +386,7 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 	if res.RelocationFiles != 3 || !maps.Equal(res.RelocationVars, map[string]string{"FUCHSIA_DIR": ws, "FUCHSIA_BUILD_DIR": src}) {
 		t.Fatalf("push summary = %+v, want 3 relocation files and both variables", res)
 	}
+	matSummary := filepath.Join(t.TempDir(), "materialize.json")
 
 	dest := filepath.Join(t.TempDir(), "out")
 	var mu sync.Mutex
@@ -365,7 +400,12 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 	}
 	t.Setenv("FUCHSIA_BUILD_DIR", "/c/fuchsia/out/y")
 	runCLI(t, recordStub, append([]string{"materialize", "-dir", dest, "-digest", digest, "-allow-external-symlinks",
-		"-relocate", "FUCHSIA_DIR=/c/fuchsia", "-relocate", "FUCHSIA_BUILD_DIR"}, casFlags...)...)
+		"-relocate", "FUCHSIA_DIR=/c/fuchsia", "-relocate", "FUCHSIA_BUILD_DIR", "-json-output", matSummary}, casFlags...)...)
+	var matRes materializeSummary
+	if raw, err := os.ReadFile(matSummary); err != nil || json.Unmarshal(raw, &matRes) != nil || matRes.RelocatedFiles != 3 || matRes.Index != "" ||
+		matRes.RelocationVars["FUCHSIA_BUILD_DIR"] != src {
+		t.Errorf("materialize -json-output = %+v, %v; want 3 relocated files", matRes, err)
+	}
 	if got, err := os.Readlink(filepath.Join(dest, "link")); err != nil || got != "/c/fuchsia/out/y/gen" {
 		t.Errorf("Readlink(link) = %q, %v", got, err)
 	}

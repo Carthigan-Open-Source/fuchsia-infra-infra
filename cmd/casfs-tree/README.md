@@ -58,7 +58,11 @@ materialized as is.
 key instead, and takes the RBE instance from the index rather than from
 `-rbe-instance`. It tries each `-index` in the order given (most trusted first)
 and uses the first tree that is valid and whose blobs are all still in its
-instance's CAS, reporting the indexes it skipped on stderr.
+instance's CAS, reporting the indexes it skipped on stderr. If there is no such
+tree, it exits with code 3 rather than 1, so callers can fall back without
+parsing stderr. `-json-output` writes a summary: the tree digest, the index
+and RBE instance it came from, entry and byte counts, the relocation
+variables the tree records, the number of relocated files, and the duration.
 
 ## Tree indexes
 
@@ -71,6 +75,10 @@ Locations:
   `<prefix>/<key>`. Requests use the same credentials as RBE CAS, so no other
   tool (`gcloud`, `gsutil`) is needed.
 * `file:///<dir>`: one JSON file per key under `<dir>`, for tests and local use.
+
+`casfs-tree list -index <location> [-prefix <key prefix>]` prints the keys
+published in an index, for example every configuration published for a
+revision. For a `gs://` index, this needs permission to list objects there.
 
 Each producer (CI, TBI, a developer team) publishes to its own prefix, and IAM
 on the bucket or on a [managed folder](https://cloud.google.com/storage/docs/managed-folders)
@@ -150,8 +158,8 @@ casfs-tree materialize \
   If CAS has evicted some of a tree's blobs, `materialize` skips that tree and
   tries the next `-index`, failing if none is left; pushing the instance again
   uploads the missing blobs.
-* If `materialize` finds no usable tree, the caller falls back to fetching the
-  package with CIPD.
+* If `materialize` finds no usable tree (exit code 3), the caller falls back to
+  fetching the package with CIPD.
 
 ## Distribution
 

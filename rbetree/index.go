@@ -10,21 +10,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"cloud.google.com/go/storage"
 	"go.chromium.org/luci/auth"
+	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 )
 
 // ErrNotPublished is returned by TreeIndex.Lookup when no tree is published under the key.
 var ErrNotPublished = errors.New("no tree is published under the key")
+
+// ErrNoUsableTree is returned by FetchTreeByKey when no index has a usable tree for the key.
+var ErrNoUsableTree = errors.New("no usable tree")
 
 // maxKeyBytes keeps keys well under the 1024-byte GCS object name limit, leaving room for
 // an index prefix.
@@ -63,6 +69,8 @@ type TreeIndex interface {
 	Publish(ctx context.Context, key string, e IndexEntry) (previous IndexEntry, err error)
 	// Lookup returns the entry published under key, or ErrNotPublished.
 	Lookup(ctx context.Context, key string) (IndexEntry, error)
+	// List returns the published keys that start with keyPrefix, in lexical order.
+	List(ctx context.Context, keyPrefix string) ([]string, error)
 	// Close releases the index's resources.
 	Close() error
 	// String returns the index location, for messages.
@@ -243,6 +251,27 @@ func (g *gcsIndex) Lookup(ctx context.Context, key string) (IndexEntry, error) {
 	return decodeEntry(raw)
 }
 
+func (g *gcsIndex) List(ctx context.Context, keyPrefix string) ([]string, error) {
+	base := g.prefix
+	if base != "" {
+		base += "/"
+	}
+	q := &storage.Query{Prefix: base + keyPrefix}
+	if err := q.SetAttrSelection([]string{"Name"}); err != nil {
+		return nil, err
+	}
+	var keys []string
+	for it := g.client.Bucket(g.bucket).Objects(ctx, q); ; {
+		attrs, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			return keys, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("%s: listing %q: %w", g, keyPrefix, err)
+		}
+		keys = append(keys, strings.TrimPrefix(attrs.Name, base))
+	}
+}
+
 func (g *gcsIndex) Close() error { return g.client.Close() }
 
 func (g *gcsIndex) String() string { return "gs://" + path.Join(g.bucket, g.prefix) }
@@ -297,6 +326,29 @@ func (f *fileIndex) Lookup(_ context.Context, key string) (IndexEntry, error) {
 	return decodeEntry(raw)
 }
 
+func (f *fileIndex) List(_ context.Context, keyPrefix string) ([]string, error) {
+	var keys []string
+	err := filepath.WalkDir(f.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == f.dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		rel, err := filepath.Rel(f.dir, p)
+		if err != nil {
+			return err
+		}
+		key := filepath.ToSlash(rel)
+		if d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".tmp-") && strings.HasPrefix(key, keyPrefix) {
+			keys = append(keys, key)
+		}
+		return nil
+	})
+	slices.Sort(keys)
+	return keys, err
+}
+
 func (f *fileIndex) Close() error { return nil }
 
 func (f *fileIndex) String() string { return "file://" + f.dir }
@@ -346,7 +398,7 @@ func FetchTreeByKey(ctx context.Context, openCAS CASOpener, indexes []TreeIndex,
 		}
 		return e, tree, skipped, nil
 	}
-	return IndexEntry{}, nil, skipped, fmt.Errorf("no usable tree for key %q: %w", key, errors.Join(skipped...))
+	return IndexEntry{}, nil, skipped, fmt.Errorf("%w for key %q: %w", ErrNoUsableTree, key, errors.Join(skipped...))
 }
 
 // fileDigests returns the distinct file digests in t.

@@ -14,13 +14,14 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
 
 // GCS is an in-memory fake of the GCS JSON API calls that rbetree's tree index makes:
-// single-request (multipart) uploads and media downloads.
+// single-request (multipart) uploads, media downloads, and single-page listings.
 type GCS struct {
 	// Endpoint is the JSON API endpoint to pass to the storage client.
 	Endpoint string
@@ -49,6 +50,7 @@ func (g *GCS) Object(bucket, name string) ([]byte, bool) {
 func (g *GCS) serve(w http.ResponseWriter, r *http.Request) {
 	// Uploads:   POST /upload/storage/v1/b/<bucket>/o?uploadType=multipart
 	// Downloads: GET  /storage/v1/b/<bucket>/o/<object>?alt=media
+	// Listings:  GET  /storage/v1/b/<bucket>/o?prefix=<prefix>
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/upload/storage/v1/b/"); ok && r.Method == http.MethodPost {
 		bucket, _, _ := strings.Cut(rest, "/")
 		g.upload(w, r, bucket)
@@ -62,6 +64,10 @@ func (g *GCS) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write(data)
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/storage/v1/b/"); ok && r.Method == http.MethodGet && strings.HasSuffix(rest, "/o") {
+		g.list(w, strings.TrimSuffix(rest, "/o"), r.URL.Query().Get("prefix"))
 		return
 	}
 	writeError(w, http.StatusNotImplemented, r.Method+" "+r.URL.String())
@@ -100,6 +106,20 @@ func (g *GCS) upload(w http.ResponseWriter, r *http.Request, bucket string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"bucket": bucket, "name": meta.Name, "generation": "1", "crc32c": base64.StdEncoding.EncodeToString(crc),
 	})
+}
+
+func (g *GCS) list(w http.ResponseWriter, bucket, prefix string) {
+	g.mu.Lock()
+	var items []map[string]string
+	for k := range g.objects {
+		if name, ok := strings.CutPrefix(k, bucket+"/"); ok && strings.HasPrefix(name, prefix) {
+			items = append(items, map[string]string{"bucket": bucket, "name": name})
+		}
+	}
+	g.mu.Unlock()
+	slices.SortFunc(items, func(a, b map[string]string) int { return strings.Compare(a["name"], b["name"]) })
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"kind": "storage#objects", "items": items})
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {

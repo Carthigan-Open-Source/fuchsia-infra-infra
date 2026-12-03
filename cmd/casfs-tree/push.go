@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -135,12 +134,8 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 		}
 	}
 	if c.jsonOutput != "" {
-		raw, err := json.MarshalIndent(res, "", "  ")
-		if err != nil {
+		if err := writeJSON(c.jsonOutput, res); err != nil {
 			return err
-		}
-		if err := os.WriteFile(c.jsonOutput, append(raw, '\n'), 0o644); err != nil {
-			return fmt.Errorf("write -json-output: %w", err)
 		}
 	}
 	_, err = fmt.Fprintln(a.GetOut(), res.TreeDigest)

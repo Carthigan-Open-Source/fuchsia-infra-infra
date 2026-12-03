@@ -46,6 +46,7 @@ func getApplication() *casfsTreeApp {
 			Commands: []*subcommands.Command{
 				cmdPush(),
 				cmdMaterialize(),
+				cmdList(),
 				versioncli.CmdVersion(version),
 				subcommands.CmdHelp,
 			},

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,8 +98,37 @@ func testIndexRoundTrip(t *testing.T, idx TreeIndex) {
 	}
 }
 
+// testIndexList publishes keys in idx, which must be empty, and in other, whose
+// location extends idx's, and checks that idx lists only its own.
+func testIndexList(t *testing.T, idx, other TreeIndex) {
+	t.Helper()
+	ctx := context.Background()
+	e := IndexEntry{TreeDigest: DigestBytes([]byte("tree")), RBEInstance: "projects/p/instances/a"}
+	for _, key := range []string{"out/r2/fuchsia.x64.json", "out/r1/fuchsia.x64.json", "out/r1/core.x64.json", "out/r10/a.json"} {
+		if _, err := idx.Publish(ctx, key, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := other.Publish(ctx, "out/r1/other.json", e); err != nil {
+		t.Fatal(err)
+	}
+	for prefix, want := range map[string][]string{
+		"out/r1/": {"out/r1/core.x64.json", "out/r1/fuchsia.x64.json"},
+		"out/r1":  {"out/r1/core.x64.json", "out/r1/fuchsia.x64.json", "out/r10/a.json"},
+		"":        {"out/r1/core.x64.json", "out/r1/fuchsia.x64.json", "out/r10/a.json", "out/r2/fuchsia.x64.json"},
+		"out/r3/": nil,
+	} {
+		got, err := idx.List(ctx, prefix)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("List(%q) = %q, %v; want %q", prefix, got, err, want)
+		}
+	}
+}
+
 func TestFileIndex(t *testing.T) {
 	t.Parallel()
+	listDir := t.TempDir()
+	testIndexList(t, openIndex(t, "file://"+listDir+"/idx", IndexOptions{}), openIndex(t, "file://"+listDir+"/idxx", IndexOptions{}))
 	dir := t.TempDir()
 	idx := openIndex(t, "file://"+dir, IndexOptions{})
 	testIndexRoundTrip(t, idx)
@@ -116,6 +146,8 @@ func TestGCSIndex(t *testing.T) {
 		t.Errorf("String() = %q", idx.String())
 	}
 	testIndexRoundTrip(t, idx)
+	testIndexList(t, openIndex(t, "gs://trees/list", IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true}),
+		openIndex(t, "gs://trees/listx", IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true}))
 	if _, ok := gcs.Object("trees", "ci/gi/0123abcd/fuchsia.x64"); !ok {
 		t.Fatal("entry was not written under the index prefix")
 	}
@@ -204,7 +236,7 @@ func TestFetchTreeByKey(t *testing.T) {
 	if _, _, skipped, err := FetchTreeByKey(ctx, openCAS, indexes[4:], key, ValidateOptions{}); err != nil || len(skipped) != 0 {
 		t.Errorf("FetchTreeByKey(last index) skipped %v, err %v", skipped, err)
 	}
-	if _, _, _, err := FetchTreeByKey(ctx, openCAS, indexes[:4], key, ValidateOptions{}); err == nil || !strings.Contains(err.Error(), "no usable tree") {
+	if _, _, _, err := FetchTreeByKey(ctx, openCAS, indexes[:4], key, ValidateOptions{}); !errors.Is(err, ErrNoUsableTree) {
 		t.Errorf("FetchTreeByKey(unusable indexes) err = %v", err)
 	}
 	if _, _, _, err := FetchTreeByKey(ctx, openCAS, indexes, "a//b", ValidateOptions{}); err == nil {

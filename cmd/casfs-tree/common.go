@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -36,6 +38,11 @@ type commonFlags struct {
 func (c *commonFlags) initCommon() {
 	c.Flags.StringVar(&c.rbeInstance, "rbe-instance", "", "REAPI v2 instance name of the CAS that holds the tree.")
 	c.Flags.StringVar(&c.rbeService, "rbe-service", rbetree.DefaultRBEService, "RBE gRPC service host:port.")
+	c.initAuth()
+}
+
+// initAuth registers the credential flags, which apply to tree indexes as well as RBE CAS.
+func (c *commonFlags) initAuth() {
 	c.Flags.StringVar(&c.credFile, "cred-file", "", "Optional service-account JSON credentials file for RBE CAS.")
 	c.Flags.StringVar(&c.actAsAccount, "act-as-account", "", "Optional service account email to impersonate for RBE CAS RPCs.")
 	c.Flags.BoolVar(&c.insecure, "insecure", false, "Connect to RBE CAS without TLS or authentication (testing only).")
@@ -113,9 +120,28 @@ func run(a subcommands.Application, name string, parse func() error, main func(c
 	}
 	if err != nil {
 		fmt.Fprintf(a.GetErr(), "%s %s: %v\n", a.GetName(), name, err)
+		if errors.Is(err, rbetree.ErrNoUsableTree) {
+			return exitNoUsableTree
+		}
 		return 1
 	}
 	return 0
+}
+
+// exitNoUsableTree is the exit code when no index has a usable tree for -key, so
+// callers can fall back without parsing stderr.
+const exitNoUsableTree = 3
+
+// writeJSON writes v to path as indented JSON.
+func writeJSON(path string, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write -json-output: %w", err)
+	}
+	return nil
 }
 
 // parseClampMtime parses "", "now", RFC3339Nano, "@<sec>.<nsec>", or integer Unix nanoseconds.
