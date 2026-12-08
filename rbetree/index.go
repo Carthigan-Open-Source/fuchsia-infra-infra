@@ -22,6 +22,7 @@ import (
 
 	"cloud.google.com/go/storage"
 	"go.chromium.org/luci/auth"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 )
@@ -31,6 +32,9 @@ var ErrNotPublished = errors.New("no manifest is published at the URL")
 
 // ErrNoUsableTree is returned by FetchManifest when no URL has a usable tree.
 var ErrNoUsableTree = errors.New("no usable tree")
+
+// ErrExists is returned by Index.Create when the URL already holds different bytes.
+var ErrExists = errors.New("a different manifest already exists at the URL")
 
 // maxObjectNameBytes keeps object names under the 1024-byte GCS limit.
 const maxObjectNameBytes = 1024
@@ -244,6 +248,83 @@ func (x *Index) Write(ctx context.Context, rawURL string, raw []byte) (replaced 
 		return false, fmt.Errorf("writing %s: %w", loc, err)
 	}
 	return replaced, nil
+}
+
+// Create stores raw at rawURL only if nothing is stored there yet: for gs://, with
+// an ifGenerationMatch=0 precondition, so it also works with create-only
+// (objectCreator) access. If rawURL already holds exactly raw, Create writes
+// nothing and reports created=false, so a retry is a no-op; if it holds anything
+// else, Create returns ErrExists.
+func (x *Index) Create(ctx context.Context, rawURL string, raw []byte) (created bool, err error) {
+	loc, err := parseURL(rawURL, false)
+	if err != nil {
+		return false, err
+	}
+	if loc.bucket == "" {
+		err = createFile(loc.name, raw)
+	} else {
+		err = x.createObject(ctx, loc, raw)
+	}
+	if !errors.Is(err, fs.ErrExist) {
+		return err == nil, err
+	}
+	old, err := x.Read(ctx, rawURL)
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(old, raw) {
+		return false, fmt.Errorf("%s: %w", loc, ErrExists)
+	}
+	return false, nil
+}
+
+// createObject uploads raw if the object doesn't exist, or returns fs.ErrExist.
+func (x *Index) createObject(ctx context.Context, loc location, raw []byte) error {
+	client, err := x.gcs(ctx)
+	if err != nil {
+		return err
+	}
+	w := client.Bucket(loc.bucket).Object(loc.name).If(storage.Conditions{DoesNotExist: true}).NewWriter(ctx)
+	w.ChunkSize = 0 // one request
+	w.ContentType = "application/octet-stream"
+	if _, err := w.Write(raw); err != nil {
+		w.Close()
+		return fmt.Errorf("writing %s: %w", loc, err)
+	}
+	err = w.Close()
+	var gerr *googleapi.Error
+	if errors.As(err, &gerr) && gerr.Code == 412 { // precondition failed: the object exists
+		return fs.ErrExist
+	} else if err != nil {
+		return fmt.Errorf("writing %s: %w", loc, err)
+	}
+	return nil
+}
+
+// createFile writes raw to p if p doesn't exist, or returns fs.ErrExist. The
+// final link is atomic, so concurrent creators can't both succeed.
+func createFile(p string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(tmp.Name(), p); errors.Is(err, fs.ErrExist) {
+		return fs.ErrExist
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 func writeFileAtomic(p string, raw []byte) error {

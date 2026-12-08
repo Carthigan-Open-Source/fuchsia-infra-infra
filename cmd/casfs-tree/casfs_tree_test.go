@@ -363,6 +363,94 @@ func TestPushAndMaterializeByURL(t *testing.T) {
 	}
 }
 
+func TestPromote(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	pushFlags := []string{"-rbe-instance", "projects/p/instances/i", "-rbe-service", cas.Addr, "-insecure"}
+	idx := t.TempDir()
+	staged := "file://" + idx + "/dev/out/lkgb-0123abcd-x/x.pb.zst"
+	official := "file://" + idx + "/tbi/out/0123abcd/x.pb.zst"
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule cc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	summary := filepath.Join(t.TempDir(), "push.json")
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-url", staged, "-json-output", summary}, pushFlags...)...)
+	var pushed pushSummary
+	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &pushed) != nil {
+		t.Fatalf("reading push -json-output: %v", err)
+	}
+	sha := pushed.ManifestSHA256
+
+	run := func(args ...string) (int, string) {
+		var errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut = io.Discard, &errOut
+		return subcommands.Run(app, append([]string{"promote"}, args...)), errOut.String()
+	}
+	// A wrong digest is refused, and nothing is written.
+	if rc, stderr := run("-from", staged, "-to", official, "-sha256", strings.Repeat("0", 64)); rc != 1 || !strings.Contains(stderr, "want "+strings.Repeat("0", 64)) {
+		t.Errorf("promote with a wrong digest: rc=%d stderr=%q", rc, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(idx, "tbi/out/0123abcd/x.pb.zst")); !os.IsNotExist(err) {
+		t.Fatalf("a refused promotion wrote the official manifest: %v", err)
+	}
+	// The right digest promotes the exact staged bytes.
+	promoteJSON := filepath.Join(t.TempDir(), "promote.json")
+	if got := runCLI(t, nil, "promote", "-from", staged, "-to", official, "-sha256", sha, "-json-output", promoteJSON); got != official {
+		t.Errorf("promote printed %q, want %q", got, official)
+	}
+	a, _ := os.ReadFile(filepath.Join(idx, "dev/out/lkgb-0123abcd-x/x.pb.zst"))
+	b, _ := os.ReadFile(filepath.Join(idx, "tbi/out/0123abcd/x.pb.zst"))
+	if !bytes.Equal(a, b) {
+		t.Fatal("official manifest differs from the staged one")
+	}
+	var ps promoteSummary
+	if raw, err := os.ReadFile(promoteJSON); err != nil || json.Unmarshal(raw, &ps) != nil || !ps.Created || ps.SHA256 != sha ||
+		ps.RBEInstance != "projects/p/instances/i" || ps.TreeDigest != pushed.TreeDigest {
+		t.Errorf("promote -json-output = %+v, %v", ps, err)
+	}
+	// Promoting again is a no-op (a restarted coordinator).
+	if rc, stderr := run("-from", staged, "-to", official, "-sha256", sha); rc != 0 || !strings.Contains(stderr, "already holds this manifest") {
+		t.Errorf("repeated promote: rc=%d stderr=%q", rc, stderr)
+	}
+	// A different manifest never replaces an official one.
+	other := "file://" + idx + "/dev/out/lkgb-0123abcd-x-2/x.pb.zst"
+	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule ld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-url", other, "-json-output", summary}, pushFlags...)...)
+	var pushed2 pushSummary
+	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &pushed2) != nil {
+		t.Fatalf("reading push -json-output: %v", err)
+	}
+	if rc, stderr := run("-from", other, "-to", official, "-sha256", pushed2.ManifestSHA256); rc != 1 || !strings.Contains(stderr, "different manifest already exists") {
+		t.Errorf("promote over a different manifest: rc=%d stderr=%q", rc, stderr)
+	}
+	// Bytes that hash right but aren't a manifest are refused.
+	junk := filepath.Join(idx, "dev/out/junk/x.pb.zst")
+	os.MkdirAll(filepath.Dir(junk), 0o755)
+	os.WriteFile(junk, []byte("not a manifest"), 0o644)
+	if rc, stderr := run("-from", "file://"+junk, "-to", "file://"+idx+"/tbi/out/fedc/x.pb.zst", "-sha256", rbetree.SHA256Hex([]byte("not a manifest"))); rc != 1 || !strings.Contains(stderr, "invalid manifest") {
+		t.Errorf("promote of junk: rc=%d stderr=%q", rc, stderr)
+	}
+	for _, args := range [][]string{
+		{"-to", official, "-sha256", sha},                                   // no -from
+		{"-from", staged, "-sha256", sha},                                   // no -to
+		{"-from", staged, "-to", official},                                  // no -sha256
+		{"-from", staged, "-to", official, "-sha256", strings.ToUpper(sha)}, // not lowercase
+		{"-from", staged, "-to", staged, "-sha256", sha},                    // same URL
+		{"-from", "file://" + idx + "/missing.pb.zst", "-to", "file://" + idx + "/tbi/out/m/x.pb.zst", "-sha256", sha},
+	} {
+		if rc, _ := run(args...); rc == 0 || rc == exitNoUsableTree {
+			t.Errorf("promote %v: rc=%d, want an error", args, rc)
+		}
+	}
+}
+
 // Not parallel: it sets environment variables for the bare -relocate NAME form.
 func TestPushAndMaterializeRelocatable(t *testing.T) {
 	if runtime.GOOS != "linux" {

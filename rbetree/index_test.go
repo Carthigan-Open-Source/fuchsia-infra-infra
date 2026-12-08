@@ -231,3 +231,40 @@ func TestFetchManifest(t *testing.T) {
 		t.Errorf("FetchManifest(unopenable instance) err = %v", err)
 	}
 }
+
+// testCreate checks Index.Create's create-only semantics at u.
+func testCreate(t *testing.T, x *Index, u string) {
+	t.Helper()
+	ctx := context.Background()
+	if created, err := x.Create(ctx, u, []byte("one")); err != nil || !created {
+		t.Fatalf("Create(new) = %v, %v; want created", created, err)
+	}
+	if created, err := x.Create(ctx, u, []byte("one")); err != nil || created {
+		t.Fatalf("Create(same bytes) = %v, %v; want a no-op", created, err)
+	}
+	if _, err := x.Create(ctx, u, []byte("two")); !errors.Is(err, ErrExists) {
+		t.Fatalf("Create(different bytes) err = %v, want ErrExists", err)
+	}
+	if got, err := x.Read(ctx, u); err != nil || string(got) != "one" {
+		t.Fatalf("Read after Create = %q, %v; want the first bytes", got, err)
+	}
+	if _, err := x.Create(ctx, u+"/../x", []byte("one")); err == nil {
+		t.Fatal("Create accepted an invalid URL")
+	}
+}
+
+func TestIndexCreate(t *testing.T) {
+	t.Parallel()
+	x := OpenIndex(IndexOptions{})
+	defer x.Close()
+	dir := t.TempDir()
+	testCreate(t, x, "file://"+dir+"/tbi/out/r1/a.pb.zst")
+	if entries, _ := os.ReadDir(filepath.Join(dir, "tbi/out/r1")); len(entries) != 1 {
+		t.Errorf("tbi/out/r1 has %d entries, want 1 (no leftover temporary files)", len(entries))
+	}
+
+	gcs := rbetreetest.NewGCS(t)
+	g := OpenIndex(IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
+	defer g.Close()
+	testCreate(t, g, "gs://trees/tbi/out/r1/a.pb.zst")
+}

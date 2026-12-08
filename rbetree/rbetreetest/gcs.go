@@ -21,7 +21,8 @@ import (
 )
 
 // GCS is an in-memory fake of the GCS JSON API calls that rbetree's tree index makes:
-// single-request (multipart) uploads, media downloads, and single-page listings.
+// single-request (multipart) uploads, optionally with ifGenerationMatch=0, media
+// downloads, and single-page listings.
 type GCS struct {
 	// Endpoint is the JSON API endpoint to pass to the storage client.
 	Endpoint string
@@ -98,6 +99,11 @@ func (g *GCS) upload(w http.ResponseWriter, r *http.Request, bucket string) {
 		return
 	}
 	g.mu.Lock()
+	if _, exists := g.objects[bucket+"/"+meta.Name]; exists && r.URL.Query().Get("ifGenerationMatch") == "0" {
+		g.mu.Unlock()
+		writeError(w, http.StatusPreconditionFailed, "At least one of the pre-conditions you specified did not hold.")
+		return
+	}
 	g.objects[bucket+"/"+meta.Name] = data
 	g.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
