@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -424,5 +425,73 @@ func TestScanWriter(t *testing.T) {
 	w.Write([]byte("text\x00/a/fuchs"))
 	if w.found || !w.binary {
 		t.Errorf("partial needle, early NUL: found=%v binary=%v; want false, true", w.found, w.binary)
+	}
+	// Short needle on the very first write (len(p) < keep).
+	w = newScanWriter([][]byte{[]byte("/a/fuchsia"), []byte("/sdk")})
+	w.Write([]byte("/sdk"))
+	if !w.found || w.binary {
+		t.Errorf("short first write: found=%v binary=%v; want true, false", w.found, w.binary)
+	}
+	// 1-byte-at-a-time streaming across seam.
+	w = newScanWriter([][]byte{[]byte("/a/fuchsia")})
+	for _, b := range []byte("prefix/a/fuchsiasuffix") {
+		w.Write([]byte{b})
+	}
+	if !w.found || w.binary {
+		t.Errorf("1-byte streaming: found=%v binary=%v; want true, false", w.found, w.binary)
+	}
+}
+
+func TestBuildTreeParallelMatchesSerial(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ws := "/work/fuchsia"
+	for i := range 20 {
+		dir := filepath.Join("sub", fmt.Sprintf("d%02d", i))
+		writeFile(t, root, filepath.Join(dir, "keep.txt"), []byte(fmt.Sprintf("file %d in %s/out\n", i, ws)), 0o644)
+		writeFile(t, root, filepath.Join(dir, "plain.o"), bytes.Repeat([]byte{byte(i)}, 4096), 0o644)
+		writeFile(t, root, filepath.Join(dir, "bin.elf"), append([]byte("\x7fELF\x00"), []byte(ws)...), 0o755)
+		writeFile(t, root, filepath.Join(dir, "skip.map"), []byte(ws+"/ignored"), 0o644)
+	}
+	// Hardlink whose first path in sorted order is excluded from relocation scan
+	// (*.map) and whose second path is scanned: both paths must hash once and
+	// only the second path must appear in Relocation.Files.
+	hlFirst := writeFile(t, root, "a_excl.map", []byte(ws+"/shared"), 0o644)
+	if err := os.Link(hlFirst, filepath.Join(root, "z_scan.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("z_scan.txt", filepath.Join(root, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	stubDigest := DigestBytes([]byte("virtual-stub"))
+	stubPath := writeFile(t, root, "sub/d05/stub.o", make([]byte, stubDigest.SizeBytes), 0o000)
+	getXattr := func(p, attr string) ([]byte, error) {
+		if p == stubPath && attr == CasfsRBEARIHashXattr {
+			return []byte(stubDigest.Hash), nil
+		}
+		return nil, syscall.ENODATA
+	}
+	baseOpts := BuildOptions{
+		RelocationVars:      map[string]string{"WS": ws},
+		RelocatableExcludes: []string{"*.map"},
+		GetXattr:            getXattr,
+	}
+	serialOpts := baseOpts
+	serialOpts.Workers = 1
+	want, err := BuildTree(root, serialOpts)
+	if err != nil {
+		t.Fatalf("serial BuildTree: %v", err)
+	}
+	parOpts := baseOpts
+	parOpts.Workers = 16
+	got, err := BuildTree(root, parOpts)
+	if err != nil {
+		t.Fatalf("parallel BuildTree: %v", err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("parallel vs serial BuildResult diff (-want +got):\n%s", diff)
+	}
+	if !slices.Contains(got.Tree.Relocation.Files, "z_scan.txt") || slices.Contains(got.Tree.Relocation.Files, "a_excl.map") {
+		t.Fatalf("hardlink relocation mismatch: %v", got.Tree.Relocation.Files)
 	}
 }

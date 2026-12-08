@@ -6,18 +6,22 @@ package rbetree
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -464,11 +468,19 @@ type BuildOptions struct {
 	// RelocationVars paths.
 	RelocatableExcludes []string
 
-	// GetXattr overrides extended attribute reads (for tests).
+	// Workers sets the concurrency for walking and hashing. Values <= 0 default to
+	// min(32, max(8, runtime.NumCPU())).
+	Workers int
+
+	// GetXattr overrides extended attribute reads (for tests). Must be safe for
+	// concurrent calls.
 	GetXattr func(path, attr string) ([]byte, error)
 }
 
-const textSniffBytes = 32 << 10
+const (
+	textSniffBytes  = 32 << 10
+	hashReadBufSize = 256 << 10
+)
 
 // BuildResult holds the Tree built by BuildTree and where each file digest came from.
 type BuildResult struct {
@@ -524,7 +536,8 @@ func readStubDigest(fullPath string, statSize int64, trustReproxy bool, getXattr
 // whether their first 32 KiB contain a NUL byte.
 type scanWriter struct {
 	needles       [][]byte
-	window        []byte // the last maxNeedle-1 bytes before the current write
+	tail          []byte // up to keep bytes from previous writes
+	seam          []byte // scratch buffer of size <= 2*keep for boundary checks
 	keep          int    // maxNeedle-1
 	n             int64
 	found, binary bool
@@ -543,28 +556,69 @@ func (w *scanWriter) Write(p []byte) (int, error) {
 		w.binary = true
 	}
 	w.n += int64(len(p))
-	if !w.found {
-		w.window = append(w.window, p...)
-		w.found = slices.ContainsFunc(w.needles, func(n []byte) bool { return bytes.Contains(w.window, n) })
-		w.window = w.window[:copy(w.window, w.window[max(0, len(w.window)-w.keep):])]
+	if !w.found && len(p) > 0 {
+		if len(w.tail) > 0 {
+			w.seam = append(w.seam[:0], w.tail...)
+			w.seam = append(w.seam, p[:min(len(p), w.keep)]...)
+			w.found = slices.ContainsFunc(w.needles, func(n []byte) bool { return bytes.Contains(w.seam, n) })
+		}
+		if !w.found {
+			w.found = slices.ContainsFunc(w.needles, func(n []byte) bool { return bytes.Contains(p, n) })
+		}
+		if !w.found && w.keep > 0 {
+			if len(p) >= w.keep {
+				w.tail = append(w.tail[:0], p[len(p)-w.keep:]...)
+			} else {
+				w.tail = append(w.tail, p...)
+				if len(w.tail) > w.keep {
+					w.tail = w.tail[:copy(w.tail, w.tail[len(w.tail)-w.keep:])]
+				}
+			}
+		}
 	}
 	return len(p), nil
 }
 
-// digestAndScan hashes the file at p and searches it with a scanWriter for needles.
-func digestAndScan(p string, needles [][]byte) (Digest, *scanWriter, error) {
+// digestAndScanBuf hashes the file at p using h and buf, and when needles is non-empty
+// scans its contents for needles and early NUL bytes.
+func digestAndScanBuf(p string, needles [][]byte, h hash.Hash, buf []byte) (Digest, *scanWriter, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return Digest{}, nil, err
 	}
 	defer f.Close()
-	h := sha256.New()
-	scan := newScanWriter(needles)
-	n, err := io.Copy(io.MultiWriter(h, scan), f)
-	if err != nil {
-		return Digest{}, nil, err
+	h.Reset()
+	var scan *scanWriter
+	if len(needles) > 0 {
+		scan = newScanWriter(needles)
 	}
-	return Digest{Hash: hex.EncodeToString(h.Sum(nil)), SizeBytes: n}, scan, nil
+	var total int64
+	for {
+		n, readErr := f.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			total += int64(n)
+			_, _ = h.Write(chunk)
+			if scan != nil {
+				_, _ = scan.Write(chunk)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return Digest{}, nil, readErr
+		}
+	}
+	var sum [sha256.Size]byte
+	return Digest{Hash: hex.EncodeToString(h.Sum(sum[:0])), SizeBytes: total}, scan, nil
+}
+
+func defaultBuildWorkers(n int) int {
+	if n > 0 {
+		return n
+	}
+	return min(32, max(8, runtime.NumCPU()))
 }
 
 // BuildTree walks rootDir and builds a deterministic Tree. On a casfs mount, files
@@ -575,99 +629,279 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 	if getXattr == nil {
 		getXattr = sysGetxattr
 	}
+	workers := defaultBuildWorkers(opts.Workers)
 	excluded := PathMatcher(opts.Excludes)
-	res := &BuildResult{LocalFiles: map[Digest]string{}, VirtualStubs: map[Digest]string{}}
-	type hashed struct {
-		digest                 Digest
-		scanned, found, binary bool
-	}
-	inodes := map[inodeKey]hashed{}
 	var needles [][]byte
 	for _, value := range opts.RelocationVars {
 		needles = append(needles, []byte(value))
 	}
 	notScanned := PathMatcher(opts.RelocatableExcludes)
-	var relocFiles []string
 
-	var buildDir func(absDir, rel string) (Directory, error)
-	buildDir = func(absDir, rel string) (Directory, error) {
-		entries, err := os.ReadDir(absDir) // sorted by name
-		if err != nil {
-			return Directory{}, err
-		}
-		var dir Directory
-		for _, entry := range entries {
-			name := entry.Name()
-			entryRel := joinRel(rel, name)
-			if excluded(entryRel) {
-				continue
-			}
-			fullPath := filepath.Join(absDir, name)
-			info, err := entry.Info()
-			if err != nil {
-				return Directory{}, err
-			}
-			switch mode := info.Mode(); {
-			case mode&os.ModeSymlink != 0:
-				target, err := os.Readlink(fullPath)
-				if err != nil {
-					return Directory{}, err
+	type hashTask struct {
+		path          string
+		size          int64
+		scan          bool
+		digest        Digest
+		found, binary bool
+	}
+	type fileWork struct {
+		name     string
+		fullPath string
+		rel      string
+		size     int64
+		isExec   bool
+		isStub   bool
+		digest   Digest
+		inoKey   inodeKey
+		linked   bool
+		scan     bool
+		task     *hashTask
+	}
+	type dirNode struct {
+		name     string
+		absDir   string
+		rel      string
+		files    []fileWork
+		symlinks []SymlinkNode
+		children []*dirNode
+	}
+
+	// Phase 1: walk directories in parallel, keeping each directory's entries in
+	// os.ReadDir's sorted order.
+	rootNode := &dirNode{absDir: filepath.Clean(rootDir)}
+	var (
+		mu      sync.Mutex
+		cond    = sync.NewCond(&mu)
+		queue   = []*dirNode{rootNode}
+		pending = 1
+		walkErr error
+	)
+	var walkWG sync.WaitGroup
+	for range workers {
+		walkWG.Add(1)
+		go func() {
+			defer walkWG.Done()
+			for {
+				mu.Lock()
+				for len(queue) == 0 && pending > 0 && walkErr == nil {
+					cond.Wait()
 				}
-				dir.Symlinks = append(dir.Symlinks, SymlinkNode{Name: name, Target: target})
-			case mode.IsDir():
-				child, err := buildDir(fullPath, entryRel)
-				if err != nil {
-					return Directory{}, err
+				if walkErr != nil || (len(queue) == 0 && pending == 0) {
+					mu.Unlock()
+					return
 				}
-				child.Name = name
-				dir.Directories = append(dir.Directories, child)
-			case mode.IsRegular():
-				seenAt := res.VirtualStubs
-				d, ok := readStubDigest(fullPath, info.Size(), opts.TrustReproxyXattr, getXattr)
-				if !ok {
-					seenAt = res.LocalFiles
-					scan := len(needles) > 0 && !notScanned(entryRel)
-					key, linked := hardlinkKey(info)
-					h, hit := inodes[key]
-					if !linked || !hit || (scan && !h.scanned) {
-						if scan {
-							var sw *scanWriter
-							if h.digest, sw, err = digestAndScan(fullPath, needles); err == nil {
-								h.found, h.binary = sw.found, sw.binary
-							}
-						} else {
-							h.digest, err = DigestFile(fullPath)
+				n := queue[len(queue)-1]
+				queue = queue[:len(queue)-1]
+				mu.Unlock()
+
+				entries, err := os.ReadDir(n.absDir) // sorted by name
+				if err != nil {
+					mu.Lock()
+					if walkErr == nil {
+						walkErr = err
+					}
+					cond.Broadcast()
+					mu.Unlock()
+					return
+				}
+				var subDirs []*dirNode
+				for _, entry := range entries {
+					name := entry.Name()
+					entryRel := joinRel(n.rel, name)
+					if excluded(entryRel) {
+						continue
+					}
+					fullPath := filepath.Join(n.absDir, name)
+					info, err := entry.Info()
+					if err != nil {
+						mu.Lock()
+						if walkErr == nil {
+							walkErr = err
 						}
+						cond.Broadcast()
+						mu.Unlock()
+						return
+					}
+					switch mode := info.Mode(); {
+					case mode&os.ModeSymlink != 0:
+						target, err := os.Readlink(fullPath)
 						if err != nil {
-							return Directory{}, err
+							mu.Lock()
+							if walkErr == nil {
+								walkErr = err
+							}
+							cond.Broadcast()
+							mu.Unlock()
+							return
 						}
-						h.scanned = scan
-						if linked {
-							inodes[key] = h
+						n.symlinks = append(n.symlinks, SymlinkNode{Name: name, Target: target})
+					case mode.IsDir():
+						child := &dirNode{name: name, absDir: fullPath, rel: entryRel}
+						n.children = append(n.children, child)
+						subDirs = append(subDirs, child)
+					case mode.IsRegular():
+						d, ok := readStubDigest(fullPath, info.Size(), opts.TrustReproxyXattr, getXattr)
+						if ok {
+							n.files = append(n.files, fileWork{
+								name: name, fullPath: fullPath, rel: entryRel,
+								isExec: mode&0o111 != 0, isStub: true, digest: d,
+							})
+						} else {
+							key, linked := hardlinkKey(info)
+							n.files = append(n.files, fileWork{
+								name: name, fullPath: fullPath, rel: entryRel, size: info.Size(),
+								isExec: mode&0o111 != 0, inoKey: key, linked: linked,
+								scan: len(needles) > 0 && !notScanned(entryRel),
+							})
 						}
 					}
-					d = h.digest
+				}
+				mu.Lock()
+				if len(subDirs) > 0 {
+					queue = append(queue, subDirs...)
+				}
+				pending += len(subDirs) - 1
+				if pending == 0 || len(subDirs) > 1 {
+					cond.Broadcast()
+				} else if len(subDirs) == 1 {
+					cond.Signal()
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	walkWG.Wait()
+	if walkErr != nil {
+		return nil, walkErr
+	}
+
+	// Phase 2: deduplicate hardlinks and hash/scan unique local files in parallel,
+	// scheduling largest files first to avoid single-file tail stragglers.
+	byInode := map[inodeKey]*hashTask{}
+	var tasks []*hashTask
+	var collect func(n *dirNode)
+	collect = func(n *dirNode) {
+		for i := range n.files {
+			fw := &n.files[i]
+			if fw.isStub {
+				continue
+			}
+			if fw.linked {
+				if t, ok := byInode[fw.inoKey]; ok {
+					t.scan = t.scan || fw.scan
+					fw.task = t
+					continue
+				}
+			}
+			t := &hashTask{path: fw.fullPath, size: fw.size, scan: fw.scan}
+			if fw.linked {
+				byInode[fw.inoKey] = t
+			}
+			fw.task = t
+			tasks = append(tasks, t)
+		}
+		for _, child := range n.children {
+			collect(child)
+		}
+	}
+	collect(rootNode)
+
+	if len(tasks) > 0 {
+		slices.SortFunc(tasks, func(a, b *hashTask) int { return cmp.Compare(b.size, a.size) })
+		var (
+			next    atomic.Int64
+			errOnce sync.Once
+			hashErr error
+			failed  atomic.Bool
+			hashWG  sync.WaitGroup
+		)
+		nw := min(workers, len(tasks))
+		for range nw {
+			hashWG.Add(1)
+			go func() {
+				defer hashWG.Done()
+				h := sha256.New()
+				buf := make([]byte, hashReadBufSize)
+				for {
+					if failed.Load() {
+						return
+					}
+					i := int(next.Add(1) - 1)
+					if i >= len(tasks) {
+						return
+					}
+					t := tasks[i]
+					var taskNeedles [][]byte
+					if t.scan {
+						taskNeedles = needles
+					}
+					d, sw, err := digestAndScanBuf(t.path, taskNeedles, h, buf)
+					if err != nil {
+						errOnce.Do(func() { hashErr = err })
+						failed.Store(true)
+						return
+					}
+					t.digest = d
+					if sw != nil {
+						t.found, t.binary = sw.found, sw.binary
+					}
+				}
+			}()
+		}
+		hashWG.Wait()
+		if hashErr != nil {
+			return nil, hashErr
+		}
+	}
+
+	// Phase 3: assemble the deterministic Tree and maps in exact os.ReadDir order.
+	res := &BuildResult{LocalFiles: map[Digest]string{}, VirtualStubs: map[Digest]string{}}
+	var relocFiles []string
+	var assemble func(n *dirNode) Directory
+	assemble = func(n *dirNode) Directory {
+		dir := Directory{
+			Name:     n.name,
+			Symlinks: n.symlinks,
+		}
+		if len(n.files) > 0 {
+			dir.Files = make([]FileNode, 0, len(n.files))
+		}
+		if len(n.children) > 0 {
+			dir.Directories = make([]Directory, 0, len(n.children))
+		}
+		fi, ci := 0, 0
+		for fi < len(n.files) || ci < len(n.children) {
+			if ci == len(n.children) || (fi < len(n.files) && n.files[fi].name < n.children[ci].name) {
+				fw := &n.files[fi]
+				fi++
+				var d Digest
+				seenAt := res.VirtualStubs
+				if fw.isStub {
+					d = fw.digest
+				} else {
+					seenAt = res.LocalFiles
+					d = fw.task.digest
 					switch {
-					case !scan || !h.found:
-					case h.binary:
-						res.RelocationSkipped = append(res.RelocationSkipped, RelocationSkip{Path: entryRel, Reason: "binary"})
+					case !fw.scan || !fw.task.found:
+					case fw.task.binary:
+						res.RelocationSkipped = append(res.RelocationSkipped, RelocationSkip{Path: fw.rel, Reason: "binary"})
 					default:
-						relocFiles = append(relocFiles, entryRel)
+						relocFiles = append(relocFiles, fw.rel)
 					}
 				}
 				if _, dup := seenAt[d]; !dup {
-					seenAt[d] = fullPath
+					seenAt[d] = fw.fullPath
 				}
-				dir.Files = append(dir.Files, FileNode{Name: name, Digest: d, IsExecutable: mode&0o111 != 0})
+				dir.Files = append(dir.Files, FileNode{Name: fw.name, Digest: d, IsExecutable: fw.isExec})
+			} else {
+				dir.Directories = append(dir.Directories, assemble(n.children[ci]))
+				ci++
 			}
 		}
-		return dir, nil
+		return dir
 	}
 
-	root, err := buildDir(filepath.Clean(rootDir), "")
-	if err != nil {
-		return nil, err
-	}
+	root := assemble(rootNode)
 	res.Tree = &Tree{Root: root}
 	if len(needles) > 0 {
 		res.Tree.Relocation = &Relocation{Vars: opts.RelocationVars, Files: relocFiles}
