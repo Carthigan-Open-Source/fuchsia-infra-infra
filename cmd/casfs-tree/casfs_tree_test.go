@@ -311,6 +311,11 @@ func TestPushAndMaterializeByURL(t *testing.T) {
 		t.Errorf("list -json-output of an empty prefix = %q, %v", raw, err)
 	}
 
+	// inspect prints the manifest as protobuf JSON (whose whitespace is unstable).
+	if got := runCLI(t, nil, "inspect", "-url", official); !strings.Contains(got, `"rbeInstance":`) || !strings.Contains(got, `"`+instance+`"`) || !strings.Contains(got, `"build.ninja"`) {
+		t.Errorf("inspect printed %q", got)
+	}
+
 	// Rewriting the same manifest is quiet; replacing a different one warns.
 	pushStderr := func() string {
 		var out, errOut bytes.Buffer
@@ -338,8 +343,9 @@ func TestPushAndMaterializeByURL(t *testing.T) {
 		append([]string{"push", "-dir", src, "-url", official}, connFlags...),                   // no -rbe-instance
 		append([]string{"materialize", "-dir", dest}, connFlags...),                             // no -url
 		append([]string{"materialize", "-dir", dest, "-url", official}, pushFlags...),           // no -rbe-instance flag: the manifest records it
-		{"list"},                    // no -url
-		{"list", "-url", "s3://b/"}, // bad scheme
+		{"list"},                          // no -url
+		{"list", "-url", "s3://b/"},       // bad scheme
+		{"inspect", "-url", root + "/x/"}, // not an object URL
 	} {
 		var errOut bytes.Buffer
 		app := getApplication()
