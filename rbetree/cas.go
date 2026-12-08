@@ -109,7 +109,7 @@ func newAuthenticator(ctx context.Context, authOpts auth.Options, credFile, actA
 	if actAsAccount != "" {
 		authOpts.ActAsServiceAccount = actAsAccount
 	}
-	if authOpts.GoogleADCPolicy == auth.GoogleADCNever {
+	if authOpts.GoogleADCPolicy == "" {
 		if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
 			authOpts.GoogleADCPolicy = auth.GoogleADCAlways
 		} else {

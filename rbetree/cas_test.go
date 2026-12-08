@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -250,5 +252,99 @@ func TestNewCASClientCredentialHelperAndFailFast(t *testing.T) {
 	got, err := cl.ReadBlob(ctx, d)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("ReadBlob = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestNewCASClientADCAutoDetectsGCEMetadata(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell helper script")
+	}
+	metaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Metadata-Flavor") != "Google" {
+			http.Error(w, "missing Metadata-Flavor", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Metadata-Flavor", "Google")
+		switch r.URL.Path {
+		case "/computeMetadata/v1/instance/service-accounts/default/token":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"gce-token-xyz","expires_in":3600,"token_type":"Bearer"}`)
+		case "/computeMetadata/v1/project/project-id":
+			fmt.Fprint(w, "test-project")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer metaSrv.Close()
+
+	cas, caPath := rbetreetest.NewTLSCAS(t, "gce-token-xyz")
+	ctx := lucictx.SetLocalAuth(context.Background(), nil)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	t.Setenv("LUCI_AUTH_CREDENTIAL_HELPER", "")
+	t.Setenv("GCE_METADATA_HOST", strings.TrimPrefix(metaSrv.URL, "http://"))
+
+	// 1. With no CredFile, LUCI_CONTEXT, or credential helper, default auth
+	// options (GoogleADCPolicy == "") fall back to ADC / GCE metadata.
+	cl, err := NewCASClient(ctx, CASClientOptions{
+		InstanceName:  "projects/p/instances/i",
+		ServiceAddr:   cas.Addr,
+		TLSCACertFile: caPath,
+		Auth:          auth.Options{SecretsDir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatalf("NewCASClient with GCE metadata ADC: %v", err)
+	}
+	defer cl.Close()
+
+	want := []byte("gce-authenticated-blob")
+	d := DigestBytes(want)
+	if _, _, err := cl.UploadIfMissing(ctx, []UploadEntry{{Digest: d, Data: want}}); err != nil {
+		t.Fatalf("UploadIfMissing: %v", err)
+	}
+	got, err := cl.ReadBlob(ctx, d)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("ReadBlob = %q, %v; want %q", got, err, want)
+	}
+
+	// 2. A configured credential helper still takes precedence over GCE metadata
+	// ADC (so developer Cloudtops authenticate as the user, not the VM SA).
+	helperCAS, helperCA := rbetreetest.NewTLSCAS(t, "helper-wins-token")
+	helper := filepath.Join(t.TempDir(), "cred-helper")
+	exp := time.Now().UTC().Add(30 * time.Minute).Format(time.UnixDate)
+	if err := os.WriteFile(helper, fmt.Appendf(nil, "#!/bin/sh\nprintf '{\"token\":\"helper-wins-token\",\"expiry\":%q}\\n'\n", exp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LUCI_AUTH_CREDENTIAL_HELPER", helper)
+	hcl, err := NewCASClient(ctx, CASClientOptions{
+		InstanceName:  "projects/p/instances/i",
+		ServiceAddr:   helperCAS.Addr,
+		TLSCACertFile: helperCA,
+		Auth:          auth.Options{SecretsDir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatalf("NewCASClient with credential helper + GCE metadata: %v", err)
+	}
+	defer hcl.Close()
+	if _, _, err := hcl.UploadIfMissing(ctx, []UploadEntry{{Digest: d, Data: want}}); err != nil {
+		t.Fatalf("UploadIfMissing via credential helper: %v", err)
+	}
+
+	// 3. Explicit GoogleADCNever is respected and does not use GCE metadata.
+	t.Setenv("LUCI_AUTH_CREDENTIAL_HELPER", "")
+	_, err = NewCASClient(ctx, CASClientOptions{
+		InstanceName:  "projects/p/instances/i",
+		ServiceAddr:   cas.Addr,
+		TLSCACertFile: caPath,
+		Auth: auth.Options{
+			ClientID:          "test-id",
+			ClientSecret:      "test-secret",
+			LoginSessionsHost: "login.example.com",
+			SecretsDir:        t.TempDir(),
+			GoogleADCPolicy:   auth.GoogleADCNever,
+		},
+	})
+	if !errors.Is(err, auth.ErrLoginRequired) {
+		t.Fatalf("GoogleADCNever err = %v, want %v", err, auth.ErrLoginRequired)
 	}
 }
