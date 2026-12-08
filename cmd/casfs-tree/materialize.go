@@ -168,19 +168,14 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		clients[instance] = cas
 		return cas, nil
 	}
-	validate := rbetree.ValidateOptions{AllowExternalSymlinks: c.allowExternalSymlinks}
-	entry, tree, skipped, err := rbetree.FetchTreeByKey(ctx, openCAS, indexes, c.key, validate)
+	entry, tree, skipped, err := rbetree.FetchAndMaterializeByKey(ctx, openCAS, indexes, c.key, c.dir, opts)
 	if err != nil {
 		return err
 	}
 	for _, s := range skipped {
 		fmt.Fprintf(a.GetErr(), "%s materialize: skipped %v\n", a.GetName(), s)
 	}
-	opts.Download = clients[entry.RBEInstance].DownloadFiles
-	if err := rbetree.Materialize(ctx, c.dir, tree, opts); err != nil {
-		return err
-	}
-	// FetchTreeByKey skips every index before the one it uses.
+	// FetchAndMaterializeByKey skips every index before the one it uses.
 	return done(tree, materializeSummary{TreeDigest: entry.TreeDigest, Index: indexes[len(skipped)].String(), RBEInstance: entry.RBEInstance})
 }
 

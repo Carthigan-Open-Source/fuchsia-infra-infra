@@ -392,42 +392,53 @@ func Materialize(ctx context.Context, destDir string, tree *Tree, opts Materiali
 		return err
 	}
 	for _, level := range levels[1:] {
-		if err := runChunked(ctx, workers, 1, len(level), func(i int) error { return makeDir(level[i]) }); err != nil {
+		chunk := max(1, min(leafChunk, len(level)/(workers*2)))
+		if err := runChunked(ctx, workers, chunk, len(level), func(i int) error { return makeDir(level[i]) }); err != nil {
 			return err
 		}
 	}
 
+	// Stubs, symlinks, and downloaded files occupy disjoint paths under directories
+	// that now all exist. Overlap local stub/symlink stamping with network downloads
+	// and inline relocation.
 	umask := currentUmask()
-	if err := runChunked(ctx, workers, leafChunk, len(stubs), func(i int) error {
-		return makeStub(stubs[i], umask, setXattr, opts.ClampMtime)
-	}); err != nil {
-		return err
-	}
-	if err := runChunked(ctx, workers, leafChunk, len(syms), func(i int) error {
-		return makeSymlink(syms[i], opts.ClampMtime)
-	}); err != nil {
-		return err
-	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		if err := runChunked(gctx, workers, leafChunk, len(stubs), func(i int) error {
+			return makeStub(stubs[i], umask, setXattr, opts.ClampMtime)
+		}); err != nil {
+			return err
+		}
+		return runChunked(gctx, workers, leafChunk, len(syms), func(i int) error {
+			return makeSymlink(syms[i], opts.ClampMtime)
+		})
+	})
 	if len(downloads) > 0 {
-		if err := opts.Download(ctx, destDir, downloads); err != nil {
-			return err
-		}
+		g.Go(func() error {
+			if err := opts.Download(gctx, destDir, downloads); err != nil {
+				return err
+			}
+			if len(relocated) > 0 {
+				if err := runChunked(gctx, workers, 16, len(relocated), func(i int) error { return relocateFile(relocated[i], relocations) }); err != nil {
+					return err
+				}
+			}
+			if opts.ClampMtime == nil {
+				return nil
+			}
+			return runChunked(gctx, workers, leafChunk, len(downloads), func(i int) error {
+				return clamp(filepath.Join(destDir, filepath.FromSlash(downloads[i].RelPath)), opts.ClampMtime)
+			})
+		})
 	}
-	if len(relocated) > 0 {
-		if err := runChunked(ctx, workers, 16, len(relocated), func(i int) error { return relocateFile(relocated[i], relocations) }); err != nil {
-			return err
-		}
+	if err := g.Wait(); err != nil {
+		return err
 	}
 	if opts.ClampMtime == nil {
 		return nil
 	}
 
-	// Clamp downloaded files and then directories, after every child exists. Setting a
-	// directory's times does not change its parent's mtime, so the order does not matter.
-	paths := make([]string, 0, len(downloads)+len(dirs))
-	for _, f := range downloads {
-		paths = append(paths, filepath.Join(destDir, filepath.FromSlash(f.RelPath)))
-	}
-	paths = append(paths, dirs...)
-	return runChunked(ctx, workers, leafChunk, len(paths), func(i int) error { return clamp(paths[i], opts.ClampMtime) })
+	// Clamp directories after every child exists. Setting a directory's times does
+	// not change its parent's mtime, so the order does not matter.
+	return runChunked(ctx, workers, leafChunk, len(dirs), func(i int) error { return clamp(dirs[i], opts.ClampMtime) })
 }

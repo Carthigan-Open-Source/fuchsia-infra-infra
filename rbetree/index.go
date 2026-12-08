@@ -401,6 +401,129 @@ func FetchTreeByKey(ctx context.Context, openCAS CASOpener, indexes []TreeIndex,
 	return IndexEntry{}, nil, skipped, fmt.Errorf("%w for key %q: %w", ErrNoUsableTree, key, errors.Join(skipped...))
 }
 
+// FetchAndMaterializeByKey looks key up in each index in order and materializes
+// the first valid tree whose blobs are all in CAS into destDir. When destDir is
+// absent or empty, the CAS blob-presence check overlaps with Materialize; if
+// any blob is missing, Materialize is canceled and destDir is restored to its
+// original absent or empty state before trying the next index. When destDir
+// already has entries, blob presence is verified before writing anything.
+func FetchAndMaterializeByKey(ctx context.Context, openCAS CASOpener, indexes []TreeIndex, key, destDir string, opts MaterializeOptions) (entry IndexEntry, tree *Tree, skipped []error, err error) {
+	if err := ValidateKey(key); err != nil {
+		return IndexEntry{}, nil, nil, err
+	}
+	validate := ValidateOptions{AllowExternalSymlinks: opts.AllowExternalSymlinks}
+	emptyOrMissing, existed, err := dirEmptyOrMissing(destDir)
+	if err != nil {
+		return IndexEntry{}, nil, nil, err
+	}
+	if !emptyOrMissing {
+		entry, tree, skipped, err = FetchTreeByKey(ctx, openCAS, indexes, key, validate)
+		if err != nil {
+			return IndexEntry{}, nil, skipped, err
+		}
+		cas, err := openCAS(ctx, entry.RBEInstance)
+		if err != nil {
+			return IndexEntry{}, nil, skipped, err
+		}
+		mOpts := opts
+		if mOpts.Download == nil {
+			mOpts.Download = cas.DownloadFiles
+		}
+		if err := Materialize(ctx, destDir, tree, mOpts); err != nil {
+			return IndexEntry{}, nil, skipped, err
+		}
+		return entry, tree, skipped, nil
+	}
+
+	for _, idx := range indexes {
+		e, err := idx.Lookup(ctx, key)
+		if errors.Is(err, ErrNotPublished) {
+			skipped = append(skipped, fmt.Errorf("%s: %w", idx, err))
+			continue
+		} else if err != nil {
+			return IndexEntry{}, nil, skipped, err
+		}
+		cas, err := openCAS(ctx, e.RBEInstance)
+		if err != nil {
+			return IndexEntry{}, nil, skipped, err
+		}
+		blob, err := cas.ReadBlob(ctx, e.TreeDigest)
+		if err != nil {
+			skipped = append(skipped, fmt.Errorf("%s: tree %s: %w", idx, e, err))
+			continue
+		}
+		tree, err := UnmarshalTree(blob, validate)
+		if err != nil {
+			skipped = append(skipped, fmt.Errorf("%s: tree %s: %w", idx, e, err))
+			continue
+		}
+		mOpts := opts
+		if mOpts.Download == nil {
+			mOpts.Download = cas.DownloadFiles
+		}
+		matCtx, cancelMat := context.WithCancel(ctx)
+		var matErr error
+		matDone := make(chan struct{})
+		go func() {
+			defer close(matDone)
+			matErr = Materialize(matCtx, destDir, tree, mOpts)
+		}()
+		missing, missErr := cas.MissingBlobs(ctx, fileDigests(tree))
+		if missErr != nil || len(missing) > 0 {
+			cancelMat()
+			<-matDone
+			_ = cleanupDestDir(destDir, existed)
+			if missErr != nil {
+				return IndexEntry{}, nil, skipped, missErr
+			}
+			skipped = append(skipped, fmt.Errorf("%s: tree %s: %d blobs are no longer in CAS", idx, e, len(missing)))
+			continue
+		}
+		<-matDone
+		cancelMat()
+		if matErr != nil {
+			return IndexEntry{}, nil, skipped, matErr
+		}
+		return e, tree, skipped, nil
+	}
+	return IndexEntry{}, nil, skipped, fmt.Errorf("%w for key %q: %w", ErrNoUsableTree, key, errors.Join(skipped...))
+}
+
+func dirEmptyOrMissing(dir string) (emptyOrMissing, existed bool, err error) {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if !fi.IsDir() {
+		return false, true, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, true, err
+	}
+	return len(entries) == 0, true, nil
+}
+
+func cleanupDestDir(dir string, existed bool) error {
+	if !existed {
+		return os.RemoveAll(dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 // fileDigests returns the distinct file digests in t.
 func fileDigests(t *Tree) []Digest {
 	seen := map[Digest]bool{}
