@@ -16,155 +16,123 @@ import (
 	"go.fuchsia.dev/infra/rbetree/rbetreetest"
 )
 
-func TestValidateKey(t *testing.T) {
+func TestValidateURL(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{
-		"a",
-		"gi/0123abcd/fuchsia.x64",
-		"cipd/fuchsia/third_party/clang/linux-amd64:abcDEF_123-x",
-		strings.Repeat("k", maxKeyBytes),
+	for _, u := range []string{
+		"gs://b/o",
+		"gs://fuchsia-casfs-tree-index/tbi/out/0123abcd/fuchsia.x64.pb.zst",
+		"gs://b/tbi/prebuilt/third_party/clang/linux-x64/abcDEF_123-x.pb.zst",
+		"file:///tmp/idx/dev/out/u/a.pb.zst",
+		"gs://b/" + strings.Repeat("k", maxObjectNameBytes),
 	} {
-		if err := ValidateKey(key); err != nil {
-			t.Errorf("ValidateKey(%q) = %v, want nil", key, err)
+		if err := ValidateURL(u); err != nil {
+			t.Errorf("ValidateURL(%q) = %v, want nil", u, err)
 		}
 	}
-	for _, key := range []string{
-		"", "/a", "a/", "a//b", "./a", "a/./b", "a/..", "../a", "a\\b", "a\nb", "a\x00b", "\xff",
-		strings.Repeat("k", maxKeyBytes+1),
+	for _, u := range []string{
+		"", "gs://", "gs://b", "gs://b/", "gs:///o", "gs://b/a//b", "gs://b/a/../b", "gs://b/./a", "gs://b/a\\b",
+		"gs://b/a%0Ab", "gs://b/o?x=1", "gs://b/o#f", "file://host/x", "file://relative", "file:///", "file:///a/",
+		"s3://b/o", "/abs/path", "gs://b/" + strings.Repeat("k", maxObjectNameBytes+1),
 	} {
-		if err := ValidateKey(key); err == nil {
-			t.Errorf("ValidateKey(%q) = nil, want error", key)
+		if err := ValidateURL(u); err == nil {
+			t.Errorf("ValidateURL(%q) = nil, want error", u)
+		}
+	}
+	for _, u := range []string{"gs://b", "gs://b/", "gs://b/tbi/out/", "gs://b/tbi/out/r1", "file:///", "file:///tmp/idx/"} {
+		if err := ValidatePrefixURL(u); err != nil {
+			t.Errorf("ValidatePrefixURL(%q) = %v, want nil", u, err)
+		}
+	}
+	for _, u := range []string{"", "gs://", "gs://b//", "gs://b/a//", "file://relative/", "s3://b/"} {
+		if err := ValidatePrefixURL(u); err == nil {
+			t.Errorf("ValidatePrefixURL(%q) = nil, want error", u)
 		}
 	}
 }
 
-func openIndex(t *testing.T, location string, opts IndexOptions) TreeIndex {
-	t.Helper()
-	idx, err := OpenIndex(context.Background(), location, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { idx.Close() })
-	return idx
-}
-
-func TestOpenIndexRejectsBadLocations(t *testing.T) {
-	t.Parallel()
-	for _, loc := range []string{"", "gs://", "file://host/dir", "file://relative", "s3://bucket", "/abs/dir"} {
-		if idx, err := OpenIndex(context.Background(), loc, IndexOptions{NoAuth: true}); err == nil {
-			idx.Close()
-			t.Errorf("OpenIndex(%q) succeeded, want error", loc)
-		}
-	}
-}
-
-// testIndexRoundTrip publishes, overwrites and looks up keys in idx.
-func testIndexRoundTrip(t *testing.T, idx TreeIndex) {
+// testIndex writes, rewrites, reads and lists manifests under base, a URL
+// prefix ending in "/".
+func testIndex(t *testing.T, x *Index, base string) {
 	t.Helper()
 	ctx := context.Background()
-	key := "gi/0123abcd/fuchsia.x64"
-	if _, err := idx.Lookup(ctx, key); !errors.Is(err, ErrNotPublished) {
-		t.Fatalf("Lookup before Publish: err = %v, want ErrNotPublished", err)
+	u := base + "tbi/out/r1/fuchsia.x64.pb.zst"
+	if _, err := x.Read(ctx, u); !errors.Is(err, ErrNotPublished) {
+		t.Fatalf("Read before Write: err = %v, want ErrNotPublished", err)
 	}
-	e1 := IndexEntry{TreeDigest: DigestBytes([]byte("tree 1")), RBEInstance: "projects/p/instances/a"}
-	e2 := IndexEntry{TreeDigest: DigestBytes([]byte("tree 2")), RBEInstance: "projects/p/instances/a"}
-	e3 := IndexEntry{TreeDigest: e2.TreeDigest, RBEInstance: "projects/p/instances/b"}
 	for _, step := range []struct {
-		e, wantPrevious IndexEntry
+		data         string
+		wantReplaced bool
 	}{
-		{e1, IndexEntry{}}, // new key
-		{e1, e1},           // same entry again: no write
-		{e2, e1},           // different tree: replaced
-		{e3, e2},           // same tree in a different instance: replaced
+		{"one", false}, // new
+		{"one", false}, // same contents again: no write
+		{"two", true},  // different contents: replaced
 	} {
-		previous, err := idx.Publish(ctx, key, step.e)
-		if err != nil || previous != step.wantPrevious {
-			t.Fatalf("Publish(%v) = %v, %v; want previous %v", step.e, previous, err, step.wantPrevious)
+		replaced, err := x.Write(ctx, u, []byte(step.data))
+		if err != nil || replaced != step.wantReplaced {
+			t.Fatalf("Write(%q) = %v, %v; want replaced %v", step.data, replaced, err, step.wantReplaced)
 		}
-		if got, err := idx.Lookup(ctx, key); err != nil || got != step.e {
-			t.Fatalf("Lookup = %v, %v; want %v", got, err, step.e)
-		}
-	}
-	if _, err := idx.Publish(ctx, "../escape", e1); err == nil {
-		t.Fatal("Publish accepted an invalid key")
-	}
-	for _, bad := range []IndexEntry{
-		{TreeDigest: Digest{Hash: "nope", SizeBytes: 1}, RBEInstance: "projects/p/instances/a"},
-		{TreeDigest: e1.TreeDigest},
-	} {
-		if _, err := idx.Publish(ctx, "k", bad); err == nil {
-			t.Fatalf("Publish accepted invalid entry %+v", bad)
+		if got, err := x.Read(ctx, u); err != nil || string(got) != step.data {
+			t.Fatalf("Read = %q, %v; want %q", got, err, step.data)
 		}
 	}
-}
-
-// testIndexList publishes keys in idx, which must be empty, and in other, whose
-// location extends idx's, and checks that idx lists only its own.
-func testIndexList(t *testing.T, idx, other TreeIndex) {
-	t.Helper()
-	ctx := context.Background()
-	e := IndexEntry{TreeDigest: DigestBytes([]byte("tree")), RBEInstance: "projects/p/instances/a"}
-	for _, key := range []string{"out/r2/fuchsia.x64.json", "out/r1/fuchsia.x64.json", "out/r1/core.x64.json", "out/r10/a.json"} {
-		if _, err := idx.Publish(ctx, key, e); err != nil {
+	if _, err := x.Write(ctx, base+"a/../escape", []byte("x")); err == nil {
+		t.Fatal("Write accepted an invalid URL")
+	}
+	for _, name := range []string{"tbi/out/r1/core.x64.pb.zst", "tbi/out/r10/a.pb.zst", "tbi/out/r2/fuchsia.x64.pb.zst", "tbi/outx/r1/b.pb.zst"} {
+		if _, err := x.Write(ctx, base+name, []byte("m")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := other.Publish(ctx, "out/r1/other.json", e); err != nil {
-		t.Fatal(err)
-	}
 	for prefix, want := range map[string][]string{
-		"out/r1/": {"out/r1/core.x64.json", "out/r1/fuchsia.x64.json"},
-		"out/r1":  {"out/r1/core.x64.json", "out/r1/fuchsia.x64.json", "out/r10/a.json"},
-		"":        {"out/r1/core.x64.json", "out/r1/fuchsia.x64.json", "out/r10/a.json", "out/r2/fuchsia.x64.json"},
-		"out/r3/": nil,
+		"tbi/out/r1/": {"tbi/out/r1/core.x64.pb.zst", "tbi/out/r1/fuchsia.x64.pb.zst"},
+		"tbi/out/r1":  {"tbi/out/r1/core.x64.pb.zst", "tbi/out/r1/fuchsia.x64.pb.zst", "tbi/out/r10/a.pb.zst"},
+		"tbi/out/":    {"tbi/out/r1/core.x64.pb.zst", "tbi/out/r1/fuchsia.x64.pb.zst", "tbi/out/r10/a.pb.zst", "tbi/out/r2/fuchsia.x64.pb.zst"},
+		"tbi/out/r3/": nil,
+		"nothing/":    nil,
 	} {
-		got, err := idx.List(ctx, prefix)
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("List(%q) = %q, %v; want %q", prefix, got, err, want)
+		var wantURLs []string
+		for _, w := range want {
+			wantURLs = append(wantURLs, base+w)
+		}
+		got, err := x.List(ctx, base+prefix)
+		if err != nil || !slices.Equal(got, wantURLs) {
+			t.Errorf("List(%q) = %q, %v; want %q", base+prefix, got, err, wantURLs)
 		}
 	}
 }
 
 func TestFileIndex(t *testing.T) {
 	t.Parallel()
-	listDir := t.TempDir()
-	testIndexList(t, openIndex(t, "file://"+listDir+"/idx", IndexOptions{}), openIndex(t, "file://"+listDir+"/idxx", IndexOptions{}))
 	dir := t.TempDir()
-	idx := openIndex(t, "file://"+dir, IndexOptions{})
-	testIndexRoundTrip(t, idx)
-	raw, err := os.ReadFile(filepath.Join(dir, "gi/0123abcd/fuchsia.x64"))
-	if want := `{"tree_digest":"` + DigestBytes([]byte("tree 2")).String() + `","rbe_instance":"projects/p/instances/b"}` + "\n"; err != nil || string(raw) != want {
-		t.Fatalf("entry file = %q, %v; want %q", raw, err, want)
+	x := OpenIndex(IndexOptions{})
+	defer x.Close()
+	testIndex(t, x, "file://"+dir+"/")
+	if raw, err := os.ReadFile(filepath.Join(dir, "tbi/out/r1/fuchsia.x64.pb.zst")); err != nil || string(raw) != "two" {
+		t.Fatalf("manifest file = %q, %v", raw, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "tbi/out/r1")); len(entries) != 2 {
+		t.Errorf("tbi/out/r1 has %d entries, want 2 (no leftover temporary files)", len(entries))
 	}
 }
 
 func TestGCSIndex(t *testing.T) {
 	t.Parallel()
 	gcs := rbetreetest.NewGCS(t)
-	idx := openIndex(t, "gs://trees/ci/", IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
-	if idx.String() != "gs://trees/ci" {
-		t.Errorf("String() = %q", idx.String())
+	x := OpenIndex(IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
+	defer x.Close()
+	testIndex(t, x, "gs://trees/")
+	if got, ok := gcs.Object("trees", "tbi/out/r1/fuchsia.x64.pb.zst"); !ok || string(got) != "two" {
+		t.Fatalf("object = %q, %v", got, ok)
 	}
-	testIndexRoundTrip(t, idx)
-	testIndexList(t, openIndex(t, "gs://trees/list", IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true}),
-		openIndex(t, "gs://trees/listx", IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true}))
-	if _, ok := gcs.Object("trees", "ci/gi/0123abcd/fuchsia.x64"); !ok {
-		t.Fatal("entry was not written under the index prefix")
-	}
-	// A bucket without a prefix names objects by key alone.
-	root := openIndex(t, "gs://trees", IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
-	if _, err := root.Publish(context.Background(), "k", IndexEntry{TreeDigest: DigestBytes(nil), RBEInstance: "projects/p/instances/a"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := gcs.Object("trees", "k"); !ok {
-		t.Fatal("entry was not written at the bucket root")
+	// A prefix at the bucket root lists every object.
+	if got, err := x.List(context.Background(), "gs://trees"); err != nil || len(got) != 5 {
+		t.Errorf("List(gs://trees) = %q, %v; want 5 URLs", got, err)
 	}
 }
 
-func TestFetchTreeByKey(t *testing.T) {
+func TestFetchManifest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	const key = "gi/0123abcd/fuchsia.x64"
 	// Two RBE instances, each with its own CAS.
 	fakes := map[string]*rbetreetest.CAS{
 		"projects/p/instances/a": rbetreetest.NewCAS(t, false),
@@ -183,72 +151,83 @@ func TestFetchTreeByKey(t *testing.T) {
 		return clients[instance], nil
 	}
 
-	// The good tree is only in instance b's CAS.
+	// The good tree's blobs are only in instance b's CAS.
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule cc\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	casB, _ := openCAS(ctx, "projects/p/instances/b")
-	pushed, err := Push(ctx, casB, src, PushOptions{})
+	pushed, err := Push(ctx, casB, src, PushOptions{RBEInstance: "projects/p/instances/b"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// In instance a: a tree whose file blob was never uploaded, and a blob that isn't a tree.
-	lost, err := MarshalTree(&Tree{Root: Directory{Files: []FileNode{{Name: "gone", Digest: DigestBytes([]byte("evicted"))}}}}, false)
+	wrongInstance, err := MarshalManifest(Manifest{RBEInstance: "projects/p/instances/a", Tree: pushed.Tree})
 	if err != nil {
 		t.Fatal(err)
 	}
-	lostDigest, _ := ParseDigest(fakes["projects/p/instances/a"].Put(lost))
-	junkDigest, _ := ParseDigest(fakes["projects/p/instances/a"].Put([]byte("not json")))
+	lost, err := MarshalManifest(Manifest{RBEInstance: "projects/p/instances/a", Tree: &Tree{Root: Directory{
+		Files: []FileNode{{Name: "gone", Digest: DigestBytes([]byte("evicted"))}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	entries := []*IndexEntry{
+	dir := t.TempDir()
+	x := OpenIndex(IndexOptions{})
+	defer x.Close()
+	manifests := [][]byte{
 		nil, // not published
-		{TreeDigest: junkDigest, RBEInstance: "projects/p/instances/a"},
-		{TreeDigest: lostDigest, RBEInstance: "projects/p/instances/a"},
-		{TreeDigest: pushed.TreeDigest, RBEInstance: "projects/p/instances/a"}, // wrong instance
-		{TreeDigest: pushed.TreeDigest, RBEInstance: "projects/p/instances/b"},
+		[]byte("not a manifest"),
+		lost,
+		wrongInstance,
+		pushed.Manifest,
 	}
-	var indexes []TreeIndex
-	for i, e := range entries {
-		idx := openIndex(t, "file://"+t.TempDir(), IndexOptions{})
-		if e != nil {
-			if _, err := idx.Publish(ctx, key, *e); err != nil {
-				t.Fatalf("index %d: %v", i, err)
+	var urls []string
+	for i, m := range manifests {
+		u := "file://" + filepath.Join(dir, string(rune('a'+i)), "out.pb.zst")
+		if m != nil {
+			if _, err := x.Write(ctx, u, m); err != nil {
+				t.Fatal(err)
 			}
 		}
-		indexes = append(indexes, idx)
+		urls = append(urls, u)
 	}
 
-	got, tree, skipped, err := FetchTreeByKey(ctx, openCAS, indexes, key, ValidateOptions{})
-	if err != nil || got != *entries[4] {
-		t.Fatalf("FetchTreeByKey = %v, %v; want %v", got, err, *entries[4])
+	used, m, skipped, err := FetchManifest(ctx, openCAS, x, urls, ValidateOptions{})
+	if err != nil || used != urls[4] || m.RBEInstance != "projects/p/instances/b" {
+		t.Fatalf("FetchManifest = %q, %q, %v; want %q in instance b", used, m.RBEInstance, err, urls[4])
 	}
-	if _, files, _ := tree.Counts(); files != 1 {
+	if _, files, _ := m.Tree.Counts(); files != 1 {
 		t.Errorf("tree has %d files, want 1", files)
 	}
 	if len(skipped) != 4 || !errors.Is(skipped[0], ErrNotPublished) ||
-		!strings.Contains(skipped[2].Error(), "1 blobs are no longer in CAS") ||
-		!strings.Contains(skipped[3].Error(), "in projects/p/instances/a") {
+		!strings.Contains(skipped[1].Error(), "not zstd-compressed") ||
+		!strings.Contains(skipped[2].Error(), "1 blobs are no longer in CAS of projects/p/instances/a") ||
+		!strings.Contains(skipped[3].Error(), "1 blobs are no longer in CAS of projects/p/instances/a") {
 		t.Errorf("skipped = %v", skipped)
 	}
 
-	// The first usable index wins, even if a later one also has the key.
-	if _, _, skipped, err := FetchTreeByKey(ctx, openCAS, indexes[4:], key, ValidateOptions{}); err != nil || len(skipped) != 0 {
-		t.Errorf("FetchTreeByKey(last index) skipped %v, err %v", skipped, err)
+	// The first usable URL wins, even if a later one also has a usable tree.
+	if used, _, skipped, err := FetchManifest(ctx, openCAS, x, []string{urls[4], urls[4]}, ValidateOptions{}); err != nil || used != urls[4] || len(skipped) != 0 {
+		t.Errorf("FetchManifest(good first) = %q, skipped %v, err %v", used, skipped, err)
 	}
-	if _, _, _, err := FetchTreeByKey(ctx, openCAS, indexes[:4], key, ValidateOptions{}); !errors.Is(err, ErrNoUsableTree) {
-		t.Errorf("FetchTreeByKey(unusable indexes) err = %v", err)
+	if _, _, _, err := FetchManifest(ctx, openCAS, x, urls[:4], ValidateOptions{}); !errors.Is(err, ErrNoUsableTree) {
+		t.Errorf("FetchManifest(unusable URLs) err = %v", err)
 	}
-	if _, _, _, err := FetchTreeByKey(ctx, openCAS, indexes, "a//b", ValidateOptions{}); err == nil {
-		t.Error("FetchTreeByKey accepted an invalid key")
+	if _, _, _, err := FetchManifest(ctx, openCAS, x, []string{"file://relative"}, ValidateOptions{}); err == nil || errors.Is(err, ErrNoUsableTree) {
+		t.Errorf("FetchManifest(invalid URL) err = %v, want a non-exit-3 error", err)
 	}
 
-	// An entry in an instance that can't be opened fails the lookup.
-	other := openIndex(t, "file://"+t.TempDir(), IndexOptions{})
-	if _, err := other.Publish(ctx, key, IndexEntry{TreeDigest: pushed.TreeDigest, RBEInstance: "projects/p/instances/c"}); err != nil {
+	// A manifest in an instance that can't be opened fails the fetch.
+	other, err := MarshalManifest(Manifest{RBEInstance: "projects/p/instances/c", Tree: pushed.Tree})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := FetchTreeByKey(ctx, openCAS, []TreeIndex{other, indexes[4]}, key, ValidateOptions{}); err == nil || !strings.Contains(err.Error(), "unknown instance") {
-		t.Errorf("FetchTreeByKey(unopenable instance) err = %v", err)
+	otherURL := "file://" + filepath.Join(dir, "other.pb.zst")
+	if _, err := x.Write(ctx, otherURL, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := FetchManifest(ctx, openCAS, x, []string{otherURL, urls[4]}, ValidateOptions{}); err == nil || !strings.Contains(err.Error(), "unknown instance") {
+		t.Errorf("FetchManifest(unopenable instance) err = %v", err)
 	}
 }

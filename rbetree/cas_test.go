@@ -36,7 +36,7 @@ func newTestClient(t *testing.T, cas *rbetreetest.CAS) *SDKCASClient {
 	return c
 }
 
-func TestPushAndFetchAndMaterialize(t *testing.T) {
+func TestPushAndMaterialize(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("needs mknod and nanosecond lutimes")
@@ -70,35 +70,47 @@ func TestPushAndFetchAndMaterialize(t *testing.T) {
 		return nil, syscall.ENODATA
 	}
 
-	pushed, err := Push(ctx, client, src, PushOptions{BuildOptions: BuildOptions{GetXattr: getXattr}, CompressZstd: true})
+	pushed, err := Push(ctx, client, src, PushOptions{BuildOptions: BuildOptions{GetXattr: getXattr}, RBEInstance: "projects/p/instances/i"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// build.ninja, shared.ninja, large, foo.o, exec.ninja, dropped.o and the tree.
-	if pushed.UploadedBlobs != 7 || pushed.VirtualStubCount != 2 || !cas.Has(DigestBytes(dropped).String()) {
-		t.Fatalf("Push = %+v, want 7 uploads including obj/dropped.o", pushed)
+	// build.ninja, shared.ninja, large, foo.o, exec.ninja and dropped.o. The manifest
+	// is not uploaded to CAS.
+	if pushed.UploadedBlobs != 6 || pushed.VirtualStubCount != 2 || !cas.Has(DigestBytes(dropped).String()) {
+		t.Fatalf("Push = %+v, want 6 uploads including obj/dropped.o", pushed)
+	}
+	if pushed.ManifestSHA256 != SHA256Hex(pushed.Manifest) || pushed.ManifestBytes != int64(len(pushed.Manifest)) || pushed.RBEInstance != "projects/p/instances/i" {
+		t.Fatalf("Push = %+v, want the manifest's SHA-256, size and RBE instance", pushed)
+	}
+	if rootDigest, err := RootDigest(pushed.Tree); err != nil || pushed.TreeDigest != rootDigest {
+		t.Fatalf("TreeDigest = %v, want root directory digest %v (%v)", pushed.TreeDigest, rootDigest, err)
+	}
+	m, err := UnmarshalManifest(pushed.Manifest, ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(pushed.Tree, m.Tree); diff != "" || m.RBEInstance != "projects/p/instances/i" {
+		t.Fatalf("manifest %q, tree diff (-want +got):\n%s", m.RBEInstance, diff)
 	}
 
 	reads, streams := cas.BatchReads.Load(), cas.StreamReads.Load()
 	dest := t.TempDir()
 	setXattr, gotARI := recordXattrs(dest)
 	clampTime := time.Date(2026, 11, 16, 8, 30, 0, 123456789, time.UTC)
-	tree, err := FetchAndMaterialize(ctx, client, pushed.TreeDigest, dest, MaterializeOptions{
+	err = Materialize(ctx, dest, m.Tree, MaterializeOptions{
 		Workers:    8,
 		ClampMtime: &clampTime,
 		SetXattr:   setXattr,
 		DirectDownload: func(rel string, _ FileNode) bool {
 			return strings.HasSuffix(rel, ".ninja") || strings.HasSuffix(rel, ".ninja_deps")
 		},
+		Download: client.DownloadFiles,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff(pushed.Tree, tree); diff != "" {
-		t.Fatalf("fetched tree diff (-want +got):\n%s", diff)
-	}
-	// One batch for the small build-graph files; streams for the tree and one copy of large.
-	if got, want := [2]int32{cas.BatchReads.Load() - reads, cas.StreamReads.Load() - streams}, [2]int32{1, 2}; got != want {
+	// One batch for the small build-graph files; one stream for one copy of large.
+	if got, want := [2]int32{cas.BatchReads.Load() - reads, cas.StreamReads.Load() - streams}, [2]int32{1, 1}; got != want {
 		t.Fatalf("(BatchReadBlobs, ByteStream.Read) = %v, want %v", got, want)
 	}
 	stubs := slices.Sorted(maps.Keys(gotARI))
@@ -138,12 +150,12 @@ func TestNewCASClientHonorsBatchUpdateCapabilities(t *testing.T) {
 		writeFile(t, src, "a.ninja", []byte("rule a\n"), 0o644)
 		writeFile(t, src, "b.ninja", []byte("rule b\n"), 0o644)
 		writeFile(t, src, ".ninja_deps", bytes.Repeat([]byte("bytestream-"), 500000), 0o644)
-		res, err := Push(context.Background(), newTestClient(t, cas), src, PushOptions{CompressZstd: true})
+		res, err := Push(context.Background(), newTestClient(t, cas), src, PushOptions{RBEInstance: "projects/p/instances/i"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.UploadedBlobs != 4 || cas.BatchUpdates.Load() == 0 || cas.StreamWritesZstd.Load() != 1 {
-			t.Fatalf("zstdBatch=%v: uploaded %d, %d batch updates, %d zstd stream writes; want 4, >0, 1",
+		if res.UploadedBlobs != 3 || cas.BatchUpdates.Load() == 0 || cas.StreamWritesZstd.Load() != 1 {
+			t.Fatalf("zstdBatch=%v: uploaded %d, %d batch updates, %d zstd stream writes; want 3, >0, 1",
 				zstdBatch, res.UploadedBlobs, cas.BatchUpdates.Load(), cas.StreamWritesZstd.Load())
 		}
 		if got := cas.BatchUpdatesZstd.Load() > 0; got != zstdBatch {

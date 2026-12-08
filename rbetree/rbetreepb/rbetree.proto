@@ -1,0 +1,40 @@
+// Copyright 2026 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+syntax = "proto3";
+
+package rbetree;
+
+import "build/bazel/remote/execution/v2/remote_execution.proto";
+
+option go_package = "go.fuchsia.dev/infra/rbetree/rbetreepb";
+
+// RBETree is a self-contained manifest of a directory tree whose file contents
+// are in RBE CAS. casfs-tree stores one zstd-compressed RBETree per manifest
+// URL (gs://<bucket>/<object> or file:///<path>).
+message RBETree {
+  // REAPI v2 instance whose CAS holds the tree's files, e.g.
+  // "projects/rbe-fuchsia-prod/instances/default".
+  string rbe_instance = 1;
+
+  // The directory tree: the root Directory and every Directory below it,
+  // referenced by digest. Its blobs need not be in CAS.
+  build.bazel.remote.execution.v2.Tree tree = 2;
+
+  // Absolute paths of the producer that the tree embeds, if any.
+  Relocation relocation = 3;
+}
+
+// Relocation lists where a tree embeds absolute paths of the host it was
+// captured on, so that materialize can replace them.
+message Relocation {
+  // Names, agreed on by producer and consumer, mapped to absolute paths on the
+  // producer (e.g. {"FUCHSIA_DIR": "/tbi/workspace/fuchsia"}).
+  map<string, string> vars = 1;
+
+  // Slash-separated relative paths of the regular files whose contents
+  // contain any of the vars paths. Absolute symlink targets are always
+  // rewritten and are not listed.
+  repeated string files = 2;
+}

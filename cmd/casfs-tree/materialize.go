@@ -18,21 +18,18 @@ import (
 
 func cmdMaterialize() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "materialize -dir <dest> {-digest <sha256>/<size> -rbe-instance <instance> | -key <key> -index <location> ...} [-eager <pattern> ...]",
-		ShortDesc: "Materialize a tree from RBE CAS as casfs stubs.",
-		LongDesc: "Fetches an RBETree manifest from RBE CAS and recreates it under -dir: files matching an -eager " +
-			"pattern are downloaded, every other file becomes a 0-byte casfs.ari_size stub that casfs fetches on " +
-			"first read. Use -eager '*' to download everything on a disk that is not casfs. With -key, the tree and " +
-			"its RBE instance are the first ones published under the key, in the -index indexes in the order given, " +
-			"whose tree is valid and has all its blobs in that instance's CAS; if there is none, materialize exits with code 3.",
+		UsageLine: "materialize -dir <dest> -url <url> [-url <url> ...] [-eager <pattern> ...]",
+		ShortDesc: "Materialize a tree from its manifest as casfs stubs.",
+		LongDesc: "Reads the manifest at the first -url, in the order given (most trusted first), that exists, is valid, " +
+			"and whose file blobs are all in the CAS of the RBE instance it records, and recreates the tree under -dir: " +
+			"files matching an -eager pattern are downloaded, every other file becomes a 0-byte casfs.ari_size stub that " +
+			"casfs fetches on first read. Use -eager '*' to download everything on a disk that is not casfs. If no -url " +
+			"has a usable tree, materialize exits with code 3.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &materializeRun{}
-			c.initCommon()
+			c.initService()
 			c.Flags.StringVar(&c.dir, "dir", "", "Destination directory.")
-			c.Flags.StringVar(&c.digest, "digest", "", "RBE CAS digest of the tree (<sha256>/<size>).")
-			c.Flags.StringVar(&c.key, "key", "", "Key to look the tree up by in the -index indexes, instead of -digest.")
-			c.Flags.Var(&c.indexes, "index", "Tree index to look -key up in (gs://<bucket>[/<prefix>] or file:///<dir>; "+
-				"repeatable, most trusted first).")
+			c.Flags.Var(&c.urls, "url", "Manifest URL: gs://<bucket>/<object> or file:///<path> (repeatable, most trusted first).")
 			c.Flags.Var(&c.eager, "eager", "Relative path or glob pattern of files to download instead of stubbing (repeatable). "+
 				"Patterns without a slash match base names.")
 			c.Flags.IntVar(&c.workers, "workers", rbetree.DefaultMaterializeWorkers, "Concurrent workers per phase.")
@@ -51,9 +48,7 @@ type materializeRun struct {
 	commonFlags
 
 	dir                   string
-	digest                string
-	key                   string
-	indexes               flagutil.RepeatedStringValue
+	urls                  flagutil.RepeatedStringValue
 	eager                 flagutil.RepeatedStringValue
 	workers               int
 	allowExternalSymlinks bool
@@ -61,8 +56,7 @@ type materializeRun struct {
 	relocate              relocateFlag
 	jsonOutput            string
 
-	treeDigest rbetree.Digest
-	clamp      *time.Time
+	clamp *time.Time
 }
 
 func (c *materializeRun) Run(a subcommands.Application, args []string, _ subcommands.Env) int {
@@ -79,23 +73,15 @@ func (c *materializeRun) parseArgs(args []string) error {
 	if c.workers <= 0 {
 		return fmt.Errorf("-workers must be >= 1 (got %d)", c.workers)
 	}
-	if (c.key == "") == (c.digest == "") {
-		return errors.New("exactly one of -key or -digest is required")
+	if len(c.urls) == 0 {
+		return errors.New("at least one -url is required")
 	}
-	if c.digest != "" && (c.rbeInstance == "" || len(c.indexes) > 0) {
-		return errors.New("-digest needs -rbe-instance and no -index")
-	}
-	if c.key != "" && (len(c.indexes) == 0 || c.rbeInstance != "") {
-		return errors.New("-key needs -index and no -rbe-instance: the index records each tree's RBE instance")
+	for _, u := range c.urls {
+		if err := rbetree.ValidateURL(u); err != nil {
+			return fmt.Errorf("invalid -url: %w", err)
+		}
 	}
 	var err error
-	if c.digest != "" {
-		if c.treeDigest, err = rbetree.ParseDigest(c.digest); err != nil {
-			return fmt.Errorf("invalid -digest: %w", err)
-		}
-	} else if err := rbetree.ValidateKey(c.key); err != nil {
-		return fmt.Errorf("invalid -key: %w", err)
-	}
 	c.clamp, err = parseClampMtime(c.clampMtime, time.Now())
 	return err
 }
@@ -133,24 +119,8 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		_, err := fmt.Fprintln(a.GetOut(), summary.TreeDigest)
 		return err
 	}
-	if c.key == "" {
-		cas, err := c.openCAS(ctx, c.rbeInstance)
-		if err != nil {
-			return err
-		}
-		defer cas.Close()
-		tree, err := rbetree.FetchAndMaterialize(ctx, cas, c.treeDigest, c.dir, opts)
-		if err != nil {
-			return err
-		}
-		return done(tree, materializeSummary{TreeDigest: c.treeDigest, RBEInstance: c.rbeInstance})
-	}
-
-	indexes, err := c.openIndexes(ctx, c.indexes)
-	if err != nil {
-		return err
-	}
-	defer closeIndexes(indexes)
+	index := c.openIndex()
+	defer index.Close()
 	clients := map[string]*rbetree.SDKCASClient{}
 	defer func() {
 		for _, cas := range clients {
@@ -168,21 +138,24 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		clients[instance] = cas
 		return cas, nil
 	}
-	entry, tree, skipped, err := rbetree.FetchAndMaterializeByKey(ctx, openCAS, indexes, c.key, c.dir, opts)
-	if err != nil {
-		return err
-	}
+	url, m, skipped, err := rbetree.FetchAndMaterializeManifest(ctx, openCAS, index, c.urls, c.dir, opts)
 	for _, s := range skipped {
 		fmt.Fprintf(a.GetErr(), "%s materialize: skipped %v\n", a.GetName(), s)
 	}
-	// FetchAndMaterializeByKey skips every index before the one it uses.
-	return done(tree, materializeSummary{TreeDigest: entry.TreeDigest, Index: indexes[len(skipped)].String(), RBEInstance: entry.RBEInstance})
+	if err != nil {
+		return err
+	}
+	treeDigest, err := rbetree.RootDigest(m.Tree)
+	if err != nil {
+		return err
+	}
+	return done(m.Tree, materializeSummary{TreeDigest: treeDigest, URL: url, RBEInstance: m.RBEInstance})
 }
 
 // materializeSummary is what -json-output writes.
 type materializeSummary struct {
 	TreeDigest      rbetree.Digest    `json:"tree_digest"`
-	Index           string            `json:"index,omitempty"` // with -key, the index the tree came from
+	URL             string            `json:"url"` // the -url the tree came from
 	RBEInstance     string            `json:"rbe_instance"`
 	Directories     int               `json:"directories"`
 	Files           int               `json:"files"`

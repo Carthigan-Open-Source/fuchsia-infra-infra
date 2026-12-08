@@ -289,15 +289,22 @@ func writeMode(p string, executable bool) error {
 type PushOptions struct {
 	BuildOptions
 
-	// CompressZstd compresses the uploaded Tree blob with zstd.
-	CompressZstd bool
+	// RBEInstance is the REAPI v2 instance of cas, which the manifest records.
+	RBEInstance string
 }
 
 // PushResult summarizes a Push.
 type PushResult struct {
-	Tree             *Tree  `json:"-"`
-	TreeDigest       Digest `json:"tree_digest"`
-	TreeBytes        int64  `json:"tree_bytes"`
+	Tree *Tree `json:"-"`
+	// Manifest is the encoded manifest (see MarshalManifest) to store at URLs.
+	Manifest []byte `json:"-"`
+	// TreeDigest is the REAPI digest of the tree's root Directory.
+	TreeDigest Digest `json:"tree_digest"`
+	// ManifestSHA256 and ManifestBytes describe Manifest, so that whoever
+	// promotes a staged manifest can check it is the one the producer wrote.
+	ManifestSHA256   string `json:"manifest_sha256"`
+	ManifestBytes    int64  `json:"manifest_bytes"`
+	RBEInstance      string `json:"rbe_instance"`
 	Directories      int    `json:"directories"`
 	Files            int    `json:"files"`
 	Symlinks         int    `json:"symlinks"`
@@ -315,18 +322,21 @@ type PushResult struct {
 	RelocationSkippedCount int              `json:"relocation_skipped_count,omitempty"`
 }
 
-// Push snapshots rootDir with BuildTree and uploads the missing file contents and the
-// encoded Tree to RBE CAS. The digest of the Tree blob names the snapshot.
+// Push snapshots rootDir with BuildTree, uploads the missing file contents to RBE
+// CAS, and returns the encoded manifest of the tree, for the caller to store.
 func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) (*PushResult, error) {
 	built, err := BuildTree(rootDir, opts.BuildOptions)
 	if err != nil {
 		return nil, err
 	}
-	treeBlob, err := MarshalTree(built.Tree, opts.CompressZstd)
+	manifest, err := MarshalManifest(Manifest{RBEInstance: opts.RBEInstance, Tree: built.Tree})
 	if err != nil {
 		return nil, err
 	}
-	treeDigest := DigestBytes(treeBlob)
+	treeDigest, err := RootDigest(built.Tree)
+	if err != nil {
+		return nil, err
+	}
 
 	sorted := func(m map[Digest]string) []Digest {
 		ds := make([]Digest, 0, len(m))
@@ -351,7 +361,6 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 	for _, d := range missing {
 		entries = append(entries, UploadEntry{Digest: d, Path: built.VirtualStubs[d]})
 	}
-	entries = append(entries, UploadEntry{Digest: treeDigest, Data: treeBlob})
 	uploaded, moved, err := cas.UploadIfMissing(ctx, entries)
 	if err != nil {
 		return nil, err
@@ -360,8 +369,11 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 	dirs, files, syms := built.Tree.Counts()
 	res := &PushResult{
 		Tree:             built.Tree,
+		Manifest:         manifest,
 		TreeDigest:       treeDigest,
-		TreeBytes:        int64(len(treeBlob)),
+		ManifestSHA256:   SHA256Hex(manifest),
+		ManifestBytes:    int64(len(manifest)),
+		RBEInstance:      opts.RBEInstance,
 		Directories:      dirs,
 		Files:            files,
 		Symlinks:         syms,
@@ -375,22 +387,4 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 		res.RelocationSkipped, res.RelocationSkippedCount = built.RelocationSkipped, len(built.RelocationSkipped)
 	}
 	return res, nil
-}
-
-// FetchAndMaterialize reads the Tree blob treeDigest from RBE CAS and materializes it
-// under destDir. Files selected by opts.DirectDownload are downloaded from cas unless
-// opts.Download is set.
-func FetchAndMaterialize(ctx context.Context, cas CASClient, treeDigest Digest, destDir string, opts MaterializeOptions) (*Tree, error) {
-	blob, err := cas.ReadBlob(ctx, treeDigest)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := UnmarshalTree(blob, ValidateOptions{AllowExternalSymlinks: opts.AllowExternalSymlinks})
-	if err != nil {
-		return nil, fmt.Errorf("tree %s: %w", treeDigest, err)
-	}
-	if opts.Download == nil {
-		opts.Download = cas.DownloadFiles
-	}
-	return tree, Materialize(ctx, destDir, tree, opts)
 }

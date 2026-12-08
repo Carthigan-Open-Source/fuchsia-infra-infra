@@ -68,7 +68,7 @@ func (c *overlapCAS) DownloadFiles(ctx context.Context, destDir string, files []
 	return nil
 }
 
-func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
+func TestFetchAndMaterializeManifestOverlapAndCleanup(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("needs mknod")
@@ -88,19 +88,16 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 			Symlinks: []SymlinkNode{{Name: "link.o", Target: "obj.o"}},
 		},
 	}
-	treeBlob, err := MarshalTree(tree, true)
+	manifestBytes, err := MarshalManifest(Manifest{RBEInstance: "inst", Tree: tree})
 	if err != nil {
 		t.Fatal(err)
 	}
-	treeDigest := DigestBytes(treeBlob)
 
 	idxDir := t.TempDir()
-	idx, err := OpenIndex(ctx, "file://"+idxDir, IndexOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	idx := OpenIndex(IndexOptions{})
 	defer idx.Close()
-	if _, err := idx.Publish(ctx, "k", IndexEntry{RBEInstance: "inst", TreeDigest: treeDigest}); err != nil {
+	url1 := "file://" + filepath.Join(idxDir, "m1.pb.zst")
+	if _, err := idx.Write(ctx, url1, manifestBytes); err != nil {
 		t.Fatal(err)
 	}
 
@@ -108,7 +105,7 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 	inMissing := make(chan struct{})
 	inDownload := make(chan struct{})
 	cas := &overlapCAS{
-		blobs: map[Digest][]byte{treeDigest: treeBlob, dgA: bodyA, dgB: bodyB},
+		blobs: map[Digest][]byte{dgA: bodyA, dgB: bodyB},
 		onMissing: func(ctx context.Context) {
 			close(inMissing)
 			select {
@@ -132,8 +129,8 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 		SetXattr:       func(string, string, []byte) error { return nil },
 	}
 	openCAS := func(context.Context, string) (CASClient, error) { return cas, nil }
-	if _, _, _, err := FetchAndMaterializeByKey(ctx, openCAS, []TreeIndex{idx}, "k", dest, opts); err != nil {
-		t.Fatalf("concurrent FetchAndMaterializeByKey: %v", err)
+	if _, _, _, err := FetchAndMaterializeManifest(ctx, openCAS, idx, []string{url1}, dest, opts); err != nil {
+		t.Fatalf("concurrent FetchAndMaterializeManifest: %v", err)
 	}
 	gotA, err := os.ReadFile(filepath.Join(dest, "build.ninja"))
 	if err != nil || string(gotA) != string(bodyA) {
@@ -142,11 +139,11 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 
 	// 2. Evicted CAS blob on absent destDir: returns ErrNoUsableTree and removes destDir.
 	casEvicted := &overlapCAS{
-		blobs:   map[Digest][]byte{treeDigest: treeBlob, dgA: bodyA},
+		blobs:   map[Digest][]byte{dgA: bodyA},
 		missing: map[Digest]bool{dgB: true},
 	}
 	destAbsent := filepath.Join(t.TempDir(), "absent")
-	_, _, _, err = FetchAndMaterializeByKey(ctx, func(context.Context, string) (CASClient, error) { return casEvicted, nil }, []TreeIndex{idx}, "k", destAbsent, opts)
+	_, _, _, err = FetchAndMaterializeManifest(ctx, func(context.Context, string) (CASClient, error) { return casEvicted, nil }, idx, []string{url1}, destAbsent, opts)
 	if !errors.Is(err, ErrNoUsableTree) {
 		t.Fatalf("evicted absent destDir: got err=%v, want ErrNoUsableTree", err)
 	}
@@ -162,7 +159,7 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	inoBefore := fiBefore.Sys().(*syscall.Stat_t).Ino
-	_, _, _, err = FetchAndMaterializeByKey(ctx, func(context.Context, string) (CASClient, error) { return casEvicted, nil }, []TreeIndex{idx}, "k", destEmpty, opts)
+	_, _, _, err = FetchAndMaterializeManifest(ctx, func(context.Context, string) (CASClient, error) { return casEvicted, nil }, idx, []string{url1}, destEmpty, opts)
 	if !errors.Is(err, ErrNoUsableTree) {
 		t.Fatalf("evicted empty destDir: got err=%v, want ErrNoUsableTree", err)
 	}
@@ -182,10 +179,10 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 	keepPath := filepath.Join(destOverlay, "keep.txt")
 	os.WriteFile(keepPath, []byte("precious"), 0o644)
 	casOverlay := &overlapCAS{
-		blobs:   map[Digest][]byte{treeDigest: treeBlob, dgA: bodyA},
+		blobs:   map[Digest][]byte{dgA: bodyA},
 		missing: map[Digest]bool{dgB: true},
 	}
-	_, _, _, err = FetchAndMaterializeByKey(ctx, func(context.Context, string) (CASClient, error) { return casOverlay, nil }, []TreeIndex{idx}, "k", destOverlay, opts)
+	_, _, _, err = FetchAndMaterializeManifest(ctx, func(context.Context, string) (CASClient, error) { return casOverlay, nil }, idx, []string{url1}, destOverlay, opts)
 	if !errors.Is(err, ErrNoUsableTree) {
 		t.Fatalf("evicted overlay: got err=%v, want ErrNoUsableTree", err)
 	}
@@ -196,7 +193,7 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 		t.Fatalf("overlay clobbered existing file: %q, %v", raw, err)
 	}
 
-	// 5. Fallback from evicted first index to healthy second index leaves no stale files.
+	// 5. Fallback from evicted first URL to healthy second URL leaves no stale files.
 	bodyC := []byte("fresh build.ninja\n")
 	dgC := DigestBytes(bodyC)
 	treeGood := &Tree{
@@ -204,38 +201,32 @@ func TestFetchAndMaterializeByKeyOverlapAndCleanup(t *testing.T) {
 			Files: []FileNode{{Name: "build.ninja", Digest: dgC}},
 		},
 	}
-	treeGoodBlob, err := MarshalTree(treeGood, true)
+	manifestGoodBytes, err := MarshalManifest(Manifest{RBEInstance: "inst-good", Tree: treeGood})
 	if err != nil {
 		t.Fatal(err)
 	}
-	treeGoodDigest := DigestBytes(treeGoodBlob)
-	idx2Dir := t.TempDir()
-	idx2, err := OpenIndex(ctx, "file://"+idx2Dir, IndexOptions{})
-	if err != nil {
+	url2 := "file://" + filepath.Join(idxDir, "m2.pb.zst")
+	if _, err := idx.Write(ctx, url2, manifestGoodBytes); err != nil {
 		t.Fatal(err)
 	}
-	defer idx2.Close()
-	if _, err := idx2.Publish(ctx, "k", IndexEntry{RBEInstance: "inst-good", TreeDigest: treeGoodDigest}); err != nil {
-		t.Fatal(err)
-	}
-	casGood := &overlapCAS{blobs: map[Digest][]byte{treeGoodDigest: treeGoodBlob, dgC: bodyC}}
+	casGood := &overlapCAS{blobs: map[Digest][]byte{dgC: bodyC}}
 	destFallback := filepath.Join(t.TempDir(), "fallback")
-	entry, _, skipped, err := FetchAndMaterializeByKey(ctx, func(_ context.Context, inst string) (CASClient, error) {
+	usedURL, gotManifest, skipped, err := FetchAndMaterializeManifest(ctx, func(_ context.Context, inst string) (CASClient, error) {
 		if inst == "inst-good" {
 			return casGood, nil
 		}
 		return casEvicted, nil
-	}, []TreeIndex{idx, idx2}, "k", destFallback, opts)
+	}, idx, []string{url1, url2}, destFallback, opts)
 	if err != nil {
-		t.Fatalf("fallback FetchAndMaterializeByKey: %v", err)
+		t.Fatalf("fallback FetchAndMaterializeManifest: %v", err)
 	}
-	if entry.RBEInstance != "inst-good" || len(skipped) != 1 {
-		t.Fatalf("fallback entry=%+v skipped=%v, want inst-good with 1 skip", entry, skipped)
+	if usedURL != url2 || gotManifest.RBEInstance != "inst-good" || len(skipped) != 1 {
+		t.Fatalf("fallback url=%q manifest=%+v skipped=%v, want %q / inst-good with 1 skip", usedURL, gotManifest, skipped, url2)
 	}
 	if raw, err := os.ReadFile(filepath.Join(destFallback, "build.ninja")); err != nil || string(raw) != string(bodyC) {
 		t.Fatalf("fallback build.ninja = %q, %v", raw, err)
 	}
 	if _, statErr := os.Lstat(filepath.Join(destFallback, "link.o")); !os.IsNotExist(statErr) {
-		t.Fatalf("stale entry from evicted index survived fallback: %v", statErr)
+		t.Fatalf("stale entry from evicted URL survived fallback: %v", statErr)
 	}
 }

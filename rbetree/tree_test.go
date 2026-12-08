@@ -18,66 +18,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// TestJiriWireCompatibility pins the JSON encoding to the RBETree v1 schema that jiri
-// writes for prebuilt packages.
-func TestJiriWireCompatibility(t *testing.T) {
-	t.Parallel()
-	d := DigestBytes([]byte("#!/bin/sh\necho hi\n"))
-	tree := &Tree{Root: Directory{
-		Files:       []FileNode{{Name: "tool", Digest: d, IsExecutable: true}},
-		Directories: []Directory{{Name: "lib", Symlinks: []SymlinkNode{{Name: "tool-link", Target: "../tool"}}}},
-	}}
-	raw, err := MarshalTree(tree, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf(`{"root":{"files":[{"name":"tool","digest":{"Hash":%q,"SizeBytes":%d},"is_executable":true}],`+
-		`"directories":[{"name":"lib","symlinks":[{"name":"tool-link","target":"../tool"}]}]}}`, d.Hash, d.SizeBytes)
-	if string(raw) != want {
-		t.Fatalf("JSON wire mismatch:\ngot:  %s\nwant: %s", raw, want)
-	}
-	decoded, err := UnmarshalTree(raw, ValidateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff(tree, decoded); diff != "" {
-		t.Fatalf("round-trip diff (-want +got):\n%s", diff)
-	}
-}
-
-func TestZstdRoundTrip(t *testing.T) {
-	t.Parallel()
-	var dirs []Directory
-	for i := range 40 {
-		var files []FileNode
-		for j := range 25 {
-			files = append(files, FileNode{Name: fmt.Sprintf("obj_%02d.o", j), Digest: DigestBytes(fmt.Appendf(nil, "%d-%d", i, j))})
-		}
-		dirs = append(dirs, Directory{Name: fmt.Sprintf("dir_%02d", i), Files: files})
-	}
-	orig := &Tree{Root: Directory{Directories: dirs}}
-	raw, err := MarshalTree(orig, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	compressed, err := MarshalTree(orig, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.HasPrefix(compressed, zstdMagic[:]) || len(compressed) >= len(raw)/3 {
-		t.Fatalf("compressed payload: %d bytes, prefix %x; raw %d bytes", len(compressed), compressed[:4], len(raw))
-	}
-	for _, data := range [][]byte{raw, compressed} {
-		got, err := UnmarshalTree(data, ValidateOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff(orig, got); diff != "" {
-			t.Fatalf("round-trip diff (-want +got):\n%s", diff)
-		}
-	}
-}
-
 func TestValidate(t *testing.T) {
 	t.Parallel()
 	d := DigestBytes(nil)
@@ -121,9 +61,6 @@ func TestValidate(t *testing.T) {
 		if (err != nil) != tc.wantExternal {
 			t.Errorf("%s: ValidateWithOptions(AllowExternalSymlinks) = %v, want error %v", tc.name, err, tc.wantExternal)
 		}
-	}
-	if _, err := UnmarshalTree([]byte(`{}`), ValidateOptions{}); err == nil || !strings.Contains(err.Error(), "root") {
-		t.Errorf("UnmarshalTree({}) = %v, want missing root error", err)
 	}
 }
 
@@ -399,15 +336,15 @@ func TestBuildTreeRelocationVars(t *testing.T) {
 		t.Fatalf("scanning changed the tree: %+v", plain.Tree.Relocation)
 	}
 
-	raw, err := MarshalTree(built.Tree, true)
+	raw, err := MarshalManifest(Manifest{RBEInstance: "projects/p/instances/i", Tree: built.Tree})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := UnmarshalTree(raw, ValidateOptions{})
+	got, err := UnmarshalManifest(raw, ValidateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff(built.Tree, got); diff != "" {
+	if diff := cmp.Diff(built.Tree, got.Tree); diff != "" {
 		t.Fatalf("round-trip diff (-want +got):\n%s", diff)
 	}
 }

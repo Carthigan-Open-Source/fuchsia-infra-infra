@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -70,7 +71,10 @@ func TestPushAndMaterialize(t *testing.T) {
 		t.Skip("needs mknod and nanosecond lutimes")
 	}
 	cas := rbetreetest.NewCAS(t, false)
-	casFlags := []string{"-rbe-instance", "projects/p/instances/i", "-rbe-service", cas.Addr, "-insecure"}
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	pushFlags := append([]string{"-rbe-instance", "projects/p/instances/i"}, connFlags...)
+	manifestPath := filepath.Join(t.TempDir(), "dev", "out", "u1", "out.pb.zst")
+	url := "file://" + manifestPath
 
 	src := t.TempDir()
 	files := map[string]string{
@@ -92,13 +96,22 @@ func TestPushAndMaterialize(t *testing.T) {
 
 	summary := filepath.Join(t.TempDir(), "push.json")
 	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-exclude", "gen/build/bazel/output_base",
-		"-allow-external-symlinks", "-json-output", summary}, casFlags...)...)
-	var res rbetree.PushResult
+		"-allow-external-symlinks", "-url", url, "-json-output", summary}, pushFlags...)...)
+	var res pushSummary
 	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &res) != nil {
 		t.Fatalf("reading -json-output: %v", err)
 	}
-	if res.TreeDigest.String() != digest || res.Files != 5 || res.Symlinks != 1 {
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TreeDigest.String() != digest || res.Files != 5 || res.Symlinks != 1 || res.ManifestSHA256 != rbetree.SHA256Hex(manifest) ||
+		res.ManifestBytes != int64(len(manifest)) || res.RBEInstance != "projects/p/instances/i" || !slices.Equal(res.URLs, []string{url}) {
 		t.Fatalf("push summary %+v, stdout %q", res, digest)
+	}
+	// The manifest is self-contained: it records the RBE instance.
+	if m, err := rbetree.UnmarshalManifest(manifest, rbetree.ValidateOptions{AllowExternalSymlinks: true}); err != nil || m.RBEInstance != "projects/p/instances/i" {
+		t.Fatalf("manifest at -url: %q, %v", m.RBEInstance, err)
 	}
 
 	// Build-graph files are downloaded, everything else becomes a stub.
@@ -113,8 +126,8 @@ func TestPushAndMaterialize(t *testing.T) {
 		return err
 	}
 	clamp := "2026-11-05T08:00:00.123456789Z"
-	got := runCLI(t, recordStub, append([]string{"materialize", "-dir", dest, "-digest", digest, "-eager", "*.ninja",
-		"-eager", ".ninja_deps", "-allow-external-symlinks", "-clamp-mtime", clamp, "-workers", "4"}, casFlags...)...)
+	got := runCLI(t, recordStub, append([]string{"materialize", "-dir", dest, "-url", url, "-eager", "*.ninja",
+		"-eager", ".ninja_deps", "-allow-external-symlinks", "-clamp-mtime", clamp, "-workers", "4"}, connFlags...)...)
 	if got != digest {
 		t.Fatalf("materialize printed %q, want %q", got, digest)
 	}
@@ -141,8 +154,8 @@ func TestPushAndMaterialize(t *testing.T) {
 	// -eager '*' downloads everything, so it works where casfs xattrs can't be set.
 	dest = filepath.Join(t.TempDir(), "plain")
 	noXattrs := func(string, string, []byte) error { return errors.New("not a casfs mount") }
-	runCLI(t, noXattrs, append([]string{"materialize", "-dir", dest, "-digest", digest, "-eager", "*",
-		"-allow-external-symlinks"}, casFlags...)...)
+	runCLI(t, noXattrs, append([]string{"materialize", "-dir", dest, "-url", url, "-eager", "*",
+		"-allow-external-symlinks"}, connFlags...)...)
 	if data, err := os.ReadFile(filepath.Join(dest, "obj/foo.o")); err != nil || string(data) != "elf" {
 		t.Fatalf("obj/foo.o = %q, %v", data, err)
 	}
@@ -182,22 +195,24 @@ func TestPushTrustReproxyXattr(t *testing.T) {
 
 	cas := rbetreetest.NewCAS(t, false)
 	cas.Put(remoteBytes)
-	casFlags := []string{"-rbe-instance", "projects/p/instances/i", "-rbe-service", cas.Addr, "-insecure"}
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	url := "file://" + filepath.Join(t.TempDir(), "m.pb.zst")
 
 	summary := filepath.Join(t.TempDir(), "push_xattr.json")
-	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-trust-reproxy-xattr", "-json-output", summary}, casFlags...)...)
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-trust-reproxy-xattr", "-url", url, "-json-output", summary,
+		"-rbe-instance", "projects/p/instances/i"}, connFlags...)...)
 	var res rbetree.PushResult
 	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &res) != nil {
 		t.Fatalf("reading -json-output: %v", err)
 	}
 	// 2 xattr-resolved files (remote.o + local_rbe.o), 1 hashed file (args.gn);
-	// uploaded = local_rbe.o + args.gn + tree manifest = 3 blobs (remote.o skipped).
-	if res.VirtualStubCount != 2 || res.LocalFileCount != 1 || res.UploadedBlobs != 3 {
+	// uploaded = local_rbe.o + args.gn = 2 blobs (remote.o skipped).
+	if res.VirtualStubCount != 2 || res.LocalFileCount != 1 || res.UploadedBlobs != 2 {
 		t.Fatalf("push -trust-reproxy-xattr summary = %+v", res)
 	}
 
 	outDir := filepath.Join(t.TempDir(), "mat")
-	runCLI(t, nil, append([]string{"materialize", "-dir", outDir, "-digest", digest, "-eager", "*"}, casFlags...)...)
+	runCLI(t, nil, append([]string{"materialize", "-dir", outDir, "-url", url, "-eager", "*"}, connFlags...)...)
 	for name, want := range map[string]string{"remote.o": string(remoteBytes), "local_rbe.o": string(localBytes)} {
 		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(got) != want {
 			t.Fatalf("%s = %q, %v; want %q", name, got, err, want)
@@ -231,7 +246,7 @@ func TestAuthOptionsDefaultCredentialHelper(t *testing.T) {
 	}
 }
 
-func TestPushAndMaterializeByKey(t *testing.T) {
+func TestPushAndMaterializeByURL(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("needs mknod")
@@ -240,106 +255,105 @@ func TestPushAndMaterializeByKey(t *testing.T) {
 	const instance = "projects/p/instances/i"
 	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
 	pushFlags := append([]string{"-rbe-instance", instance}, connFlags...)
-	ciIndex, devIndex := "file://"+t.TempDir(), "file://"+t.TempDir()
-	const key = "gi/0123abcd/fuchsia.x64"
+	idx := t.TempDir()
+	root := "file://" + idx
+	official := root + "/tbi/out/0123abcd/fuchsia.x64.pb.zst"
+	staged := root + "/dev/out/lkgb-0123abcd-fuchsia.x64/fuchsia.x64.pb.zst"
+	missing := root + "/tbi/out/fedc/fuchsia.x64.pb.zst"
 
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule cc\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-index", devIndex, "-key", key, "-key", "latest/fuchsia.x64"}, pushFlags...)...)
-	raw, err := os.ReadFile(filepath.Join(strings.TrimPrefix(devIndex, "file://"), key))
-	if want := `{"tree_digest":"` + digest + `","rbe_instance":"` + instance + `"}` + "\n"; err != nil || string(raw) != want {
-		t.Fatalf("index entry = %q, %v; want %q", raw, err, want)
+	// One push writes the same manifest to every -url.
+	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-url", staged, "-url", official}, pushFlags...)...)
+	a, errA := os.ReadFile(filepath.Join(idx, "dev/out/lkgb-0123abcd-fuchsia.x64/fuchsia.x64.pb.zst"))
+	b, errB := os.ReadFile(filepath.Join(idx, "tbi/out/0123abcd/fuchsia.x64.pb.zst"))
+	if errA != nil || errB != nil || !bytes.Equal(a, b) {
+		t.Fatalf("manifests differ or are missing: %v, %v", errA, errB)
 	}
 
-	// The key is found in the second index after the first doesn't have it, and the
-	// tree is read from the RBE instance recorded there.
+	// The tree is found at the second URL after the first doesn't exist, and its
+	// blobs are read from the RBE instance that the manifest records.
 	dest := filepath.Join(t.TempDir(), "out")
 	summaryPath := filepath.Join(t.TempDir(), "materialize.json")
-	got := runCLI(t, nil, append([]string{"materialize", "-dir", dest, "-key", key, "-index", ciIndex, "-index", devIndex, "-eager", "*",
+	got := runCLI(t, nil, append([]string{"materialize", "-dir", dest, "-url", missing, "-url", official, "-eager", "*",
 		"-json-output", summaryPath}, connFlags...)...)
 	if got != digest {
-		t.Fatalf("materialize -key printed %q, want %q", got, digest)
+		t.Fatalf("materialize printed %q, want %q", got, digest)
 	}
 	var summary materializeSummary
 	if raw, err := os.ReadFile(summaryPath); err != nil || json.Unmarshal(raw, &summary) != nil {
 		t.Fatalf("reading -json-output: %v", err)
 	}
-	if summary.TreeDigest.String() != digest || summary.Index != devIndex || summary.RBEInstance != instance ||
+	if summary.TreeDigest.String() != digest || summary.URL != official || summary.RBEInstance != instance ||
 		summary.Files != 1 || summary.FileBytes != int64(len("rule cc\n")) || summary.RelocatedFiles != 0 || summary.DurationSeconds <= 0 {
 		t.Errorf("materialize -json-output = %+v", summary)
 	}
 	if data, err := os.ReadFile(filepath.Join(dest, "build.ninja")); err != nil || string(data) != "rule cc\n" {
 		t.Fatalf("build.ninja = %q, %v", data, err)
 	}
-	if got := runCLI(t, nil, append([]string{"materialize", "-dir", filepath.Join(t.TempDir(), "o"), "-key", "latest/fuchsia.x64",
-		"-index", devIndex, "-eager", "*"}, connFlags...)...); got != digest {
-		t.Fatalf("second key resolved to %q, want %q", got, digest)
-	}
 
 	listPath := filepath.Join(t.TempDir(), "list.json")
-	if got := runCLI(t, nil, "list", "-index", devIndex); got != key+"\nlatest/fuchsia.x64" {
+	if got := runCLI(t, nil, "list", "-url", root+"/"); got != staged+"\n"+official {
 		t.Errorf("list printed %q", got)
 	}
-	if got := runCLI(t, nil, "list", "-index", devIndex, "-prefix", "gi/", "-json-output", listPath); got != key {
-		t.Errorf("list -prefix gi/ printed %q", got)
+	if got := runCLI(t, nil, "list", "-url", root+"/tbi/out/0123abcd/", "-json-output", listPath); got != official {
+		t.Errorf("list tbi/out/0123abcd/ printed %q", got)
 	}
-	if raw, err := os.ReadFile(listPath); err != nil || string(raw) != "{\n  \"keys\": [\n    \""+key+"\"\n  ]\n}\n" {
+	if raw, err := os.ReadFile(listPath); err != nil || string(raw) != "{\n  \"urls\": [\n    \""+official+"\"\n  ]\n}\n" {
 		t.Errorf("list -json-output = %q, %v", raw, err)
 	}
-	if got := runCLI(t, nil, "list", "-index", ciIndex, "-json-output", listPath); got != "" {
-		t.Errorf("list of an empty index printed %q", got)
+	if got := runCLI(t, nil, "list", "-url", root+"/tbi/out/fedc/", "-json-output", listPath); got != "" {
+		t.Errorf("list of an empty prefix printed %q", got)
 	}
-	if raw, err := os.ReadFile(listPath); err != nil || string(raw) != "{\n  \"keys\": []\n}\n" {
-		t.Errorf("list -json-output of an empty index = %q, %v", raw, err)
+	if raw, err := os.ReadFile(listPath); err != nil || string(raw) != "{\n  \"urls\": []\n}\n" {
+		t.Errorf("list -json-output of an empty prefix = %q, %v", raw, err)
 	}
 
-	// Republishing the same tree is quiet; publishing a different one warns.
+	// Rewriting the same manifest is quiet; replacing a different one warns.
 	pushStderr := func() string {
 		var out, errOut bytes.Buffer
 		app := getApplication()
 		app.out, app.errOut = &out, &errOut
-		if rc := subcommands.Run(app, append([]string{"push", "-dir", src, "-index", devIndex, "-key", key}, pushFlags...)); rc != 0 {
+		if rc := subcommands.Run(app, append([]string{"push", "-dir", src, "-url", official}, pushFlags...)); rc != 0 {
 			t.Fatalf("push: rc=%d stderr=%s", rc, errOut.String())
 		}
 		return errOut.String()
 	}
 	if stderr := pushStderr(); stderr != "" {
-		t.Errorf("republishing the same tree printed %q", stderr)
+		t.Errorf("rewriting the same manifest printed %q", stderr)
 	}
 	if err := os.WriteFile(filepath.Join(src, "build.ninja"), []byte("rule ld\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if stderr := pushStderr(); !strings.Contains(stderr, "warning: \""+key+"\" in "+devIndex+" was "+digest+" in "+instance) {
-		t.Errorf("publishing a different tree printed %q, want a warning", stderr)
+	if stderr := pushStderr(); !strings.Contains(stderr, "warning: replaced a different manifest at "+official) {
+		t.Errorf("writing a different manifest printed %q, want a warning", stderr)
 	}
 
 	for _, args := range [][]string{
-		append([]string{"push", "-dir", src, "-key", key}, pushFlags...),                             // -key without -index
-		append([]string{"push", "-dir", src, "-index", devIndex}, pushFlags...),                      // -index without -key
-		append([]string{"push", "-dir", src, "-index", devIndex, "-key", "/a"}, pushFlags...),        // invalid key
-		append([]string{"push", "-dir", src}, connFlags...),                                          // no -rbe-instance
-		append([]string{"materialize", "-dir", dest, "-key", key}, connFlags...),                     // -key without -index
-		append([]string{"materialize", "-dir", dest, "-key", key, "-index", devIndex}, pushFlags...), // -key with -rbe-instance
-		append([]string{"materialize", "-dir", dest, "-digest", digest}, connFlags...),               // -digest without -rbe-instance
-		append([]string{"materialize", "-dir", dest, "-digest", digest, "-index", devIndex}, pushFlags...),
-		append([]string{"materialize", "-dir", dest, "-key", key, "-digest", digest, "-index", devIndex}, connFlags...),
-		{"list"}, // no -index
+		append([]string{"push", "-dir", src}, pushFlags...),                                     // no -url
+		append([]string{"push", "-dir", src, "-url", root + "/a/../b.pb.zst"}, pushFlags...),    // invalid -url
+		append([]string{"push", "-dir", src, "-url", "file://relative/a.pb.zst"}, pushFlags...), // relative file URL
+		append([]string{"push", "-dir", src, "-url", official}, connFlags...),                   // no -rbe-instance
+		append([]string{"materialize", "-dir", dest}, connFlags...),                             // no -url
+		append([]string{"materialize", "-dir", dest, "-url", official}, pushFlags...),           // no -rbe-instance flag: the manifest records it
+		{"list"},                    // no -url
+		{"list", "-url", "s3://b/"}, // bad scheme
 	} {
 		var errOut bytes.Buffer
 		app := getApplication()
 		app.out, app.errOut = io.Discard, &errOut
-		if rc := subcommands.Run(app, args); rc != 1 {
-			t.Errorf("%v: rc=%d, want 1", args, rc)
+		if rc := subcommands.Run(app, args); rc == 0 || rc == exitNoUsableTree {
+			t.Errorf("%v: rc=%d, want a usage or error exit code", args, rc)
 		}
 	}
-	// Nothing published under the key: a distinct exit code, so callers can fall back.
+	// No manifest at any -url: a distinct exit code, so callers can fall back.
 	var errOut bytes.Buffer
 	app := getApplication()
 	app.out, app.errOut = io.Discard, &errOut
-	if rc := subcommands.Run(app, append([]string{"materialize", "-dir", dest, "-key", "missing", "-index", ciIndex, "-index", devIndex}, connFlags...)); rc != 3 {
-		t.Errorf("materialize of a missing key: rc=%d, want 3 (stderr %q)", rc, errOut.String())
+	if rc := subcommands.Run(app, append([]string{"materialize", "-dir", dest, "-url", missing, "-url", root + "/tbi/out/fedc/core.x64.pb.zst"}, connFlags...)); rc != 3 {
+		t.Errorf("materialize of missing manifests: rc=%d, want 3 (stderr %q)", rc, errOut.String())
 	}
 }
 
@@ -349,7 +363,9 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 		t.Skip("needs mknod and nanosecond lutimes")
 	}
 	cas := rbetreetest.NewCAS(t, false)
-	casFlags := []string{"-rbe-service", cas.Addr, "-rbe-instance", "projects/test/instances/default", "-insecure"}
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	casFlags := append([]string{"-rbe-instance", "projects/test/instances/default"}, connFlags...)
+	url := "file://" + filepath.Join(t.TempDir(), "x.pb.zst")
 
 	ws := t.TempDir()
 	src := filepath.Join(ws, "out", "x")
@@ -374,7 +390,7 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 	}
 	t.Setenv("FUCHSIA_DIR", ws)
 	summary := filepath.Join(t.TempDir(), "push.json")
-	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-allow-external-symlinks", "-json-output", summary,
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-allow-external-symlinks", "-url", url, "-json-output", summary,
 		"-relocate", "FUCHSIA_DIR", "-relocate", "FUCHSIA_BUILD_DIR=" + src + "/", "-relocatable-exclude", "*.map"}, casFlags...)...)
 	var res rbetree.PushResult
 	if raw, err := os.ReadFile(summary); err != nil || json.Unmarshal(raw, &res) != nil {
@@ -399,10 +415,10 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 		return err
 	}
 	t.Setenv("FUCHSIA_BUILD_DIR", "/c/fuchsia/out/y")
-	runCLI(t, recordStub, append([]string{"materialize", "-dir", dest, "-digest", digest, "-allow-external-symlinks",
-		"-relocate", "FUCHSIA_DIR=/c/fuchsia", "-relocate", "FUCHSIA_BUILD_DIR", "-json-output", matSummary}, casFlags...)...)
+	runCLI(t, recordStub, append([]string{"materialize", "-dir", dest, "-url", url, "-allow-external-symlinks",
+		"-relocate", "FUCHSIA_DIR=/c/fuchsia", "-relocate", "FUCHSIA_BUILD_DIR", "-json-output", matSummary}, connFlags...)...)
 	var matRes materializeSummary
-	if raw, err := os.ReadFile(matSummary); err != nil || json.Unmarshal(raw, &matRes) != nil || matRes.RelocatedFiles != 3 || matRes.Index != "" ||
+	if raw, err := os.ReadFile(matSummary); err != nil || json.Unmarshal(raw, &matRes) != nil || matRes.RelocatedFiles != 3 || matRes.URL != url ||
 		matRes.RelocationVars["FUCHSIA_BUILD_DIR"] != src {
 		t.Errorf("materialize -json-output = %+v, %v; want 3 relocated files", matRes, err)
 	}
@@ -425,17 +441,17 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 	}
 
 	for _, bad := range [][]string{
-		{"push", "-dir", src, "-relocate", "WS=relative"},
-		{"push", "-dir", src, "-relocate", "=/ws"},
-		{"push", "-dir", src, "-relocate", "CASFS_TREE_TEST_UNSET_VARIABLE"},
-		{"push", "-dir", src, "-relocate", "WS=/a", "-relocate", "WS=/b"},
-		{"push", "-dir", src, "-relocatable-exclude", "*.map"},
-		{"materialize", "-dir", dest, "-digest", digest, "-relocate", "FUCHSIA_DIR=relative"},
+		append([]string{"push", "-dir", src, "-url", url, "-relocate", "WS=relative"}, casFlags...),
+		append([]string{"push", "-dir", src, "-url", url, "-relocate", "=/ws"}, casFlags...),
+		append([]string{"push", "-dir", src, "-url", url, "-relocate", "CASFS_TREE_TEST_UNSET_VARIABLE"}, casFlags...),
+		append([]string{"push", "-dir", src, "-url", url, "-relocate", "WS=/a", "-relocate", "WS=/b"}, casFlags...),
+		append([]string{"push", "-dir", src, "-url", url, "-relocatable-exclude", "*.map"}, casFlags...),
+		append([]string{"materialize", "-dir", dest, "-url", url, "-relocate", "FUCHSIA_DIR=relative"}, connFlags...),
 	} {
 		var errOut bytes.Buffer
 		app := getApplication()
 		app.out, app.errOut = io.Discard, &errOut
-		if rc := subcommands.Run(app, append(bad, casFlags...)); rc == 0 {
+		if rc := subcommands.Run(app, bad); rc == 0 {
 			t.Errorf("%v succeeded, want failure", bad)
 		}
 	}
@@ -443,8 +459,8 @@ func TestPushAndMaterializeRelocatable(t *testing.T) {
 	var errOut bytes.Buffer
 	app := getApplication()
 	app.out, app.errOut = io.Discard, &errOut
-	if rc := subcommands.Run(app, append([]string{"materialize", "-dir", filepath.Join(t.TempDir(), "o"), "-digest", digest,
-		"-allow-external-symlinks", "-relocate", "FUCHSIA_DIR=/c/fuchsia"}, casFlags...)); rc != 1 || !strings.Contains(errOut.String(), "FUCHSIA_BUILD_DIR") {
+	if rc := subcommands.Run(app, append([]string{"materialize", "-dir", filepath.Join(t.TempDir(), "o"), "-url", url,
+		"-allow-external-symlinks", "-relocate", "FUCHSIA_DIR=/c/fuchsia"}, connFlags...)); rc != 1 || !strings.Contains(errOut.String(), "FUCHSIA_BUILD_DIR") {
 		t.Errorf("materialize without FUCHSIA_BUILD_DIR: rc=%d, stderr %q", rc, errOut.String())
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"hash"
 	"io"
@@ -38,9 +37,6 @@ const (
 	// ReproxySHA256Xattr is the user extended attribute written by Fuchsia's
 	// build/rbe/remote_action.py ("<sha256>/<size_bytes>") and read by reproxy.
 	ReproxySHA256Xattr = "user.fuchsia.rbe.digests.sha256"
-
-	// maxDecompressedTreeBytes caps decompressed Tree JSON payloads (256 MiB).
-	maxDecompressedTreeBytes = 256 << 20
 
 	maxSymlinkHops = 40
 )
@@ -127,8 +123,8 @@ type Directory struct {
 	Symlinks    []SymlinkNode `json:"symlinks,omitempty"`
 }
 
-// Tree is a directory tree manifest. Its JSON encoding is the RBETree v1 schema that
-// jiri writes for prebuilt packages, so either tool can read trees written by the other.
+// Tree is a directory tree. MarshalManifest encodes it, with the RBE instance that
+// holds its files, as a manifest.
 type Tree struct {
 	Root Directory `json:"root"`
 
@@ -347,51 +343,6 @@ func (t *Tree) Counts() (dirs, files, symlinks int) {
 var getZstdEncoder = sync.OnceValues(func() (*zstd.Encoder, error) {
 	return zstd.NewWriter(nil)
 })
-
-// MarshalTree serializes t as deterministic JSON, optionally compressed with zstd.
-func MarshalTree(t *Tree, compressZstd bool) ([]byte, error) {
-	raw, err := json.Marshal(t)
-	if err != nil || !compressZstd {
-		return raw, err
-	}
-	enc, err := getZstdEncoder()
-	if err != nil {
-		return nil, err
-	}
-	return enc.EncodeAll(raw, make([]byte, 0, len(raw)/4)), nil
-}
-
-// UnmarshalTree decodes a raw JSON or zstd-compressed Tree and validates it with opts.
-func UnmarshalTree(data []byte, opts ValidateOptions) (*Tree, error) {
-	if len(data) >= 4 && [4]byte(data[:4]) == zstdMagic {
-		dec, err := zstd.NewReader(bytes.NewReader(data), zstd.WithDecoderMaxMemory(maxDecompressedTreeBytes))
-		if err != nil {
-			return nil, err
-		}
-		defer dec.Close()
-		if data, err = io.ReadAll(io.LimitReader(dec, maxDecompressedTreeBytes+1)); err != nil {
-			return nil, fmt.Errorf("failed to decompress zstd tree payload: %w", err)
-		}
-	}
-	if len(data) > maxDecompressedTreeBytes {
-		return nil, fmt.Errorf("tree JSON payload exceeds %d bytes", maxDecompressedTreeBytes)
-	}
-	var raw struct {
-		Root       *Directory  `json:"root"`
-		Relocation *Relocation `json:"relocation"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-	if raw.Root == nil {
-		return nil, fmt.Errorf("invalid tree JSON: missing \"root\"")
-	}
-	t := &Tree{Root: *raw.Root, Relocation: raw.Relocation}
-	if err := t.ValidateWithOptions(opts); err != nil {
-		return nil, err
-	}
-	return t, nil
-}
 
 // PathMatcher returns a predicate over slash-separated tree-relative paths. A path
 // matches a pattern if it equals the pattern or lies under it, or if path.Match

@@ -19,19 +19,18 @@ import (
 
 func cmdPush() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "push -dir <path> -rbe-instance <instance> [-index <location> -key <key> ...] [-exclude <pattern> ...]",
-		ShortDesc: "Snapshot a directory tree to RBE CAS and print its digest.",
+		UsageLine: "push -dir <path> -rbe-instance <instance> -url <url> [-url <url> ...] [-exclude <pattern> ...]",
+		ShortDesc: "Snapshot a directory tree to RBE CAS and write its manifest to URLs.",
 		LongDesc: "Walks -dir (using casfs digest xattrs for files casfs has not hydrated), uploads missing " +
-			"file contents and the RBETree manifest to RBE CAS, publishes the manifest's digest and -rbe-instance under each -key " +
-			"in the -index tree index, and prints the manifest's <sha256>/<size> digest.",
+			"file contents to the RBE CAS of -rbe-instance, writes a self-contained manifest of the tree (a zstd-compressed " +
+			"RBETree protobuf recording -rbe-instance and the tree as a REAPI Tree) to every -url, and prints the " +
+			"<sha256>/<size> digest of the tree's root directory.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &pushRun{}
 			c.initCommon()
 			c.Flags.StringVar(&c.dir, "dir", "", "Directory to snapshot and upload.")
-			c.Flags.StringVar(&c.index, "index", "", "Tree index to publish -key entries in (gs://<bucket>[/<prefix>] or file:///<dir>).")
-			c.Flags.Var(&c.keys, "key", "Key to publish the tree under in -index (repeatable).")
+			c.Flags.Var(&c.urls, "url", "URL to write the manifest to: gs://<bucket>/<object> or file:///<path> (repeatable).")
 			c.Flags.Var(&c.excludes, "exclude", "Relative path or glob pattern to exclude from the snapshot (repeatable).")
-			c.Flags.BoolVar(&c.compress, "compress", true, "Compress the RBETree manifest with zstd.")
 			c.Flags.BoolVar(&c.allowExternalSymlinks, "allow-external-symlinks", false, "Allow symlinks that resolve outside -dir.")
 			c.Flags.BoolVar(&c.trustReproxyXattr, "trust-reproxy-xattr", false, "Trust valid user.fuchsia.rbe.digests.sha256 xattrs matching file size instead of hashing file contents (clean builds with all RBE outputs downloaded only).")
 			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write a JSON push summary.")
@@ -50,10 +49,8 @@ type pushRun struct {
 	commonFlags
 
 	dir                   string
-	index                 string
-	keys                  flagutil.RepeatedStringValue
+	urls                  flagutil.RepeatedStringValue
 	excludes              flagutil.RepeatedStringValue
-	compress              bool
 	allowExternalSymlinks bool
 	trustReproxyXattr     bool
 	jsonOutput            string
@@ -78,12 +75,12 @@ func (c *pushRun) parseArgs(args []string) error {
 	if c.rbeInstance == "" {
 		return errors.New("-rbe-instance is required")
 	}
-	if (len(c.keys) > 0) != (c.index != "") {
-		return errors.New("-key and -index must be given together")
+	if len(c.urls) == 0 {
+		return errors.New("at least one -url is required")
 	}
-	for _, key := range c.keys {
-		if err := rbetree.ValidateKey(key); err != nil {
-			return fmt.Errorf("invalid -key: %w", err)
+	for _, u := range c.urls {
+		if err := rbetree.ValidateURL(u); err != nil {
+			return fmt.Errorf("invalid -url: %w", err)
 		}
 	}
 	if len(c.relocatableExcludes) > 0 && len(c.relocate) == 0 {
@@ -93,15 +90,8 @@ func (c *pushRun) parseArgs(args []string) error {
 }
 
 func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
-	var index rbetree.TreeIndex
-	if c.index != "" {
-		indexes, err := c.openIndexes(ctx, []string{c.index})
-		if err != nil {
-			return err
-		}
-		defer closeIndexes(indexes)
-		index = indexes[0]
-	}
+	index := c.openIndex()
+	defer index.Close()
 	cas, err := c.openCAS(ctx, c.rbeInstance)
 	if err != nil {
 		return err
@@ -115,7 +105,7 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 			RelocationVars:        c.relocate,
 			RelocatableExcludes:   c.relocatableExcludes,
 		},
-		CompressZstd: c.compress,
+		RBEInstance: c.rbeInstance,
 	})
 	if err != nil {
 		return err
@@ -123,23 +113,28 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 	if len(res.RelocationSkipped) > 0 {
 		fmt.Fprintf(a.GetErr(), "%s push: warning: %s\n", a.GetName(), skippedSummary(res.RelocationSkipped))
 	}
-	entry := rbetree.IndexEntry{TreeDigest: res.TreeDigest, RBEInstance: c.rbeInstance}
-	for _, key := range c.keys {
-		previous, err := index.Publish(ctx, key, entry)
+	for _, u := range c.urls {
+		replaced, err := index.Write(ctx, u, res.Manifest)
 		if err != nil {
 			return err
 		}
-		if previous != (rbetree.IndexEntry{}) && previous != entry {
-			fmt.Fprintf(a.GetErr(), "%s push: warning: %q in %s was %s, now %s\n", a.GetName(), key, index, previous, entry)
+		if replaced {
+			fmt.Fprintf(a.GetErr(), "%s push: warning: replaced a different manifest at %s\n", a.GetName(), u)
 		}
 	}
 	if c.jsonOutput != "" {
-		if err := writeJSON(c.jsonOutput, res); err != nil {
+		if err := writeJSON(c.jsonOutput, pushSummary{PushResult: res, URLs: c.urls}); err != nil {
 			return err
 		}
 	}
 	_, err = fmt.Fprintln(a.GetOut(), res.TreeDigest)
 	return err
+}
+
+// pushSummary is what -json-output writes.
+type pushSummary struct {
+	*rbetree.PushResult
+	URLs []string `json:"urls"`
 }
 
 // skippedSummary describes files that contain relocation paths but won't be

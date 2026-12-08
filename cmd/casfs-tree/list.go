@@ -10,19 +10,21 @@ import (
 	"fmt"
 
 	"github.com/maruel/subcommands"
+
+	"go.fuchsia.dev/infra/rbetree"
 )
 
 func cmdList() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "list -index <location> [-prefix <key prefix>]",
-		ShortDesc: "List the keys published in a tree index.",
-		LongDesc:  "Prints the keys published in the -index tree index that start with -prefix, one per line, in lexical order.",
+		UsageLine: "list -url <URL prefix>",
+		ShortDesc: "List the manifests under a URL prefix.",
+		LongDesc: "Prints the URLs of the manifests whose URLs start with -url (gs://<bucket>/<prefix> or " +
+			"file:///<prefix>), one per line, in lexical order.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &listRun{}
 			c.initAuth()
-			c.Flags.StringVar(&c.index, "index", "", "Tree index to list (gs://<bucket>[/<prefix>] or file:///<dir>).")
-			c.Flags.StringVar(&c.prefix, "prefix", "", "Only list keys that start with this string.")
-			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write the keys to as JSON.")
+			c.Flags.StringVar(&c.url, "url", "", "URL prefix to list (gs://<bucket>/<prefix> or file:///<prefix>).")
+			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write the URLs to as JSON.")
 			return c
 		},
 	}
@@ -31,8 +33,7 @@ func cmdList() *subcommands.Command {
 type listRun struct {
 	commonFlags
 
-	index      string
-	prefix     string
+	url        string
 	jsonOutput string
 }
 
@@ -44,31 +45,31 @@ func (c *listRun) parseArgs(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", args)
 	}
-	if c.index == "" {
-		return errors.New("-index is required")
+	if c.url == "" {
+		return errors.New("-url is required")
+	}
+	if err := rbetree.ValidatePrefixURL(c.url); err != nil {
+		return fmt.Errorf("invalid -url: %w", err)
 	}
 	return nil
 }
 
 func (c *listRun) main(ctx context.Context, a subcommands.Application) error {
-	indexes, err := c.openIndexes(ctx, []string{c.index})
-	if err != nil {
-		return err
-	}
-	defer closeIndexes(indexes)
-	keys, err := indexes[0].List(ctx, c.prefix)
+	index := c.openIndex()
+	defer index.Close()
+	urls, err := index.List(ctx, c.url)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput != "" {
 		if err := writeJSON(c.jsonOutput, struct {
-			Keys []string `json:"keys"`
-		}{append([]string{}, keys...)}); err != nil { // [] rather than null when empty
+			URLs []string `json:"urls"`
+		}{append([]string{}, urls...)}); err != nil { // [] rather than null when empty
 			return err
 		}
 	}
-	for _, k := range keys {
-		if _, err := fmt.Fprintln(a.GetOut(), k); err != nil {
+	for _, u := range urls {
+		if _, err := fmt.Fprintln(a.GetOut(), u); err != nil {
 			return err
 		}
 	}

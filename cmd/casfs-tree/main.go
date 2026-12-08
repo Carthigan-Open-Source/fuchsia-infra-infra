@@ -16,7 +16,7 @@ import (
 )
 
 // version must be updated on functional changes (behavior, arguments, supported commands).
-const version = "0.0.1"
+const version = "0.1.0"
 
 type casfsTreeApp struct {
 	*subcommands.DefaultApplication

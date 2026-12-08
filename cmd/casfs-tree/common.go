@@ -37,11 +37,17 @@ type commonFlags struct {
 
 func (c *commonFlags) initCommon() {
 	c.Flags.StringVar(&c.rbeInstance, "rbe-instance", "", "REAPI v2 instance name of the CAS that holds the tree.")
+	c.initService()
+}
+
+// initService registers -rbe-service and the credential flags, for commands
+// that take the RBE instance from a manifest.
+func (c *commonFlags) initService() {
 	c.Flags.StringVar(&c.rbeService, "rbe-service", rbetree.DefaultRBEService, "RBE gRPC service host:port.")
 	c.initAuth()
 }
 
-// initAuth registers the credential flags, which apply to tree indexes as well as RBE CAS.
+// initAuth registers the credential flags, which apply to manifest URLs as well as RBE CAS.
 func (c *commonFlags) initAuth() {
 	c.Flags.StringVar(&c.credFile, "cred-file", "", "Optional service-account JSON credentials file for RBE CAS.")
 	c.Flags.StringVar(&c.actAsAccount, "act-as-account", "", "Optional service account email to impersonate for RBE CAS RPCs.")
@@ -59,29 +65,15 @@ func (c *commonFlags) openCAS(ctx context.Context, instance string) (*rbetree.SD
 	})
 }
 
-// openIndexes opens the tree indexes at locations, with the same credentials as RBE CAS.
-func (c *commonFlags) openIndexes(ctx context.Context, locations []string) ([]rbetree.TreeIndex, error) {
-	var indexes []rbetree.TreeIndex
-	for _, loc := range locations {
-		idx, err := rbetree.OpenIndex(ctx, loc, rbetree.IndexOptions{
-			Auth:         authOptions(),
-			CredFile:     c.credFile,
-			ActAsAccount: c.actAsAccount,
-			NoAuth:       c.insecure,
-		})
-		if err != nil {
-			closeIndexes(indexes)
-			return nil, err
-		}
-		indexes = append(indexes, idx)
-	}
-	return indexes, nil
-}
-
-func closeIndexes(indexes []rbetree.TreeIndex) {
-	for _, idx := range indexes {
-		idx.Close()
-	}
+// openIndex returns an Index that reads and writes manifest URLs with the same
+// credentials as RBE CAS.
+func (c *commonFlags) openIndex() *rbetree.Index {
+	return rbetree.OpenIndex(rbetree.IndexOptions{
+		Auth:         authOptions(),
+		CredFile:     c.credFile,
+		ActAsAccount: c.actAsAccount,
+		NoAuth:       c.insecure,
+	})
 }
 
 // defaultCredentialHelper is the gLinux SSO credential helper. /etc/profile.d
@@ -128,7 +120,7 @@ func run(a subcommands.Application, name string, parse func() error, main func(c
 	return 0
 }
 
-// exitNoUsableTree is the exit code when no index has a usable tree for -key, so
+// exitNoUsableTree is the exit code when no -url has a usable tree, so
 // callers can fall back without parsing stderr.
 const exitNoUsableTree = 3
 

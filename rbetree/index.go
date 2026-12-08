@@ -5,8 +5,8 @@
 package rbetree
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,56 +26,14 @@ import (
 	"google.golang.org/api/option"
 )
 
-// ErrNotPublished is returned by TreeIndex.Lookup when no tree is published under the key.
-var ErrNotPublished = errors.New("no tree is published under the key")
+// ErrNotPublished is returned by Index.Read when no manifest is stored at the URL.
+var ErrNotPublished = errors.New("no manifest is published at the URL")
 
-// ErrNoUsableTree is returned by FetchTreeByKey when no index has a usable tree for the key.
+// ErrNoUsableTree is returned by FetchManifest when no URL has a usable tree.
 var ErrNoUsableTree = errors.New("no usable tree")
 
-// maxKeyBytes keeps keys well under the 1024-byte GCS object name limit, leaving room for
-// an index prefix.
-const maxKeyBytes = 512
-
-// IndexEntry is what a tree index records under a key: a tree's digest and the RBE
-// instance whose CAS holds it.
-type IndexEntry struct {
-	TreeDigest  Digest
-	RBEInstance string
-}
-
-// Validate checks that e has a valid digest and an RBE instance.
-func (e IndexEntry) Validate() error {
-	if err := e.TreeDigest.Validate(); err != nil {
-		return err
-	}
-	if e.RBEInstance == "" {
-		return errors.New("no RBE instance")
-	}
-	return nil
-}
-
-func (e IndexEntry) String() string { return e.TreeDigest.String() + " in " + e.RBEInstance }
-
-// TreeIndex maps keys, such as a GI revision plus build configuration, to trees in RBE
-// CAS, so a client can find a tree without already knowing its digest or instance.
-//
-// An index location is writable by one producer (CI, TBI, a developer team) and readable
-// by everyone who trusts it. Readers that trust several producers look keys up in several
-// indexes, in order of preference (see FetchTreeByKey).
-type TreeIndex interface {
-	// Publish records e under key and returns the entry it replaced, or the zero
-	// IndexEntry if key wasn't published. If key already maps to e, Publish writes
-	// nothing; otherwise the last writer wins.
-	Publish(ctx context.Context, key string, e IndexEntry) (previous IndexEntry, err error)
-	// Lookup returns the entry published under key, or ErrNotPublished.
-	Lookup(ctx context.Context, key string) (IndexEntry, error)
-	// List returns the published keys that start with keyPrefix, in lexical order.
-	List(ctx context.Context, keyPrefix string) ([]string, error)
-	// Close releases the index's resources.
-	Close() error
-	// String returns the index location, for messages.
-	String() string
-}
+// maxObjectNameBytes keeps object names under the 1024-byte GCS limit.
+const maxObjectNameBytes = 1024
 
 // IndexOptions configures OpenIndex.
 type IndexOptions struct {
@@ -86,376 +44,371 @@ type IndexOptions struct {
 	NoAuth       bool         // unauthenticated, for tests
 }
 
-// OpenIndex opens the tree index at location:
+// Index reads, writes and lists manifests by URL:
 //
-//   - gs://<bucket>[/<prefix>]: each key is a JSON object named <prefix>/<key>. Write access
-//     is per producer through IAM on the bucket or a managed folder at <prefix>. GCS
-//     requests use the same LUCI credentials as RBE CAS.
-//   - file://<dir>: each key is a JSON file at <dir>/<key>, for tests and local use.
-func OpenIndex(ctx context.Context, location string, opts IndexOptions) (TreeIndex, error) {
-	u, err := url.Parse(location)
-	if err != nil {
-		return nil, fmt.Errorf("invalid index location %q: %w", location, err)
+//   - gs://<bucket>/<object>: a GCS object. Write access is per producer through
+//     IAM on the bucket or on a managed folder. GCS requests use the same LUCI
+//     credentials as RBE CAS.
+//   - file:///<path>: a local file, for tests and local use.
+//
+// Prefixes for List are URLs of the same form, matched as string prefixes of
+// object names (or of paths, for file:// URLs).
+type Index struct {
+	opts   IndexOptions
+	client *storage.Client // created on first gs:// use
+}
+
+// OpenIndex returns an Index. It connects to GCS on first use of a gs:// URL.
+func OpenIndex(opts IndexOptions) *Index { return &Index{opts: opts} }
+
+// Close releases the Index's GCS client, if any.
+func (x *Index) Close() error {
+	if x.client == nil {
+		return nil
 	}
-	switch u.Scheme {
-	case "gs":
-		if u.Host == "" {
-			return nil, fmt.Errorf("invalid index location %q: no bucket", location)
-		}
-		var clientOpts []option.ClientOption
-		if opts.NoAuth {
-			clientOpts = append(clientOpts, option.WithoutAuthentication())
-		} else {
-			ts, err := newAuthenticator(ctx, opts.Auth, opts.CredFile, opts.ActAsAccount).TokenSource()
-			if err != nil {
-				return nil, err
-			}
-			clientOpts = append(clientOpts, option.WithTokenSource(ts))
-		}
-		if opts.GCSEndpoint != "" {
-			clientOpts = append(clientOpts, option.WithEndpoint(opts.GCSEndpoint), storage.WithJSONReads())
-		}
-		client, err := storage.NewClient(ctx, clientOpts...)
+	return x.client.Close()
+}
+
+func (x *Index) gcs(ctx context.Context) (*storage.Client, error) {
+	if x.client != nil {
+		return x.client, nil
+	}
+	var clientOpts []option.ClientOption
+	if x.opts.NoAuth {
+		clientOpts = append(clientOpts, option.WithoutAuthentication())
+	} else {
+		ts, err := newAuthenticator(ctx, x.opts.Auth, x.opts.CredFile, x.opts.ActAsAccount).TokenSource()
 		if err != nil {
 			return nil, err
 		}
-		return &gcsIndex{client: client, bucket: u.Host, prefix: strings.Trim(u.Path, "/")}, nil
-	case "file":
-		if u.Host != "" || !filepath.IsAbs(u.Path) {
-			return nil, fmt.Errorf("invalid index location %q: want file:///<absolute path>", location)
+		clientOpts = append(clientOpts, option.WithTokenSource(ts))
+	}
+	if x.opts.GCSEndpoint != "" {
+		clientOpts = append(clientOpts, option.WithEndpoint(x.opts.GCSEndpoint), storage.WithJSONReads())
+	}
+	client, err := storage.NewClient(ctx, clientOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x.client = client
+	return client, nil
+}
+
+// location is a parsed manifest URL or URL prefix.
+type location struct {
+	bucket string // gs:// only
+	name   string // GCS object name, or absolute local path for file://
+}
+
+func (l location) String() string {
+	if l.bucket != "" {
+		return "gs://" + l.bucket + "/" + l.name
+	}
+	return "file://" + l.name
+}
+
+// parseURL parses a gs://<bucket>/<object> or file:///<absolute path> URL. For a
+// prefix, the object name or path may end with "/" (or, for gs://, be empty).
+func parseURL(raw string, prefix bool) (location, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return location{}, fmt.Errorf("invalid URL %q: %w", raw, err)
+	}
+	if u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return location{}, fmt.Errorf("invalid URL %q: unexpected query, fragment or user", raw)
+	}
+	switch u.Scheme {
+	case "gs":
+		name := strings.TrimPrefix(u.Path, "/")
+		if u.Host == "" {
+			return location{}, fmt.Errorf("invalid URL %q: no bucket", raw)
 		}
-		return &fileIndex{dir: u.Path}, nil
+		if err := validateName(name, prefix); err != nil {
+			return location{}, fmt.Errorf("invalid URL %q: %w", raw, err)
+		}
+		return location{bucket: u.Host, name: name}, nil
+	case "file":
+		if u.Host != "" || !path.IsAbs(u.Path) {
+			return location{}, fmt.Errorf("invalid URL %q: want file:///<absolute path>", raw)
+		}
+		if err := validateName(strings.TrimPrefix(u.Path, "/"), prefix); err != nil {
+			return location{}, fmt.Errorf("invalid URL %q: %w", raw, err)
+		}
+		return location{name: u.Path}, nil
 	default:
-		return nil, fmt.Errorf("invalid index location %q: want gs://<bucket>[/<prefix>] or file:///<dir>", location)
+		return location{}, fmt.Errorf("invalid URL %q: want gs://<bucket>/<object> or file:///<path>", raw)
 	}
 }
 
-// ValidateKey checks that key can name an index entry: non-empty UTF-8 of at most 512
-// bytes, without control characters or backslashes, made of '/'-separated segments that
-// are neither empty, ".", nor "..".
-func ValidateKey(key string) error {
-	switch {
-	case key == "":
-		return errors.New("empty key")
-	case len(key) > maxKeyBytes:
-		return fmt.Errorf("key is %d bytes, more than %d", len(key), maxKeyBytes)
-	case !utf8.ValidString(key):
-		return fmt.Errorf("key %q is not valid UTF-8", key)
-	case strings.ContainsFunc(key, func(r rune) bool { return unicode.IsControl(r) || r == '\\' }):
-		return fmt.Errorf("key %q contains a control character or backslash", key)
+// validateName checks an object name or relative path: UTF-8 of at most 1024 bytes,
+// without control characters or backslashes, made of '/'-separated segments that are
+// neither empty, ".", nor "..". A prefix may be empty or end with "/".
+func validateName(name string, prefix bool) error {
+	if prefix {
+		if name == "" {
+			return nil
+		}
+		name = strings.TrimSuffix(name, "/")
 	}
-	for seg := range strings.SplitSeq(key, "/") {
+	switch {
+	case name == "":
+		return errors.New("empty object name")
+	case len(name) > maxObjectNameBytes:
+		return fmt.Errorf("object name is %d bytes, more than %d", len(name), maxObjectNameBytes)
+	case !utf8.ValidString(name):
+		return errors.New("object name is not valid UTF-8")
+	case strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '\\' }):
+		return errors.New("object name contains a control character or backslash")
+	}
+	for seg := range strings.SplitSeq(name, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return fmt.Errorf("key %q has an empty, \".\" or \"..\" segment", key)
+			return errors.New("object name has an empty, \".\" or \"..\" segment")
 		}
 	}
 	return nil
 }
 
-// jsonEntry is the JSON encoding of an IndexEntry.
-type jsonEntry struct {
-	TreeDigest  string `json:"tree_digest"`
-	RBEInstance string `json:"rbe_instance"`
+// ValidateURL checks that raw is a manifest URL that Index accepts.
+func ValidateURL(raw string) error {
+	_, err := parseURL(raw, false)
+	return err
 }
 
-func encodeEntry(e IndexEntry) ([]byte, error) {
-	if err := e.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid index entry: %w", err)
-	}
-	raw, err := json.Marshal(jsonEntry{TreeDigest: e.TreeDigest.String(), RBEInstance: e.RBEInstance})
-	return append(raw, '\n'), err
+// ValidatePrefixURL checks that raw is a URL prefix that Index.List accepts.
+func ValidatePrefixURL(raw string) error {
+	_, err := parseURL(raw, true)
+	return err
 }
 
-func decodeEntry(raw []byte) (IndexEntry, error) {
-	var j jsonEntry
-	if err := json.Unmarshal(raw, &j); err != nil {
-		return IndexEntry{}, fmt.Errorf("invalid index entry: %w", err)
-	}
-	d, err := ParseDigest(j.TreeDigest)
+// Read returns the manifest bytes stored at rawURL, or ErrNotPublished.
+func (x *Index) Read(ctx context.Context, rawURL string) ([]byte, error) {
+	loc, err := parseURL(rawURL, false)
 	if err != nil {
-		return IndexEntry{}, fmt.Errorf("invalid index entry: %w", err)
-	}
-	e := IndexEntry{TreeDigest: d, RBEInstance: j.RBEInstance}
-	if err := e.Validate(); err != nil {
-		return IndexEntry{}, fmt.Errorf("invalid index entry: %w", err)
-	}
-	return e, nil
-}
-
-// publish implements TreeIndex.Publish for idx: it looks key up, and writes the encoded
-// e with write unless key already maps to e.
-func publish(ctx context.Context, idx TreeIndex, key string, e IndexEntry, write func(raw []byte) error) (IndexEntry, error) {
-	raw, err := encodeEntry(e)
-	if err != nil {
-		return IndexEntry{}, err
-	}
-	previous, err := idx.Lookup(ctx, key)
-	if errors.Is(err, ErrNotPublished) {
-		previous = IndexEntry{}
-	} else if err != nil {
-		return IndexEntry{}, err
-	} else if previous == e {
-		return previous, nil
-	}
-	return previous, write(raw)
-}
-
-type gcsIndex struct {
-	client         *storage.Client
-	bucket, prefix string
-}
-
-func (g *gcsIndex) object(key string) (*storage.ObjectHandle, error) {
-	if err := ValidateKey(key); err != nil {
 		return nil, err
 	}
-	return g.client.Bucket(g.bucket).Object(path.Join(g.prefix, key)), nil
-}
-
-func (g *gcsIndex) Publish(ctx context.Context, key string, e IndexEntry) (IndexEntry, error) {
-	return publish(ctx, g, key, e, func(raw []byte) error {
-		obj, err := g.object(key)
-		if err != nil {
-			return err
+	if loc.bucket == "" {
+		raw, err := os.ReadFile(loc.name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNotPublished
 		}
-		w := obj.NewWriter(ctx)
-		w.ChunkSize = 0 // one request
-		w.ContentType = "application/json"
-		if _, err := w.Write(raw); err != nil {
-			w.Close()
-			return fmt.Errorf("%s: publishing %q: %w", g, key, err)
-		}
-		if err := w.Close(); err != nil {
-			return fmt.Errorf("%s: publishing %q: %w", g, key, err)
-		}
-		return nil
-	})
-}
-
-func (g *gcsIndex) Lookup(ctx context.Context, key string) (IndexEntry, error) {
-	obj, err := g.object(key)
-	if err != nil {
-		return IndexEntry{}, err
+		return raw, err
 	}
-	r, err := obj.NewReader(ctx)
+	client, err := x.gcs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := client.Bucket(loc.bucket).Object(loc.name).NewReader(ctx)
 	if errors.Is(err, storage.ErrObjectNotExist) {
-		return IndexEntry{}, ErrNotPublished
+		return nil, ErrNotPublished
 	} else if err != nil {
-		return IndexEntry{}, fmt.Errorf("%s: looking up %q: %w", g, key, err)
+		return nil, fmt.Errorf("reading %s: %w", loc, err)
 	}
 	defer r.Close()
-	raw, err := io.ReadAll(io.LimitReader(r, 4096))
+	raw, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
 	if err != nil {
-		return IndexEntry{}, fmt.Errorf("%s: looking up %q: %w", g, key, err)
+		return nil, fmt.Errorf("reading %s: %w", loc, err)
 	}
-	return decodeEntry(raw)
+	return raw, nil
 }
 
-func (g *gcsIndex) List(ctx context.Context, keyPrefix string) ([]string, error) {
-	base := g.prefix
-	if base != "" {
-		base += "/"
+// Write stores raw at rawURL, unless rawURL already holds exactly raw. It reports
+// whether it replaced different contents. Whether an existing object may be
+// replaced is up to the store's access control (create-only prefixes reject it).
+func (x *Index) Write(ctx context.Context, rawURL string, raw []byte) (replaced bool, err error) {
+	loc, err := parseURL(rawURL, false)
+	if err != nil {
+		return false, err
 	}
-	q := &storage.Query{Prefix: base + keyPrefix}
+	old, err := x.Read(ctx, rawURL)
+	if err == nil && bytes.Equal(old, raw) {
+		return false, nil
+	} else if err != nil && !errors.Is(err, ErrNotPublished) {
+		return false, err
+	}
+	replaced = err == nil
+	if loc.bucket == "" {
+		return replaced, writeFileAtomic(loc.name, raw)
+	}
+	client, err := x.gcs(ctx)
+	if err != nil {
+		return false, err
+	}
+	w := client.Bucket(loc.bucket).Object(loc.name).NewWriter(ctx)
+	w.ChunkSize = 0 // one request
+	w.ContentType = "application/octet-stream"
+	if _, err := w.Write(raw); err != nil {
+		w.Close()
+		return false, fmt.Errorf("writing %s: %w", loc, err)
+	}
+	if err := w.Close(); err != nil {
+		return false, fmt.Errorf("writing %s: %w", loc, err)
+	}
+	return replaced, nil
+}
+
+func writeFileAtomic(p string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), p)
+}
+
+// List returns the URLs of the manifests whose URLs start with prefixURL, in
+// lexical order.
+func (x *Index) List(ctx context.Context, prefixURL string) ([]string, error) {
+	loc, err := parseURL(prefixURL, true)
+	if err != nil {
+		return nil, err
+	}
+	if loc.bucket == "" {
+		return listFiles(loc.name)
+	}
+	client, err := x.gcs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := &storage.Query{Prefix: loc.name}
 	if err := q.SetAttrSelection([]string{"Name"}); err != nil {
 		return nil, err
 	}
-	var keys []string
-	for it := g.client.Bucket(g.bucket).Objects(ctx, q); ; {
+	var urls []string
+	for it := client.Bucket(loc.bucket).Objects(ctx, q); ; {
 		attrs, err := it.Next()
 		if errors.Is(err, iterator.Done) {
-			return keys, nil
+			return urls, nil
 		} else if err != nil {
-			return nil, fmt.Errorf("%s: listing %q: %w", g, keyPrefix, err)
+			return nil, fmt.Errorf("listing %s: %w", loc, err)
 		}
-		keys = append(keys, strings.TrimPrefix(attrs.Name, base))
+		urls = append(urls, location{bucket: loc.bucket, name: attrs.Name}.String())
 	}
 }
 
-func (g *gcsIndex) Close() error { return g.client.Close() }
-
-func (g *gcsIndex) String() string { return "gs://" + path.Join(g.bucket, g.prefix) }
-
-type fileIndex struct {
-	dir string
-}
-
-func (f *fileIndex) path(key string) (string, error) {
-	if err := ValidateKey(key); err != nil {
-		return "", err
+// listFiles lists the regular files whose paths start with prefix, skipping
+// Write's temporary files.
+func listFiles(prefix string) ([]string, error) {
+	// Walk the deepest directory that contains every match.
+	root := prefix
+	if !strings.HasSuffix(root, "/") {
+		root = path.Dir(root)
 	}
-	return filepath.Join(f.dir, filepath.FromSlash(key)), nil
-}
-
-func (f *fileIndex) Publish(ctx context.Context, key string, e IndexEntry) (IndexEntry, error) {
-	return publish(ctx, f, key, e, func(raw []byte) error {
-		p, err := f.path(key)
+	var urls []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return err
-		}
-		tmp, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(tmp.Name())
-		if _, err := tmp.Write(raw); err != nil {
-			tmp.Close()
-			return err
-		}
-		if err := tmp.Close(); err != nil {
-			return err
-		}
-		return os.Rename(tmp.Name(), p)
-	})
-}
-
-func (f *fileIndex) Lookup(_ context.Context, key string) (IndexEntry, error) {
-	p, err := f.path(key)
-	if err != nil {
-		return IndexEntry{}, err
-	}
-	raw, err := os.ReadFile(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return IndexEntry{}, ErrNotPublished
-	} else if err != nil {
-		return IndexEntry{}, err
-	}
-	return decodeEntry(raw)
-}
-
-func (f *fileIndex) List(_ context.Context, keyPrefix string) ([]string, error) {
-	var keys []string
-	err := filepath.WalkDir(f.dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if p == f.dir && errors.Is(err, fs.ErrNotExist) {
+			if p == root && errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
 		}
-		rel, err := filepath.Rel(f.dir, p)
-		if err != nil {
-			return err
-		}
-		key := filepath.ToSlash(rel)
-		if d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".tmp-") && strings.HasPrefix(key, keyPrefix) {
-			keys = append(keys, key)
+		p = filepath.ToSlash(p)
+		if d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".tmp-") && strings.HasPrefix(p, prefix) {
+			urls = append(urls, location{name: p}.String())
 		}
 		return nil
 	})
-	slices.Sort(keys)
-	return keys, err
+	slices.Sort(urls)
+	return urls, err
 }
 
-func (f *fileIndex) Close() error { return nil }
-
-func (f *fileIndex) String() string { return "file://" + f.dir }
-
-// CASOpener returns a CAS client for an RBE instance. FetchTreeByKey may call it several
-// times with the same instance, so it should reuse clients.
+// CASOpener returns a CAS client for an RBE instance. FetchManifest may call it
+// several times with the same instance, so it should reuse clients.
 type CASOpener func(ctx context.Context, instance string) (CASClient, error)
 
-// FetchTreeByKey looks key up in each index in order and returns the first entry whose
-// tree, read from the CAS of the entry's RBE instance, is valid under opts and has all
-// its file blobs. skipped explains each index it passed over: key not published there,
-// or a tree that failed either check. Errors reading an index or opening a CAS client
-// (for example, permission denied) are returned rather than skipped.
-func FetchTreeByKey(ctx context.Context, openCAS CASOpener, indexes []TreeIndex, key string, opts ValidateOptions) (entry IndexEntry, tree *Tree, skipped []error, err error) {
-	if err := ValidateKey(key); err != nil {
-		return IndexEntry{}, nil, nil, err
-	}
-	for _, idx := range indexes {
-		e, err := idx.Lookup(ctx, key)
+// FetchManifest reads the manifest at each URL in order and returns the first one
+// whose tree is valid under opts and whose file blobs are all in the CAS of its
+// RBE instance. skipped explains each URL it passed over: no manifest there, an
+// invalid manifest, or blobs that CAS has evicted. Errors reading a URL or opening
+// a CAS client (for example, permission denied) are returned rather than skipped.
+func FetchManifest(ctx context.Context, openCAS CASOpener, index *Index, urls []string, opts ValidateOptions) (usedURL string, m Manifest, skipped []error, err error) {
+	for _, u := range urls {
+		raw, err := index.Read(ctx, u)
 		if errors.Is(err, ErrNotPublished) {
-			skipped = append(skipped, fmt.Errorf("%s: %w", idx, err))
+			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
 			continue
 		} else if err != nil {
-			return IndexEntry{}, nil, skipped, err
+			return "", Manifest{}, skipped, err
 		}
-		cas, err := openCAS(ctx, e.RBEInstance)
+		m, err := UnmarshalManifest(raw, opts)
 		if err != nil {
-			return IndexEntry{}, nil, skipped, err
-		}
-		blob, err := cas.ReadBlob(ctx, e.TreeDigest)
-		if err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: tree %s: %w", idx, e, err))
+			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
 			continue
 		}
-		tree, err := UnmarshalTree(blob, opts)
+		cas, err := openCAS(ctx, m.RBEInstance)
 		if err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: tree %s: %w", idx, e, err))
-			continue
+			return "", Manifest{}, skipped, err
 		}
-		missing, err := cas.MissingBlobs(ctx, fileDigests(tree))
+		missing, err := cas.MissingBlobs(ctx, fileDigests(m.Tree))
 		if err != nil {
-			return IndexEntry{}, nil, skipped, err
+			return "", Manifest{}, skipped, err
 		}
 		if len(missing) > 0 {
-			skipped = append(skipped, fmt.Errorf("%s: tree %s: %d blobs are no longer in CAS", idx, e, len(missing)))
+			skipped = append(skipped, fmt.Errorf("%s: %d blobs are no longer in CAS of %s", u, len(missing), m.RBEInstance))
 			continue
 		}
-		return e, tree, skipped, nil
+		return u, m, skipped, nil
 	}
-	return IndexEntry{}, nil, skipped, fmt.Errorf("%w for key %q: %w", ErrNoUsableTree, key, errors.Join(skipped...))
+	return "", Manifest{}, skipped, fmt.Errorf("%w: %w", ErrNoUsableTree, errors.Join(skipped...))
 }
 
-// FetchAndMaterializeByKey looks key up in each index in order and materializes
-// the first valid tree whose blobs are all in CAS into destDir. When destDir is
-// absent or empty, the CAS blob-presence check overlaps with Materialize; if
-// any blob is missing, Materialize is canceled and destDir is restored to its
-// original absent or empty state before trying the next index. When destDir
-// already has entries, blob presence is verified before writing anything.
-func FetchAndMaterializeByKey(ctx context.Context, openCAS CASOpener, indexes []TreeIndex, key, destDir string, opts MaterializeOptions) (entry IndexEntry, tree *Tree, skipped []error, err error) {
-	if err := ValidateKey(key); err != nil {
-		return IndexEntry{}, nil, nil, err
-	}
+// FetchAndMaterializeManifest reads the manifest at each URL in order and
+// materializes the first valid tree whose file blobs are all in CAS into
+// destDir. When destDir is absent or empty, the CAS blob-presence check
+// overlaps with Materialize; if any blob is missing, Materialize is canceled
+// and destDir is restored to its original absent or empty state before trying
+// the next URL. When destDir already has entries, blob presence is verified
+// before writing anything.
+func FetchAndMaterializeManifest(ctx context.Context, openCAS CASOpener, index *Index, urls []string, destDir string, opts MaterializeOptions) (usedURL string, m Manifest, skipped []error, err error) {
 	validate := ValidateOptions{AllowExternalSymlinks: opts.AllowExternalSymlinks}
 	emptyOrMissing, existed, err := dirEmptyOrMissing(destDir)
 	if err != nil {
-		return IndexEntry{}, nil, nil, err
+		return "", Manifest{}, nil, err
 	}
 	if !emptyOrMissing {
-		entry, tree, skipped, err = FetchTreeByKey(ctx, openCAS, indexes, key, validate)
+		usedURL, m, skipped, err = FetchManifest(ctx, openCAS, index, urls, validate)
 		if err != nil {
-			return IndexEntry{}, nil, skipped, err
+			return "", Manifest{}, skipped, err
 		}
-		cas, err := openCAS(ctx, entry.RBEInstance)
+		cas, err := openCAS(ctx, m.RBEInstance)
 		if err != nil {
-			return IndexEntry{}, nil, skipped, err
+			return "", Manifest{}, skipped, err
 		}
 		mOpts := opts
 		if mOpts.Download == nil {
 			mOpts.Download = cas.DownloadFiles
 		}
-		if err := Materialize(ctx, destDir, tree, mOpts); err != nil {
-			return IndexEntry{}, nil, skipped, err
+		if err := Materialize(ctx, destDir, m.Tree, mOpts); err != nil {
+			return "", Manifest{}, skipped, err
 		}
-		return entry, tree, skipped, nil
+		return usedURL, m, skipped, nil
 	}
 
-	for _, idx := range indexes {
-		e, err := idx.Lookup(ctx, key)
+	for _, u := range urls {
+		raw, err := index.Read(ctx, u)
 		if errors.Is(err, ErrNotPublished) {
-			skipped = append(skipped, fmt.Errorf("%s: %w", idx, err))
+			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
 			continue
 		} else if err != nil {
-			return IndexEntry{}, nil, skipped, err
+			return "", Manifest{}, skipped, err
 		}
-		cas, err := openCAS(ctx, e.RBEInstance)
+		m, err := UnmarshalManifest(raw, validate)
 		if err != nil {
-			return IndexEntry{}, nil, skipped, err
-		}
-		blob, err := cas.ReadBlob(ctx, e.TreeDigest)
-		if err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: tree %s: %w", idx, e, err))
+			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
 			continue
 		}
-		tree, err := UnmarshalTree(blob, validate)
+		cas, err := openCAS(ctx, m.RBEInstance)
 		if err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: tree %s: %w", idx, e, err))
-			continue
+			return "", Manifest{}, skipped, err
 		}
 		mOpts := opts
 		if mOpts.Download == nil {
@@ -466,27 +419,27 @@ func FetchAndMaterializeByKey(ctx context.Context, openCAS CASOpener, indexes []
 		matDone := make(chan struct{})
 		go func() {
 			defer close(matDone)
-			matErr = Materialize(matCtx, destDir, tree, mOpts)
+			matErr = Materialize(matCtx, destDir, m.Tree, mOpts)
 		}()
-		missing, missErr := cas.MissingBlobs(ctx, fileDigests(tree))
+		missing, missErr := cas.MissingBlobs(ctx, fileDigests(m.Tree))
 		if missErr != nil || len(missing) > 0 {
 			cancelMat()
 			<-matDone
 			_ = cleanupDestDir(destDir, existed)
 			if missErr != nil {
-				return IndexEntry{}, nil, skipped, missErr
+				return "", Manifest{}, skipped, missErr
 			}
-			skipped = append(skipped, fmt.Errorf("%s: tree %s: %d blobs are no longer in CAS", idx, e, len(missing)))
+			skipped = append(skipped, fmt.Errorf("%s: %d blobs are no longer in CAS of %s", u, len(missing), m.RBEInstance))
 			continue
 		}
 		<-matDone
 		cancelMat()
 		if matErr != nil {
-			return IndexEntry{}, nil, skipped, matErr
+			return "", Manifest{}, skipped, matErr
 		}
-		return e, tree, skipped, nil
+		return u, m, skipped, nil
 	}
-	return IndexEntry{}, nil, skipped, fmt.Errorf("%w for key %q: %w", ErrNoUsableTree, key, errors.Join(skipped...))
+	return "", Manifest{}, skipped, fmt.Errorf("%w: %w", ErrNoUsableTree, errors.Join(skipped...))
 }
 
 func dirEmptyOrMissing(dir string) (emptyOrMissing, existed bool, err error) {

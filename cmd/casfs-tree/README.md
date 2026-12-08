@@ -14,16 +14,17 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
 
 ## Producer
 
-`casfs-tree push -dir <dir> -rbe-instance <instance>` walks a directory, uploads the files not already in
-CAS plus the RBETree blob, and prints the RBETree's CAS digest
-(`<sha256>/<size>`). `-exclude` (repeatable) omits paths; `-trust-reproxy-xattr`
+`casfs-tree push -dir <dir> -rbe-instance <instance> -url <url>` walks a
+directory, uploads the files not already in that instance's CAS, writes a
+manifest of the tree to `-url` (repeatable: the same manifest goes to every
+URL), and prints the digest of the tree's root directory (`<sha256>/<size>`).
+`-exclude` (repeatable) omits paths; `-trust-reproxy-xattr`
 reuses `user.fuchsia.rbe.digests.sha256` xattrs on clean non-`casfs` build
 directories instead of hashing RBE outputs (all RBE outputs must be downloaded,
 as in the default `cloudtop` and `infra` RBE modes; text download stubs from
-`low_bandwidth_remote` are not supported); `-json-output` writes a summary for
-recipes. With `-index <location> -key <key>` (`-key` repeatable),
-it also publishes the digest and RBE instance under each key in that tree
-index, so consumers can find the tree without knowing either.
+`low_bandwidth_remote` are not supported); `-json-output` writes a summary,
+including the manifest's SHA-256 (`manifest_sha256`) so that whoever promotes
+a staged manifest can check it is the one that was pushed.
 
 `-relocate NAME=<abs path>` (repeatable; a bare `NAME` uses `$NAME`) records
 the path under that name in the tree, along with the files that contain any of
@@ -39,12 +40,12 @@ matter, such as linker map files, without a warning.
 
 ## Consumer
 
-`casfs-tree materialize -digest <digest> -rbe-instance <instance> -dir <dest>`
-reads the RBETree blob from that instance's CAS and recreates the tree under
-`<dest>` as `casfs` stubs and symlinks. Files matching a repeatable `-eager`
-pattern are downloaded instead, and `-clamp-mtime` sets one mtime on
-everything created. On a disk that isn't `casfs`, `-eager '*'` downloads
-everything.
+`casfs-tree materialize -url <url> -dir <dest>` reads the manifest at `-url`
+and recreates the tree under `<dest>` as `casfs` stubs and symlinks, with
+blobs from the RBE instance that the manifest records. Files matching a
+repeatable `-eager` pattern are downloaded instead, and `-clamp-mtime` sets
+one mtime on everything created. On a disk that isn't `casfs`, `-eager '*'`
+downloads everything.
 
 For trees pushed with `-relocate`, `materialize -relocate NAME=<abs path>`
 (same form) replaces the path recorded under each name with the one given, in
@@ -54,37 +55,36 @@ replaced. Every name the tree records must be given, or `materialize` fails;
 names it doesn't record are ignored, and trees pushed without `-relocate` are
 materialized as is.
 
-`casfs-tree materialize -key <key> -index <location> ...` looks the tree up by
-key instead, and takes the RBE instance from the index rather than from
-`-rbe-instance`. It tries each `-index` in the order given (most trusted first)
-and uses the first tree that is valid and whose blobs are all still in its
-instance's CAS, reporting the indexes it skipped on stderr. If there is no such
-tree, it exits with code 3 rather than 1, so callers can fall back without
-parsing stderr. `-json-output` writes a summary: the tree digest, the index
-and RBE instance it came from, entry and byte counts, the relocation
-variables the tree records, the number of relocated files, and the duration.
+`-url` is repeatable: `materialize` tries each URL in the order given (most
+trusted first) and uses the first manifest that exists, is valid, and whose
+blobs are all still in its instance's CAS, reporting the URLs it skipped on
+stderr. If there is none, it exits with code 3 rather than 1, so callers can
+fall back without parsing stderr. `-json-output` writes a summary: the root
+directory digest, the URL and RBE instance it came from, entry and byte
+counts, the relocation variables the tree records, the number of relocated
+files, and the duration.
 
-## Tree indexes
+## Manifests
 
-A tree index maps keys, such as a GI revision plus build configuration, to an
-RBETree digest and the RBE instance whose CAS holds it, e.g.
-`{"tree_digest":"<sha256>/<size>","rbe_instance":"projects/rbe-fuchsia-prod/instances/default"}`.
-Locations:
+A manifest is one self-contained, zstd-compressed `RBETree` protobuf
+([`rbetree.proto`](../../rbetree/rbetreepb/rbetree.proto)): the RBE instance
+whose CAS holds the files, the tree as a standard REAPI `Tree`, and the
+optional relocation block. Nothing else points at it, so a manifest can't
+drift from an index entry, and it expires with its URL under GCS lifecycle
+rules. URLs:
 
-* `gs://<bucket>[/<prefix>]`: one small JSON object per key, at
-  `<prefix>/<key>`. Requests use the same credentials as RBE CAS, so no other
-  tool (`gcloud`, `gsutil`) is needed.
-* `file:///<dir>`: one JSON file per key under `<dir>`, for tests and local use.
+* `gs://<bucket>/<object>`: requests use the same credentials as RBE CAS, so no
+  other tool (`gcloud`, `gsutil`) is needed.
+* `file:///<path>`: a local file, for tests and local use.
 
-`casfs-tree list -index <location> [-prefix <key prefix>]` prints the keys
-published in an index, for example every configuration published for a
-revision. For a `gs://` index, this needs permission to list objects there.
+`casfs-tree list -url <URL prefix>` prints the manifest URLs under a prefix,
+for example every configuration published for a revision. For `gs://`, this
+needs permission to list objects there.
 
-Each producer (CI, TBI, a developer team) publishes to its own prefix, and IAM
-on the bucket or on a [managed folder](https://cloud.google.com/storage/docs/managed-folders)
-at that prefix decides who can write there. Consumers choose which producers to
-trust by which `-index` locations they pass, so a producer can't change the
-trees that consumers resolve from another producer's index.
+Each producer writes under its own prefix, and IAM on the bucket or on a
+[managed folder](https://cloud.google.com/storage/docs/managed-folders) at that
+prefix decides who can write there. Consumers choose which producers to trust
+by which `-url`s they pass.
 
 `casfs` fetches stubs through `cacheman`'s RBE instance, so on a `casfs` mount
 only trees in that instance work as stubs; a tree from another instance needs
@@ -94,12 +94,13 @@ Run `casfs-tree help <command>` for flags.
 
 ## Example: pre-warming out/
 
-The producer, after a clean build:
+The producer, after a clean build, stages its manifest for promotion to
+`tbi/out/<integration revision>/fuchsia.x64.pb.zst`:
 
 ```
 casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
-  -dir out/default -allow-external-symlinks \
-  -index gs://fuchsia-casfs-tree-index/ci -key gi/<integration revision>/fuchsia.x64 \
+  -dir out/fuchsia.x64 -allow-external-symlinks \
+  -url gs://fuchsia-casfs-tree-index/dev/out/<staging id>/fuchsia.x64.pb.zst \
   -exclude .ninja_lock -exclude _build_logs -exclude bazel_logs \
   -exclude 'gen/build/bazel/output_base/server' \
   -relocate FUCHSIA_DIR -relocate FUCHSIA_BUILD_DIR -relocatable-exclude '*.map' \
@@ -110,9 +111,8 @@ The consumer, in a casfs workspace:
 
 ```
 casfs-tree materialize \
-  -key gi/<integration revision>/fuchsia.x64 \
-  -index gs://fuchsia-casfs-tree-index/ci -index gs://fuchsia-casfs-tree-index/tbi \
-  -dir out/default -allow-external-symlinks \
+  -url gs://fuchsia-casfs-tree-index/tbi/out/<integration revision>/fuchsia.x64.pb.zst \
+  -dir out/fuchsia.x64 -allow-external-symlinks \
   -eager '*.ninja' -eager '*.ninja.d' -eager .ninja_deps -eager .ninja_log \
   -relocate FUCHSIA_DIR -relocate FUCHSIA_BUILD_DIR \
   -clamp-mtime now
@@ -130,36 +130,32 @@ casfs-tree materialize \
 
 ## Example: on-demand prebuilts
 
-The producer (for example, the roller that pins a new CIPD package instance)
-exports the instance as plain files, without `.cipd/` symlinks, and publishes
-its tree under the package and instance:
+The producer exports a pinned CIPD package instance as plain files, without
+`.cipd/` symlinks, and writes its manifest under the package's checkout path
+and instance ID:
 
 ```
 echo 'fuchsia/third_party/clang/linux-amd64 <instance_id>' > ensure.txt
 cipd export -root clang -ensure-file ensure.txt
 casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
   -dir clang \
-  -index gs://fuchsia-casfs-tree-index/ci \
-  -key cipd/fuchsia/third_party/clang/linux-amd64/<instance_id>
+  -url gs://fuchsia-casfs-tree-index/tbi/prebuilt/third_party/clang/linux-x64/<instance_id>.pb.zst
 ```
 
 The consumer, in a casfs workspace:
 
 ```
 casfs-tree materialize \
-  -key cipd/fuchsia/third_party/clang/linux-amd64/<instance_id> \
-  -index gs://fuchsia-casfs-tree-index/ci \
+  -url gs://fuchsia-casfs-tree-index/tbi/prebuilt/third_party/clang/linux-x64/<instance_id>.pb.zst \
   -dir prebuilt/third_party/clang/linux-x64
 ```
 
-* The key is the CIPD package and instance ID, so a tree is published once per
-  instance and never changes; republishing the same tree writes nothing.
-* Prebuilt entries don't expire, so packages that rarely roll stay available.
-  If CAS has evicted some of a tree's blobs, `materialize` skips that tree and
-  tries the next `-index`, failing if none is left; pushing the instance again
-  uploads the missing blobs.
-* If `materialize` finds no usable tree (exit code 3), the caller falls back to
-  fetching the package with CIPD.
+* The URL names the instance, so a manifest is written once per instance and
+  never changes; pushing the same tree again writes nothing.
+* If CAS has evicted some of a tree's blobs, `materialize` skips that manifest
+  and tries the next `-url`, failing with exit code 3 if none is left; pushing
+  the instance again uploads the missing blobs. On exit code 3, the caller
+  falls back to fetching the package with CIPD.
 
 ## Distribution
 

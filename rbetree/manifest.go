@@ -1,0 +1,233 @@
+// Copyright 2026 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package rbetree
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+
+	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"github.com/klauspost/compress/zstd"
+	"google.golang.org/protobuf/proto"
+
+	"go.fuchsia.dev/infra/rbetree/rbetreepb"
+)
+
+// maxManifestBytes caps the decompressed size of a manifest (256 MiB). The
+// manifest of a fuchsia.x64 out/ directory is a few MiB.
+const maxManifestBytes = 256 << 20
+
+// Manifest is what a manifest URL holds: a tree and the RBE instance whose CAS
+// holds the tree's files. Its encoding (MarshalManifest) is a zstd-compressed
+// rbetreepb.RBETree, which records the tree as a standard REAPI v2 Tree.
+type Manifest struct {
+	RBEInstance string
+	Tree        *Tree
+}
+
+var deterministic = proto.MarshalOptions{Deterministic: true}
+
+// MarshalManifest validates m and encodes it as a zstd-compressed
+// rbetreepb.RBETree. The encoding is deterministic, so equal manifests encode
+// to equal bytes.
+func MarshalManifest(m Manifest) ([]byte, error) {
+	if m.RBEInstance == "" {
+		return nil, errors.New("manifest has no RBE instance")
+	}
+	if err := m.Tree.ValidateWithOptions(ValidateOptions{AllowExternalSymlinks: true}); err != nil {
+		return nil, err
+	}
+	tree, _, err := treeProto(m.Tree)
+	if err != nil {
+		return nil, err
+	}
+	msg := &rbetreepb.RBETree{RbeInstance: m.RBEInstance, Tree: tree}
+	if r := m.Tree.Relocation; r != nil {
+		msg.Relocation = &rbetreepb.Relocation{Vars: r.Vars, Files: r.Files}
+	}
+	raw, err := deterministic.Marshal(msg)
+	if err != nil {
+		return nil, err
+	}
+	enc, err := getZstdEncoder()
+	if err != nil {
+		return nil, err
+	}
+	return enc.EncodeAll(raw, make([]byte, 0, len(raw)/4)), nil
+}
+
+// UnmarshalManifest decodes a manifest written by MarshalManifest and validates
+// its tree with opts.
+func UnmarshalManifest(data []byte, opts ValidateOptions) (Manifest, error) {
+	msg, err := DecodeManifestProto(data)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if msg.GetRbeInstance() == "" {
+		return Manifest{}, errors.New("invalid manifest: no RBE instance")
+	}
+	root, err := directoryFromProto(msg.GetTree())
+	if err != nil {
+		return Manifest{}, fmt.Errorf("invalid manifest: %w", err)
+	}
+	t := &Tree{Root: root}
+	if r := msg.GetRelocation(); r != nil {
+		t.Relocation = &Relocation{Vars: r.GetVars(), Files: r.GetFiles()}
+		if t.Relocation.Vars == nil {
+			t.Relocation.Vars = map[string]string{}
+		}
+	}
+	if err := t.ValidateWithOptions(opts); err != nil {
+		return Manifest{}, fmt.Errorf("invalid manifest: %w", err)
+	}
+	return Manifest{RBEInstance: msg.GetRbeInstance(), Tree: t}, nil
+}
+
+// DecodeManifestProto decompresses and parses an encoded manifest without
+// validating it.
+func DecodeManifestProto(data []byte) (*rbetreepb.RBETree, error) {
+	if len(data) < 4 || [4]byte(data[:4]) != zstdMagic {
+		return nil, errors.New("invalid manifest: not zstd-compressed")
+	}
+	dec, err := zstd.NewReader(bytes.NewReader(data), zstd.WithDecoderMaxMemory(maxManifestBytes))
+	if err != nil {
+		return nil, err
+	}
+	defer dec.Close()
+	raw, err := io.ReadAll(io.LimitReader(dec, maxManifestBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("invalid manifest: decompressing: %w", err)
+	}
+	if len(raw) > maxManifestBytes {
+		return nil, fmt.Errorf("invalid manifest: more than %d bytes decompressed", maxManifestBytes)
+	}
+	msg := &rbetreepb.RBETree{}
+	if err := proto.Unmarshal(raw, msg); err != nil {
+		return nil, fmt.Errorf("invalid manifest: %w", err)
+	}
+	return msg, nil
+}
+
+// SHA256Hex returns the lowercase hex SHA-256 of data, the form in which
+// producers report the manifests they write.
+func SHA256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func reDigest(d Digest) *repb.Digest { return &repb.Digest{Hash: d.Hash, SizeBytes: d.SizeBytes} }
+
+// treeProto converts t to a REAPI Tree. Entries are sorted by name, as REAPI
+// requires, and children are listed once per distinct digest, in the order a
+// depth-first walk first reaches them. It also returns the digest of the root
+// Directory.
+func treeProto(t *Tree) (*repb.Tree, Digest, error) {
+	out := &repb.Tree{}
+	seen := map[Digest]bool{}
+	var convert func(d Directory) (*repb.Directory, Digest, error)
+	convert = func(d Directory) (*repb.Directory, Digest, error) {
+		pd := &repb.Directory{}
+		for _, f := range d.Files {
+			pd.Files = append(pd.Files, &repb.FileNode{Name: f.Name, Digest: reDigest(f.Digest), IsExecutable: f.IsExecutable})
+		}
+		for _, s := range d.Symlinks {
+			pd.Symlinks = append(pd.Symlinks, &repb.SymlinkNode{Name: s.Name, Target: s.Target})
+		}
+		for _, sub := range d.Directories {
+			child, digest, err := convert(sub)
+			if err != nil {
+				return nil, Digest{}, err
+			}
+			pd.Directories = append(pd.Directories, &repb.DirectoryNode{Name: sub.Name, Digest: reDigest(digest)})
+			if !seen[digest] {
+				seen[digest] = true
+				out.Children = append(out.Children, child)
+			}
+		}
+		slices.SortFunc(pd.Files, func(a, b *repb.FileNode) int { return cmp.Compare(a.Name, b.Name) })
+		slices.SortFunc(pd.Symlinks, func(a, b *repb.SymlinkNode) int { return cmp.Compare(a.Name, b.Name) })
+		slices.SortFunc(pd.Directories, func(a, b *repb.DirectoryNode) int { return cmp.Compare(a.Name, b.Name) })
+		raw, err := deterministic.Marshal(pd)
+		if err != nil {
+			return nil, Digest{}, err
+		}
+		return pd, DigestBytes(raw), nil
+	}
+	root, rootDigest, err := convert(t.Root)
+	if err != nil {
+		return nil, Digest{}, err
+	}
+	out.Root = root
+	return out, rootDigest, nil
+}
+
+// RootDigest returns the REAPI digest of t's root Directory, which identifies
+// the tree's contents independently of its manifest's RBE instance and
+// relocation block.
+func RootDigest(t *Tree) (Digest, error) {
+	_, d, err := treeProto(t)
+	return d, err
+}
+
+func digestFromProto(d *repb.Digest) (Digest, error) {
+	if d == nil {
+		return Digest{}, errors.New("missing digest")
+	}
+	out := Digest{Hash: d.GetHash(), SizeBytes: d.GetSizeBytes()}
+	return out, out.Validate()
+}
+
+// directoryFromProto rebuilds the nested root Directory of a REAPI Tree. Each
+// DirectoryNode must name a child of the Tree whose encoding has that digest.
+func directoryFromProto(t *repb.Tree) (Directory, error) {
+	if t.GetRoot() == nil {
+		return Directory{}, errors.New("tree has no root directory")
+	}
+	children := make(map[Digest]*repb.Directory, len(t.GetChildren()))
+	for _, c := range t.GetChildren() {
+		raw, err := deterministic.Marshal(c)
+		if err != nil {
+			return Directory{}, err
+		}
+		children[DigestBytes(raw)] = c
+	}
+	var convert func(pd *repb.Directory, name string) (Directory, error)
+	convert = func(pd *repb.Directory, name string) (Directory, error) {
+		d := Directory{Name: name}
+		for _, f := range pd.GetFiles() {
+			digest, err := digestFromProto(f.GetDigest())
+			if err != nil {
+				return Directory{}, fmt.Errorf("file %q: %w", f.GetName(), err)
+			}
+			d.Files = append(d.Files, FileNode{Name: f.GetName(), Digest: digest, IsExecutable: f.GetIsExecutable()})
+		}
+		for _, s := range pd.GetSymlinks() {
+			d.Symlinks = append(d.Symlinks, SymlinkNode{Name: s.GetName(), Target: s.GetTarget()})
+		}
+		for _, n := range pd.GetDirectories() {
+			digest, err := digestFromProto(n.GetDigest())
+			if err != nil {
+				return Directory{}, fmt.Errorf("directory %q: %w", n.GetName(), err)
+			}
+			child, ok := children[digest]
+			if !ok {
+				return Directory{}, fmt.Errorf("directory %q: digest %s is not among the tree's children", n.GetName(), digest)
+			}
+			sub, err := convert(child, n.GetName())
+			if err != nil {
+				return Directory{}, err
+			}
+			d.Directories = append(d.Directories, sub)
+		}
+		return d, nil
+	}
+	return convert(t.GetRoot(), "")
+}
