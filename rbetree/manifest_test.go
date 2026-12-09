@@ -182,3 +182,74 @@ func TestManifestCompresses(t *testing.T) {
 		t.Errorf("manifest is %d bytes, want at most %d", len(raw), 1000*64)
 	}
 }
+
+func TestManifestHardlinkGroupRoundTrip(t *testing.T) {
+	t.Parallel()
+	d := DigestBytes([]byte("\x7fELFdebug"))
+	tree := &Tree{Root: Directory{
+		Directories: []Directory{
+			{Name: ".build-id", Directories: []Directory{{Name: "aa", Files: []FileNode{
+				{Name: "1111.debug", Digest: d, IsExecutable: true, HardlinkGroup: "1"},
+			}}}},
+			{Name: "exe.unstripped", Files: []FileNode{
+				{Name: "foo", Digest: d, IsExecutable: true, HardlinkGroup: "1"},
+			}},
+		},
+	}}
+	m := Manifest{RBEInstance: "projects/p/instances/i", Tree: tree}
+	raw, err := MarshalManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := DecodeManifestProto(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundProp := 0
+	for _, dir := range msg.GetTree().GetChildren() {
+		for _, f := range dir.GetFiles() {
+			for _, p := range f.GetNodeProperties().GetProperties() {
+				if p.GetName() == HardlinkGroupProperty && p.GetValue() == "1" {
+					foundProp++
+				}
+			}
+		}
+	}
+	if foundProp != 2 {
+		t.Fatalf("proto hardlink_group properties = %d, want 2", foundProp)
+	}
+	got, err := UnmarshalManifest(raw, ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(m, got); diff != "" {
+		t.Fatalf("round-trip diff (-want +got):\n%s", diff)
+	}
+
+	// Reject empty or conflicting hardlink_group node properties.
+	encode := func(props []*repb.NodeProperty) []byte {
+		pb := &rbetreepb.RBETree{
+			RbeInstance: "i",
+			Tree: &repb.Tree{Root: &repb.Directory{Files: []*repb.FileNode{{
+				Name:           "a",
+				Digest:         reDigest(d),
+				NodeProperties: &repb.NodeProperties{Properties: props},
+			}}}},
+		}
+		b, err := proto.Marshal(pb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc, _ := getZstdEncoder()
+		return enc.EncodeAll(b, nil)
+	}
+	if _, err := UnmarshalManifest(encode([]*repb.NodeProperty{{Name: HardlinkGroupProperty, Value: ""}}), ValidateOptions{}); err == nil {
+		t.Error("UnmarshalManifest accepted empty hardlink_group")
+	}
+	if _, err := UnmarshalManifest(encode([]*repb.NodeProperty{
+		{Name: HardlinkGroupProperty, Value: "1"},
+		{Name: HardlinkGroupProperty, Value: "2"},
+	}), ValidateOptions{}); err == nil {
+		t.Error("UnmarshalManifest accepted conflicting hardlink_group properties")
+	}
+}

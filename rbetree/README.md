@@ -16,7 +16,8 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
   ([`rbetreepb/rbetree.proto`](rbetreepb/rbetree.proto)) recording the RBE
   instance whose CAS holds the tree's files, the tree as a standard REAPI v2
   `Tree` (each file's SHA-256, size and mode; directories referenced by
-  digest), and an optional relocation block. `MarshalManifest()` and
+  digest; files that are hard links to one inode share a `hardlink_group`
+  node property), and an optional relocation block. `MarshalManifest()` and
   `UnmarshalManifest()` encode and decode it.
 * **Index:** manifests are stored at URLs, `gs://<bucket>/<object>` or
   `file:///<path>` (`OpenIndex()`). Each producer writes under a prefix that

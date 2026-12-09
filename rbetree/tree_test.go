@@ -432,3 +432,110 @@ func TestBuildTreeParallelMatchesSerial(t *testing.T) {
 		t.Fatalf("hardlink relocation mismatch: %v", got.Tree.Relocation.Files)
 	}
 }
+
+func TestBuildTreeHardlinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("hardlink detection uses Linux Stat_t")
+	}
+	base := t.TempDir()
+	root := filepath.Join(base, "out")
+	outside := filepath.Join(base, "outside.bin")
+
+	// Group 1: local ELF + .build-id entry.
+	elf := writeFile(t, root, "exe.unstripped/foo", []byte("\x7fELFfoo"), 0o755)
+	if err := os.MkdirAll(filepath.Join(root, ".build-id/aa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(elf, filepath.Join(root, ".build-id/aa/1111.debug")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Group 2: hardlinked virtual casfs stub (must record group without reading file).
+	stub := writeFile(t, root, "exe.unstripped/stub", []byte("unreadable-stub"), 0o755)
+	if err := os.MkdirAll(filepath.Join(root, ".build-id/bb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(stub, filepath.Join(root, ".build-id/bb/2222.debug")); err != nil {
+		t.Fatal(err)
+	}
+	stubDigest := DigestBytes([]byte("real-remote-blob"))
+
+	// Singleton whose other link is outside rootDir -> must NOT get a HardlinkGroup.
+	ext := writeFile(t, root, "linked_outside", []byte("ext"), 0o644)
+	if err := os.Link(ext, outside); err != nil {
+		t.Fatal(err)
+	}
+
+	// Singleton whose other link is excluded -> must NOT get a HardlinkGroup.
+	excl := writeFile(t, root, "linked_excluded", []byte("excl"), 0o644)
+	if err := os.Link(excl, filepath.Join(root, "ignored_link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Regular unlinked file.
+	writeFile(t, root, "plain", []byte("plain"), 0o644)
+
+	res, err := BuildTree(root, BuildOptions{
+		Excludes: []string{"ignored_link"},
+		GetXattr: func(p, attr string) ([]byte, error) {
+			if attr == CasfsARISizeXattr && (strings.HasSuffix(p, "exe.unstripped/stub") || strings.HasSuffix(p, "bb/2222.debug")) {
+				return fmt.Appendf(nil, "rbe:%s:%d:%d", stubDigest.Hash, stubDigest.SizeBytes, stubDigest.SizeBytes), nil
+			}
+			return nil, syscall.ENODATA
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	groups := map[string]string{}
+	var walk func(rel string, d Directory)
+	walk = func(rel string, d Directory) {
+		for _, f := range d.Files {
+			if f.HardlinkGroup != "" {
+				groups[joinRel(rel, f.Name)] = f.HardlinkGroup
+			}
+		}
+		for _, sub := range d.Directories {
+			walk(joinRel(rel, sub.Name), sub)
+		}
+	}
+	walk("", res.Tree.Root)
+
+	want := map[string]string{
+		".build-id/aa/1111.debug": "1",
+		"exe.unstripped/foo":      "1",
+		".build-id/bb/2222.debug": "2",
+		"exe.unstripped/stub":     "2",
+	}
+	if diff := cmp.Diff(want, groups); diff != "" {
+		t.Errorf("hardlink groups diff (-want +got):\n%s", diff)
+	}
+}
+
+func TestValidateHardlinkGroupMismatch(t *testing.T) {
+	t.Parallel()
+	d1 := DigestBytes([]byte("one"))
+	d2 := DigestBytes([]byte("two"))
+	for _, tc := range []struct {
+		name string
+		tree *Tree
+	}{
+		{"digest mismatch", &Tree{Root: Directory{Files: []FileNode{
+			{Name: "a", Digest: d1, HardlinkGroup: "1"},
+			{Name: "b", Digest: d2, HardlinkGroup: "1"},
+		}}}},
+		{"mode mismatch", &Tree{Root: Directory{Files: []FileNode{
+			{Name: "a", Digest: d1, IsExecutable: false, HardlinkGroup: "1"},
+			{Name: "b", Digest: d1, IsExecutable: true, HardlinkGroup: "1"},
+		}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := tc.tree.Validate(); err == nil || !strings.Contains(err.Error(), "hardlink group") {
+				t.Errorf("Validate() = %v, want hardlink group error", err)
+			}
+		})
+	}
+}

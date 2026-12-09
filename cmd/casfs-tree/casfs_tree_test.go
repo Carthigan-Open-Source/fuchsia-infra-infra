@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -570,5 +571,65 @@ func TestSkippedSummary(t *testing.T) {
 	}
 	if got := skippedSummary(skipped); !strings.HasPrefix(got, "6 binary files") || strings.Contains(got, ", f") || !strings.HasSuffix(got, "e, ...; see -json-output for all") {
 		t.Errorf("skippedSummary(6 files) = %q", got)
+	}
+}
+
+func TestPushInspectMaterializeHardlinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs Linux hardlinks and mknod")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	url := "file://" + filepath.Join(t.TempDir(), "tree.pb.zst")
+
+	src := t.TempDir()
+	binPath := filepath.Join(src, "exe.unstripped", "foo")
+	bidPath := filepath.Join(src, ".build-id", "aa", "1111.debug")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(bidPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte("\x7fELFbinary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(binPath, bidPath); err != nil {
+		t.Fatal(err)
+	}
+
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-rbe-instance", "projects/p/instances/i", "-url", url}, connFlags...)...)
+
+	inspected := runCLI(t, nil, "inspect", "-url", url)
+	if !strings.Contains(inspected, `"hardlink_group"`) {
+		t.Fatalf("inspect output missing hardlink_group:\n%s", inspected)
+	}
+
+	dest := filepath.Join(t.TempDir(), "out")
+	var xattrCount int
+	var mu sync.Mutex
+	setXattr := func(path, attr string, data []byte) error {
+		mu.Lock()
+		xattrCount++
+		mu.Unlock()
+		return nil
+	}
+	runCLI(t, setXattr, append([]string{"materialize", "-dir", dest, "-url", url}, connFlags...)...)
+
+	fi1, err := os.Lstat(filepath.Join(dest, ".build-id/aa/1111.debug"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi2, err := os.Lstat(filepath.Join(dest, "exe.unstripped/foo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st1, st2 := fi1.Sys().(*syscall.Stat_t), fi2.Sys().(*syscall.Stat_t)
+	if st1.Dev != st2.Dev || st1.Ino != st2.Ino || st1.Nlink != 2 || st2.Nlink != 2 {
+		t.Fatalf("materialized pair not hardlinked: (%d,%d,nl=%d) vs (%d,%d,nl=%d)", st1.Dev, st1.Ino, st1.Nlink, st2.Dev, st2.Ino, st2.Nlink)
+	}
+	if xattrCount != 1 {
+		t.Errorf("setXattr called %d times, want 1 (canonical stub only)", xattrCount)
 	}
 }

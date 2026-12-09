@@ -220,6 +220,27 @@ type leaf struct {
 	target       string // symlinks only
 }
 
+type hardlink struct {
+	target string
+	path   string
+}
+
+// makeHardlink links h.path to h.target, replacing any existing entry at h.path.
+// h.target must already exist at its final inode.
+func makeHardlink(h hardlink) error {
+	err := os.Link(h.target, h.path)
+	if errors.Is(err, os.ErrExist) {
+		if err := os.RemoveAll(h.path); err != nil {
+			return err
+		}
+		err = os.Link(h.target, h.path)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to hardlink %s -> %s: %w", h.path, h.target, err)
+	}
+	return nil
+}
+
 // makeStub creates l as an empty regular file with its final mode and binds its digest
 // with the casfs.ari_size xattr. An existing entry at l.path is replaced.
 func makeStub(l leaf, umask uint32, setXattr func(path, attr string, data []byte) error, mtime *time.Time) error {
@@ -312,8 +333,10 @@ func runChunked(ctx context.Context, workers, chunk, n int, fn func(i int) error
 
 // Materialize creates tree under destDir: files as empty casfs stubs carrying their
 // digest in the casfs.ari_size xattr (or, if selected by opts.DirectDownload, with
-// their contents), plus symlinks and directories. Entries already at those paths are
-// replaced; other entries in destDir are left alone.
+// their contents), plus symlinks and directories. Files that share a HardlinkGroup
+// share one inode: one is created as above and the others are hard links to it,
+// except that relocated files are never linked to files that aren't relocated.
+// Entries already at those paths are replaced; other entries in destDir are left alone.
 func Materialize(ctx context.Context, destDir string, tree *Tree, opts MaterializeOptions) error {
 	if err := tree.ValidateWithOptions(ValidateOptions{AllowExternalSymlinks: opts.AllowExternalSymlinks}); err != nil {
 		return err
@@ -337,6 +360,7 @@ func Materialize(ctx context.Context, destDir string, tree *Tree, opts Materiali
 	stubs := make([]leaf, 0, nFiles)
 	syms := make([]leaf, 0, nSyms)
 	var downloads []DownloadFile
+	var hardlinks []hardlink
 	relocations, err := opts.Relocations(tree)
 	if err != nil {
 		return err
@@ -349,6 +373,18 @@ func Materialize(ctx context.Context, destDir string, tree *Tree, opts Materiali
 			relocate[rel] = true
 		}
 	}
+	type hlKey struct {
+		group     string
+		relocated bool
+	}
+	type hlMember struct {
+		absPath    string
+		relPath    string
+		file       FileNode
+		isDownload bool
+	}
+	var hlOrder []hlKey
+	var hlGroups map[hlKey][]hlMember
 	var collect func(abs, rel string, depth int, d Directory)
 	collect = func(abs, rel string, depth int, d Directory) {
 		dirs = append(dirs, abs)
@@ -357,17 +393,33 @@ func Materialize(ctx context.Context, destDir string, tree *Tree, opts Materiali
 		}
 		levels[depth] = append(levels[depth], abs)
 		for _, f := range d.Files {
-			if opts.DirectDownload != nil || relocate != nil {
-				fileRel := joinRel(rel, f.Name)
-				if relocate[fileRel] {
-					relocated = append(relocated, filepath.Join(abs, f.Name))
-				}
-				if relocate[fileRel] || (opts.DirectDownload != nil && opts.DirectDownload(fileRel, f)) {
-					downloads = append(downloads, DownloadFile{RelPath: fileRel, Digest: f.Digest, IsExecutable: f.IsExecutable})
-					continue
-				}
+			absPath := filepath.Join(abs, f.Name)
+			var fileRel string
+			var isReloc, isDownload bool
+			if opts.DirectDownload != nil || relocate != nil || f.HardlinkGroup != "" {
+				fileRel = joinRel(rel, f.Name)
+				isReloc = relocate != nil && relocate[fileRel]
+				isDownload = isReloc || (opts.DirectDownload != nil && opts.DirectDownload(fileRel, f))
 			}
-			stubs = append(stubs, leaf{path: filepath.Join(abs, f.Name), digest: f.Digest, isExecutable: f.IsExecutable})
+			if f.HardlinkGroup != "" {
+				if hlGroups == nil {
+					hlGroups = map[hlKey][]hlMember{}
+				}
+				k := hlKey{group: f.HardlinkGroup, relocated: isReloc}
+				if _, exists := hlGroups[k]; !exists {
+					hlOrder = append(hlOrder, k)
+				}
+				hlGroups[k] = append(hlGroups[k], hlMember{absPath: absPath, relPath: fileRel, file: f, isDownload: isDownload})
+				continue
+			}
+			if isReloc {
+				relocated = append(relocated, absPath)
+			}
+			if isDownload {
+				downloads = append(downloads, DownloadFile{RelPath: fileRel, Digest: f.Digest, IsExecutable: f.IsExecutable})
+				continue
+			}
+			stubs = append(stubs, leaf{path: absPath, digest: f.Digest, isExecutable: f.IsExecutable})
 		}
 		for _, s := range d.Symlinks {
 			syms = append(syms, leaf{path: filepath.Join(abs, s.Name), target: relocateTarget(s.Target, relocations)})
@@ -377,6 +429,30 @@ func Materialize(ctx context.Context, destDir string, tree *Tree, opts Materiali
 		}
 	}
 	collect(destDir, "", 0, tree.Root)
+	for _, k := range hlOrder {
+		members := hlGroups[k]
+		canonIdx := 0
+		for i, m := range members {
+			if m.isDownload {
+				canonIdx = i
+				break
+			}
+		}
+		canon := members[canonIdx]
+		if k.relocated {
+			relocated = append(relocated, canon.absPath)
+		}
+		if canon.isDownload {
+			downloads = append(downloads, DownloadFile{RelPath: canon.relPath, Digest: canon.file.Digest, IsExecutable: canon.file.IsExecutable})
+		} else {
+			stubs = append(stubs, leaf{path: canon.absPath, digest: canon.file.Digest, isExecutable: canon.file.IsExecutable})
+		}
+		for i, m := range members {
+			if i != canonIdx {
+				hardlinks = append(hardlinks, hardlink{target: canon.absPath, path: m.absPath})
+			}
+		}
+	}
 	if len(downloads) > 0 && opts.Download == nil {
 		return errors.New("MaterializeOptions.Download is required when DirectDownload selects files")
 	}
@@ -432,6 +508,13 @@ func Materialize(ctx context.Context, destDir string, tree *Tree, opts Materiali
 		})
 	}
 	if err := g.Wait(); err != nil {
+		return err
+	}
+
+	// Every canonical hardlink target is now at its final inode (stubbed, or
+	// downloaded and relocated), so link the other members of each group to it.
+	// Linking doesn't change the target's mtime, and directories are clamped below.
+	if err := runChunked(ctx, workers, leafChunk, len(hardlinks), func(i int) error { return makeHardlink(hardlinks[i]) }); err != nil {
 		return err
 	}
 	if opts.ClampMtime == nil {

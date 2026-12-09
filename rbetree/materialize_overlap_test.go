@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -228,5 +229,73 @@ func TestFetchAndMaterializeManifestOverlapAndCleanup(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(filepath.Join(destFallback, "link.o")); !os.IsNotExist(statErr) {
 		t.Fatalf("stale entry from evicted URL survived fallback: %v", statErr)
+	}
+}
+
+func TestFetchAndMaterializeManifestHardlinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod and hard links")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	bodyBin, bodyNinja := []byte("\x7fELFbinary"), []byte("rule r\n")
+	dgBin, dgNinja := DigestBytes(bodyBin), DigestBytes(bodyNinja)
+	tree := &Tree{Root: Directory{
+		Directories: []Directory{
+			{Name: ".build-id", Directories: []Directory{{Name: "aa", Files: []FileNode{
+				{Name: "1111.debug", Digest: dgBin, IsExecutable: true, HardlinkGroup: "1"},
+			}}}},
+			{Name: "eager", Files: []FileNode{
+				{Name: "a.ninja", Digest: dgNinja, HardlinkGroup: "2"},
+				{Name: "b.copy", Digest: dgNinja, HardlinkGroup: "2"},
+			}},
+			{Name: "exe.unstripped", Files: []FileNode{
+				{Name: "foo", Digest: dgBin, IsExecutable: true, HardlinkGroup: "1"},
+			}},
+		},
+	}}
+	raw, err := MarshalManifest(Manifest{RBEInstance: "inst", Tree: tree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := OpenIndex(IndexOptions{})
+	defer idx.Close()
+	url := "file://" + filepath.Join(t.TempDir(), "m.pb.zst")
+	if _, err := idx.Write(ctx, url, raw); err != nil {
+		t.Fatal(err)
+	}
+	opts := MaterializeOptions{
+		DirectDownload: func(rel string, _ FileNode) bool { return strings.HasSuffix(rel, ".ninja") },
+		SetXattr:       func(string, string, []byte) error { return nil },
+	}
+
+	// Healthy CAS: Materialize overlaps MissingBlobs and links each group.
+	healthy := &overlapCAS{blobs: map[Digest][]byte{dgBin: bodyBin, dgNinja: bodyNinja}}
+	dest := filepath.Join(t.TempDir(), "out")
+	if _, _, _, err := FetchAndMaterializeManifest(ctx, func(context.Context, string) (CASClient, error) { return healthy, nil }, idx, []string{url}, dest, opts); err != nil {
+		t.Fatalf("FetchAndMaterializeManifest: %v", err)
+	}
+	for _, pair := range [][2]string{{".build-id/aa/1111.debug", "exe.unstripped/foo"}, {"eager/a.ninja", "eager/b.copy"}} {
+		fi1, err1 := os.Lstat(filepath.Join(dest, pair[0]))
+		fi2, err2 := os.Lstat(filepath.Join(dest, pair[1]))
+		if err1 != nil || err2 != nil {
+			t.Fatalf("Lstat %v: %v, %v", pair, err1, err2)
+		}
+		if !os.SameFile(fi1, fi2) || fi1.Sys().(*syscall.Stat_t).Nlink != 2 {
+			t.Errorf("%s and %s are not one inode with 2 links", pair[0], pair[1])
+		}
+	}
+
+	// Evicted blob: the canceled Materialize, links included, is rolled back.
+	evicted := &overlapCAS{blobs: map[Digest][]byte{dgNinja: bodyNinja}, missing: map[Digest]bool{dgBin: true}}
+	destEvicted := filepath.Join(t.TempDir(), "evicted")
+	_, _, _, err = FetchAndMaterializeManifest(ctx, func(context.Context, string) (CASClient, error) { return evicted, nil }, idx, []string{url}, destEvicted, opts)
+	if !errors.Is(err, ErrNoUsableTree) {
+		t.Fatalf("evicted: got err=%v, want ErrNoUsableTree", err)
+	}
+	if _, statErr := os.Lstat(destEvicted); !os.IsNotExist(statErr) {
+		t.Fatalf("evicted destDir still exists: %v", statErr)
 	}
 }

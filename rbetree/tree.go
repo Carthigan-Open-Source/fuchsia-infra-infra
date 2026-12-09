@@ -38,6 +38,11 @@ const (
 	// build/rbe/remote_action.py ("<sha256>/<size_bytes>") and read by reproxy.
 	ReproxySHA256Xattr = "user.fuchsia.rbe.digests.sha256"
 
+	// HardlinkGroupProperty is the REAPI FileNode NodeProperty name identifying
+	// regular files that shared an inode on the producer. Only groups with at
+	// least two links inside the tree carry it.
+	HardlinkGroupProperty = "hardlink_group"
+
 	maxSymlinkHops = 40
 )
 
@@ -104,9 +109,10 @@ func DigestFile(filePath string) (Digest, error) {
 
 // FileNode represents a regular file inside a Directory.
 type FileNode struct {
-	Name         string `json:"name"`
-	Digest       Digest `json:"digest"`
-	IsExecutable bool   `json:"is_executable,omitempty"`
+	Name          string `json:"name"`
+	Digest        Digest `json:"digest"`
+	IsExecutable  bool   `json:"is_executable,omitempty"`
+	HardlinkGroup string `json:"hardlink_group,omitempty"`
 }
 
 // SymlinkNode represents a symbolic link inside a Directory.
@@ -185,6 +191,11 @@ func (t *Tree) ValidateWithOptions(opts ValidateOptions) error {
 	entries := map[string]bool{"": true} // files and directories, for confinement
 	var order []string
 	var files map[string]bool // regular files, to check Relocation.Files
+	type hlSpec struct {
+		digest Digest
+		exec   bool
+	}
+	var hlGroups map[string]hlSpec
 	if r := t.Relocation; r != nil {
 		for name, value := range r.Vars {
 			if err := ValidateRelocationVar(name, value); err != nil {
@@ -212,6 +223,19 @@ func (t *Tree) ValidateWithOptions(opts ValidateOptions) error {
 			}
 			if err := f.Digest.Validate(); err != nil {
 				return fmt.Errorf("invalid file digest for %q: %w", joinRel(rel, f.Name), err)
+			}
+			if f.HardlinkGroup != "" {
+				if hlGroups == nil {
+					hlGroups = map[string]hlSpec{}
+				}
+				spec := hlSpec{digest: f.Digest, exec: f.IsExecutable}
+				if prev, ok := hlGroups[f.HardlinkGroup]; ok {
+					if prev != spec {
+						return fmt.Errorf("hardlink group %q has mismatched digest or mode at %q", f.HardlinkGroup, joinRel(rel, f.Name))
+					}
+				} else {
+					hlGroups[f.HardlinkGroup] = spec
+				}
 			}
 			if !opts.AllowExternalSymlinks {
 				entries[joinRel(rel, f.Name)] = true
@@ -691,14 +715,18 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 						n.children = append(n.children, child)
 						subDirs = append(subDirs, child)
 					case mode.IsRegular():
+						// Track (dev, ino) for every multiply linked file, stub or not:
+						// local files reuse it to hash each inode once, and both kinds
+						// use it to record hardlink groups.
+						key, linked := hardlinkKey(info)
 						d, ok := readStubDigest(fullPath, info.Size(), opts.TrustReproxyXattr, getXattr)
 						if ok {
 							n.files = append(n.files, fileWork{
 								name: name, fullPath: fullPath, rel: entryRel,
 								isExec: mode&0o111 != 0, isStub: true, digest: d,
+								inoKey: key, linked: linked,
 							})
 						} else {
-							key, linked := hardlinkKey(info)
 							n.files = append(n.files, fileWork{
 								name: name, fullPath: fullPath, rel: entryRel, size: info.Size(),
 								isExec: mode&0o111 != 0, inoKey: key, linked: linked,
@@ -727,13 +755,18 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 	}
 
 	// Phase 2: deduplicate hardlinks and hash/scan unique local files in parallel,
-	// scheduling largest files first to avoid single-file tail stragglers.
+	// scheduling largest files first to avoid single-file tail stragglers. Also
+	// count the links to each inode that fall inside the tree.
 	byInode := map[inodeKey]*hashTask{}
+	linksInTree := map[inodeKey]int{}
 	var tasks []*hashTask
 	var collect func(n *dirNode)
 	collect = func(n *dirNode) {
 		for i := range n.files {
 			fw := &n.files[i]
+			if fw.linked {
+				linksInTree[fw.inoKey]++
+			}
 			if fw.isStub {
 				continue
 			}
@@ -806,8 +839,11 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 	}
 
 	// Phase 3: assemble the deterministic Tree and maps in exact os.ReadDir order.
+	// Inodes with at least two links inside the tree get a hardlink group ID,
+	// numbered in that order; links outside rootDir or excluded don't count.
 	res := &BuildResult{LocalFiles: map[Digest]string{}, VirtualStubs: map[Digest]string{}}
 	var relocFiles []string
+	groupIDs := map[inodeKey]string{}
 	var assemble func(n *dirNode) Directory
 	assemble = func(n *dirNode) Directory {
 		dir := Directory{
@@ -843,7 +879,14 @@ func BuildTree(rootDir string, opts BuildOptions) (*BuildResult, error) {
 				if _, dup := seenAt[d]; !dup {
 					seenAt[d] = fw.fullPath
 				}
-				dir.Files = append(dir.Files, FileNode{Name: fw.name, Digest: d, IsExecutable: fw.isExec})
+				var group string
+				if fw.linked && linksInTree[fw.inoKey] >= 2 {
+					if group = groupIDs[fw.inoKey]; group == "" {
+						group = strconv.Itoa(len(groupIDs) + 1)
+						groupIDs[fw.inoKey] = group
+					}
+				}
+				dir.Files = append(dir.Files, FileNode{Name: fw.name, Digest: d, IsExecutable: fw.isExec, HardlinkGroup: group})
 			} else {
 				dir.Directories = append(dir.Directories, assemble(n.children[ci]))
 				ci++

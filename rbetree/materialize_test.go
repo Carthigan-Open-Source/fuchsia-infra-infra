@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -405,5 +406,280 @@ func TestRelocateFileKeepsMode(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("dir has %d entries, want 1 (temporary file left behind)", len(entries))
+	}
+}
+
+func statInode(t *testing.T, p string) (dev, ino uint64, nlink uint64) {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatalf("Lstat(%s): %v", p, err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("no Stat_t for %s", p)
+	}
+	return uint64(st.Dev), uint64(st.Ino), uint64(st.Nlink)
+}
+
+func TestMaterializeHardlinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs Linux hardlink stat and mknod")
+	}
+	// Build a producer tree with:
+	//  - 40 ELF + .build-id hardlinked pairs (including binary files containing producer path -> skipped by relocation)
+	//  - 1 3-way hardlinked stub group
+	//  - 1 hardlinked pair of relocatable text files (both relocated -> linked, single download)
+	//  - 1 hardlinked pair of text files where one link is excluded by -relocatable-exclude (must split cleanly)
+	//  - 1 hardlinked pair where only one link matches DirectDownload (canonical downloads once, sibling hardlinks)
+	prodRoot := t.TempDir()
+	src := filepath.Join(prodRoot, "out")
+	relocVars := map[string]string{"FUCHSIA_DIR": prodRoot}
+
+	for i := range 40 {
+		// Include a real ELF header NUL byte so BuildTree's binary sniffer treats
+		// these as non-relocatable binaries even though they embed prodRoot.
+		body := fmt.Appendf(nil, "\x7fELF\x02\x01\x01\x00-%02d-%s/src/main.cc", i, prodRoot)
+		bin := writeFile(t, src, fmt.Sprintf("exe.unstripped/bin_%02d", i), body, 0o755)
+		bidDir := filepath.Join(src, fmt.Sprintf(".build-id/%02x", i))
+		if err := os.MkdirAll(bidDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(bin, filepath.Join(bidDir, fmt.Sprintf("id%02d.debug", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tri := writeFile(t, src, "tri/a", []byte("\x7fELFtri"), 0o644)
+	if err := os.Link(tri, filepath.Join(src, "tri/b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(tri, filepath.Join(src, "tri/c")); err != nil {
+		t.Fatal(err)
+	}
+	rt := writeFile(t, src, "reloc/a.txt", fmt.Appendf(nil, "root=%s/fuchsia\n", prodRoot), 0o644)
+	if err := os.Link(rt, filepath.Join(src, "reloc/b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	mx := writeFile(t, src, "mixed/keep.map", fmt.Appendf(nil, "path=%s/orig\n", prodRoot), 0o644)
+	if err := os.Link(mx, filepath.Join(src, "mixed/rewrite.txt")); err != nil {
+		t.Fatal(err)
+	}
+	dd := writeFile(t, src, "eager/a.ninja", []byte("rule r\n"), 0o644)
+	if err := os.Link(dd, filepath.Join(src, "eager/b.copy")); err != nil {
+		t.Fatal(err)
+	}
+
+	built, err := BuildTree(src, BuildOptions{
+		RelocationVars:      relocVars,
+		RelocatableExcludes: []string{"*.map"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := MarshalManifest(Manifest{RBEInstance: "i", Tree: built.Tree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := UnmarshalManifest(raw, ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blobs := map[Digest][]byte{}
+	for d, p := range built.LocalFiles {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blobs[d] = b
+	}
+
+	consRoot := t.TempDir()
+	dest := filepath.Join(consRoot, "out")
+	// Pre-populate a stale file at a secondary hardlink path to verify replacement.
+	writeFile(t, dest, "exe.unstripped/bin_00", []byte("stale"), 0o644)
+
+	setXattr, gotARI := recordXattrs(dest)
+	var downloaded []string
+	clampTime := time.Date(2026, 12, 7, 1, 2, 3, 456000000, time.UTC)
+	err = Materialize(context.Background(), dest, manifest.Tree, MaterializeOptions{
+		Workers:    16,
+		ClampMtime: &clampTime,
+		SetXattr:   setXattr,
+		Relocate:   map[string]string{"FUCHSIA_DIR": consRoot},
+		DirectDownload: func(rel string, _ FileNode) bool {
+			return strings.HasSuffix(rel, ".ninja")
+		},
+		Download: func(_ context.Context, destDir string, files []DownloadFile) error {
+			for _, f := range files {
+				downloaded = append(downloaded, f.RelPath)
+				mode := os.FileMode(0o644)
+				if f.IsExecutable {
+					mode = 0o755
+				}
+				if err := os.WriteFile(filepath.Join(destDir, filepath.FromSlash(f.RelPath)), blobs[f.Digest], mode); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Materialize: %v", err)
+	}
+
+	// 1. All 40 .build-id / exe.unstripped pairs share one stub inode (nlink==2), clamped mtime, single SetXattr.
+	for i := range 40 {
+		bidRel := fmt.Sprintf(".build-id/%02x/id%02d.debug", i, i)
+		binRel := fmt.Sprintf("exe.unstripped/bin_%02d", i)
+		d1, ino1, nl1 := statInode(t, filepath.Join(dest, bidRel))
+		d2, ino2, nl2 := statInode(t, filepath.Join(dest, binRel))
+		if d1 != d2 || ino1 != ino2 || nl1 != 2 || nl2 != 2 {
+			t.Fatalf("pair %d: (%d,%d,nlink=%d) vs (%d,%d,nlink=%d), want shared inode nlink=2", i, d1, ino1, nl1, d2, ino2, nl2)
+		}
+		if _, ok := gotARI[bidRel]; !ok {
+			t.Errorf("canonical %s missing SetXattr", bidRel)
+		}
+		if _, ok := gotARI[binRel]; ok {
+			t.Errorf("secondary %s should be hardlinked, not stubbed separately", binRel)
+		}
+		fi, _ := os.Lstat(filepath.Join(dest, binRel))
+		if fi.ModTime().UnixNano() != clampTime.UnixNano() {
+			t.Errorf("mtime(%s) = %v, want %v", binRel, fi.ModTime(), clampTime)
+		}
+	}
+
+	// 2. 3-way stub group has nlink == 3 and shared inode.
+	dA, inoA, nlA := statInode(t, filepath.Join(dest, "tri/a"))
+	for _, name := range []string{"tri/b", "tri/c"} {
+		dX, inoX, nlX := statInode(t, filepath.Join(dest, name))
+		if dX != dA || inoX != inoA || nlA != 3 || nlX != 3 {
+			t.Errorf("%s: (%d,%d,nlink=%d) vs tri/a (%d,%d,nlink=%d)", name, dX, inoX, nlX, dA, inoA, nlA)
+		}
+	}
+
+	// 3. Relocated hardlink pair: downloaded once, both relocated, shared inode nlink==2.
+	dR1, inoR1, nlR1 := statInode(t, filepath.Join(dest, "reloc/a.txt"))
+	dR2, inoR2, nlR2 := statInode(t, filepath.Join(dest, "reloc/b.txt"))
+	if dR1 != dR2 || inoR1 != inoR2 || nlR1 != 2 || nlR2 != 2 {
+		t.Errorf("reloc pair not hardlinked: (%d,%d,%d) vs (%d,%d,%d)", dR1, inoR1, nlR1, dR2, inoR2, nlR2)
+	}
+	wantReloc := fmt.Sprintf("root=%s/fuchsia\n", consRoot)
+	for _, p := range []string{"reloc/a.txt", "reloc/b.txt"} {
+		if b, _ := os.ReadFile(filepath.Join(dest, p)); string(b) != wantReloc {
+			t.Errorf("%s = %q, want %q", p, b, wantReloc)
+		}
+	}
+
+	// 4. Mixed relocation (one .map excluded from relocation): must NOT share inode; rewrite.txt relocated, keep.map stubbed.
+	_, inoM1, nlM1 := statInode(t, filepath.Join(dest, "mixed/keep.map"))
+	_, inoM2, nlM2 := statInode(t, filepath.Join(dest, "mixed/rewrite.txt"))
+	if inoM1 == inoM2 || nlM1 != 1 || nlM2 != 1 {
+		t.Errorf("mixed relocation shared inode: keep.map (ino=%d,nl=%d) vs rewrite.txt (ino=%d,nl=%d)", inoM1, nlM1, inoM2, nlM2)
+	}
+	if _, ok := gotARI["mixed/keep.map"]; !ok {
+		t.Error("mixed/keep.map should remain a stub")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "mixed/rewrite.txt")); string(b) != fmt.Sprintf("path=%s/orig\n", consRoot) {
+		t.Errorf("mixed/rewrite.txt = %q", b)
+	}
+
+	// 5. DirectDownload on one member downloads canonical once and links sibling (nlink==2).
+	dE1, inoE1, nlE1 := statInode(t, filepath.Join(dest, "eager/a.ninja"))
+	dE2, inoE2, nlE2 := statInode(t, filepath.Join(dest, "eager/b.copy"))
+	if dE1 != dE2 || inoE1 != inoE2 || nlE1 != 2 || nlE2 != 2 {
+		t.Errorf("eager pair not hardlinked: (%d,%d,%d) vs (%d,%d,%d)", dE1, inoE1, nlE1, dE2, inoE2, nlE2)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "eager/b.copy")); string(b) != "rule r\n" {
+		t.Errorf("eager/b.copy = %q, want downloaded content", b)
+	}
+	// Verify Download received exactly 3 files: reloc/a.txt (once), mixed/rewrite.txt, eager/a.ninja (once).
+	if len(downloaded) != 3 {
+		t.Errorf("Download called with %v (len %d), want 3 canonical files", downloaded, len(downloaded))
+	}
+
+	// 6. Simulate prune_unreferenced_build_id_files (unlink S_ISREG with st_nlink == 1 in .build-id/*/*).
+	pruneBuildID := func(buildIDDir string) int {
+		pruned := 0
+		buckets, err := os.ReadDir(buildIDDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range buckets {
+			if !b.IsDir() {
+				continue
+			}
+			entries, err := os.ReadDir(filepath.Join(buildIDDir, b.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				p := filepath.Join(buildIDDir, b.Name(), e.Name())
+				fi, err := os.Lstat(p)
+				if err != nil || !fi.Mode().IsRegular() {
+					continue
+				}
+				if st := fi.Sys().(*syscall.Stat_t); st.Nlink == 1 {
+					if err := os.Remove(p); err != nil {
+						t.Fatal(err)
+					}
+					pruned++
+				}
+			}
+		}
+		return pruned
+	}
+	// Before any rebuild: 0 of 40 .build-id entries pruned.
+	if n := pruneBuildID(filepath.Join(dest, ".build-id")); n != 0 {
+		t.Errorf("prune before rebuild deleted %d/40 live .build-id entries, want 0", n)
+	}
+	// Simulate rebuilding bin_00 (unlink + replace): only id00.debug drops to nlink==1 and is pruned.
+	if err := os.Remove(filepath.Join(dest, "exe.unstripped/bin_00")); err != nil {
+		t.Fatal(err)
+	}
+	if n := pruneBuildID(filepath.Join(dest, ".build-id")); n != 1 {
+		t.Errorf("prune after rebuilding 1 binary deleted %d entries, want 1", n)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, ".build-id/00/id00.debug")); !os.IsNotExist(err) {
+		t.Errorf("stale id00.debug survived prune: err=%v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, ".build-id/01/id01.debug")); err != nil {
+		t.Errorf("unchanged id01.debug missing after prune: err=%v", err)
+	}
+
+	// Baseline contrast: without HardlinkGroup, the exact same prune deletes 40/40 (100%) immediately.
+	var strip func(d *Directory)
+	strip = func(d *Directory) {
+		for i := range d.Files {
+			d.Files[i].HardlinkGroup = ""
+		}
+		for i := range d.Directories {
+			strip(&d.Directories[i])
+		}
+	}
+	stripped, err := UnmarshalManifest(raw, ValidateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip(&stripped.Tree.Root)
+	destOld := filepath.Join(t.TempDir(), "out")
+	setXattrOld, _ := recordXattrs(destOld)
+	if err := Materialize(context.Background(), destOld, stripped.Tree, MaterializeOptions{
+		Workers: 16, SetXattr: setXattrOld,
+		Relocate: map[string]string{"FUCHSIA_DIR": consRoot},
+		Download: func(_ context.Context, destDir string, files []DownloadFile) error {
+			for _, f := range files {
+				if err := os.WriteFile(filepath.Join(destDir, filepath.FromSlash(f.RelPath)), blobs[f.Digest], 0o644); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := pruneBuildID(filepath.Join(destOld, ".build-id")); n != 40 {
+		t.Errorf("unpatched prune deleted %d/40 entries, want 40", n)
 	}
 }

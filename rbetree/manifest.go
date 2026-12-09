@@ -136,7 +136,13 @@ func treeProto(t *Tree) (*repb.Tree, Digest, error) {
 	convert = func(d Directory) (*repb.Directory, Digest, error) {
 		pd := &repb.Directory{}
 		for _, f := range d.Files {
-			pd.Files = append(pd.Files, &repb.FileNode{Name: f.Name, Digest: reDigest(f.Digest), IsExecutable: f.IsExecutable})
+			fn := &repb.FileNode{Name: f.Name, Digest: reDigest(f.Digest), IsExecutable: f.IsExecutable}
+			if f.HardlinkGroup != "" {
+				fn.NodeProperties = &repb.NodeProperties{
+					Properties: []*repb.NodeProperty{{Name: HardlinkGroupProperty, Value: f.HardlinkGroup}},
+				}
+			}
+			pd.Files = append(pd.Files, fn)
 		}
 		for _, s := range d.Symlinks {
 			pd.Symlinks = append(pd.Symlinks, &repb.SymlinkNode{Name: s.Name, Target: s.Target})
@@ -207,7 +213,19 @@ func directoryFromProto(t *repb.Tree) (Directory, error) {
 			if err != nil {
 				return Directory{}, fmt.Errorf("file %q: %w", f.GetName(), err)
 			}
-			d.Files = append(d.Files, FileNode{Name: f.GetName(), Digest: digest, IsExecutable: f.GetIsExecutable()})
+			var hlGroup string
+			for _, prop := range f.GetNodeProperties().GetProperties() {
+				if prop.GetName() == HardlinkGroupProperty {
+					if prop.GetValue() == "" {
+						return Directory{}, fmt.Errorf("file %q: empty %s property", f.GetName(), HardlinkGroupProperty)
+					}
+					if hlGroup != "" && hlGroup != prop.GetValue() {
+						return Directory{}, fmt.Errorf("file %q: conflicting %s properties %q and %q", f.GetName(), HardlinkGroupProperty, hlGroup, prop.GetValue())
+					}
+					hlGroup = prop.GetValue()
+				}
+			}
+			d.Files = append(d.Files, FileNode{Name: f.GetName(), Digest: digest, IsExecutable: f.GetIsExecutable(), HardlinkGroup: hlGroup})
 		}
 		for _, s := range pd.GetSymlinks() {
 			d.Symlinks = append(d.Symlinks, SymlinkNode{Name: s.GetName(), Target: s.GetTarget()})

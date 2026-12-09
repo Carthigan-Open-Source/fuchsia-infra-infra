@@ -42,7 +42,9 @@ matter, such as linker map files, without a warning.
 
 `casfs-tree materialize -url <url> -dir <dest>` reads the manifest at `-url`
 and recreates the tree under `<dest>` as `casfs` stubs and symlinks, with
-blobs from the RBE instance that the manifest records. Files matching a
+blobs from the RBE instance that the manifest records, preserving hardlink
+groups recorded by `push` (so hardlinked `.build-id` debug symbols keep
+`st_nlink >= 2` without hydrating stubs). Files matching a
 repeatable `-eager` pattern are downloaded instead, and `-clamp-mtime` sets
 one mtime on everything created. On a disk that isn't `casfs`, `-eager '*'`
 downloads everything.

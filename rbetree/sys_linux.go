@@ -79,7 +79,7 @@ type inodeKey struct {
 }
 
 // hardlinkKey returns the (dev, ino) key for fi when it has more than one hard link
-// (Nlink > 1), so BuildTree can reuse its digest without hashing the same inode twice.
+// (Nlink > 1), so BuildTree can hash each inode once and record hardlink groups.
 func hardlinkKey(fi os.FileInfo) (inodeKey, bool) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || st.Nlink <= 1 {
