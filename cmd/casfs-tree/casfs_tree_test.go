@@ -633,3 +633,129 @@ func TestPushInspectMaterializeHardlinks(t *testing.T) {
 		t.Errorf("setXattr called %d times, want 1 (canonical stub only)", xattrCount)
 	}
 }
+
+func TestMetadataRoundTrip(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	pushFlags := append([]string{"-rbe-instance", "projects/p/instances/i"}, connFlags...)
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "args.gn"), []byte("is_debug = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idx := t.TempDir()
+	staged := "file://" + idx + "/dev/out/b1/x64.pb.zst"
+	official := "file://" + idx + "/tbi/out/r1/x64.pb.zst"
+
+	wantMeta := map[string]any{
+		"schema_version": float64(1),
+		"args_gn":        "is_debug = false\n",
+		"fx_config": map[string]any{
+			"build-rbe-mode": "cloudtop",
+		},
+		"tags": []any{"x64", "eng"},
+	}
+	metaFile := filepath.Join(t.TempDir(), "meta.json")
+	metaBytes, err := json.Marshal(wantMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaFile, metaBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// push -metadata-file embeds metadata in the manifest and emits it in -json-output.
+	pushJSON := filepath.Join(t.TempDir(), "push.json")
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-url", staged, "-metadata-file", metaFile, "-json-output", pushJSON}, pushFlags...)...)
+	var pushed pushSummary
+	if raw, err := os.ReadFile(pushJSON); err != nil || json.Unmarshal(raw, &pushed) != nil {
+		t.Fatalf("reading push -json-output: %v", err)
+	}
+	if diff := cmp.Diff(wantMeta, pushed.Metadata); diff != "" {
+		t.Fatalf("push metadata diff (-want +got):\n%s", diff)
+	}
+
+	// inspect includes metadata; inspect -metadata-only prints just the JSON object.
+	if got := runCLI(t, nil, "inspect", "-url", staged); !strings.Contains(got, `"metadata"`) || !strings.Contains(got, `"cloudtop"`) {
+		t.Errorf("inspect output missing metadata:\n%s", got)
+	}
+	metaOnly := runCLI(t, nil, "inspect", "-url", staged, "-metadata-only")
+	var gotMeta map[string]any
+	if err := json.Unmarshal([]byte(metaOnly), &gotMeta); err != nil {
+		t.Fatalf("inspect -metadata-only invalid JSON (%v): %q", err, metaOnly)
+	}
+	if diff := cmp.Diff(wantMeta, gotMeta); diff != "" {
+		t.Fatalf("inspect -metadata-only diff (-want +got):\n%s", diff)
+	}
+
+	// promote preserves metadata and reports it in -json-output.
+	promoteJSON := filepath.Join(t.TempDir(), "promote.json")
+	runCLI(t, nil, "promote", "-from", staged, "-to", official, "-sha256", pushed.ManifestSHA256, "-json-output", promoteJSON)
+	var promoted promoteSummary
+	if raw, err := os.ReadFile(promoteJSON); err != nil || json.Unmarshal(raw, &promoted) != nil {
+		t.Fatalf("reading promote -json-output: %v", err)
+	}
+	if diff := cmp.Diff(wantMeta, promoted.Metadata); diff != "" {
+		t.Fatalf("promote metadata diff (-want +got):\n%s", diff)
+	}
+
+	// materialize reports metadata in -json-output.
+	matJSON := filepath.Join(t.TempDir(), "materialize.json")
+	dest := filepath.Join(t.TempDir(), "out")
+	runCLI(t, nil, append([]string{"materialize", "-dir", dest, "-url", official, "-eager", "*", "-json-output", matJSON}, connFlags...)...)
+	var materialized materializeSummary
+	if raw, err := os.ReadFile(matJSON); err != nil || json.Unmarshal(raw, &materialized) != nil {
+		t.Fatalf("reading materialize -json-output: %v", err)
+	}
+	if diff := cmp.Diff(wantMeta, materialized.Metadata); diff != "" {
+		t.Fatalf("materialize metadata diff (-want +got):\n%s", diff)
+	}
+
+	// Without -metadata-file (or with an empty object {}), metadata is omitted from
+	// summaries and inspect -metadata-only prints {}.
+	emptyMetaFile := filepath.Join(t.TempDir(), "empty.json")
+	if err := os.WriteFile(emptyMetaFile, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noMetaURL := "file://" + idx + "/dev/out/b2/nometa.pb.zst"
+	noMetaJSON := filepath.Join(t.TempDir(), "nometa_push.json")
+	runCLI(t, nil, append([]string{"push", "-dir", src, "-url", noMetaURL, "-metadata-file", emptyMetaFile, "-json-output", noMetaJSON}, pushFlags...)...)
+	if raw, err := os.ReadFile(noMetaJSON); err != nil || strings.Contains(string(raw), `"metadata"`) {
+		t.Errorf("empty metadata should be omitted from push -json-output: %q, %v", raw, err)
+	}
+	if got := runCLI(t, nil, "inspect", "-url", noMetaURL, "-metadata-only"); got != "{}" {
+		t.Errorf("inspect -metadata-only without metadata = %q, want {}", got)
+	}
+
+	// Invalid -metadata-file inputs fail fast before pushing.
+	badDir := t.TempDir()
+	badFiles := map[string][]byte{
+		"syntax.json":   []byte(`{"a":`),
+		"array.json":    []byte(`[1, 2, 3]`),
+		"null.json":     []byte(`null`),
+		"trailing.json": []byte(`{"a":1} {"b":2}`),
+		"oversize.json": []byte(`{"k":"` + strings.Repeat("x", rbetree.MaxMetadataBytes) + `"}`),
+	}
+	var badPaths []string
+	badPaths = append(badPaths, filepath.Join(badDir, "missing.json"))
+	for name, content := range badFiles {
+		p := filepath.Join(badDir, name)
+		if err := os.WriteFile(p, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		badPaths = append(badPaths, p)
+	}
+	for _, p := range badPaths {
+		var errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut = io.Discard, &errOut
+		args := append([]string{"push", "-dir", src, "-url", noMetaURL, "-metadata-file", p}, pushFlags...)
+		if rc := subcommands.Run(app, args); rc == 0 {
+			t.Errorf("push -metadata-file %s succeeded, want error", filepath.Base(p))
+		}
+	}
+}

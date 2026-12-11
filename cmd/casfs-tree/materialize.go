@@ -149,7 +149,12 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 	if err != nil {
 		return err
 	}
-	return done(m.Tree, materializeSummary{TreeDigest: treeDigest, URL: url, RBEInstance: m.RBEInstance})
+	return done(m.Tree, materializeSummary{
+		TreeDigest:  treeDigest,
+		URL:         url,
+		RBEInstance: m.RBEInstance,
+		Metadata:    m.Metadata,
+	})
 }
 
 // materializeSummary is what -json-output writes.
@@ -163,6 +168,7 @@ type materializeSummary struct {
 	FileBytes       int64             `json:"file_bytes"`
 	RelocationVars  map[string]string `json:"relocation_vars,omitempty"` // as the producer recorded them
 	RelocatedFiles  int               `json:"relocated_files"`
+	Metadata        map[string]any    `json:"metadata,omitempty"`
 	DurationSeconds float64           `json:"duration_seconds"`
 }
 

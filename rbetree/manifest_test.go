@@ -253,3 +253,83 @@ func TestManifestHardlinkGroupRoundTrip(t *testing.T) {
 		t.Error("UnmarshalManifest accepted conflicting hardlink_group properties")
 	}
 }
+
+func TestManifestMetadataRoundTrip(t *testing.T) {
+	t.Parallel()
+	meta := map[string]any{
+		"schema_version": float64(1),
+		"args_gn":        "is_debug = false\n",
+		"enabled":        true,
+		"optional":       nil,
+		"tags":           []any{"x64", "eng"},
+		"nested": map[string]any{
+			"k2": "v2",
+			"k1": "v1",
+		},
+	}
+	m := Manifest{RBEInstance: "projects/p/instances/i", Tree: testTree(), Metadata: meta}
+	raw, err := MarshalManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := MarshalManifest(m)
+	if err != nil || !bytes.Equal(raw, again) {
+		t.Fatalf("MarshalManifest with metadata is not deterministic (err %v)", err)
+	}
+	got, err := UnmarshalManifest(raw, ValidateOptions{AllowExternalSymlinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(m, got); diff != "" {
+		t.Fatalf("round-trip diff (-want +got):\n%s", diff)
+	}
+
+	// Changing metadata changes the manifest SHA-256 while leaving RootDigest unchanged.
+	m2 := Manifest{RBEInstance: m.RBEInstance, Tree: testTree(), Metadata: map[string]any{"schema_version": float64(2)}}
+	raw2, err := MarshalManifest(m2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if SHA256Hex(raw) == SHA256Hex(raw2) {
+		t.Error("different metadata produced identical manifest SHA-256")
+	}
+
+	// Empty map encodes identically to nil metadata (omitted from proto).
+	rawNil, err := MarshalManifest(Manifest{RBEInstance: "i", Tree: testTree()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawEmpty, err := MarshalManifest(Manifest{RBEInstance: "i", Tree: testTree(), Metadata: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rawNil, rawEmpty) {
+		t.Error("empty Metadata map did not encode identically to nil Metadata")
+	}
+	msg, err := DecodeManifestProto(rawEmpty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.GetMetadata() != nil {
+		t.Errorf("empty Metadata map populated proto Metadata: %v", msg.GetMetadata())
+	}
+
+	// Reject unsupported value types.
+	if _, err := MarshalManifest(Manifest{
+		RBEInstance: "i",
+		Tree:        testTree(),
+		Metadata:    map[string]any{"bad": make(chan int)},
+	}); err == nil || !strings.Contains(err.Error(), "invalid manifest metadata") {
+		t.Errorf("MarshalManifest(chan) err = %v, want invalid manifest metadata", err)
+	}
+
+	// Reject metadata exceeding MaxMetadataBytes.
+	oversize := strings.Repeat("a", MaxMetadataBytes+1)
+	if _, err := MarshalManifest(Manifest{
+		RBEInstance: "i",
+		Tree:        testTree(),
+		Metadata:    map[string]any{"blob": oversize},
+	}); err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+		t.Errorf("MarshalManifest(oversize) err = %v, want exceeds limit", err)
+	}
+}

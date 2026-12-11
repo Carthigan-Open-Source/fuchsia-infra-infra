@@ -17,6 +17,7 @@ import (
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/klauspost/compress/zstd"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.fuchsia.dev/infra/rbetree/rbetreepb"
 )
@@ -25,12 +26,17 @@ import (
 // manifest of a fuchsia.x64 out/ directory is a few MiB.
 const maxManifestBytes = 256 << 20
 
-// Manifest is what a manifest URL holds: a tree and the RBE instance whose CAS
-// holds the tree's files. Its encoding (MarshalManifest) is a zstd-compressed
-// rbetreepb.RBETree, which records the tree as a standard REAPI v2 Tree.
+// MaxMetadataBytes caps the encoded size of a manifest's metadata block (1 MiB).
+const MaxMetadataBytes = 1 << 20
+
+// Manifest is what a manifest URL holds: a tree, the RBE instance whose CAS
+// holds the tree's files, and optional producer-defined JSON metadata. Its
+// encoding (MarshalManifest) is a zstd-compressed rbetreepb.RBETree, which
+// records the tree as a standard REAPI v2 Tree.
 type Manifest struct {
 	RBEInstance string
 	Tree        *Tree
+	Metadata    map[string]any
 }
 
 var deterministic = proto.MarshalOptions{Deterministic: true}
@@ -52,6 +58,16 @@ func MarshalManifest(m Manifest) ([]byte, error) {
 	msg := &rbetreepb.RBETree{RbeInstance: m.RBEInstance, Tree: tree}
 	if r := m.Tree.Relocation; r != nil {
 		msg.Relocation = &rbetreepb.Relocation{Vars: r.Vars, Files: r.Files}
+	}
+	if len(m.Metadata) > 0 {
+		md, err := structpb.NewStruct(m.Metadata)
+		if err != nil {
+			return nil, fmt.Errorf("invalid manifest metadata: %w", err)
+		}
+		if size := proto.Size(md); size > MaxMetadataBytes {
+			return nil, fmt.Errorf("manifest metadata is %d bytes, exceeds limit of %d bytes", size, MaxMetadataBytes)
+		}
+		msg.Metadata = md
 	}
 	raw, err := deterministic.Marshal(msg)
 	if err != nil {
@@ -88,7 +104,11 @@ func UnmarshalManifest(data []byte, opts ValidateOptions) (Manifest, error) {
 	if err := t.ValidateWithOptions(opts); err != nil {
 		return Manifest{}, fmt.Errorf("invalid manifest: %w", err)
 	}
-	return Manifest{RBEInstance: msg.GetRbeInstance(), Tree: t}, nil
+	var metadata map[string]any
+	if md := msg.GetMetadata(); md != nil && len(md.GetFields()) > 0 {
+		metadata = md.AsMap()
+	}
+	return Manifest{RBEInstance: msg.GetRbeInstance(), Tree: t, Metadata: metadata}, nil
 }
 
 // DecodeManifestProto decompresses and parses an encoded manifest without

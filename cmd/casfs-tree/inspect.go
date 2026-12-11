@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -17,13 +18,15 @@ import (
 
 func cmdInspect() *subcommands.Command {
 	return &subcommands.Command{
-		UsageLine: "inspect -url <url>",
-		ShortDesc: "Print a manifest as JSON.",
-		LongDesc:  "Reads the manifest at -url and prints its RBETree message as protobuf JSON, for debugging.",
+		UsageLine: "inspect -url <url> [-metadata-only]",
+		ShortDesc: "Print a manifest (or just its metadata) as JSON.",
+		LongDesc: "Reads the manifest at -url and prints its RBETree message as protobuf JSON, for debugging. " +
+			"With -metadata-only, prints only the manifest's metadata JSON object ({} if absent), without the tree.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &inspectRun{}
 			c.initAuth()
 			c.Flags.StringVar(&c.url, "url", "", "Manifest URL: gs://<bucket>/<object> or file:///<path>.")
+			c.Flags.BoolVar(&c.metadataOnly, "metadata-only", false, "Print only the manifest's metadata JSON object ({} if absent), without the tree.")
 			return c
 		},
 	}
@@ -32,7 +35,8 @@ func cmdInspect() *subcommands.Command {
 type inspectRun struct {
 	commonFlags
 
-	url string
+	url          string
+	metadataOnly bool
 }
 
 func (c *inspectRun) Run(a subcommands.Application, args []string, _ subcommands.Env) int {
@@ -58,6 +62,18 @@ func (c *inspectRun) main(ctx context.Context, a subcommands.Application) error 
 	}
 	msg, err := rbetree.DecodeManifestProto(raw)
 	if err != nil {
+		return err
+	}
+	if c.metadataOnly {
+		meta := map[string]any{}
+		if md := msg.GetMetadata(); md != nil && len(md.GetFields()) > 0 {
+			meta = md.AsMap()
+		}
+		out, err := json.MarshalIndent(meta, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(a.GetOut(), string(out))
 		return err
 	}
 	out, err := protojson.MarshalOptions{Multiline: true}.Marshal(msg)

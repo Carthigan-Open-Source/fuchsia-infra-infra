@@ -291,6 +291,11 @@ type PushOptions struct {
 
 	// RBEInstance is the REAPI v2 instance of cas, which the manifest records.
 	RBEInstance string
+
+	// Metadata is optional producer-defined JSON metadata to embed in the
+	// manifest. Must be representable as a google.protobuf.Struct and at most
+	// MaxMetadataBytes when encoded.
+	Metadata map[string]any
 }
 
 // PushResult summarizes a Push.
@@ -320,6 +325,8 @@ type PushResult struct {
 	// relocated (see BuildResult.RelocationSkipped).
 	RelocationSkipped      []RelocationSkip `json:"relocation_skipped,omitempty"`
 	RelocationSkippedCount int              `json:"relocation_skipped_count,omitempty"`
+	// Metadata is the producer-defined JSON metadata embedded in the manifest, if any.
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // Push snapshots rootDir with BuildTree, uploads the missing file contents to RBE
@@ -329,7 +336,7 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := MarshalManifest(Manifest{RBEInstance: opts.RBEInstance, Tree: built.Tree})
+	manifest, err := MarshalManifest(Manifest{RBEInstance: opts.RBEInstance, Tree: built.Tree, Metadata: opts.Metadata})
 	if err != nil {
 		return nil, err
 	}
@@ -385,6 +392,9 @@ func Push(ctx context.Context, cas CASClient, rootDir string, opts PushOptions) 
 	if r := built.Tree.Relocation; r != nil {
 		res.RelocationVars, res.RelocationFiles = r.Vars, len(r.Files)
 		res.RelocationSkipped, res.RelocationSkippedCount = built.RelocationSkipped, len(built.RelocationSkipped)
+	}
+	if len(opts.Metadata) > 0 {
+		res.Metadata = opts.Metadata
 	}
 	return res, nil
 }

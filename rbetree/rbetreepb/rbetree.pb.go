@@ -14,6 +14,7 @@ import (
 	v2 "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -38,7 +39,11 @@ type RBETree struct {
 	// referenced by digest. Its blobs need not be in CAS.
 	Tree *v2.Tree `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
 	// Absolute paths of the producer that the tree embeds, if any.
-	Relocation    *Relocation `protobuf:"bytes,3,opt,name=relocation,proto3" json:"relocation,omitempty"`
+	Relocation *Relocation `protobuf:"bytes,3,opt,name=relocation,proto3" json:"relocation,omitempty"`
+	// Optional producer-defined JSON metadata carried verbatim by the manifest
+	// (for example, build configuration fingerprints). casfs-tree gives these
+	// fields no meaning; they are covered by the manifest's SHA-256.
+	Metadata      *structpb.Struct `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -90,6 +95,13 @@ func (x *RBETree) GetTree() *v2.Tree {
 func (x *RBETree) GetRelocation() *Relocation {
 	if x != nil {
 		return x.Relocation
+	}
+	return nil
+}
+
+func (x *RBETree) GetMetadata() *structpb.Struct {
+	if x != nil {
+		return x.Metadata
 	}
 	return nil
 }
@@ -157,13 +169,14 @@ var File_rbetree_proto protoreflect.FileDescriptor
 
 const file_rbetree_proto_rawDesc = "" +
 	"\n" +
-	"\rrbetree.proto\x12\arbetree\x1a6build/bazel/remote/execution/v2/remote_execution.proto\"\x9c\x01\n" +
+	"\rrbetree.proto\x12\arbetree\x1a6build/bazel/remote/execution/v2/remote_execution.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xd1\x01\n" +
 	"\aRBETree\x12!\n" +
 	"\frbe_instance\x18\x01 \x01(\tR\vrbeInstance\x129\n" +
 	"\x04tree\x18\x02 \x01(\v2%.build.bazel.remote.execution.v2.TreeR\x04tree\x123\n" +
 	"\n" +
 	"relocation\x18\x03 \x01(\v2\x13.rbetree.RelocationR\n" +
-	"relocation\"\x8e\x01\n" +
+	"relocation\x123\n" +
+	"\bmetadata\x18\x04 \x01(\v2\x17.google.protobuf.StructR\bmetadata\"\x8e\x01\n" +
 	"\n" +
 	"Relocation\x121\n" +
 	"\x04vars\x18\x01 \x03(\v2\x1d.rbetree.Relocation.VarsEntryR\x04vars\x12\x14\n" +
@@ -186,20 +199,22 @@ func file_rbetree_proto_rawDescGZIP() []byte {
 
 var file_rbetree_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_rbetree_proto_goTypes = []any{
-	(*RBETree)(nil),    // 0: rbetree.RBETree
-	(*Relocation)(nil), // 1: rbetree.Relocation
-	nil,                // 2: rbetree.Relocation.VarsEntry
-	(*v2.Tree)(nil),    // 3: build.bazel.remote.execution.v2.Tree
+	(*RBETree)(nil),         // 0: rbetree.RBETree
+	(*Relocation)(nil),      // 1: rbetree.Relocation
+	nil,                     // 2: rbetree.Relocation.VarsEntry
+	(*v2.Tree)(nil),         // 3: build.bazel.remote.execution.v2.Tree
+	(*structpb.Struct)(nil), // 4: google.protobuf.Struct
 }
 var file_rbetree_proto_depIdxs = []int32{
 	3, // 0: rbetree.RBETree.tree:type_name -> build.bazel.remote.execution.v2.Tree
 	1, // 1: rbetree.RBETree.relocation:type_name -> rbetree.Relocation
-	2, // 2: rbetree.Relocation.vars:type_name -> rbetree.Relocation.VarsEntry
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 2: rbetree.RBETree.metadata:type_name -> google.protobuf.Struct
+	2, // 3: rbetree.Relocation.vars:type_name -> rbetree.Relocation.VarsEntry
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_rbetree_proto_init() }

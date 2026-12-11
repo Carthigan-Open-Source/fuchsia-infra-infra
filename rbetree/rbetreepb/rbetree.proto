@@ -7,6 +7,7 @@ syntax = "proto3";
 package rbetree;
 
 import "build/bazel/remote/execution/v2/remote_execution.proto";
+import "google/protobuf/struct.proto";
 
 option go_package = "go.fuchsia.dev/infra/rbetree/rbetreepb";
 
@@ -24,6 +25,11 @@ message RBETree {
 
   // Absolute paths of the producer that the tree embeds, if any.
   Relocation relocation = 3;
+
+  // Optional producer-defined JSON metadata carried verbatim by the manifest
+  // (for example, build configuration fingerprints). casfs-tree gives these
+  // fields no meaning; they are covered by the manifest's SHA-256.
+  google.protobuf.Struct metadata = 4;
 }
 
 // Relocation lists where a tree embeds absolute paths of the host it was

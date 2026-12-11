@@ -5,9 +5,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -34,6 +37,7 @@ func cmdPush() *subcommands.Command {
 			c.Flags.BoolVar(&c.allowExternalSymlinks, "allow-external-symlinks", false, "Allow symlinks that resolve outside -dir.")
 			c.Flags.BoolVar(&c.trustReproxyXattr, "trust-reproxy-xattr", false, "Trust valid user.fuchsia.rbe.digests.sha256 xattrs matching file size instead of hashing file contents (clean builds with all RBE outputs downloaded only).")
 			c.Flags.StringVar(&c.jsonOutput, "json-output", "", "Optional file path to write a JSON push summary.")
+			c.Flags.StringVar(&c.metadataFile, "metadata-file", "", "Optional path to a JSON object file to embed as manifest metadata (at most 1 MiB).")
 			c.Flags.Var(&c.relocate, "relocate", "Path to record in the tree, under a name, with the files that contain it, "+
 				"so that materialize -relocate can replace it. Only text files are relocated; push warns about "+
 				"binary files that contain a path. Files whose digest comes from an xattr (such as RBE outputs) are "+
@@ -54,8 +58,11 @@ type pushRun struct {
 	allowExternalSymlinks bool
 	trustReproxyXattr     bool
 	jsonOutput            string
+	metadataFile          string
 	relocate              relocateFlag
 	relocatableExcludes   flagutil.RepeatedStringValue
+
+	metadata map[string]any
 }
 
 func (c *pushRun) Run(a subcommands.Application, args []string, _ subcommands.Env) int {
@@ -86,7 +93,42 @@ func (c *pushRun) parseArgs(args []string) error {
 	if len(c.relocatableExcludes) > 0 && len(c.relocate) == 0 {
 		return errors.New("-relocatable-exclude needs -relocate")
 	}
+	if c.metadataFile != "" {
+		var err error
+		c.metadata, err = readMetadataFile(c.metadataFile)
+		if err != nil {
+			return fmt.Errorf("invalid -metadata-file: %w", err)
+		}
+	}
 	return nil
+}
+
+func readMetadataFile(path string) (map[string]any, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, rbetree.MaxMetadataBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > rbetree.MaxMetadataBytes {
+		return nil, fmt.Errorf("file exceeds limit of %d bytes", rbetree.MaxMetadataBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var val any
+	if err := dec.Decode(&val); err != nil {
+		return nil, err
+	}
+	obj, ok := val.(map[string]any)
+	if !ok {
+		return nil, errors.New("expected a JSON object")
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, errors.New("unexpected trailing data after JSON object")
+	}
+	return obj, nil
 }
 
 func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
@@ -106,6 +148,7 @@ func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
 			RelocatableExcludes:   c.relocatableExcludes,
 		},
 		RBEInstance: c.rbeInstance,
+		Metadata:    c.metadata,
 	})
 	if err != nil {
 		return err

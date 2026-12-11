@@ -92,6 +92,7 @@ func (c *promoteRun) main(ctx context.Context, a subcommands.Application) error 
 		if err := writeJSON(c.jsonOutput, promoteSummary{
 			From: c.from, To: c.to, SHA256: c.sha256, Bytes: len(raw),
 			RBEInstance: m.RBEInstance, TreeDigest: treeDigest, Created: created,
+			Metadata: m.Metadata,
 		}); err != nil {
 			return err
 		}
@@ -112,4 +113,5 @@ type promoteSummary struct {
 	RBEInstance string         `json:"rbe_instance"`
 	TreeDigest  rbetree.Digest `json:"tree_digest"`
 	Created     bool           `json:"created"` // false if -to already held the manifest
+	Metadata    map[string]any `json:"metadata,omitempty"`
 }

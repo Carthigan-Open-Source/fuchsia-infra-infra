@@ -18,7 +18,10 @@ Design: [Pre-warmed out/ for ABFS workspaces with RBETree](https://docs.google.c
 directory, uploads the files not already in that instance's CAS, writes a
 manifest of the tree to `-url` (repeatable: the same manifest goes to every
 URL), and prints the digest of the tree's root directory (`<sha256>/<size>`).
-`-exclude` (repeatable) omits paths; `-trust-reproxy-xattr`
+`-exclude` (repeatable) omits paths; `-metadata-file` embeds an arbitrary JSON
+object (at most 1 MiB) verbatim as manifest metadata, covered by the manifest's
+SHA-256 and returned in `push`, `promote`, and `materialize` `-json-output` as
+`metadata`; `-trust-reproxy-xattr`
 reuses `user.fuchsia.rbe.digests.sha256` xattrs on clean non-`casfs` build
 directories instead of hashing RBE outputs (all RBE outputs must be downloaded,
 as in the default `cloudtop` and `infra` RBE modes; text download stubs from
@@ -64,14 +67,15 @@ stderr. If there is none, it exits with code 3 rather than 1, so callers can
 fall back without parsing stderr. `-json-output` writes a summary: the root
 directory digest, the URL and RBE instance it came from, entry and byte
 counts, the relocation variables the tree records, the number of relocated
-files, and the duration.
+files, any manifest `metadata`, and the duration.
 
 ## Manifests
 
 A manifest is one self-contained, zstd-compressed `RBETree` protobuf
 ([`rbetree.proto`](../../rbetree/rbetreepb/rbetree.proto)): the RBE instance
-whose CAS holds the files, the tree as a standard REAPI `Tree`, and the
-optional relocation block. Nothing else points at it, so a manifest can't
+whose CAS holds the files, the tree as a standard REAPI `Tree`, the
+optional relocation block, and optional producer-defined JSON metadata. Nothing
+else points at it, so a manifest can't
 drift from an index entry, and it expires with its URL under GCS lifecycle
 rules. URLs:
 
@@ -82,7 +86,8 @@ rules. URLs:
 `casfs-tree list -url <URL prefix>` prints the manifest URLs under a prefix,
 for example every configuration published for a revision. For `gs://`, this
 needs permission to list objects there. `casfs-tree inspect -url <url>` prints
-a manifest as JSON.
+a manifest as JSON; `-metadata-only` prints only its metadata JSON object (`{}`
+if absent), without the tree.
 
 Each producer writes under its own prefix, and IAM on the bucket or on a
 [managed folder](https://cloud.google.com/storage/docs/managed-folders) at that
