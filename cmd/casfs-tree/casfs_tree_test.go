@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"maps"
 	"os"
@@ -867,5 +868,102 @@ func TestMaterializeManifestSHA256(t *testing.T) {
 	}
 	if rc, _, stderr := runMat(gcs.Endpoint, append([]string{"-dir", filepath.Join(t.TempDir(), "gcs-bad"), "-url", gcsURL, "-manifest-sha256", wrongSHA, "-eager", "*"}, connFlags...)...); rc != exitNoUsableTree || !strings.Contains(stderr, wrongSHA) || !strings.Contains(stderr, goodSHA) {
 		t.Fatalf("materialize gs:// mismatch: rc=%d want %d; stderr=%q", rc, exitNoUsableTree, stderr)
+	}
+}
+
+func TestCat(t *testing.T) {
+	t.Parallel()
+	runCat := func(gcsEndpoint string, args ...string) (int, []byte, string) {
+		var out, errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut, app.gcsEndpoint = &out, &errOut, gcsEndpoint
+		rc := subcommands.Run(app, append([]string{"cat"}, args...))
+		return rc, out.Bytes(), errOut.String()
+	}
+
+	dir := t.TempDir()
+	writeFile := func(name string, data []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return "file://" + p
+	}
+
+	// Exact bytes (JSON without trailing newline, binary with NULs, empty file, exact 1 MiB).
+	for name, data := range map[string][]byte{
+		"catalog.json": []byte(`{"schema_version":1,"configs":{}}`),
+		"binary.bin":   {0x00, 0x01, 0xff, 0xfe, '\r', '\n'},
+		"empty.bin":    {},
+		"exact1m.bin":  bytes.Repeat([]byte("z"), maxCatBytes),
+	} {
+		u := writeFile(name, data)
+		rc, out, stderr := runCat("", "-url", u)
+		if rc != 0 || !bytes.Equal(out, data) || stderr != "" {
+			t.Fatalf("cat %s: rc=%d len(out)=%d (want %d) stderr=%q", name, rc, len(out), len(data), stderr)
+		}
+	}
+
+	// Objects > 1 MiB are refused without writing to stdout.
+	overURL := writeFile("over1m.bin", bytes.Repeat([]byte("x"), maxCatBytes+1))
+	if rc, out, stderr := runCat("", "-url", overURL); rc != 1 || len(out) != 0 || !strings.Contains(stderr, "exceeds size limit") {
+		t.Fatalf("cat >1MiB: rc=%d len(out)=%d stderr=%q", rc, len(out), stderr)
+	}
+
+	// Missing object exits 3 with a clear stderr message and empty stdout.
+	missingURL := "file://" + filepath.Join(dir, "does-not-exist.json")
+	if rc, out, stderr := runCat("", "-url", missingURL); rc != exitNoUsableTree || len(out) != 0 || !strings.Contains(stderr, missingURL) {
+		t.Fatalf("cat missing: rc=%d want %d; len(out)=%d stderr=%q", rc, exitNoUsableTree, len(out), stderr)
+	}
+
+	// Usage / invalid URL errors exit 1 (not 3).
+	for _, args := range [][]string{
+		nil,
+		{"-url", "file://" + dir + "/"},
+		{"-url", "file://relative/a.json"},
+		{"-url", "s3://bucket/obj"},
+		{"-url", "file://" + filepath.Join(dir, "catalog.json"), "extra"},
+	} {
+		if rc, _, stderr := runCat("", args...); rc != 1 {
+			t.Errorf("cat %v: rc=%d, want 1 (stderr %q)", args, rc, stderr)
+		}
+	}
+
+	// Verify cat exposes the same credential flags as list.
+	flagNames := func(cmd *subcommands.Command) map[string]bool {
+		r := cmd.CommandRun()
+		got := map[string]bool{}
+		r.GetFlags().VisitAll(func(f *flag.Flag) { got[f.Name] = true })
+		return got
+	}
+	listFlags := flagNames(cmdList())
+	catFlags := flagNames(cmdCat())
+	for _, credFlag := range []string{"cred-file", "act-as-account", "insecure"} {
+		if !listFlags[credFlag] || !catFlags[credFlag] {
+			t.Errorf("credential flag -%s: list=%v cat=%v, want both true", credFlag, listFlags[credFlag], catFlags[credFlag])
+		}
+	}
+
+	// Verify gs:// via the in-memory GCS fake.
+	gcs := rbetreetest.NewGCS(t)
+	gIdx := rbetree.OpenIndex(rbetree.IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
+	defer gIdx.Close()
+	payload := []byte(`{"schema_version":1}`)
+	gcsURL := "gs://trees/tbi/out/lkgb.8234599999.8234599399.json"
+	if _, err := gIdx.Write(context.Background(), gcsURL, payload); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, stderr := runCat(gcs.Endpoint, "-url", gcsURL, "-insecure"); rc != 0 || !bytes.Equal(out, payload) || stderr != "" {
+		t.Fatalf("cat gs://: rc=%d out=%q stderr=%q", rc, out, stderr)
+	}
+	if rc, out, stderr := runCat(gcs.Endpoint, "-url", "gs://trees/tbi/out/missing.json", "-insecure"); rc != exitNoUsableTree || len(out) != 0 || !strings.Contains(stderr, "missing.json") {
+		t.Fatalf("cat gs:// missing: rc=%d want %d; out=%q stderr=%q", rc, exitNoUsableTree, out, stderr)
+	}
+	overGCS := "gs://trees/tbi/out/huge.json"
+	if _, err := gIdx.Write(context.Background(), overGCS, bytes.Repeat([]byte("y"), maxCatBytes+1)); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, stderr := runCat(gcs.Endpoint, "-url", overGCS, "-insecure"); rc != 1 || len(out) != 0 || !strings.Contains(stderr, "exceeds size limit") {
+		t.Fatalf("cat gs:// >1MiB: rc=%d len(out)=%d stderr=%q", rc, len(out), stderr)
 	}
 }

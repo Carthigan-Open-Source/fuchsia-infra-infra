@@ -116,6 +116,10 @@ func run(a subcommands.Application, name string, parse func() error, main func(c
 	}
 	if err != nil {
 		fmt.Fprintf(a.GetErr(), "%s %s: %v\n", a.GetName(), name, err)
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return ee.code
+		}
 		if errors.Is(err, rbetree.ErrNoUsableTree) {
 			return exitNoUsableTree
 		}
@@ -124,8 +128,17 @@ func run(a subcommands.Application, name string, parse func() error, main func(c
 	return 0
 }
 
-// exitNoUsableTree is the exit code when no -url has a usable tree, so
-// callers can fall back without parsing stderr.
+// exitError carries a specific process exit code through run.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+// exitNoUsableTree is the exit code when no -url has a usable tree (or when cat
+// finds no object at -url), so callers can fall back without parsing stderr.
 const exitNoUsableTree = 3
 
 // writeJSON writes v to path as indented JSON.

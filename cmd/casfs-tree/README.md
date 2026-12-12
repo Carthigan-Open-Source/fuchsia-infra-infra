@@ -88,9 +88,11 @@ rules. URLs:
 
 `casfs-tree list -url <URL prefix>` prints the manifest URLs under a prefix,
 for example every configuration published for a revision. For `gs://`, this
-needs permission to list objects there. `casfs-tree inspect -url <url>` prints
-a manifest as JSON; `-metadata-only` prints only its metadata JSON object (`{}`
-if absent), without the tree.
+needs permission to list objects there. `casfs-tree cat -url <url>` writes the
+exact bytes of an object (up to 1 MiB) to stdout, exiting with code 3 if the
+object does not exist and using the same credential flags as `list`.
+`casfs-tree inspect -url <url>` prints a manifest as JSON; `-metadata-only`
+prints only its metadata JSON object (`{}` if absent), without the tree.
 
 Each producer writes under its own prefix, and IAM on the bucket or on a
 [managed folder](https://cloud.google.com/storage/docs/managed-folders) at that

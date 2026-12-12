@@ -5,6 +5,7 @@
 package rbetree
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -267,4 +268,69 @@ func TestIndexCreate(t *testing.T) {
 	g := OpenIndex(IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
 	defer g.Close()
 	testCreate(t, g, "gs://trees/tbi/out/r1/a.pb.zst")
+}
+
+func testReadLimit(t *testing.T, x *Index, base string) {
+	t.Helper()
+	ctx := context.Background()
+
+	if _, err := x.ReadLimit(ctx, base+"missing.json", 1024); !errors.Is(err, ErrNotPublished) {
+		t.Fatalf("ReadLimit(missing) err = %v, want ErrNotPublished", err)
+	}
+	if _, err := x.ReadLimit(ctx, base+"a.json", -1); err == nil {
+		t.Fatal("ReadLimit(negative maxBytes) succeeded, want error")
+	}
+
+	// Empty object succeeds even at limit 0.
+	emptyURL := base + "empty.bin"
+	if _, err := x.Write(ctx, emptyURL, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := x.ReadLimit(ctx, emptyURL, 0); err != nil || len(got) != 0 {
+		t.Fatalf("ReadLimit(empty, 0) = %q, %v; want empty", got, err)
+	}
+
+	// Binary bytes round-trip verbatim.
+	bin := []byte{0x00, 0x01, 0xfe, 0xff, '\n', 'x'}
+	binURL := base + "bin.dat"
+	if _, err := x.Write(ctx, binURL, bin); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := x.ReadLimit(ctx, binURL, int64(len(bin))); err != nil || !bytes.Equal(got, bin) {
+		t.Fatalf("ReadLimit(bin, exact) = %x, %v; want %x", got, err, bin)
+	}
+	if _, err := x.ReadLimit(ctx, binURL, int64(len(bin)-1)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("ReadLimit(bin, len-1) err = %v, want ErrTooLarge", err)
+	}
+
+	// 1 MiB boundary.
+	const limit = 1 << 20
+	exactURL := base + "exact1m.bin"
+	exact := bytes.Repeat([]byte("a"), limit)
+	if _, err := x.Write(ctx, exactURL, exact); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := x.ReadLimit(ctx, exactURL, limit); err != nil || !bytes.Equal(got, exact) {
+		t.Fatalf("ReadLimit(1 MiB, 1 MiB) len=%d err=%v", len(got), err)
+	}
+	overURL := base + "over1m.bin"
+	over := bytes.Repeat([]byte("b"), limit+1)
+	if _, err := x.Write(ctx, overURL, over); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.ReadLimit(ctx, overURL, limit); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("ReadLimit(1 MiB+1, 1 MiB) err = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestIndexReadLimit(t *testing.T) {
+	t.Parallel()
+	x := OpenIndex(IndexOptions{})
+	defer x.Close()
+	testReadLimit(t, x, "file://"+t.TempDir()+"/")
+
+	gcs := rbetreetest.NewGCS(t)
+	g := OpenIndex(IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
+	defer g.Close()
+	testReadLimit(t, g, "gs://trees/")
 }

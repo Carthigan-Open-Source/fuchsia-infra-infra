@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -35,6 +36,9 @@ var ErrNoUsableTree = errors.New("no usable tree")
 
 // ErrExists is returned by Index.Create when the URL already holds different bytes.
 var ErrExists = errors.New("a different manifest already exists at the URL")
+
+// ErrTooLarge is returned by Index.ReadLimit when the object exceeds the byte limit.
+var ErrTooLarge = errors.New("object exceeds size limit")
 
 // ErrManifestSHA256Mismatch is recorded in skipped URLs when the manifest bytes
 // read from a URL do not match the expected SHA-256 digest.
@@ -215,6 +219,63 @@ func (x *Index) Read(ctx context.Context, rawURL string) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", loc, err)
+	}
+	return raw, nil
+}
+
+// ReadLimit returns the exact bytes stored at rawURL if the object is at most
+// maxBytes long, ErrNotPublished if no object exists there, or ErrTooLarge if
+// the object exceeds maxBytes.
+func (x *Index) ReadLimit(ctx context.Context, rawURL string, maxBytes int64) ([]byte, error) {
+	if maxBytes < 0 {
+		return nil, fmt.Errorf("invalid maxBytes %d: must be >= 0", maxBytes)
+	}
+	loc, err := parseURL(rawURL, false)
+	if err != nil {
+		return nil, err
+	}
+	limit := maxBytes + 1
+	if maxBytes == math.MaxInt64 {
+		limit = math.MaxInt64
+	}
+	if loc.bucket == "" {
+		f, err := os.Open(loc.name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNotPublished
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, limit))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw)) > maxBytes {
+			return nil, fmt.Errorf("%s: %w (%d bytes)", loc, ErrTooLarge, maxBytes)
+		}
+		return raw, nil
+	}
+	client, err := x.gcs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := client.Bucket(loc.bucket).Object(loc.name).NewReader(ctx)
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return nil, ErrNotPublished
+	} else if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", loc, err)
+	}
+	defer r.Close()
+	if r.Attrs.Size > maxBytes {
+		return nil, fmt.Errorf("%s: %w (%d > %d bytes)", loc, ErrTooLarge, r.Attrs.Size, maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, limit))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", loc, err)
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("%s: %w (%d bytes)", loc, ErrTooLarge, maxBytes)
 	}
 	return raw, nil
 }

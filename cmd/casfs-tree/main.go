@@ -16,7 +16,7 @@ import (
 )
 
 // version must be updated on functional changes (behavior, arguments, supported commands).
-const version = "0.6.0"
+const version = "0.7.0"
 
 type casfsTreeApp struct {
 	*subcommands.DefaultApplication
@@ -48,6 +48,7 @@ func getApplication() *casfsTreeApp {
 				cmdPush(),
 				cmdMaterialize(),
 				cmdList(),
+				cmdCat(),
 				cmdInspect(),
 				cmdPromote(),
 				versioncli.CmdVersion(version),
