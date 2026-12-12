@@ -23,13 +23,16 @@ func cmdMaterialize() *subcommands.Command {
 		LongDesc: "Reads the manifest at the first -url, in the order given (most trusted first), that exists, is valid, " +
 			"and whose file blobs are all in the CAS of the RBE instance it records, and recreates the tree under -dir: " +
 			"files matching an -eager pattern are downloaded, every other file becomes a 0-byte casfs.ari_size stub that " +
-			"casfs fetches on first read. Use -eager '*' to download everything on a disk that is not casfs. If no -url " +
+			"casfs fetches on first read. Use -eager '*' to download everything on a disk that is not casfs. With " +
+			"-manifest-sha256 (requiring a single -url), the exact manifest bytes must match that SHA-256 digest. If no -url " +
 			"has a usable tree, materialize exits with code 3.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &materializeRun{}
 			c.initService()
 			c.Flags.StringVar(&c.dir, "dir", "", "Destination directory.")
 			c.Flags.Var(&c.urls, "url", "Manifest URL: gs://<bucket>/<object> or file:///<path> (repeatable, most trusted first).")
+			c.Flags.StringVar(&c.manifestSHA256, "manifest-sha256", "", "Expected 64-character lowercase hex SHA-256 of the manifest bytes "+
+				"(only valid with a single -url; a mismatch treats the URL as unusable and exits with code 3).")
 			c.Flags.Var(&c.eager, "eager", "Relative path or glob pattern of files to download instead of stubbing (repeatable). "+
 				"Patterns without a slash match base names.")
 			c.Flags.IntVar(&c.workers, "workers", rbetree.DefaultMaterializeWorkers, "Concurrent workers per phase.")
@@ -49,6 +52,7 @@ type materializeRun struct {
 
 	dir                   string
 	urls                  flagutil.RepeatedStringValue
+	manifestSHA256        string
 	eager                 flagutil.RepeatedStringValue
 	workers               int
 	allowExternalSymlinks bool
@@ -81,6 +85,14 @@ func (c *materializeRun) parseArgs(args []string) error {
 			return fmt.Errorf("invalid -url: %w", err)
 		}
 	}
+	if c.manifestSHA256 != "" {
+		if err := rbetree.ValidateSHA256Hex(c.manifestSHA256); err != nil {
+			return fmt.Errorf("invalid -manifest-sha256: %w", err)
+		}
+		if len(c.urls) != 1 {
+			return errors.New("-manifest-sha256 requires exactly one -url")
+		}
+	}
 	var err error
 	c.clamp, err = parseClampMtime(c.clampMtime, time.Now())
 	return err
@@ -93,6 +105,7 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		AllowExternalSymlinks: c.allowExternalSymlinks,
 		ClampMtime:            c.clamp,
 		Relocate:              c.relocate,
+		ManifestSHA256:        c.manifestSHA256,
 	}
 	if app, ok := a.(*casfsTreeApp); ok {
 		opts.SetXattr = app.setXattr
@@ -119,7 +132,7 @@ func (c *materializeRun) main(ctx context.Context, a subcommands.Application) er
 		_, err := fmt.Fprintln(a.GetOut(), summary.TreeDigest)
 		return err
 	}
-	index := c.openIndex()
+	index := c.openIndex(a)
 	defer index.Close()
 	clients := map[string]*rbetree.SDKCASClient{}
 	defer func() {

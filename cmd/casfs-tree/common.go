@@ -67,13 +67,17 @@ func (c *commonFlags) openCAS(ctx context.Context, instance string) (*rbetree.SD
 
 // openIndex returns an Index that reads and writes manifest URLs with the same
 // credentials as RBE CAS.
-func (c *commonFlags) openIndex() *rbetree.Index {
-	return rbetree.OpenIndex(rbetree.IndexOptions{
+func (c *commonFlags) openIndex(a subcommands.Application) *rbetree.Index {
+	opts := rbetree.IndexOptions{
 		Auth:         authOptions(),
 		CredFile:     c.credFile,
 		ActAsAccount: c.actAsAccount,
 		NoAuth:       c.insecure,
-	})
+	}
+	if app, ok := a.(*casfsTreeApp); ok {
+		opts.GCSEndpoint = app.gcsEndpoint
+	}
+	return rbetree.OpenIndex(opts)
 }
 
 // defaultCredentialHelper is the gLinux SSO credential helper. /etc/profile.d

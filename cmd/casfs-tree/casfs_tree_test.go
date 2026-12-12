@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -757,5 +758,114 @@ func TestMetadataRoundTrip(t *testing.T) {
 		if rc := subcommands.Run(app, args); rc == 0 {
 			t.Errorf("push -metadata-file %s succeeded, want error", filepath.Base(p))
 		}
+	}
+}
+
+func TestMaterializeManifestSHA256(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod")
+	}
+	cas := rbetreetest.NewCAS(t, false)
+	connFlags := []string{"-rbe-service", cas.Addr, "-insecure"}
+	pushFlags := append([]string{"-rbe-instance", "projects/p/instances/i"}, connFlags...)
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "args.gn"), []byte("is_debug = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idx := t.TempDir()
+	url1 := "file://" + idx + "/dev/out/b1/fuchsia.x64.pb.zst"
+	url2 := "file://" + idx + "/dev/out/b2/fuchsia.x64.pb.zst"
+	summaryPath := filepath.Join(t.TempDir(), "push.json")
+	digest := runCLI(t, nil, append([]string{"push", "-dir", src, "-url", url1, "-json-output", summaryPath}, pushFlags...)...)
+	var pushed pushSummary
+	if raw, err := os.ReadFile(summaryPath); err != nil || json.Unmarshal(raw, &pushed) != nil {
+		t.Fatalf("reading push -json-output: %v", err)
+	}
+	goodSHA := pushed.ManifestSHA256
+	wrongSHA := strings.Repeat("0", 64)
+	if wrongSHA == goodSHA {
+		wrongSHA = strings.Repeat("1", 64)
+	}
+
+	runMat := func(gcsEndpoint string, args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		app := getApplication()
+		app.out, app.errOut, app.gcsEndpoint = &out, &errOut, gcsEndpoint
+		rc := subcommands.Run(app, append([]string{"materialize"}, args...))
+		return rc, strings.TrimSpace(out.String()), errOut.String()
+	}
+
+	// Matching -manifest-sha256 succeeds on both fresh and non-empty dest dirs.
+	destFresh := filepath.Join(t.TempDir(), "fresh")
+	if rc, out, stderr := runMat("", append([]string{"-dir", destFresh, "-url", url1, "-manifest-sha256", goodSHA, "-eager", "*"}, connFlags...)...); rc != 0 || out != digest {
+		t.Fatalf("materialize fresh with matching sha: rc=%d out=%q stderr=%q", rc, out, stderr)
+	}
+	destOverlay := t.TempDir()
+	if err := os.WriteFile(filepath.Join(destOverlay, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, stderr := runMat("", append([]string{"-dir", destOverlay, "-url", url1, "-manifest-sha256", goodSHA, "-eager", "*"}, connFlags...)...); rc != 0 || out != digest {
+		t.Fatalf("materialize overlay with matching sha: rc=%d out=%q stderr=%q", rc, out, stderr)
+	}
+
+	// Mismatching -manifest-sha256 exits 3 and names expected vs actual on stderr.
+	destBad := filepath.Join(t.TempDir(), "bad")
+	if rc, _, stderr := runMat("", append([]string{"-dir", destBad, "-url", url1, "-manifest-sha256", wrongSHA, "-eager", "*"}, connFlags...)...); rc != exitNoUsableTree || !strings.Contains(stderr, wrongSHA) || !strings.Contains(stderr, goodSHA) {
+		t.Fatalf("materialize mismatch fresh: rc=%d want %d; stderr=%q", rc, exitNoUsableTree, stderr)
+	}
+	if _, err := os.Lstat(destBad); !os.IsNotExist(err) {
+		t.Errorf("destBad was created despite sha mismatch: %v", err)
+	}
+	// Overlay mismatch also exits 3 and leaves existing files untouched.
+	destOverlayBad := t.TempDir()
+	keepFile := filepath.Join(destOverlayBad, "keep.txt")
+	if err := os.WriteFile(keepFile, []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _, stderr := runMat("", append([]string{"-dir", destOverlayBad, "-url", url1, "-manifest-sha256", wrongSHA, "-eager", "*"}, connFlags...)...); rc != exitNoUsableTree || !strings.Contains(stderr, wrongSHA) || !strings.Contains(stderr, goodSHA) {
+		t.Fatalf("materialize mismatch overlay: rc=%d want %d; stderr=%q", rc, exitNoUsableTree, stderr)
+	}
+	if got, err := os.ReadFile(keepFile); err != nil || string(got) != "precious" {
+		t.Errorf("overlay keep.txt = %q, %v", got, err)
+	}
+
+	// Missing URL with valid -manifest-sha256 exits 3.
+	if rc, _, stderr := runMat("", append([]string{"-dir", filepath.Join(t.TempDir(), "m"), "-url", url2, "-manifest-sha256", goodSHA}, connFlags...)...); rc != exitNoUsableTree {
+		t.Fatalf("materialize missing with sha: rc=%d want %d; stderr=%q", rc, exitNoUsableTree, stderr)
+	}
+
+	// Invalid flag values or multiple -url flags exit 1 (not 3).
+	for _, args := range [][]string{
+		{"-dir", destBad, "-url", url1, "-url", url2, "-manifest-sha256", goodSHA}, // multiple -url
+		{"-dir", destBad, "-url", url1, "-manifest-sha256", strings.ToUpper(goodSHA)},
+		{"-dir", destBad, "-url", url1, "-manifest-sha256", goodSHA[:63]},
+		{"-dir", destBad, "-url", url1, "-manifest-sha256", goodSHA + "a"},
+		{"-dir", destBad, "-url", url1, "-manifest-sha256", strings.Repeat("z", 64)},
+		{"-dir", destBad, "-url", url1, "-manifest-sha256", "not-a-sha"},
+	} {
+		if rc, _, stderr := runMat("", append(args, connFlags...)...); rc != 1 {
+			t.Errorf("materialize %v: rc=%d, want 1 (stderr %q)", args, rc, stderr)
+		}
+	}
+
+	// Verify gs:// URL via the in-memory GCS fake.
+	gcs := rbetreetest.NewGCS(t)
+	gcsURL := "gs://trees/dev/out/b1/fuchsia.x64.pb.zst"
+	gIdx := rbetree.OpenIndex(rbetree.IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
+	defer gIdx.Close()
+	manifestBytes, err := os.ReadFile(filepath.Join(idx, "dev/out/b1/fuchsia.x64.pb.zst"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gIdx.Write(context.Background(), gcsURL, manifestBytes); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, stderr := runMat(gcs.Endpoint, append([]string{"-dir", filepath.Join(t.TempDir(), "gcs-ok"), "-url", gcsURL, "-manifest-sha256", goodSHA, "-eager", "*"}, connFlags...)...); rc != 0 || out != digest {
+		t.Fatalf("materialize gs:// match: rc=%d out=%q stderr=%q", rc, out, stderr)
+	}
+	if rc, _, stderr := runMat(gcs.Endpoint, append([]string{"-dir", filepath.Join(t.TempDir(), "gcs-bad"), "-url", gcsURL, "-manifest-sha256", wrongSHA, "-eager", "*"}, connFlags...)...); rc != exitNoUsableTree || !strings.Contains(stderr, wrongSHA) || !strings.Contains(stderr, goodSHA) {
+		t.Fatalf("materialize gs:// mismatch: rc=%d want %d; stderr=%q", rc, exitNoUsableTree, stderr)
 	}
 }

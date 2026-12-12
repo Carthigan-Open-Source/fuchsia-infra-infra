@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"go.fuchsia.dev/infra/rbetree/rbetreetest"
 )
 
 type overlapCAS struct {
@@ -297,5 +299,137 @@ func TestFetchAndMaterializeManifestHardlinks(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(destEvicted); !os.IsNotExist(statErr) {
 		t.Fatalf("evicted destDir still exists: %v", statErr)
+	}
+}
+
+func TestFetchAndMaterializeManifestSHA256(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("needs mknod")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	bodyA := []byte("manifest A\n")
+	bodyB := []byte("manifest B\n")
+	dgA, dgB := DigestBytes(bodyA), DigestBytes(bodyB)
+	rawA, err := MarshalManifest(Manifest{
+		RBEInstance: "inst",
+		Tree:        &Tree{Root: Directory{Files: []FileNode{{Name: "a.txt", Digest: dgA}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawB, err := MarshalManifest(Manifest{
+		RBEInstance: "inst",
+		Tree:        &Tree{Root: Directory{Files: []FileNode{{Name: "b.txt", Digest: dgB}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shaA, shaB := SHA256Hex(rawA), SHA256Hex(rawB)
+
+	cas := &overlapCAS{blobs: map[Digest][]byte{dgA: bodyA, dgB: bodyB}}
+	casOpens := 0
+	openCAS := func(context.Context, string) (CASClient, error) {
+		casOpens++
+		return cas, nil
+	}
+	baseOpts := MaterializeOptions{
+		DirectDownload: func(string, FileNode) bool { return true },
+		SetXattr:       func(string, string, []byte) error { return nil },
+	}
+
+	idxDir := t.TempDir()
+	idx := OpenIndex(IndexOptions{})
+	defer idx.Close()
+	urlA := "file://" + filepath.Join(idxDir, "a.pb.zst")
+	urlB := "file://" + filepath.Join(idxDir, "b.pb.zst")
+	if _, err := idx.Write(ctx, urlA, rawA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Write(ctx, urlB, rawB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mismatch on absent destDir skips without opening CAS or creating destDir.
+	opts := baseOpts
+	opts.ManifestSHA256 = shaB
+	destAbsent := filepath.Join(t.TempDir(), "absent")
+	_, _, skipped, err := FetchAndMaterializeManifest(ctx, openCAS, idx, []string{urlA}, destAbsent, opts)
+	if !errors.Is(err, ErrNoUsableTree) || !errors.Is(err, ErrManifestSHA256Mismatch) {
+		t.Fatalf("mismatch absent destDir: err = %v, want ErrNoUsableTree + ErrManifestSHA256Mismatch", err)
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Error(), shaA) || !strings.Contains(skipped[0].Error(), shaB) {
+		t.Errorf("mismatch skipped = %v, want expected %s and actual %s", skipped, shaB, shaA)
+	}
+	if casOpens != 0 {
+		t.Errorf("casOpens = %d on SHA-256 mismatch, want 0", casOpens)
+	}
+	if _, statErr := os.Lstat(destAbsent); !os.IsNotExist(statErr) {
+		t.Errorf("destAbsent created on SHA-256 mismatch: %v", statErr)
+	}
+
+	// Mismatch on non-empty overlay destDir also skips without opening CAS or touching files.
+	destOverlay := t.TempDir()
+	keepPath := filepath.Join(destOverlay, "keep.txt")
+	if err := os.WriteFile(keepPath, []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, skipped, err = FetchAndMaterializeManifest(ctx, openCAS, idx, []string{urlA}, destOverlay, opts)
+	if !errors.Is(err, ErrNoUsableTree) || !errors.Is(err, ErrManifestSHA256Mismatch) {
+		t.Fatalf("mismatch overlay destDir: err = %v, want ErrNoUsableTree + ErrManifestSHA256Mismatch", err)
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Error(), shaA) || !strings.Contains(skipped[0].Error(), shaB) {
+		t.Errorf("mismatch overlay skipped = %v", skipped)
+	}
+	if casOpens != 0 {
+		t.Errorf("casOpens = %d on overlay SHA-256 mismatch, want 0", casOpens)
+	}
+
+	// Matching digest succeeds on both absent and overlay destDir.
+	opts.ManifestSHA256 = shaA
+	destFresh := filepath.Join(t.TempDir(), "fresh")
+	if used, _, skipped, err := FetchAndMaterializeManifest(ctx, openCAS, idx, []string{urlA}, destFresh, opts); err != nil || used != urlA || len(skipped) != 0 {
+		t.Fatalf("match absent destDir = %q, skipped=%v, err=%v", used, skipped, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(destFresh, "a.txt")); err != nil || string(got) != string(bodyA) {
+		t.Fatalf("a.txt = %q, %v", got, err)
+	}
+	if used, _, skipped, err := FetchAndMaterializeManifest(ctx, openCAS, idx, []string{urlA}, destOverlay, opts); err != nil || used != urlA || len(skipped) != 0 {
+		t.Fatalf("match overlay destDir = %q, skipped=%v, err=%v", used, skipped, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(destOverlay, "a.txt")); err != nil || string(got) != string(bodyA) {
+		t.Fatalf("overlay a.txt = %q, %v", got, err)
+	}
+
+	// With multiple URLs in the Go API, a SHA-256 mismatch skips to the next URL.
+	opts.ManifestSHA256 = shaB
+	destFallback := filepath.Join(t.TempDir(), "fallback")
+	if used, _, skipped, err := FetchAndMaterializeManifest(ctx, openCAS, idx, []string{urlA, urlB}, destFallback, opts); err != nil || used != urlB || len(skipped) != 1 || !errors.Is(skipped[0], ErrManifestSHA256Mismatch) {
+		t.Fatalf("fallback on sha mismatch = %q, skipped=%v, err=%v", used, skipped, err)
+	}
+
+	// Malformed ManifestSHA256 fails immediately with a non-ErrNoUsableTree error.
+	opts.ManifestSHA256 = strings.ToUpper(shaA)
+	if _, _, _, err := FetchAndMaterializeManifest(ctx, openCAS, idx, []string{urlA}, filepath.Join(t.TempDir(), "bad"), opts); err == nil || errors.Is(err, ErrNoUsableTree) {
+		t.Errorf("malformed ManifestSHA256 err = %v, want non-ErrNoUsableTree error", err)
+	}
+
+	// Also verify over gs:// via the in-memory GCS fake.
+	gcs := rbetreetest.NewGCS(t)
+	gIdx := OpenIndex(IndexOptions{GCSEndpoint: gcs.Endpoint, NoAuth: true})
+	defer gIdx.Close()
+	gcsURL := "gs://trees/dev/out/b1/a.pb.zst"
+	if _, err := gIdx.Write(ctx, gcsURL, rawA); err != nil {
+		t.Fatal(err)
+	}
+	opts.ManifestSHA256 = shaA
+	if used, _, _, err := FetchAndMaterializeManifest(ctx, openCAS, gIdx, []string{gcsURL}, filepath.Join(t.TempDir(), "gcs-ok"), opts); err != nil || used != gcsURL {
+		t.Fatalf("gcs match = %q, %v", used, err)
+	}
+	opts.ManifestSHA256 = shaB
+	if _, _, _, err := FetchAndMaterializeManifest(ctx, openCAS, gIdx, []string{gcsURL}, filepath.Join(t.TempDir(), "gcs-bad"), opts); !errors.Is(err, ErrNoUsableTree) || !errors.Is(err, ErrManifestSHA256Mismatch) {
+		t.Fatalf("gcs mismatch err = %v, want ErrNoUsableTree + ErrManifestSHA256Mismatch", err)
 	}
 }

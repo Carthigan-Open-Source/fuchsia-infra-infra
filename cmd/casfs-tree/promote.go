@@ -67,7 +67,7 @@ func (c *promoteRun) parseArgs(args []string) error {
 }
 
 func (c *promoteRun) main(ctx context.Context, a subcommands.Application) error {
-	index := c.openIndex()
+	index := c.openIndex(a)
 	defer index.Close()
 	raw, err := index.Read(ctx, c.from)
 	if err != nil {

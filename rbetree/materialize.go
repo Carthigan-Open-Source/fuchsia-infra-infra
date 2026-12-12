@@ -69,6 +69,11 @@ type MaterializeOptions struct {
 	// downloaded) and at the start of absolute symlink targets. Every name the
 	// tree records must be given; names it doesn't record are ignored.
 	Relocate map[string]string
+
+	// ManifestSHA256, when non-empty, requires the exact raw manifest bytes read
+	// by FetchAndMaterializeManifest to have this 64-character lowercase hex
+	// SHA-256 digest. A manifest whose digest differs is skipped as unusable.
+	ManifestSHA256 string
 }
 
 // Relocations returns the old, new pairs of path replacements that Materialize makes

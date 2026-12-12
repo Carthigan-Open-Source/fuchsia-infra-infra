@@ -55,7 +55,7 @@ func (c *listRun) parseArgs(args []string) error {
 }
 
 func (c *listRun) main(ctx context.Context, a subcommands.Application) error {
-	index := c.openIndex()
+	index := c.openIndex(a)
 	defer index.Close()
 	urls, err := index.List(ctx, c.url)
 	if err != nil {

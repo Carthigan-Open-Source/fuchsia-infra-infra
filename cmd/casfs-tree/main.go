@@ -16,12 +16,13 @@ import (
 )
 
 // version must be updated on functional changes (behavior, arguments, supported commands).
-const version = "0.5.0"
+const version = "0.6.0"
 
 type casfsTreeApp struct {
 	*subcommands.DefaultApplication
 	out, errOut io.Writer
 	setXattr    func(path, attr string, data []byte) error // for tests
+	gcsEndpoint string                                     // for tests
 }
 
 func (a *casfsTreeApp) GetOut() io.Writer {

@@ -63,8 +63,11 @@ materialized as is.
 `-url` is repeatable: `materialize` tries each URL in the order given (most
 trusted first) and uses the first manifest that exists, is valid, and whose
 blobs are all still in its instance's CAS, reporting the URLs it skipped on
-stderr. If there is none, it exits with code 3 rather than 1, so callers can
-fall back without parsing stderr. `-json-output` writes a summary: the root
+stderr. With `-manifest-sha256 <64 lowercase hex>` (only valid with a single
+`-url`), `materialize` hashes the exact manifest bytes read before parsing and
+treats a digest mismatch as an unusable URL, printing expected vs actual on
+stderr. If no `-url` is usable, it exits with code 3 rather than 1, so callers
+can fall back without parsing stderr. `-json-output` writes a summary: the root
 directory digest, the URL and RBE instance it came from, entry and byte
 counts, the relocation variables the tree records, the number of relocated
 files, any manifest `metadata`, and the duration.

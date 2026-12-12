@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/klauspost/compress/zstd"
@@ -141,6 +142,14 @@ func DecodeManifestProto(data []byte) (*rbetreepb.RBETree, error) {
 func SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// ValidateSHA256Hex checks that s is a 64-character lowercase hex SHA-256 digest.
+func ValidateSHA256Hex(s string) error {
+	if len(s) != 64 || strings.Trim(s, "0123456789abcdef") != "" {
+		return fmt.Errorf("invalid SHA-256 %q: want 64 lowercase hex characters", s)
+	}
+	return nil
 }
 
 func reDigest(d Digest) *repb.Digest { return &repb.Digest{Hash: d.Hash, SizeBytes: d.SizeBytes} }

@@ -132,7 +132,7 @@ func readMetadataFile(path string) (map[string]any, error) {
 }
 
 func (c *pushRun) main(ctx context.Context, a subcommands.Application) error {
-	index := c.openIndex()
+	index := c.openIndex(a)
 	defer index.Close()
 	cas, err := c.openCAS(ctx, c.rbeInstance)
 	if err != nil {

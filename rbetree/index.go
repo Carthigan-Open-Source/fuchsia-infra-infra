@@ -36,6 +36,10 @@ var ErrNoUsableTree = errors.New("no usable tree")
 // ErrExists is returned by Index.Create when the URL already holds different bytes.
 var ErrExists = errors.New("a different manifest already exists at the URL")
 
+// ErrManifestSHA256Mismatch is recorded in skipped URLs when the manifest bytes
+// read from a URL do not match the expected SHA-256 digest.
+var ErrManifestSHA256Mismatch = errors.New("manifest SHA-256 mismatch")
+
 // maxObjectNameBytes keeps object names under the 1024-byte GCS limit.
 const maxObjectNameBytes = 1024
 
@@ -406,23 +410,47 @@ func listFiles(prefix string) ([]string, error) {
 // several times with the same instance, so it should reuse clients.
 type CASOpener func(ctx context.Context, instance string) (CASClient, error)
 
+// readAndVerifyManifest reads rawURL once, optionally verifies its SHA-256
+// against expectedSHA256 before parsing, and unmarshals it with validate.
+// Skip-worthy failures (not published, SHA-256 mismatch, invalid manifest) are
+// returned in skipErr; fatal errors (invalid URL, permission denied, I/O error)
+// are returned in err.
+func readAndVerifyManifest(ctx context.Context, index *Index, rawURL, expectedSHA256 string, validate ValidateOptions) (m Manifest, skipErr, err error) {
+	raw, err := index.Read(ctx, rawURL)
+	if errors.Is(err, ErrNotPublished) {
+		return Manifest{}, fmt.Errorf("%s: %w", rawURL, err), nil
+	} else if err != nil {
+		return Manifest{}, nil, err
+	}
+	if expectedSHA256 != "" {
+		if got := SHA256Hex(raw); got != expectedSHA256 {
+			return Manifest{}, fmt.Errorf("%s: %w: got %s, want %s", rawURL, ErrManifestSHA256Mismatch, got, expectedSHA256), nil
+		}
+	}
+	m, err = UnmarshalManifest(raw, validate)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w", rawURL, err), nil
+	}
+	return m, nil, nil
+}
+
 // FetchManifest reads the manifest at each URL in order and returns the first one
 // whose tree is valid under opts and whose file blobs are all in the CAS of its
 // RBE instance. skipped explains each URL it passed over: no manifest there, an
 // invalid manifest, or blobs that CAS has evicted. Errors reading a URL or opening
 // a CAS client (for example, permission denied) are returned rather than skipped.
 func FetchManifest(ctx context.Context, openCAS CASOpener, index *Index, urls []string, opts ValidateOptions) (usedURL string, m Manifest, skipped []error, err error) {
+	return fetchManifest(ctx, openCAS, index, urls, opts, "")
+}
+
+func fetchManifest(ctx context.Context, openCAS CASOpener, index *Index, urls []string, opts ValidateOptions, expectedSHA256 string) (usedURL string, m Manifest, skipped []error, err error) {
 	for _, u := range urls {
-		raw, err := index.Read(ctx, u)
-		if errors.Is(err, ErrNotPublished) {
-			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
-			continue
-		} else if err != nil {
+		m, skipErr, err := readAndVerifyManifest(ctx, index, u, expectedSHA256, opts)
+		if err != nil {
 			return "", Manifest{}, skipped, err
 		}
-		m, err := UnmarshalManifest(raw, opts)
-		if err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
+		if skipErr != nil {
+			skipped = append(skipped, skipErr)
 			continue
 		}
 		cas, err := openCAS(ctx, m.RBEInstance)
@@ -450,13 +478,18 @@ func FetchManifest(ctx context.Context, openCAS CASOpener, index *Index, urls []
 // the next URL. When destDir already has entries, blob presence is verified
 // before writing anything.
 func FetchAndMaterializeManifest(ctx context.Context, openCAS CASOpener, index *Index, urls []string, destDir string, opts MaterializeOptions) (usedURL string, m Manifest, skipped []error, err error) {
+	if opts.ManifestSHA256 != "" {
+		if err := ValidateSHA256Hex(opts.ManifestSHA256); err != nil {
+			return "", Manifest{}, nil, err
+		}
+	}
 	validate := ValidateOptions{AllowExternalSymlinks: opts.AllowExternalSymlinks}
 	emptyOrMissing, existed, err := dirEmptyOrMissing(destDir)
 	if err != nil {
 		return "", Manifest{}, nil, err
 	}
 	if !emptyOrMissing {
-		usedURL, m, skipped, err = FetchManifest(ctx, openCAS, index, urls, validate)
+		usedURL, m, skipped, err = fetchManifest(ctx, openCAS, index, urls, validate, opts.ManifestSHA256)
 		if err != nil {
 			return "", Manifest{}, skipped, err
 		}
@@ -475,16 +508,12 @@ func FetchAndMaterializeManifest(ctx context.Context, openCAS CASOpener, index *
 	}
 
 	for _, u := range urls {
-		raw, err := index.Read(ctx, u)
-		if errors.Is(err, ErrNotPublished) {
-			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
-			continue
-		} else if err != nil {
+		m, skipErr, err := readAndVerifyManifest(ctx, index, u, opts.ManifestSHA256, validate)
+		if err != nil {
 			return "", Manifest{}, skipped, err
 		}
-		m, err := UnmarshalManifest(raw, validate)
-		if err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: %w", u, err))
+		if skipErr != nil {
+			skipped = append(skipped, skipErr)
 			continue
 		}
 		cas, err := openCAS(ctx, m.RBEInstance)

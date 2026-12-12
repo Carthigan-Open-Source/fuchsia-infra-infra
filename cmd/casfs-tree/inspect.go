@@ -54,7 +54,7 @@ func (c *inspectRun) parseArgs(args []string) error {
 }
 
 func (c *inspectRun) main(ctx context.Context, a subcommands.Application) error {
-	index := c.openIndex()
+	index := c.openIndex(a)
 	defer index.Close()
 	raw, err := index.Read(ctx, c.url)
 	if err != nil {

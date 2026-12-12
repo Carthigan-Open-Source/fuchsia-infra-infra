@@ -333,3 +333,23 @@ func TestManifestMetadataRoundTrip(t *testing.T) {
 		t.Errorf("MarshalManifest(oversize) err = %v, want exceeds limit", err)
 	}
 }
+
+func TestValidateSHA256Hex(t *testing.T) {
+	t.Parallel()
+	good := SHA256Hex([]byte("hello"))
+	if err := ValidateSHA256Hex(good); err != nil {
+		t.Errorf("ValidateSHA256Hex(%q) = %v, want nil", good, err)
+	}
+	for _, bad := range []string{
+		"",
+		good[:63],
+		good + "0",
+		strings.ToUpper(good),
+		strings.Repeat("g", 64),
+		" " + good[:63],
+	} {
+		if err := ValidateSHA256Hex(bad); err == nil {
+			t.Errorf("ValidateSHA256Hex(%q) = nil, want error", bad)
+		}
+	}
+}
