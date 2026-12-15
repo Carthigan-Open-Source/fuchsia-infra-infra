@@ -32,7 +32,7 @@ const (
 	// MinCacheDiskSizeGB defines the minimum size of a provisioned cache disk on regular VMs.
 	// This provides headroom above peak regular-VM build usage even when subtracting
 	// attached pd-ssd boot disks.
-	MinCacheDiskSizeGB = 1500
+	MinCacheDiskSizeGB = 1300
 
 	// LargeMachineMinCores defines the vCPU threshold above which a VM is classified as a
 	// large machine (e.g., c3d-standard-60, c3-standard-88) that runs the largest builders.
@@ -41,7 +41,7 @@ const (
 	// LargeMachineMinCacheDiskSizeGB defines the minimum cache disk size on large VMs.
 	// Large VMs run the largest builders and need a higher floor for headroom above peak
 	// disk usage, even after subtracting large attached pd-ssd boot disks.
-	LargeMachineMinCacheDiskSizeGB = 2500
+	LargeMachineMinCacheDiskSizeGB = 1800
 
 	// DefaultOrphanDiskMinAge defines the minimum age for an unattached cache disk with no
 	// instant snapshots to be considered orphaned and eligible for garbage collection.

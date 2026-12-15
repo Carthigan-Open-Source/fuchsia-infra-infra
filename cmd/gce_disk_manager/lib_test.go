@@ -293,13 +293,13 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("n2-32 machine family clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
+	t.Run("n2-32 machine family uses optimally sized PD-SSD (1334GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "n2", Cores: 32}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
 			t.Fatalf("unexpected error for n2: %v", err)
 		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != MinCacheDiskSizeGB || !cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1334 || cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
 			t.Errorf("unexpected disk config for n2-32: %+v", cfg)
 		}
 	})
@@ -336,7 +336,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3d-30 with 1TB attached storage clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
+	t.Run("c3d-30 with 1TB attached storage clamps to MinCacheDiskSizeGB floor (1300GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 1000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -347,7 +347,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3d-60 with 1TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (2500GB)", func(t *testing.T) {
+	t.Run("c3d-60 with 1TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (1800GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3d", Cores: 60, AttachedPDSSDSizeGB: 1000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -358,7 +358,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3-88 with 2TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (2500GB)", func(t *testing.T) {
+	t.Run("c3-88 with 2TB attached storage clamps to LargeMachineMinCacheDiskSizeGB floor (1800GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3", Cores: 88, AttachedPDSSDSizeGB: 2000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -369,7 +369,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3-44 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
+	t.Run("c3-44 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1300GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3", Cores: 44, AttachedPDSSDSizeGB: 2000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -380,7 +380,7 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("c3d-30 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
+	t.Run("c3d-30 with 2TB attached storage clamps to MinCacheDiskSizeGB floor (1300GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "c3d", Cores: 30, AttachedPDSSDSizeGB: 2000}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
@@ -402,13 +402,13 @@ func TestGetDiskConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("n2-32 with 20GB boot disk clamps to MinCacheDiskSizeGB floor (1500GB)", func(t *testing.T) {
+	t.Run("n2-32 with 20GB boot disk uses optimally sized PD-SSD (1314GB)", func(t *testing.T) {
 		vm := VMDetails{MachineFamily: "n2", Cores: 32, AttachedPDSSDSizeGB: 20}
 		cfg, err := getDiskConfig(vm)
 		if err != nil {
 			t.Fatalf("unexpected error for n2: %v", err)
 		}
-		if cfg.Type != "pd-ssd" || cfg.SizeGB != MinCacheDiskSizeGB || !cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
+		if cfg.Type != "pd-ssd" || cfg.SizeGB != 1314 || cfg.ClampedToMin || cfg.MinFloorGB != MinCacheDiskSizeGB {
 			t.Errorf("unexpected disk config for n2-32 with 20GB attached: %+v", cfg)
 		}
 	})
@@ -1156,8 +1156,8 @@ func TestFilterSnapshotsForVM(t *testing.T) {
 	}
 	snaps := []*computepb.InstantSnapshot{
 		makeSnap("snap-1000", 1000),
-		makeSnap("snap-1500", 1500),
-		makeSnap("snap-2500", 2500),
+		makeSnap("snap-1300", 1300),
+		makeSnap("snap-1800", 1800),
 	}
 
 	t.Run("trybot keeps undersized snapshots", func(t *testing.T) {
@@ -1171,7 +1171,7 @@ func TestFilterSnapshotsForVM(t *testing.T) {
 	t.Run("CI regular VM skips snapshots below MinCacheDiskSizeGB", func(t *testing.T) {
 		vm := VMDetails{InstanceName: "fuchsia-ci-n2-32-ssd4-us-central1-c-1", MachineFamily: "n2", Cores: 32}
 		got := filterSnapshotsForVM(ctx, vm, snaps)
-		if len(got) != 2 || got[0].GetName() != "snap-1500" || got[1].GetName() != "snap-2500" {
+		if len(got) != 2 || got[0].GetName() != "snap-1300" || got[1].GetName() != "snap-1800" {
 			t.Errorf("unexpected filtered snapshots on CI regular VM: %+v", got)
 		}
 	})
@@ -1179,7 +1179,7 @@ func TestFilterSnapshotsForVM(t *testing.T) {
 	t.Run("CI large VM skips snapshots below LargeMachineMinCacheDiskSizeGB", func(t *testing.T) {
 		vm := VMDetails{InstanceName: "fuchsia-ci-c3-88-us-central1-c-1", MachineFamily: "c3", Cores: 88}
 		got := filterSnapshotsForVM(ctx, vm, snaps)
-		if len(got) != 1 || got[0].GetName() != "snap-2500" {
+		if len(got) != 1 || got[0].GetName() != "snap-1800" {
 			t.Errorf("unexpected filtered snapshots on CI large VM: %+v", got)
 		}
 	})
