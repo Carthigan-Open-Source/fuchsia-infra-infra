@@ -1,0 +1,26 @@
+[
+  {
+    "name": "*",
+    "runs": 0,
+    "median_duration_ms": 8,
+    "last_seen": "0001-01-01T00:00:00Z"
+  },
+  {
+    "name": "new_test",
+    "runs": 4,
+    "median_duration_ms": 12,
+    "last_seen": "2023-11-23T00:00:00Z"
+  },
+  {
+    "name": "recently_deleted",
+    "runs": 1,
+    "median_duration_ms": 1,
+    "last_seen": "2023-11-03T00:00:00Z"
+  },
+  {
+    "name": "still_existing_test",
+    "runs": 3,
+    "median_duration_ms": 10,
+    "last_seen": "2023-11-23T00:00:00Z"
+  }
+]

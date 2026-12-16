@@ -1,0 +1,14 @@
+[
+  {
+    "name": "*",
+    "runs": 0,
+    "median_duration_ms": 1,
+    "last_seen": "0001-01-01T00:00:00Z"
+  },
+  {
+    "name": "test_on_deleted_builder",
+    "runs": 1,
+    "median_duration_ms": 1,
+    "last_seen": "2023-10-01T00:00:00Z"
+  }
+]

@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+option go_package = "go.fuchsia.dev/infra/cmd/ftxtest/proto";
+
+message OutputProperties {
+        // CAS digest for swarming outputs.
+        string output_artifacts_digest = 1;
+}

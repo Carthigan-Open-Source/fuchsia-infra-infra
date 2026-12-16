@@ -1,0 +1,111 @@
+// Copyright 2023 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+syntax = "proto3";
+
+option go_package = "go.fuchsia.dev/infra/cmd/roller-configurator/proto";
+
+message Config {
+  repeated Roller rollers = 1;
+
+  // Path to the manifest that defines the checkout to use when rolling Jiri
+  // projects/packages, since some Jiri roller operations require access to the
+  // whole Jiri checkout and not just the repository containing the manifests.
+  string default_checkout_jiri_manifest = 2;
+
+  // Default emails to alert when the roller fails.
+  repeated string default_notify_emails = 7;
+}
+
+message Roller {
+  // Entity that should be rolled.
+  oneof to_roll {
+    GitSubmodule submodule = 1;
+    CipdPackages cipd_packages = 2;
+    JiriProject jiri_project = 3;
+    JiriPackages jiri_packages = 4;
+  }
+
+  // Cron schedule or time interval at which to trigger the roller. All times
+  // are UTC.
+  //
+  // If left unset, the roller will only be triggerable manually.
+  //
+  // For supported syntax see:
+  // https://chromium.googlesource.com/infra/luci/luci-go/+/refs/heads/main/lucicfg/doc/README.md#schedules-doc
+  string schedule = 5;
+
+  // Email of the owner of the roller.
+  string owner_email = 6;
+
+  // Override the default_notify_emails
+  bool override_default_notify_emails = 7;
+
+  // Emails to alert when the roller fails. These are appended to the
+  // default_notify_emails list unless the override_default_notify_emails field
+  // is set to True.
+  repeated string notify_emails = 8;
+
+  // Whether the roller should bypass presubmit checks.
+  bool force_submit = 9;
+
+  // TODO(olivernewman): owner, justification issue URL, pause status
+}
+
+// A Git submodule to roll.
+message GitSubmodule {
+  // Path to the submodule.
+  string path = 1;
+
+  // Ref to track. Default is "refs/heads/main".
+  string ref = 2;
+}
+
+// CIPD packages pinned in ensure files to roll.
+message CipdPackages {
+  message EnsureFile {
+    // Path to the ensure file.
+    string path = 1;
+
+    // Packages listed in the ensure file.
+    repeated string packages = 2;
+  }
+
+  // This is a human-readable name describing the entity represented by all the
+  // CIPD packages listed. E.g. "clang". It must be unique.
+  string dep_name = 1;
+
+  // CIPD Ensure files that lists packages, their versions, and their
+  // installation subdirectories ("subdirs").
+  repeated EnsureFile ensure_files = 2;
+
+  // CIPD ref to track. Default is "latest".
+  string ref = 3;
+
+  // CIPD tag type to track.
+  string tag = 4;
+}
+
+// A Jiri project (git repository pinned in a manifest) to roll.
+message JiriProject {
+  // Path to the XML Jiri manifest in which the project is pinned.
+  string manifest = 1;
+
+  // Name of the Jiri project to roll.
+  string project = 2;
+}
+
+// CIPD packages pinned in a Jiri manifest to roll.
+message JiriPackages {
+  message Manifest {
+    string path = 1;
+    repeated string packages = 2;
+  }
+
+  // Jiri manifests containing packages to roll.
+  repeated Manifest manifests = 1;
+
+  // CIPD ref to track. Default is "latest".
+  string ref = 2;
+}

@@ -1,0 +1,42 @@
+host: go.fuchsia.dev
+
+paths:
+  /fuchsia:
+    repo: https://fuchsia.googlesource.com/fuchsia
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/fuchsia
+      https://fuchsia.googlesource.com/fuchsia/+/main{/dir}
+      https://fuchsia.googlesource.com/fuchsia/+/main{/dir}/{file}#{line}
+
+  /infra:
+    repo: https://fuchsia.googlesource.com/infra/infra
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/infra/infra
+      https://fuchsia.googlesource.com/infra/infra/+/main{/dir}
+      https://fuchsia.googlesource.com/infra/infra/+/main{/dir}/{file}#{line}
+
+  /jiri:
+    repo: https://fuchsia.googlesource.com/jiri
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/jiri
+      https://fuchsia.googlesource.com/jiri/+/main{/dir}
+      https://fuchsia.googlesource.com/jiri/+/main{/dir}/{file}#{line}
+
+  /shac-project/shac:
+    repo: https://fuchsia.googlesource.com/shac-project/shac
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/shac-project/shac
+      https://fuchsia.googlesource.com/shac-project/shac/+/main{/dir}
+      https://fuchsia.googlesource.com/shac-project/shac/+/main{/dir}/{file}#{line}
+
+  /tools:
+    repo: https://fuchsia.googlesource.com/tools
+    vcs: git
+    display: >
+      https://fuchsia.googlesource.com/tools
+      https://fuchsia.googlesource.com/tools/+/main{/dir}
+      https://fuchsia.googlesource.com/tools/+/main{/dir}/{file}#{line}

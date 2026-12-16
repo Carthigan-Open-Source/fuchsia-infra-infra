@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+option go_package = "go.fuchsia.dev/infra/cmd/ftxtest/proto";
+
+message InputProperties {
+        // Name of the test being run.
+        string name = 6;
+        // Whether this test should run in the Google internal or external infrastructure.
+        bool external = 7;
+        // CAS digest containing all of the inputs needed to both prepare targets
+        // and run tests.
+        string input_artifacts_digest = 1;
+        // Any CIPD packages needed to run the test task.
+        repeated CipdPackage cipd_packages = 2;
+        // Dimensions to select which swarming bots to target.
+        map<string, string> target_dimensions = 5;
+        // Test execution details.
+        GenericTest test = 8;
+        // Generic metadata about the build.
+        map<string, string> metadata = 9;
+        // Path to the the output summary json file in the CAS outputs.
+        string summary_path = 10;
+}
+
+message HostTest {
+        // Command.
+        repeated string command = 1;
+        // System environment variables.
+        map<string, string> env = 2;
+}
+
+message GenericTest {
+    oneof kind {
+        // Runs arbitrary binaries directly on the host environment.
+        HostTest host = 1;
+    }
+}
+
+message CipdPackage {
+        // Name of the cipd package, i.e. fuchsia/sdk/core/${platform}
+        string name = 3;
+        // Version of the cipd package to install, i.e. latest
+        string version = 2;
+        // Path to install cipd package to, i.e. sdk
+        string path = 1;
+}

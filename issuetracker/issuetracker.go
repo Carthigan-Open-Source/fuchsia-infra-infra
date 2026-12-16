@@ -1,0 +1,185 @@
+// Copyright 2023 The Fuchsia Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+package issuetracker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+
+	"go.chromium.org/luci/auth"
+	"go.chromium.org/luci/auth/scopes"
+)
+
+const (
+	issuesURL = "https://issuetracker.googleapis.com/v1/issues"
+)
+
+var (
+	Scopes = []string{
+		scopes.Email,
+		"https://www.googleapis.com/auth/buganizer",
+	}
+)
+
+type IssueTracker struct {
+	client *http.Client
+	url    string
+}
+
+// Issue represents the body of the request/response for creating new issues.
+// The full schema can be found at http://go/issuetracker.proto.
+type Issue struct {
+	IssueID      string       `json:"issueId,omitempty"`
+	IssueState   IssueState   `json:"issueState"`
+	IssueComment IssueComment `json:"issueComment"`
+}
+
+// IssueState represents the state of the issue.
+type IssueState struct {
+	ComponentID string      `json:"componentId"`
+	Type        string      `json:"type"`
+	Status      string      `json:"status"`
+	Priority    string      `json:"priority"`
+	Severity    string      `json:"severity"`
+	Title       string      `json:"title"`
+	AccessLimit AccessLimit `json:"accessLimit,omitempty"`
+}
+
+type AccessLimit struct {
+	AccessLevel string `json:"accessLevel"`
+}
+
+type IssueComment struct {
+	Comment        string `json:"comment"`
+	FormattingMode string `json:"formattingMode,omitempty"`
+}
+
+type ModifyIssueRequest struct {
+	AddMask string     `json:"addMask"`
+	Add     IssueState `json:"add"`
+}
+
+// NewIssueTrackerClient creates and returns an IssueTracker instance.
+func NewIssueTrackerClient(ctx context.Context, authOpts auth.Options) (*IssueTracker, error) {
+	authenticator := auth.NewAuthenticator(ctx, auth.SilentLogin, authOpts)
+	client, err := authenticator.Client()
+	if err != nil {
+		return nil, err
+	}
+	return &IssueTracker{
+		client: client,
+		url:    issuesURL,
+	}, nil
+}
+
+// AddIssue creates an issue with the passed in params using the API linked
+// below.
+// https://developers.google.com/issue-tracker/public/rest/v1/issues/create
+func (m *IssueTracker) AddIssue(issue Issue) (Issue, error) {
+	newIssueResponse := Issue{}
+
+	callback := func(resp []byte) error {
+		if err := json.Unmarshal(resp, &newIssueResponse); err != nil {
+			return fmt.Errorf("unable to unmarshal new issue response: %w", err)
+		}
+		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", newIssueResponse.IssueID)
+		log.Printf("Issue filed!\nIssue:\n%v\nReference: %s\n", newIssueResponse, issueURL)
+		return nil
+	}
+	err := post(m.client, m.url, issue, callback)
+	return newIssueResponse, err
+}
+
+// Modify the issue with the values in the ModifyIssueRequest using the API
+// linked below.
+// https://developers.google.com/issue-tracker/public/rest/v1/issues/modify
+func (m *IssueTracker) ModifyIssue(request ModifyIssueRequest, issueID int) (Issue, error) {
+	modifiedIssue := Issue{}
+	url := fmt.Sprintf("%s/%d:modify", issuesURL, issueID)
+
+	callback := func(resp []byte) error {
+		if err := json.Unmarshal(resp, &modifiedIssue); err != nil {
+			return fmt.Errorf("unable to unmarshal modify issue response: %w", err)
+		}
+		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", modifiedIssue.IssueID)
+		log.Printf("Issue marked as fixed!\nIssue:\n%v\nReference: %s\n", modifiedIssue, issueURL)
+		return nil
+	}
+	err := post(m.client, url, request, callback)
+	return modifiedIssue, err
+}
+
+// Fetch the issue using its issue id using the API linked below.
+// https://developers.google.com/issue-tracker/public/rest/v1/issues/get
+func (m *IssueTracker) GetIssue(issueID int) (Issue, error) {
+	issue := Issue{}
+	url := fmt.Sprintf("%s/%d", issuesURL, issueID)
+
+	callback := func(resp []byte) error {
+		if err := json.Unmarshal(resp, &issue); err != nil {
+			return fmt.Errorf("unable to unmarshal get issue response: %w", err)
+		}
+		issueURL := fmt.Sprintf("https://issuetracker.google.com/%s", issue.IssueID)
+		log.Printf("Issue fetched!\nIssue:\n%v\nReference: %s\n", issue, issueURL)
+		return nil
+	}
+	err := get(m.client, url, callback)
+	return issue, err
+}
+
+func get(client *http.Client, dst string, callback func(r []byte) error) error {
+	var body []byte
+	resp, err := client.Get(dst)
+	if err == nil {
+		defer resp.Body.Close()
+		body, err = io.ReadAll(resp.Body)
+	}
+	if err != nil || resp == nil {
+		return fmt.Errorf("failed to retrieve IssueTracker response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d. Response: \n%s", http.StatusOK, resp.StatusCode, body)
+	}
+
+	if err := callback(body); err != nil {
+		return fmt.Errorf("failed to log IssueTracker get request: %w", err)
+	}
+
+	return nil
+}
+
+func post(client *http.Client, dst string, request any, callback func(r []byte) error) error {
+	b := &bytes.Buffer{}
+	e := json.NewEncoder(b)
+	if err := e.Encode(request); err != nil {
+		return fmt.Errorf("failed to encode json for request: %w", err)
+	}
+
+	var body []byte
+	resp, err := client.Post(dst, "application/json", b)
+	if err == nil {
+		defer resp.Body.Close()
+		body, err = io.ReadAll(resp.Body)
+	}
+	if err != nil || resp == nil {
+		return fmt.Errorf("failed to retrieve IssueTracker response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Unexpected IssueTracker response. Expected %d, received %d. Response: \n%s", http.StatusOK, resp.StatusCode, body)
+	}
+
+	if err := callback(body); err != nil {
+		return fmt.Errorf("failed to log IssueTracker post request: %w", err)
+	}
+
+	return nil
+}
