@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -21,6 +22,7 @@ func TestResolveBuildProperties(t *testing.T) {
 
 	tests := []struct {
 		name                string
+		isLed               bool
 		inputProperties     map[string]any
 		versionedProperties map[string]any
 		expectProperties    map[string]any
@@ -96,7 +98,8 @@ func TestResolveBuildProperties(t *testing.T) {
 			},
 		},
 		{
-			name: "prioritizes led edits",
+			name:  "prioritizes led edits",
+			isLed: true,
 			inputProperties: map[string]any{
 				ledEditedPropertiesProp: map[string]any{
 					"added":  "x",
@@ -118,6 +121,33 @@ func TestResolveBuildProperties(t *testing.T) {
 				recipeProperty: "recipe_name",
 			},
 		},
+		{
+			name: "ignores led edits on non-led builds",
+			inputProperties: map[string]any{
+				"$recipe_engine/led": map[string]any{
+					"shadowed_bucket": "ci",
+				},
+				ledEditedPropertiesProp: map[string]any{
+					"added":        "x",
+					"edited":       "y",
+					recipeProperty: "recipe_name",
+				},
+				ledRemovedPropertiesProp: []any{"deleted"},
+			},
+			versionedProperties: map[string]any{
+				"deleted":      "deleted_value",
+				"edited":       "edited_value",
+				recipeProperty: "old_recipe",
+			},
+			expectProperties: map[string]any{
+				"$recipe_engine/led": map[string]any{
+					"shadowed_bucket": "ci",
+				},
+				"deleted":      "deleted_value",
+				"edited":       "edited_value",
+				recipeProperty: "old_recipe",
+			},
+		},
 	}
 
 	for _, test := range tests {
@@ -129,6 +159,14 @@ func TestResolveBuildProperties(t *testing.T) {
 			build := &buildbucketpb.Build{
 				Builder: builder,
 				Input:   &buildbucketpb.Build_Input{},
+			}
+			if test.isLed {
+				builder.Bucket = "ci.shadow"
+				build.Infra = &buildbucketpb.BuildInfra{
+					Led: &buildbucketpb.BuildInfra_Led{
+						ShadowedBucket: "ci",
+					},
+				}
 			}
 			var err error
 			build.Input.Properties, err = structpb.NewStruct(test.inputProperties)
@@ -200,6 +238,115 @@ func TestReadVersionedProperties(t *testing.T) {
 
 	if diff := cmp.Diff(props, got.AsMap()); diff != "" {
 		t.Errorf("readVersionedProperties() output differs (-want, +got):\n%s", diff)
+	}
+}
+
+func TestDownloadRecipesCASBundleValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		isLed           bool
+		inputProperties map[string]any
+		wantErrSubstr   string
+	}{
+		{
+			name: "non-led build with cas recipe bundle",
+			inputProperties: map[string]any{
+				ledCASRecipeBundleProp: map[string]any{
+					"cas_instance": "projects/example/instances/default_instance",
+					"digest": map[string]any{
+						"hash":       "abc123",
+						"size_bytes": 42,
+					},
+				},
+			},
+			wantErrSubstr: "only allowed on led builds",
+		},
+		{
+			name: "non-led build with shadowed_bucket input property",
+			inputProperties: map[string]any{
+				"$recipe_engine/led": map[string]any{
+					"shadowed_bucket": "ci",
+				},
+				ledCASRecipeBundleProp: map[string]any{
+					"cas_instance": "projects/example/instances/default_instance",
+					"digest": map[string]any{
+						"hash":       "abc123",
+						"size_bytes": 42,
+					},
+				},
+			},
+			wantErrSubstr: "only allowed on led builds",
+		},
+		{
+			name: "non-led build with digest only",
+			inputProperties: map[string]any{
+				ledCASRecipeBundleProp: map[string]any{
+					"digest": map[string]any{
+						"hash":       "abc123",
+						"size_bytes": 42,
+					},
+				},
+			},
+			wantErrSubstr: "only allowed on led builds",
+		},
+		{
+			name:  "led build missing digest",
+			isLed: true,
+			inputProperties: map[string]any{
+				ledCASRecipeBundleProp: map[string]any{
+					"cas_instance": "projects/example/instances/default_instance",
+				},
+			},
+			wantErrSubstr: "both cas_instance and digest must be set",
+		},
+		{
+			name:  "led build missing cas_instance",
+			isLed: true,
+			inputProperties: map[string]any{
+				ledCASRecipeBundleProp: map[string]any{
+					"digest": map[string]any{
+						"hash":       "abc123",
+						"size_bytes": 42,
+					},
+				},
+			},
+			wantErrSubstr: "both cas_instance and digest must be set",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			propsStruct, err := structpb.NewStruct(test.inputProperties)
+			if err != nil {
+				t.Fatal(err)
+			}
+			builder := &buildbucketpb.BuilderID{
+				Project: "fuchsia", Bucket: "ci", Builder: "bldr",
+			}
+			build := &buildbucketpb.Build{
+				Builder: builder,
+				Input: &buildbucketpb.Build_Input{
+					Properties: propsStruct,
+				},
+			}
+			if test.isLed {
+				builder.Bucket = "ci.shadow"
+				build.Infra = &buildbucketpb.BuildInfra{
+					Led: &buildbucketpb.BuildInfra_Led{
+						ShadowedBucket: "ci",
+					},
+				}
+			}
+			_, err = downloadRecipes(context.Background(), build, t.TempDir(), t.TempDir())
+			if err == nil {
+				t.Fatalf("downloadRecipes() returned nil error, want error")
+			}
+			if !strings.Contains(err.Error(), test.wantErrSubstr) {
+				t.Errorf("downloadRecipes() error = %q, want substring %q", err.Error(), test.wantErrSubstr)
+			}
+		})
 	}
 }
 

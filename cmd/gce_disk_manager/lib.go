@@ -417,6 +417,20 @@ func getDiskConfig(vmDetails VMDetails) (*DiskConfig, error) {
 func getNewDiskName(zone, instanceName string) (string, error) {
 	_, after, found := strings.Cut(instanceName, zone+"-")
 	if !found {
+		// Fallback-zone VMs may run in a sibling zone in the same region while
+		// keeping the original zone in their hostname (e.g. zone="us-east1-b",
+		// instance="...-us-east1-c-9-s7zt").
+		if idx := strings.LastIndex(zone, "-"); idx > 0 {
+			region := zone[:idx]
+			if _, regionAfter, regionFound := strings.Cut(instanceName, region+"-"); regionFound {
+				if _, suffix, sepFound := strings.Cut(regionAfter, "-"); sepFound && suffix != "" {
+					after = suffix
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
 		return "", fmt.Errorf("zone %s not found in instance name %s", zone, instanceName)
 	}
 	prefix := "public"

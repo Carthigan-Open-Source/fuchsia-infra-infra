@@ -136,14 +136,18 @@ func resolveBuildProperties(ctx context.Context, integrationDir string, build *b
 	versionedRecipe := versionedProps.Fields[recipeProperty]
 
 	var ledEditProps structpb.Struct
-	if err := props.Proto(build, ledEditedPropertiesProp, &ledEditProps); err != nil {
-		return err
-	}
 	var ledRemoveProps []string
-	if err := exe.ParseProperties(build.Input.Properties, map[string]any{
-		ledRemovedPropertiesProp: &ledRemoveProps,
-	}); err != nil {
-		return fmt.Errorf("failed to read %s property: %w", ledRemovedPropertiesProp, err)
+	if isLedBuild(build) {
+		if err := props.Proto(build, ledEditedPropertiesProp, &ledEditProps); err != nil {
+			return err
+		}
+		if err := exe.ParseProperties(build.Input.Properties, map[string]any{
+			ledRemovedPropertiesProp: &ledRemoveProps,
+		}); err != nil {
+			return fmt.Errorf("failed to read %s property: %w", ledRemovedPropertiesProp, err)
+		}
+	} else if build.Input.Properties.Fields[ledEditedPropertiesProp] != nil || build.Input.Properties.Fields[ledRemovedPropertiesProp] != nil {
+		logging.Warningf(ctx, "Ignoring %s/%s on non-led build", ledEditedPropertiesProp, ledRemovedPropertiesProp)
 	}
 	// Delete the led property edit specifications after reading them since the
 	// recipe doesn't need them, they're specifically intended for the
@@ -214,6 +218,11 @@ func propertiesFileForBuilder(builder *buildbucketpb.BuilderID) string {
 	)
 }
 
+// isLedBuild reports whether the build was launched via `led` as a shadow build.
+func isLedBuild(build *buildbucketpb.Build) bool {
+	return build.GetInfra().GetLed().GetShadowedBucket() != ""
+}
+
 // downloadRecipes downloads recipes from Git or CAS depending on the build
 // input.
 func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) (Checkout, error) {
@@ -221,7 +230,13 @@ func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integratio
 	if err := props.Proto(build, ledCASRecipeBundleProp, casRef); err != nil {
 		return nil, err
 	}
-	if casRef.CasInstance != "" {
+	if casRef.CasInstance != "" || casRef.Digest != nil {
+		if !isLedBuild(build) {
+			return nil, fmt.Errorf("%s property is only allowed on led builds", ledCASRecipeBundleProp)
+		}
+		if casRef.CasInstance == "" || casRef.Digest == nil {
+			return nil, fmt.Errorf("invalid %s property: both cas_instance and digest must be set", ledCASRecipeBundleProp)
+		}
 		// We're running as a led job that was launched using `led
 		// edit-recipe-bundle -property-only`. So download the referenced recipe
 		// bundle from CAS and execute that, rather than checking out recipes

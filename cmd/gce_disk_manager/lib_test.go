@@ -456,6 +456,19 @@ func TestGetNewDiskName(t *testing.T) {
 		}
 	})
 
+	t.Run("fallback zone in same region generates valid disk name", func(t *testing.T) {
+		name, err := getNewDiskName("us-east1-b", "fuchsia-try-c3-88-us-east1-c-9-s7zt")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(name) > 63 {
+			t.Errorf("disk name %q length %d exceeds 63 characters", name, len(name))
+		}
+		if !strings.HasPrefix(name, "cache-disk-public-9-s7zt-") {
+			t.Errorf("disk name %q missing expected prefix", name)
+		}
+	})
+
 	t.Run("missing zone in instance name returns error", func(t *testing.T) {
 		if _, err := getNewDiskName("us-central1-a", "invalid-instance-name"); err == nil {
 			t.Errorf("expected error when zone is not in instance name")
