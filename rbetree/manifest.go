@@ -35,9 +35,9 @@ const MaxMetadataBytes = 1 << 20
 // encoding (MarshalManifest) is a zstd-compressed rbetreepb.RBETree, which
 // records the tree as a standard REAPI v2 Tree.
 type Manifest struct {
-	RBEInstance string
-	Tree        *Tree
-	Metadata    map[string]any
+	RBEInstance string         `json:"rbe_instance"`
+	Tree        *Tree          `json:"tree"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
 }
 
 var deterministic = proto.MarshalOptions{Deterministic: true}

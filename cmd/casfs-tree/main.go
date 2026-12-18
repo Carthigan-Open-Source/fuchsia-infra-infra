@@ -16,7 +16,7 @@ import (
 )
 
 // version must be updated on functional changes (behavior, arguments, supported commands).
-const version = "0.7.0"
+const version = "0.9.0"
 
 type casfsTreeApp struct {
 	*subcommands.DefaultApplication
@@ -46,6 +46,7 @@ func getApplication() *casfsTreeApp {
 			Title: "Snapshots directory trees to RBE CAS and materializes them onto casfs mounts.",
 			Commands: []*subcommands.Command{
 				cmdPush(),
+				cmdImportCIPD(),
 				cmdMaterialize(),
 				cmdList(),
 				cmdCat(),

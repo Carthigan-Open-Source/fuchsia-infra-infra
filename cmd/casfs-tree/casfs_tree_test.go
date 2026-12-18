@@ -314,9 +314,17 @@ func TestPushAndMaterializeByURL(t *testing.T) {
 		t.Errorf("list -json-output of an empty prefix = %q, %v", raw, err)
 	}
 
-	// inspect prints the manifest as protobuf JSON (whose whitespace is unstable).
-	if got := runCLI(t, nil, "inspect", "-url", official); !strings.Contains(got, `"rbeInstance":`) || !strings.Contains(got, `"`+instance+`"`) || !strings.Contains(got, `"build.ninja"`) {
-		t.Errorf("inspect printed %q", got)
+	// inspect prints the manifest as JSON with its directory tree resolved.
+	inspected := runCLI(t, nil, "inspect", "-url", official)
+	var gotManifest rbetree.Manifest
+	if err := json.Unmarshal([]byte(inspected), &gotManifest); err != nil {
+		t.Fatalf("inspect returned invalid JSON (%v):\n%s", err, inspected)
+	}
+	if gotManifest.RBEInstance != instance || gotManifest.Tree == nil {
+		t.Fatalf("inspect = %+v, want RBEInstance %q and non-nil Tree", gotManifest, instance)
+	}
+	if len(gotManifest.Tree.Root.Files) != 1 || gotManifest.Tree.Root.Files[0].Name != "build.ninja" {
+		t.Errorf("inspect tree root = %+v, want resolved build.ninja", gotManifest.Tree.Root)
 	}
 
 	// Rewriting the same manifest is quiet; replacing a different one warns.
