@@ -11,7 +11,6 @@ import (
 	"fmt"
 
 	"github.com/maruel/subcommands"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"go.fuchsia.dev/infra/rbetree"
 )
@@ -20,8 +19,9 @@ func cmdInspect() *subcommands.Command {
 	return &subcommands.Command{
 		UsageLine: "inspect -url <url> [-metadata-only]",
 		ShortDesc: "Print a manifest (or just its metadata) as JSON.",
-		LongDesc: "Reads the manifest at -url and prints its RBETree message as protobuf JSON, for debugging. " +
-			"With -metadata-only, prints only the manifest's metadata JSON object ({} if absent), without the tree.",
+		LongDesc: "Reads the manifest at -url and prints it as JSON with its directory tree resolved into nested " +
+			"directories, files, and symlinks. With -metadata-only, prints only the manifest's metadata JSON object " +
+			"({} if absent), without decoding the tree.",
 		CommandRun: func() subcommands.CommandRun {
 			c := &inspectRun{}
 			c.initAuth()
@@ -60,11 +60,11 @@ func (c *inspectRun) main(ctx context.Context, a subcommands.Application) error 
 	if err != nil {
 		return err
 	}
-	msg, err := rbetree.DecodeManifestProto(raw)
-	if err != nil {
-		return err
-	}
 	if c.metadataOnly {
+		msg, err := rbetree.DecodeManifestProto(raw)
+		if err != nil {
+			return err
+		}
 		meta := map[string]any{}
 		if md := msg.GetMetadata(); md != nil && len(md.GetFields()) > 0 {
 			meta = md.AsMap()
@@ -76,7 +76,11 @@ func (c *inspectRun) main(ctx context.Context, a subcommands.Application) error 
 		_, err = fmt.Fprintln(a.GetOut(), string(out))
 		return err
 	}
-	out, err := protojson.MarshalOptions{Multiline: true}.Marshal(msg)
+	m, err := rbetree.UnmarshalManifest(raw, rbetree.ValidateOptions{AllowExternalSymlinks: true})
+	if err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}

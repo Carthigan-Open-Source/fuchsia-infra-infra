@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.fuchsia.dev/infra/rbetree"
 	"go.fuchsia.dev/infra/rbetree/rbetreetest"
 )
 
@@ -44,6 +45,23 @@ func TestImportCIPD(t *testing.T) {
 	// Importing again reads neither the archive nor the manifest's blobs.
 	if got := runCLI(t, nil, append(importArgs, "-cipd-archive", filepath.Join(dir, "absent.cipd"), "-verify-cas")...); got != digest {
 		t.Errorf("second import printed %s, want %s", got, digest)
+	}
+
+	// inspect prints the manifest with nested directories, files, and symlinks resolved.
+	inspected := runCLI(t, nil, "inspect", "-url", url)
+	var gotManifest rbetree.Manifest
+	if err := json.Unmarshal([]byte(inspected), &gotManifest); err != nil {
+		t.Fatalf("inspect invalid JSON (%v):\n%s", err, inspected)
+	}
+	if gotManifest.RBEInstance != "projects/p/instances/i" || gotManifest.Tree == nil {
+		t.Fatalf("inspect = %+v, want RBEInstance and Tree", gotManifest)
+	}
+	if len(gotManifest.Tree.Root.Directories) != 2 || gotManifest.Tree.Root.Directories[0].Name != "bin" || gotManifest.Tree.Root.Directories[1].Name != "share" {
+		t.Fatalf("inspect directories = %+v, want [bin share]", gotManifest.Tree.Root.Directories)
+	}
+	binDir := gotManifest.Tree.Root.Directories[0]
+	if len(binDir.Files) != 1 || binDir.Files[0].Name != "tool" || !binDir.Files[0].IsExecutable || len(binDir.Symlinks) != 1 || binDir.Symlinks[0].Target != "tool" {
+		t.Errorf("inspect bin/ = %+v, want executable tool and symlink -> tool", binDir)
 	}
 
 	dest := filepath.Join(t.TempDir(), "tool")
