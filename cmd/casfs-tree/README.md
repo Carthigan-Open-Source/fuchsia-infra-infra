@@ -143,17 +143,21 @@ casfs-tree materialize \
 
 ## Example: on-demand prebuilts
 
-The producer exports a pinned CIPD package instance as plain files, without
-`.cipd/` symlinks, and writes its manifest under the package's checkout path
-and instance ID:
+The producer publishes a pinned CIPD package instance under the package's
+checkout path and instance ID:
 
 ```
-echo 'fuchsia/third_party/clang/linux-amd64 <instance_id>' > ensure.txt
-cipd export -root clang -ensure-file ensure.txt
-casfs-tree push -rbe-instance projects/rbe-fuchsia-prod/instances/default \
-  -dir clang \
+casfs-tree import-cipd -rbe-instance projects/rbe-fuchsia-prod/instances/default \
+  -cipd-package fuchsia/third_party/clang/linux-amd64 -cipd-instance-id <instance_id> \
   -url gs://fuchsia-casfs-tree-index/tbi/prebuilt/third_party/clang/linux-x64/<instance_id>.pb.zst
 ```
+
+`import-cipd` fetches the instance with the same credentials as RBE CAS (or
+reads `-cipd-archive`), checks the archive against the instance ID and package
+name, and publishes the tree that CIPD deploys: every file but `.cipdpkg/`,
+including the package's version file. It reads files straight from the
+archive without extracting it, uploads every missing blob before it creates
+the manifest, and never overwrites a manifest.
 
 The consumer, in a casfs workspace:
 
@@ -164,11 +168,13 @@ casfs-tree materialize \
 ```
 
 * The URL names the instance, so a manifest is written once per instance and
-  never changes; pushing the same tree again writes nothing.
+  never changes; importing the instance again writes nothing and doesn't fetch
+  it.
 * If CAS has evicted some of a tree's blobs, `materialize` skips that manifest
-  and tries the next `-url`, failing with exit code 3 if none is left; pushing
-  the instance again uploads the missing blobs. On exit code 3, the caller
-  falls back to fetching the package with CIPD.
+  and tries the next `-url`, failing with exit code 3 if none is left;
+  `import-cipd -verify-cas` uploads the missing blobs again, after checking that
+  the instance still has the manifest's tree. On exit code 3, the caller falls
+  back to fetching the package with CIPD.
 
 ## Distribution
 
