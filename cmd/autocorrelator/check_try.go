@@ -54,6 +54,8 @@ type checkTryRun struct {
 	ignoreFailedBuild   bool
 	scrubHeader         string
 	scrubFooter         string
+	scrubBannerPrefix   string
+	scrubSuffixHeader   string
 	jsonOutput          string
 }
 
@@ -67,8 +69,10 @@ func (c *checkTryRun) Init(defaultAuthOpts auth.Options) {
 	c.Flags.BoolVar(&c.ignoreSkippedBuild, "ignore-skipped-build", false, "Whether to ignore builds with unaffected build graphs.")
 	c.Flags.BoolVar(&c.ignoreSkippedTests, "ignore-skipped-tests", false, "Whether to ignore builds which skipped testing.")
 	c.Flags.BoolVar(&c.ignoreFailedBuild, "ignore-failed-build", false, "Whether to ignore builds which failed to build.")
-	c.Flags.StringVar(&c.scrubHeader, "scrub-header", "", "Header of section(s) to scrub out.")
-	c.Flags.StringVar(&c.scrubFooter, "scrub-footer", "", "Footer of section(s) to scrub out.")
+	c.Flags.StringVar(&c.scrubHeader, "scrub-header", "", "Header of bounded section(s) to scrub out (must be used with -scrub-footer).")
+	c.Flags.StringVar(&c.scrubFooter, "scrub-footer", "", "Footer of bounded section(s) to scrub out (must be used with -scrub-header).")
+	c.Flags.StringVar(&c.scrubBannerPrefix, "scrub-banner-prefix", "", "Prefix of a leading single-line banner to scrub out.")
+	c.Flags.StringVar(&c.scrubSuffixHeader, "scrub-suffix-header", "", "Standalone header line of a trailing section to scrub out through end of summary.")
 	c.Flags.StringVar(&c.jsonOutput, "json-output", "-", "Path to output finding to.")
 }
 
@@ -85,11 +89,11 @@ func (c *checkTryRun) Parse() error {
 	if c.summaryMarkdownPath == "" {
 		return errors.New("-summary-markdown-path is required")
 	}
-	if c.scrubHeader == "" {
-		return errors.New("-scrub-header is required")
+	if (c.scrubHeader == "") != (c.scrubFooter == "") {
+		return errors.New("-scrub-header and -scrub-footer must both be set or both be empty")
 	}
-	if c.scrubFooter == "" {
-		return errors.New("-scrub-footer is required")
+	if c.scrubHeader == "" && c.scrubBannerPrefix == "" && c.scrubSuffixHeader == "" {
+		return errors.New("at least one of -scrub-header/-scrub-footer, -scrub-banner-prefix, or -scrub-suffix-header is required")
 	}
 	if c.jsonOutput == "" {
 		return errors.New("-json-output is required")
@@ -108,7 +112,7 @@ func (c *checkTryRun) Parse() error {
 // The `comparator` argument is a text-based comparator that returns a
 // similarity score between the input summary markdown and a build's summary
 // markdown.
-func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests, ignoreFailedBuild bool, scrubHeader, scrubFooter string) []*findings.SummarySimilarity {
+func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucketpb.Status, summaryMarkdown string, comparator compare.TextComparator, ignoreSkippedBuild, ignoreSkippedTests, ignoreFailedBuild bool, scrubOpts scrub.Options) []*findings.SummarySimilarity {
 	var fs []*findings.SummarySimilarity
 	for _, build := range builds {
 		// Unfortunately we cannot exclude canceled builds in the query itself,
@@ -180,7 +184,7 @@ func checkTry(builds []*buildbucketpb.Build, changeNum int64, status buildbucket
 		} else if build.Status == status {
 			fs = append(fs, &findings.SummarySimilarity{
 				BuildId: strconv.FormatInt(build.Id, 10),
-				Score:   comparator.Compare(scrub.ScrubSection(build.SummaryMarkdown, scrubHeader, scrubFooter), summaryMarkdown),
+				Score:   comparator.Compare(scrub.Scrub(build.SummaryMarkdown, scrubOpts), summaryMarkdown),
 			})
 		}
 	}
@@ -228,7 +232,22 @@ func (c *checkTryRun) main() error {
 	if err != nil {
 		return fmt.Errorf("could not read summary markdown input: %w", err)
 	}
-	fs := checkTry(builds, c.changeNum, buildbucketpb.Status(c.buildStatus), string(summaryMarkdown), compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions}, c.ignoreSkippedBuild, c.ignoreSkippedTests, c.ignoreFailedBuild, c.scrubHeader, c.scrubFooter)
+	fs := checkTry(
+		builds,
+		c.changeNum,
+		buildbucketpb.Status(c.buildStatus),
+		string(summaryMarkdown),
+		compare.LevenshteinComparator{Opts: levenshtein.DefaultOptions},
+		c.ignoreSkippedBuild,
+		c.ignoreSkippedTests,
+		c.ignoreFailedBuild,
+		scrub.Options{
+			Header:       c.scrubHeader,
+			Footer:       c.scrubFooter,
+			BannerPrefix: c.scrubBannerPrefix,
+			SuffixHeader: c.scrubSuffixHeader,
+		},
+	)
 
 	// Emit summary similarity findings to -json-output.
 	out := os.Stdout
