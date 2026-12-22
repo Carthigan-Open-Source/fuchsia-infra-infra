@@ -1,0 +1,36 @@
+# Copyright 2026 The Fuchsia Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+min_shac_version: "0.1.75"
+allow_network: False
+requirements {
+  direct {
+    url: "fuchsia.googlesource.com/shac-project/checks-go"
+    alias: "checks-go"
+    version: "af630833298d4213ce1a60f20e2936a8d86f81ba"
+  }
+  direct {
+    url: "fuchsia.googlesource.com/shac-project/generic-checks"
+    alias: "generic-checks"
+    version: "505c1f5e624fc8fcda12b19906feeeefaaa28ba2"
+  }
+}
+ignore: "/.tools/"
+ignore: "/third_party/"
+ignore: "/vendor/"
+passthrough_env: [
+    {
+        # Provide Go commands access to the Go cache to speed up compilation.
+        name: "GOCACHE"
+        is_path: true
+        writeable: true
+    },
+    # The Go cache directory is computed based on $HOME in the absence of
+    # $GOCACHE.
+    {
+        name: "HOME"
+        is_path: true
+        writeable: true
+    }
+]

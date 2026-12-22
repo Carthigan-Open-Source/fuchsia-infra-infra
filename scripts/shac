@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Copyright 2026 The Fuchsia Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Runs shac with pinned versions of shac and Go installed from CIPD, so that
+# the checks in shac.star don't depend on whatever Go is installed on the
+# machine. Presubmit runs this script via the shac recipe's `shac_path`
+# property. Arguments are passed through to shac, e.g. `scripts/shac check`.
+
+set -eu -o pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TOOLS_DIR="$REPO_ROOT/.tools"
+
+cipd ensure -log-level error -root "$TOOLS_DIR" -ensure-file "$REPO_ROOT/cipd.ensure"
+
+unset GOROOT
+export PATH="$TOOLS_DIR/bin:$PATH"
+exec "$TOOLS_DIR/shac/shac" "$@"
