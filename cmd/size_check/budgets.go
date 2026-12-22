@@ -61,7 +61,7 @@ func (c *budgetsRun) main() error {
 
 	// Iterate over the sizes in sorted order of the component name.
 	components := make([]string, 0, len(binarySizes))
-	for c, _ := range binarySizes {
+	for c := range binarySizes {
 		components = append(components, c)
 	}
 	sort.Strings(components)

@@ -1,0 +1,36 @@
+# Copyright 2026 The Fuchsia Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Schema: https://fuchsia.googlesource.com/infra/infra/+/HEAD/cmd/roller-configurator/proto/rollers_cfg.proto
+
+rollers: [
+  {
+    cipd_packages: {
+      dep_name: "go"
+      ensure_files: [
+        {
+          path: "cipd.ensure"
+          packages: ["infra/3pp/tools/go/${platform}"]
+        }
+      ]
+      tag: "version"
+      ref: "latest"
+    }
+    schedule: "with 24h interval"
+  },
+  {
+    cipd_packages: {
+      dep_name: "shac"
+      ensure_files: [
+        {
+          path: "cipd.ensure"
+          packages: ["fuchsia/shac/${platform}"]
+        }
+      ]
+      tag: "git_revision"
+      ref: "latest"
+    }
+    schedule: "with 24h interval"
+  }
+]

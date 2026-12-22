@@ -42,33 +42,60 @@ var shortLinkMap = map[string]string{
 // Examples:
 //
 // fxr/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // tqr/<change_id>
-//   -> turquoise-internal-review.googlesource.com, <change_id>
+//
+//	-> turquoise-internal-review.googlesource.com, <change_id>
+//
 // go/fxr/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // go/tqr/<change_id>
-//   -> turquoise-internal-review.googlesource.com, <change_id>
+//
+//	-> turquoise-internal-review.googlesource.com, <change_id>
+//
 // http://go/fxr/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // fxrev.dev/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // https://fxrev.dev/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // http://go/tqr/<change_id>
-//   -> turquoise-internal-review.googlesource.com, <change_id>
+//
+//	-> turquoise-internal-review.googlesource.com, <change_id>
+//
 // https://fuchsia-review.googlesource.com/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // https://fuchsia-review.googlesource.com/<change_id>/
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // https://turquoise-internal-review.googlesource.com/<change_id>
-//   -> turquoise-internal-review.googlesource.com, <change_id>
+//
+//	-> turquoise-internal-review.googlesource.com, <change_id>
+//
 // https://fuchsia-review.googlesource.com/c/<project>/+/<change_id>
-//   -> fuchsia-review.googlesource.com, <change_id>
+//
+//	-> fuchsia-review.googlesource.com, <change_id>
+//
 // https://turquoise-internal-review.googlesource.com/c/<project>/+/<change_id>
-//   -> turquoise-internal-review.googlesource.com, <change_id>
+//
+//	-> turquoise-internal-review.googlesource.com, <change_id>
+//
 // https://turquoise-internal-review.git.corp.google.com/c/<project>/+/<change_id>
-//   -> turquoise-internal-review.googlesource.com, <change_id>
+//
+//	-> turquoise-internal-review.googlesource.com, <change_id>
 func ResolveChangeUrl(changeUrl *url.URL) (host string, changeId int64, err error) {
 	host, changeId, err = "", 0, nil
 	change := changeUrl.String()
