@@ -10,4 +10,4 @@ $ParanoidMode CheckPresence
 
 infra/3pp/tools/go/${platform} version:3@1.27.5
 @Subdir shac
-fuchsia/shac/${platform} git_revision:fc6eb8cc758009153636fd68150c6e5d75a82468
+fuchsia/shac/${platform} git_revision:b5425ed5d14244b33a4c052108cb238f69d12010
