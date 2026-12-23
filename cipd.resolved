@@ -2,20 +2,20 @@
 # Do not modify manually. All changes will be overwritten.
 
 fuchsia/shac/linux-amd64
-	git_revision:fc6eb8cc758009153636fd68150c6e5d75a82468
-	HbopDEAq_98QzYsYqiftLjLbDR6IMcUCFKZ8KkFrR_kC
+	git_revision:b5425ed5d14244b33a4c052108cb238f69d12010
+	L9ZwnLMAbf-BSb-yj--2AByOH9_puwKeq0SFxk5Dl1MC
 
 fuchsia/shac/linux-arm64
-	git_revision:fc6eb8cc758009153636fd68150c6e5d75a82468
-	E28oJDrjscRWtJ3W2UXivbAMOiN3WbVvg7SiWhWF_RoC
+	git_revision:b5425ed5d14244b33a4c052108cb238f69d12010
+	oG4BMnQAUuMdBdwZj0WPTEVxygvJF5fLTQXwWCHEC4EC
 
 fuchsia/shac/mac-amd64
-	git_revision:fc6eb8cc758009153636fd68150c6e5d75a82468
-	FM8kZ5hyijUoJ2wRQ_fQrIM9p0rH5-Gr489JwHKslwoC
+	git_revision:b5425ed5d14244b33a4c052108cb238f69d12010
+	r0bWdqwXoFlsNAg8twGiqcVdy8J_t1psvr3N_8dkdosC
 
 fuchsia/shac/mac-arm64
-	git_revision:fc6eb8cc758009153636fd68150c6e5d75a82468
-	wrHJjV-peotlNXy8yBiMXYOuMP-76F0qcDhHMbfrFroC
+	git_revision:b5425ed5d14244b33a4c052108cb238f69d12010
+	e4Q4FMd6IrTL80UIc0B4BGWm09lTgqwzq80A6XqcsA4C
 
 infra/3pp/tools/go/linux-amd64
 	version:3@1.27.5
