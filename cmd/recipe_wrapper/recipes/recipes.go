@@ -223,6 +223,21 @@ func isLedBuild(build *buildbucketpb.Build) bool {
 	return build.GetInfra().GetLed().GetShadowedBucket() != ""
 }
 
+// allowsGerritRecipeChange reports whether the build is permitted to check out
+// an unreviewed Gerrit change to the recipes repo.
+//
+// Only led shadow builds and try/manual presubmit buckets (named "try" or
+// "manual", or ending in ".try" or ".manual") may execute unreviewed recipe
+// CLs from build.Input.GerritChanges.
+func allowsGerritRecipeChange(build *buildbucketpb.Build) bool {
+	if isLedBuild(build) {
+		return true
+	}
+	bucket := build.GetBuilder().GetBucket()
+	return bucket == "try" || strings.HasSuffix(bucket, ".try") ||
+		bucket == "manual" || strings.HasSuffix(bucket, ".manual")
+}
+
 // downloadRecipes downloads recipes from Git or CAS depending on the build
 // input.
 func downloadRecipes(ctx context.Context, build *buildbucketpb.Build, integrationDir, recipesDir string) (Checkout, error) {
@@ -274,6 +289,9 @@ func checkout(ctx context.Context, build *buildbucketpb.Build, remote string, in
 		return fmt.Errorf("could not determine whether build input has recipe change: %w", err)
 	}
 	if hasRecipeChange {
+		if !allowsGerritRecipeChange(build) {
+			return fmt.Errorf("gerrit recipe change is only allowed on try/manual or led builds (bucket %q)", build.GetBuilder().GetBucket())
+		}
 		input = build.Input
 	} else {
 		// Use the recipe version from the checkout integrationDir.
