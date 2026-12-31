@@ -350,6 +350,94 @@ func TestDownloadRecipesCASBundleValidation(t *testing.T) {
 	}
 }
 
+func TestAllowsGerritRecipeChange(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		bucket string
+		isLed  bool
+		want   bool
+	}{
+		{name: "try bucket", bucket: "try", want: true},
+		{name: "global.try bucket", bucket: "global.try", want: true},
+		{name: "global.dev.try bucket", bucket: "global.dev.try", want: true},
+		{name: "custom.try bucket", bucket: "custom.try", want: true},
+		{name: "manual bucket", bucket: "manual", want: true},
+		{name: "global.manual bucket", bucket: "global.manual", want: true},
+		{name: "global.dev.manual bucket", bucket: "global.dev.manual", want: true},
+		{name: "custom.manual bucket", bucket: "custom.manual", want: true},
+		{name: "led shadow of ci", bucket: "ci.shadow", isLed: true, want: true},
+		{name: "led shadow of custom.manual.owners", bucket: "custom.manual.owners.shadow", isLed: true, want: true},
+		{name: "custom.manual.owners bucket", bucket: "custom.manual.owners", want: false},
+		{name: "cron bucket", bucket: "cron", want: false},
+		{name: "custom.cron bucket", bucket: "custom.cron", want: false},
+		{name: "ci bucket", bucket: "ci", want: false},
+		{name: "global.ci bucket", bucket: "global.ci", want: false},
+		{name: "prod bucket", bucket: "prod", want: false},
+		{name: "global.roller bucket", bucket: "global.roller", want: false},
+		{name: "non-led shadow bucket name", bucket: "ci.shadow", isLed: false, want: false},
+		{name: "empty bucket", bucket: "", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			build := &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "fuchsia",
+					Bucket:  test.bucket,
+					Builder: "bldr",
+				},
+			}
+			if test.isLed {
+				build.Infra = &buildbucketpb.BuildInfra{
+					Led: &buildbucketpb.BuildInfra_Led{
+						ShadowedBucket: strings.TrimSuffix(test.bucket, ".shadow"),
+					},
+				}
+			}
+			if got := allowsGerritRecipeChange(build); got != test.want {
+				t.Errorf("allowsGerritRecipeChange(bucket=%q, isLed=%v) = %v, want %v", test.bucket, test.isLed, got, test.want)
+			}
+		})
+	}
+}
+
+func TestDownloadRecipesRejectsGerritRecipeChangeOnNonTryBuckets(t *testing.T) {
+	t.Parallel()
+
+	for _, bucket := range []string{"custom.manual.owners", "cron", "ci", "global.ci", "prod"} {
+		t.Run(bucket, func(t *testing.T) {
+			build := &buildbucketpb.Build{
+				Builder: &buildbucketpb.BuilderID{
+					Project: "fuchsia",
+					Bucket:  bucket,
+					Builder: "bldr",
+				},
+				Input: &buildbucketpb.Build_Input{
+					Properties: &structpb.Struct{},
+					GerritChanges: []*buildbucketpb.GerritChange{
+						{
+							Host:     "fuchsia-review.googlesource.com",
+							Project:  "infra/recipes",
+							Change:   123456,
+							Patchset: 1,
+						},
+					},
+				},
+			}
+			_, err := downloadRecipes(context.Background(), build, t.TempDir(), t.TempDir())
+			if err == nil {
+				t.Fatalf("downloadRecipes() returned nil error for bucket %q, want error", bucket)
+			}
+			want := "gerrit recipe change is only allowed on try/manual or led builds"
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("downloadRecipes() error = %q, want substring %q", err.Error(), want)
+			}
+		})
+	}
+}
+
 func writeFile(t *testing.T, path string, contents []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), os.ModePerm); err != nil {
